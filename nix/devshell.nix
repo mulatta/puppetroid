@@ -3,5 +3,12 @@
   formatter,
 }:
 pkgs.mkShellNoCC {
-  packages = [ formatter ];
+  packages = [
+    formatter
+    pkgs.android-tools
+    pkgs.scrcpy
+    pkgs.python3
+    pkgs.ruff
+    pkgs.ty
+  ];
 }

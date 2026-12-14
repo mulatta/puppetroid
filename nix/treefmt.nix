@@ -31,6 +31,19 @@
         );
         includes = [ "*.nix" ];
       };
+      ruff-check = {
+        command = lib.getExe pkgs.ruff;
+        options = [
+          "check"
+          "--fix"
+        ];
+        includes = [ "*.py" ];
+      };
+      ruff-format = {
+        command = lib.getExe pkgs.ruff;
+        options = [ "format" ];
+        includes = [ "*.py" ];
+      };
       shellcheck = {
         command = lib.getExe pkgs.shellcheck;
         includes = [
