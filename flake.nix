@@ -45,6 +45,9 @@
         devshell-default = devShells.${system}.default;
         puppetroid = packages.${system}.puppetroid;
         formatting = formatter.${system}.check self;
+        spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
+          inherit (packages.${system}) quint;
+        };
       });
     };
 }

@@ -75,6 +75,8 @@ puppetroid does not do these things:
 - The code uses the Python standard library only.
 - puppetroid does not depend on a secret manager or a deployment tool. Every
   secret and credential reaches puppetroid through an environment variable.
+- An adb command that the owner gives up on, at its timeout or when the adb
+  server stops, also stops on the phone. Not yet checked on a phone.
 
 ## Prior art
 
@@ -471,8 +473,9 @@ or unplugged cable can leave a phone held forever.
 | --- | --- | --- | --- |
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | One adapter | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `idle`, after `idleScreen` is restored. `handoff.request` from the holder: `handoff`. `handoff.take`: `handoff`, and the adapter loses its lease |
-| `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle` or `leased` | `handoff.return` or the handoff timeout: `returning` |
+| `leased` | One adapter | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
+| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its adb timeout: `idle`, after `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
+| `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
 
 A request that the state does not allow waits for `idle`, up to its own
@@ -480,21 +483,34 @@ timeout, except `handoff.take`, which preempts a lease.
 
 These failures have fixed exits:
 
-- **The owner restarts.** Leases end with their connections. A handoff is
-  stored in the state directory with its deadline, so the owner resumes it
-  after a restart and an adapter does not write while an operator works. The
-  relay socket opens again, and the operator's `view` reconnects.
+- **The owner restarts.** Leases end with their connections. A handoff, a
+  drain toward one, and `returning` are stored in the state directory with
+  their deadlines, so the owner resumes them after a restart. An adapter then
+  does not write while an operator works, and does not get a lease before the
+  reconcile after a handoff. The relay socket opens again, and the operator's
+  `view` reconnects.
 - **The phone is unplugged.** The state stays, and its timeouts keep running.
   A lease or a handoff whose timeout passes while the phone is away ends as
-  usual, and the reconcile of `returning` waits for the phone.
+  usual. The reconcile of `returning` waits for the phone and starts again
+  each time the phone reconnects, until one run ends.
 - **An adapter dies.** Its connection closes and its lease ends. A handoff
   that it requested continues, and the adapter, once restarted, reads the
   state and waits.
 
 The owner keeps one state machine per device, so these properties must hold
-for every order of events: at most one party writes a device, and every state
-other than `idle` returns to `idle` once its timeout can pass. The Quint model
-of [Build order](#build-order) checks both before the owner is written.
+for every order of events:
+
+- At most one party writes a device. A party writes while one of its commands
+  runs, not while it holds the turn, so a lease that ends waits in `draining`
+  for the commands that it started.
+- After a handoff, no adapter gets a lease before one reconcile run ends.
+- Every state other than `idle` reaches `idle`, provided that each timeout
+  passes, each running adb command ends, and an unplugged phone comes back.
+
+`spec/write_turn.qnt` models the write turn in Quint, and the flake check
+`spec` checks these properties with TLC for two devices and two
+adapters. `spec/write_turn_test.qnt` shows the traces that break them when
+`draining` or the stored `returning` is left out.
 
 ### Several phones
 
@@ -668,7 +684,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | --- | --- | --- |
 | 1 | The serial variables, the `settings` device option, the types, the `settings` resource, and the CLI in direct mode | On a real phone, `plan --direct` exits 0 after a second `apply --direct`, and `plan --direct` reports a setting that someone changed on the phone |
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
-| Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and model checking finds no state other than `idle` that cannot return to `idle` |
+| Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and TLC finds that every state other than `idle` reaches `idle` under the fairness of [The write turn](#the-write-turn) |
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json`, and the Nix module | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
 | 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
@@ -679,7 +695,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Decision | Recommendation |
 | --- | --- |
 | A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
-| What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later |
+| What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later. The write turn model assumes that an operator writes only the device of its handoff |
 | The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The lease timeout | Short enough that reconcile is not held off for long. No number has evidence behind it yet |
