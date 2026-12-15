@@ -1,0 +1,103 @@
+from dataclasses import dataclass
+
+from .model import Namespace, Package, Permission, SettingKey
+
+
+def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str]:
+    settings: dict[SettingKey, str] = {}
+    last: SettingKey | None = None
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            last = (namespace, key)
+            settings[last] = value
+        elif last is not None:
+            settings[last] += "\n" + line
+    return settings
+
+
+def parse_settings_get(text: str) -> str | None:
+    value = text.strip()
+    return None if value == "null" else value
+
+
+def parse_package_names(text: str) -> set[Package]:
+    return {
+        Package(line.removeprefix("package:").split()[0])
+        for line in text.splitlines()
+        if line.startswith("package:")
+    }
+
+
+def parse_package_versions(text: str) -> dict[Package, int]:
+    versions: dict[Package, int] = {}
+    for line in text.splitlines():
+        if line.startswith("package:"):
+            package, version = line.removeprefix("package:").split()[:2]
+            versions[Package(package)] = int(version.removeprefix("versionCode:"))
+    return versions
+
+
+@dataclass(frozen=True)
+class PackagePermissions:
+    runtime: dict[Permission, bool]
+    install: frozenset[Permission]
+
+
+def parse_permissions(package: Package, text: str) -> PackagePermissions:
+    runtime: dict[Permission, bool] = {}
+    install: set[Permission] = set()
+    section = ""
+    in_entry = in_user = in_runtime = in_install = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            section = stripped
+            in_entry = False
+        elif indent == 2:
+            in_entry = (
+                section == "Packages:" and stripped.startswith(f"Package [{package}]")
+            ) or (section == "Shared users:" and stripped.startswith("SharedUser ["))
+            in_user = in_runtime = in_install = False
+        elif not in_entry:
+            continue
+        elif indent == 4:
+            if stripped.startswith("User "):
+                in_user = stripped.startswith("User 0:")
+            in_install = stripped == "install permissions:"
+            in_runtime = False
+        elif indent == 6 and in_install:
+            name, _, rest = stripped.partition(": granted=")
+            if rest.startswith("true"):
+                install.add(Permission(name))
+        elif indent == 6:
+            in_runtime = in_user and stripped == "runtime permissions:"
+        elif indent == 8 and in_runtime:
+            name, _, rest = stripped.partition(": granted=")
+            runtime[Permission(name)] = rest.startswith("true")
+    return PackagePermissions(runtime, frozenset(install))
+
+
+@dataclass(frozen=True)
+class AppOpModes:
+    uid: str | None
+    package: str | None
+    default: str | None
+
+
+def parse_appop(op: str, text: str) -> AppOpModes:
+    modes: dict[str, str] = {}
+    for line in text.splitlines():
+        entry = line.split(";")[0].strip()
+        for prefix, key in (
+            (f"Uid mode: {op}: ", "uid"),
+            (f"{op}: ", "package"),
+            ("Default mode: ", "default"),
+        ):
+            if entry.startswith(prefix):
+                modes[key] = entry.removeprefix(prefix)
+                break
+    return AppOpModes(modes.get("uid"), modes.get("package"), modes.get("default"))

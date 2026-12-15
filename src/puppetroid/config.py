@@ -1,0 +1,151 @@
+import re
+from pathlib import Path
+from typing import Any
+
+from .apk import ApkError, read_apk
+from .model import (
+    APP_OP_MODES,
+    APP_TARGETS,
+    NAMESPACES,
+    PERMISSION_TARGETS,
+    SCOPES,
+    UNLISTED,
+    Apk,
+    AppOpKey,
+    AppOpMode,
+    AppSpec,
+    Desired,
+    Package,
+    Permission,
+    PermissionKey,
+    PermissionTarget,
+    SettingKey,
+)
+
+DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
+APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _object(value: Any, where: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}: expected an object")
+    return value
+
+
+def _fields(value: Any, where: str, known: set[str]) -> dict[str, Any]:
+    fields = _object(value, where)
+    unknown = fields.keys() - known
+    if unknown:
+        raise ConfigError(f"{where}: unsupported fields {sorted(unknown)}")
+    return fields
+
+
+def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
+    for choice in choices:
+        if value == choice:
+            return choice
+    raise ConfigError(f"{where}: expected one of {list(choices)}, got {value!r}")
+
+
+def _string(value: Any, where: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: expected a string")
+    return value
+
+
+def _settings(value: Any, where: str) -> dict[SettingKey, str]:
+    settings: dict[SettingKey, str] = {}
+    for ns, entries in _object(value, where).items():
+        namespace = _choice(ns, NAMESPACES, f"{where}.{ns}")
+        for key, v in _object(entries, f"{where}.{ns}").items():
+            settings[(namespace, key)] = _string(v, f"{where}.{ns}.{key}")
+    return settings
+
+
+def _apk(package: Package, value: Any, where: str) -> Apk:
+    path = Path(_string(value, where))
+    try:
+        manifest = read_apk(path)
+    except ApkError as e:
+        raise ConfigError(f"{where}: {e}") from e
+    if manifest.package != package:
+        raise ConfigError(f"{where}: {path} is {manifest.package}, not {package}")
+    return Apk(path, manifest.version_code)
+
+
+def _apps(value: Any, where: str) -> dict[Package, AppSpec]:
+    apps: dict[Package, AppSpec] = {}
+    for name, spec in _object(value, where).items():
+        package = Package(name)
+        fields = _fields(spec, f"{where}.{name}", {"state", "apk"})
+        state = _choice(fields.get("state"), APP_TARGETS, f"{where}.{name}.state")
+        apk = fields.get("apk")
+        apps[package] = AppSpec(
+            state, None if apk is None else _apk(package, apk, f"{where}.{name}.apk")
+        )
+    return apps
+
+
+def _permissions(value: Any, where: str) -> dict[PermissionKey, PermissionTarget]:
+    permissions: dict[PermissionKey, PermissionTarget] = {}
+    for package, entries in _object(value, where).items():
+        for permission, target in _object(entries, f"{where}.{package}").items():
+            permissions[(Package(package), Permission(permission))] = _choice(
+                target, PERMISSION_TARGETS, f"{where}.{package}.{permission}"
+            )
+    return permissions
+
+
+def _appops(value: Any, where: str) -> dict[AppOpKey, AppOpMode]:
+    appops: dict[AppOpKey, AppOpMode] = {}
+    for package, scopes in _object(value, where).items():
+        fields = _fields(scopes, f"{where}.{package}", set(SCOPES))
+        for scope in SCOPES:
+            at = f"{where}.{package}.{scope}"
+            for op, mode in _object(fields.get(scope, {}), at).items():
+                if not APP_OP.fullmatch(op):
+                    raise ConfigError(
+                        f"{at}.{op}: name the op as appops prints it, "
+                        "such as RUN_IN_BACKGROUND"
+                    )
+                appops[(Package(package), scope, op)] = _choice(
+                    mode, APP_OP_MODES, f"{at}.{op}"
+                )
+    return appops
+
+
+def _device(value: Any, where: str) -> Desired:
+    fields = _fields(
+        value,
+        where,
+        {"unlistedApps", "apps", "permissions", "appops", "settings", "inputMethod"},
+    )
+    input_method = fields.get("inputMethod")
+    return Desired(
+        apps=_apps(fields.get("apps", {}), f"{where}.apps"),
+        unlisted=_choice(
+            fields.get("unlistedApps", "keep"), UNLISTED, f"{where}.unlistedApps"
+        ),
+        permissions=_permissions(fields.get("permissions", {}), f"{where}.permissions"),
+        appops=_appops(fields.get("appops", {}), f"{where}.appops"),
+        settings=_settings(fields.get("settings", {}), f"{where}.settings"),
+        input_method=None
+        if input_method is None
+        else _string(input_method, f"{where}.inputMethod"),
+    )
+
+
+def parse_config(value: Any) -> dict[str, Desired]:
+    top = _object(value, "config")
+    if top.get("version") != 1:
+        raise ConfigError(f"config: unsupported version {top.get('version')!r}")
+    devices: dict[str, Desired] = {}
+    for name, device in _object(top.get("devices", {}), "devices").items():
+        if not DEVICE_NAME.fullmatch(name):
+            raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
+        devices[name] = _device(device, f"devices.{name}")
+    return devices

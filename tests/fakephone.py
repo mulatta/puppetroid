@@ -1,0 +1,159 @@
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from puppetroid.reconcile import CommandFailed
+
+
+@dataclass
+class FakeApp:
+    version: int
+    enabled: bool = True
+    third_party: bool = True
+    runtime: dict[str, bool] = field(default_factory=dict)
+    appops: dict[tuple[str, str], str] = field(default_factory=dict)
+
+
+class FakePhone:
+    def __init__(
+        self,
+        *,
+        apps: dict[str, FakeApp] | None = None,
+        settings: dict[str, dict[str, str]] | None = None,
+        apks: dict[Path, tuple[str, FakeApp]] | None = None,
+        stuck: AbstractSet[str] = frozenset(),
+        failing: AbstractSet[str] = frozenset(),
+        imes: AbstractSet[str] = frozenset(),
+        input_method: str | None = None,
+        op_defaults: dict[str, str] | None = None,
+    ):
+        self.apps = apps if apps is not None else {}
+        self.settings = settings if settings is not None else {}
+        self.apks = apks if apks is not None else {}
+        self.stuck = stuck
+        self.failing = failing
+        self.imes = imes
+        self.enabled_imes: set[str] = set()
+        self.input_method = input_method
+        self.op_defaults = op_defaults if op_defaults is not None else {}
+        self.writes: list[tuple[str, ...]] = []
+        self.reads = 0
+
+    def install(self, apk: Path) -> None:
+        self.writes.append(("install", str(apk)))
+        package, app = self.apks[apk]
+        if package in self.failing:
+            raise CommandFailed("INSTALL_FAILED_INVALID_APK")
+        current = self.apps.get(package)
+        if current and current.version > app.version:
+            raise CommandFailed("INSTALL_FAILED_VERSION_DOWNGRADE")
+        if package in self.stuck:
+            return
+        if current:
+            app = replace(app, enabled=current.enabled, runtime=current.runtime)
+        self.apps[package] = replace(app, runtime=dict(app.runtime), appops={})
+
+    def shell(self, *args: str) -> str:
+        self.reads += 1
+        match args:
+            case ("pm", "list", "packages", "--user", "0", "--show-versioncode"):
+                return "".join(
+                    f"package:{p} versionCode:{a.version}\n"
+                    for p, a in self.apps.items()
+                )
+            case ("pm", "list", "packages", "--user", "0", "-d"):
+                return "".join(
+                    f"package:{p}\n" for p, a in self.apps.items() if not a.enabled
+                )
+            case ("pm", "list", "packages", "--user", "0", "-3"):
+                return "".join(
+                    f"package:{p}\n" for p, a in self.apps.items() if a.third_party
+                )
+            case ("settings", "--user", "0", "list", ns):
+                return "".join(f"{k}={v}\n" for k, v in self.settings[ns].items())
+            case ("cmd", "appops", "get", "--user", "0", target, op):
+                return self._appops_get(target, op)
+            case ("dumpsys", "package", package):
+                return self._dumpsys(package)
+            case ("settings", "--user", "0", "get", "secure", "default_input_method"):
+                return f"{self.input_method or 'null'}\n"
+        self.writes.append(args)
+        match args:
+            case ("pm", "uninstall", "--user", "0", package):
+                self._app(package)
+                if package not in self.stuck:
+                    del self.apps[package]
+            case ("pm", "enable" | "disable-user" as verb, "--user", "0", package):
+                app = self._app(package)
+                if package not in self.stuck:
+                    app.enabled = verb == "enable"
+            case ("pm", "grant" | "revoke" as verb, "--user", "0", package, perm):
+                app = self._app(package)
+                if perm not in app.runtime:
+                    raise CommandFailed(f"{perm} is not a changeable permission type")
+                if perm not in self.stuck:
+                    app.runtime[perm] = verb == "grant"
+            case ("cmd", "appops", "set", "--user", "0", *rest):
+                *uid, package, op, mode = rest
+                modes = self._app(package).appops
+                key = ("uid" if uid == ["--uid"] else "package", op)
+                if op in self.stuck:
+                    pass
+                elif mode == self.op_defaults[op]:
+                    modes.pop(key, None)
+                else:
+                    modes[key] = mode
+            case ("cmd", "appops", "write-settings"):
+                pass
+            case ("ime", "enable" | "set" as verb, "--user", "0", component):
+                if component not in self.imes:
+                    raise CommandFailed(f"Unknown input method {component}")
+                if verb == "enable":
+                    self.enabled_imes.add(component)
+                elif component not in self.enabled_imes:
+                    raise CommandFailed(f"{component} is not enabled")
+                elif component not in self.stuck:
+                    self.input_method = component
+            case ("settings", "--user", "0", "put", ns, key, value):
+                if key not in self.stuck:
+                    self.settings[ns][key] = value
+            case _:
+                raise AssertionError(args)
+        return ""
+
+    def _appops_get(self, target: str, op: str) -> str:
+        if op not in self.op_defaults:
+            raise CommandFailed(f"Unknown operation string: {op}")
+        modes = {} if target == "9999" else self._app(target).appops
+        lines = []
+        if ("uid", op) in modes:
+            lines.append(f"Uid mode: {op}: {modes['uid', op]}")
+        if ("package", op) in modes:
+            lines.append(f"{op}: {modes['package', op]}; time=+1m ago")
+        if not lines:
+            lines = ["No operations.", f"Default mode: {self.op_defaults[op]}"]
+        return "".join(f"{line}\n" for line in lines)
+
+    def _dumpsys(self, package: str) -> str:
+        app = self._app(package)
+
+        def runtime(flip: bool) -> str:
+            return "".join(
+                f"        {p}: granted={str(g != flip).lower()}, flags=[ ]\n"
+                for p, g in app.runtime.items()
+            )
+
+        entry = (
+            f"  Package [{package}] (1a2b):\n"
+            "    User 0: ceDataInode=1 installed=true enabled=0\n"
+            "      runtime permissions:\n"
+        )
+        return (
+            f"Packages:\n{entry}{runtime(False)}"
+            f"Hidden system packages:\n{entry}{runtime(True)}"
+        )
+
+    def _app(self, package: str) -> FakeApp:
+        if package not in self.apps:
+            raise CommandFailed(f"Unknown package: {package}")
+        return self.apps[package]

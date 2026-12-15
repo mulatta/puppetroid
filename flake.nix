@@ -25,6 +25,11 @@
 
       formatter = eachSystem (system: pkgsFor.${system}.treefmt.withConfig ./nix/treefmt.nix);
 
+      packages = eachSystem (system: rec {
+        puppetroid = pkgsFor.${system}.callPackage ./nix/package.nix { };
+        default = puppetroid;
+      });
+
       devShells = eachSystem (system: {
         default = import ./nix/devshell.nix {
           inherit (pkgsFor.${system}) pkgs;
@@ -33,10 +38,11 @@
       });
     in
     {
-      inherit devShells formatter;
+      inherit packages devShells formatter;
 
       checks = eachSystem (system: {
         devshell-default = devShells.${system}.default;
+        puppetroid = packages.${system}.puppetroid;
         formatting = formatter.${system}.check self;
       });
     };
