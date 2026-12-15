@@ -229,6 +229,8 @@ async def serve(config: Path, interval: int) -> int:
     adb_socket.unlink(missing_ok=True)
     spec = f"localfilesystem:{adb_socket}"
     os.environ["ADB_SERVER_SOCKET"] = spec
+    # adb's own USB scan opens a phone on the kernel event, before udev sets its group.
+    os.environ["ADB_LIBUSB"] = "1"
     server = await asyncio.create_subprocess_exec(
         "adb", "-L", spec, "server", "nodaemon"
     )

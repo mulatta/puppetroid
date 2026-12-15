@@ -258,7 +258,9 @@ source repository where the declaration is committed.
 - puppetroid reads `PUPPETROID_SERIAL_<NAME>` at run time. A device whose
   variable is unset or empty gets the finding `NO_SERIAL`, and the other
   devices go on.
-- Logs and `status.json` name the device, never the serial.
+- puppetroid's own log lines and `status.json` name the device, never the
+  serial. The adb server's log lines, which the journal also holds, name
+  the serial, which every user on the host can read anyway.
 
 ### The adb key
 
@@ -453,7 +455,13 @@ and does these things:
 
 - Starts one adb server as its child, on the unix socket
   `/run/puppetroid/adb/adb.sock`, in a directory that only the owner can
-  open. No other process connects to adb.
+  open. No other process connects to adb. The server runs with
+  `ADB_LIBUSB=1`. adb's own Linux USB code scans `/dev/bus/usb` once at
+  start and then opens each new phone on the kernel's uevent, before udev
+  gives the group `puppetroid` access, and never tries that phone again. A
+  phone plugged in again was lost until a restart. libusb, built with
+  libudev, reports a phone after udev has run its rules. This was checked
+  on a real phone unplugged and plugged in while the owner ran.
 - Reads `adb track-devices` and matches each serial against the
   `PUPPETROID_SERIAL_<NAME>` variables.
 - Runs reconcile when a phone connects, when the config changes, and every
@@ -740,7 +748,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb command timeouts | 60 seconds for a command, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
-| The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on. The rule itself is not yet checked on a host. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
+| The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
