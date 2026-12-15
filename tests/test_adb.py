@@ -4,10 +4,12 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from puppetroid import adb as adb_module
 from puppetroid.adb import Adb
 from puppetroid.reconcile import CommandFailed
 
@@ -17,6 +19,9 @@ FAKE_ADB = """\
 import json
 import sys
 args = sys.argv[1:]
+if args[2:] == ["shell", "slow"]:
+    import time
+    time.sleep(30)
 if args[2:] == ["shell", "missing"]:
     sys.stderr.write(f"adb: device '{args[1]}' not found\\n")
     sys.exit(1)
@@ -47,6 +52,15 @@ class AdbCommands(unittest.TestCase):
             self.adb.shell("missing")
         self.assertNotIn(SERIAL, str(raised.exception))
         self.assertIn("phone", str(raised.exception))
+
+    def test_a_command_past_its_timeout_fails_and_stops(self):
+        self.enterContext(mock.patch.object(adb_module, "TIMEOUT", 0.5))
+        started = time.monotonic()
+        with self.assertRaises(CommandFailed) as raised:
+            self.adb.shell("slow")
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIn("timed out", str(raised.exception))
+        self.assertNotIn(SERIAL, str(raised.exception))
 
 
 if __name__ == "__main__":
