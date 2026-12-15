@@ -153,6 +153,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     };
     settings.global.stay_on_while_plugged_in = "3";
     inputMethod = "com.android.adbkeyboard/.AdbIME";
+    panel = "off";
     idleScreen = "home";
   };
 
@@ -179,6 +180,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system` |
 | `inputMethod` | The component name of the default input method |
+| `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
 
 Setting values are strings because adb's `settings` stores every value as a
@@ -283,6 +285,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
+| Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
 | Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
 
@@ -333,6 +336,7 @@ class Desired:
     appops: Mapping[tuple[Package, Scope, str], str]
     settings: Mapping[tuple[Namespace, str], str]
     input_method: str | None
+    panel: Literal["on", "off"] | None
 
 @dataclass(frozen=True)
 class Observed:
@@ -342,8 +346,9 @@ class Observed:
     appops: Mapping[tuple[Package, Scope, str], str]
     settings: Mapping[tuple[Namespace, str], str | None]
     input_method: str | None
+    panel: Literal["on", "off"] | None
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel
 
 @dataclass(frozen=True)
 class Finding:
@@ -371,7 +376,7 @@ def apply(device: Device, action: Action) -> None: ...
   reports a missing case.
 - Actions apply in fixed phases: app actions first (install, enable,
   disable, and uninstall), then permissions and app ops, then the input
-  method, then settings. Each action type names its phase. When an app
+  method, then settings, then the panel. Each action type names its phase. When an app
   action ran, reconcile reads the state again and computes `diff` again
   before the next phase, because an install can reset the app's permissions
   and app ops.
@@ -382,6 +387,21 @@ def apply(device: Device, action: Action) -> None: ...
   comes before the service's delayed write.
 - Setting the input method runs `ime enable` and then `ime set`, because
   `ime set` refuses an input method that is not enabled.
+- Setting the panel runs scrcpy's server without the scrcpy client. The
+  package carries the server jar of nixpkgs' `scrcpy`, alone, and the
+  version string that the server requires of its client. puppetroid pushes
+  the jar to `/data/local/tmp/puppetroid-panel.jar` and starts it with
+  `video=false audio=false control=true tunnel_forward=true cleanup=false`
+  and a random `scid`. It forwards a unix socket in a private temporary
+  directory to the server's abstract socket `scrcpy_<scid>`, reads the one
+  byte the server sends on connect, and sends the control message
+  `SET_DISPLAY_POWER`: the byte 10, then 0 for off or 1 for on. When
+  puppetroid closes the connection, the server exits. With `cleanup=false`
+  the panel keeps its state after that, so no process stays on the phone.
+  scrcpy sets the power of every physical display. On the test phone,
+  `screencap` returned the full screen while the panel was off. The panel
+  came on when the power key woke the phone, and it stayed on: scrcpy holds a
+  panel off only for a virtual display.
 
 ### Reasons
 
@@ -437,7 +457,10 @@ and does these things:
 - Reads `adb track-devices` and matches each serial against the
   `PUPPETROID_SERIAL_<NAME>` variables.
 - Runs reconcile when a phone connects, when the config changes, and every
-  `interval` seconds. A request that arrives during a run of the same device
+  `interval` seconds. For each device with `panel = "off"`, it also reads
+  the panel every 10 seconds and runs reconcile when the panel is on,
+  because the phone turns the panel on again whenever it wakes. A device
+  whose last run left the panel on waits for the next scheduled run. A request that arrives during a run of the same device
   adds one run after it, however many arrive. A config that fails to parse
   on `SIGHUP` leaves the last one in use, and each `status.json` names the
   error until a config parses. On `nixos-rebuild switch`, systemd sends `SIGHUP`
@@ -572,7 +595,9 @@ holder is a person.
    person about it is the job of a consumer that watches the status, such as
    an alert. The owner sends no notifications.
 3. While the handoff lasts, reconcile does not write the device, and the
-   owner opens the relay socket of [Remote view](#remote-view).
+   owner opens the relay socket of [Remote view](#remote-view). The owner
+   turns the panel on and stops checking it, so a person at the phone sees
+   what the operator sees.
 4. The operator runs `puppetroid handoff return <device>`, or the handoff
    timeout passes. The owner closes the relay and every connection through
    it, stops any scrcpy server left on the phone, and runs reconcile once,
@@ -651,7 +676,8 @@ One Python source builds two packages. They differ only in the tools on
 | `puppetroid` | adb | The host. The NixOS module uses it |
 | `puppetroid-client` | adb, scrcpy, ssh | The operator's machine, often macOS |
 
-scrcpy brings SDL and FFmpeg, which a headless host does not need.
+scrcpy brings SDL and FFmpeg, which a headless host does not need. The
+host package carries only scrcpy's server jar, for the panel.
 `puppetroid view` in the host package fails with a message that names
 `puppetroid-client`. The host and the client can run different versions, so
 `handoff.take` carries a protocol version and the owner refuses one it does
@@ -696,6 +722,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
 | Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and TLC finds that every state other than `idle` reaches `idle` under the fairness of [The write turn](#the-write-turn) |
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json` without revert counts, and the Nix module. The flake check `serve` runs it in a NixOS VM against an emulator | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
+| Panel | The `panel` device option, the scrcpy server jar in the package, and the panel check every 10 seconds | In the VM, the emulator's panel turns off, and after the power key sleeps and wakes the emulator, the panel turns off again within seconds |
 | After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
 | 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
@@ -714,6 +741,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | adb command timeouts | 60 seconds for a command, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on. The rule itself is not yet checked on a host. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
+| A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

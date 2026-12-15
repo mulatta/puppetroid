@@ -28,6 +28,8 @@ type AppTarget = Literal["installed", "disabled", "absent"]
 APP_TARGETS: tuple[AppTarget, ...] = ("installed", "disabled", "absent")
 type Unlisted = Literal["keep", "remove"]
 UNLISTED: tuple[Unlisted, ...] = ("keep", "remove")
+type PanelState = Literal["on", "off"]
+PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Desired:
     appops: Mapping[AppOpKey, AppOpMode] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
+    panel: PanelState | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ class Observed:
     unreadable_appops: Mapping[AppOpKey, str] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
+    panel: PanelState | None = None
 
 
 class Phase(IntEnum):
@@ -75,6 +79,7 @@ class Phase(IntEnum):
     GRANTS = 2
     INPUT_METHOD = 3
     SETTINGS = 4
+    PANEL = 5
 
 
 @dataclass(frozen=True)
@@ -219,6 +224,19 @@ class SetInputMethod:
         return self.component
 
 
+@dataclass(frozen=True)
+class SetPanel:
+    phase: ClassVar[Phase] = Phase.PANEL
+    verb: ClassVar[str] = "set_panel"
+    path: ClassVar[str] = "panel"
+    state: PanelState
+    current: PanelState | None
+
+    @property
+    def desired(self) -> str:
+        return self.state
+
+
 type Action = (
     Install
     | Uninstall
@@ -229,6 +247,7 @@ type Action = (
     | SetAppOp
     | SetInputMethod
     | PutSetting
+    | SetPanel
 )
 
 
@@ -291,6 +310,8 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         for (ns, key), value in desired.settings.items()
         if observed.settings.get((ns, key)) != value
     ]
+    if desired.panel and desired.panel != observed.panel:
+        actions.append(SetPanel(desired.panel, observed.panel))
     return sorted(actions, key=lambda a: a.phase), findings
 
 

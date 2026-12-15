@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from .model import Namespace, Package, Permission, SettingKey
+from .model import Namespace, Package, PanelState, Permission, SettingKey
 
 
 def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str]:
@@ -19,6 +19,17 @@ def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str
 def parse_settings_get(text: str) -> str | None:
     value = text.strip()
     return None if value == "null" else value
+
+
+def parse_panel(text: str) -> PanelState:
+    modes = [
+        line.strip().removeprefix("powerMode=")
+        for line in text.splitlines()
+        if line.strip().startswith("powerMode=")
+    ]
+    if not modes:
+        raise ValueError("dumpsys SurfaceFlinger lists no display")
+    return "off" if all(mode.upper() == "OFF" for mode in modes) else "on"
 
 
 def parse_package_names(text: str) -> set[Package]:

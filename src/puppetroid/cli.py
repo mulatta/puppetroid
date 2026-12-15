@@ -15,6 +15,7 @@ from .reconcile import (
     observe,
     read_apps,
     read_input_method,
+    read_panel,
     read_permissions,
     read_settings,
     reconcile,
@@ -82,6 +83,7 @@ def _observe(args: argparse.Namespace) -> int:
                 "permissions": permissions,
                 "inputMethod": read_input_method(phone),
                 "settings": settings,
+                "panel": read_panel(phone),
             },
             indent=None if args.json else 2,
         )

@@ -63,5 +63,79 @@ class AdbCommands(unittest.TestCase):
         self.assertNotIn(SERIAL, str(raised.exception))
 
 
+PANEL_ADB = """\
+import json
+import os
+import socket
+import sys
+import time
+args = sys.argv[3:]
+log = os.environ["FAKE_ADB_LOG"]
+def record(entry):
+    with open(log, "a") as f:
+        f.write(json.dumps(entry) + "\\n")
+record(args)
+done = log + ".done"
+if args[0] == "shell":
+    for _ in range(100):
+        if os.path.exists(done):
+            sys.exit(0)
+        time.sleep(0.05)
+    sys.exit(1)
+if args[0] == "forward" and args[1] != "--remove":
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(args[1].removeprefix("localfilesystem:"))
+    server.listen()
+    if os.fork():
+        sys.exit(0)
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    connection, _ = server.accept()
+    connection.sendall(b"\\0")
+    record(list(connection.recv(2)))
+    open(done, "w").close()
+"""
+
+
+class Panel(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        adb = root / "adb"
+        adb.write_text(f"#!{sys.executable}\n{PANEL_ADB}")
+        adb.chmod(adb.stat().st_mode | stat.S_IXUSR)
+        self.log = root / "log"
+        self.jar = root / "scrcpy-server"
+        environment = {
+            "PATH": f"{root}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_ADB_LOG": str(self.log),
+            "PUPPETROID_SCRCPY_SERVER": str(self.jar),
+            "PUPPETROID_SCRCPY_VERSION": "9.9",
+        }
+        self.enterContext(mock.patch.dict(os.environ, environment))
+
+    def entries(self) -> list[list]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_sends_the_display_power_message_and_leaves_no_forward(self):
+        Adb("phone", SERIAL).set_panel(False)
+        entries = self.entries()
+        self.assertEqual(
+            entries[0], ["push", str(self.jar), "/data/local/tmp/puppetroid-panel.jar"]
+        )
+        command = shlex.split(next(e for e in entries if e[0] == "shell")[1])
+        self.assertIn("9.9", command)
+        self.assertIn("cleanup=false", command)
+        self.assertIn("video=false", command)
+        self.assertIn([10, 0], entries)
+        forward = next(e for e in entries if e[0] == "forward")
+        self.assertEqual(entries[-1], ["forward", "--remove", forward[1]])
+
+    def test_without_the_scrcpy_server_it_fails(self):
+        del os.environ["PUPPETROID_SCRCPY_SERVER"]
+        with self.assertRaises(CommandFailed):
+            Adb("phone", SERIAL).set_panel(False)
+
+
 if __name__ == "__main__":
     unittest.main()

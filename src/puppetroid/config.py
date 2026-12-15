@@ -7,6 +7,7 @@ from .model import (
     APP_OP_MODES,
     APP_TARGETS,
     NAMESPACES,
+    PANEL_STATES,
     PERMISSION_TARGETS,
     SCOPES,
     UNLISTED,
@@ -122,9 +123,18 @@ def _device(value: Any, where: str) -> Desired:
     fields = _fields(
         value,
         where,
-        {"unlistedApps", "apps", "permissions", "appops", "settings", "inputMethod"},
+        {
+            "unlistedApps",
+            "apps",
+            "permissions",
+            "appops",
+            "settings",
+            "inputMethod",
+            "panel",
+        },
     )
     input_method = fields.get("inputMethod")
+    panel = fields.get("panel")
     return Desired(
         apps=_apps(fields.get("apps", {}), f"{where}.apps"),
         unlisted=_choice(
@@ -136,6 +146,7 @@ def _device(value: Any, where: str) -> Desired:
         input_method=None
         if input_method is None
         else _string(input_method, f"{where}.inputMethod"),
+        panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
     )
 
 

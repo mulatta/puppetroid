@@ -42,7 +42,10 @@ testers.runNixOSTest {
         enable = true;
         interval = 20;
         environmentFile = "/etc/puppetroid.env";
-        devices.phone.settings.global.puppetroid_test = "declared";
+        devices.phone = {
+          settings.global.puppetroid_test = "declared";
+          panel = "off";
+        };
       };
 
       # adb scans emulator ports only when its server starts.
@@ -90,6 +93,7 @@ testers.runNixOSTest {
   testScript = ''
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     get = f"{adb} shell settings get global puppetroid_test | grep -x declared"
+    panel = f"{adb} shell dumpsys SurfaceFlinger --displays | grep -ix '    powerMode=off'"
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("udevadm verify /etc/udev/rules.d/99-local.rules")
@@ -108,6 +112,18 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} shell settings put global puppetroid_test drifted")
         machine.wait_until_succeeds(get, timeout=120)
         machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (interval)'")
+
+    with subtest("a panel declared off is off"):
+        machine.wait_until_succeeds(panel, timeout=60)
+
+    with subtest("a panel that the phone turns on goes off again within seconds"):
+        since = machine.succeed("date +%s").strip()
+        machine.succeed(f"{adb} shell input keyevent KEYCODE_POWER")
+        machine.sleep(3)
+        machine.succeed(f"{adb} shell input keyevent KEYCODE_POWER")
+        machine.wait_until_fails(panel, timeout=30)
+        machine.wait_until_succeeds(panel, timeout=60)
+        machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (panel)'")
 
     with subtest("a reconnected phone is reconciled at once"):
         machine.succeed(f"{adb} shell settings put global puppetroid_test drifted")

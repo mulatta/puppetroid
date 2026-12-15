@@ -106,6 +106,20 @@ let
         example = "com.android.adbkeyboard/.AdbIME";
         description = "The component name of the default input method.";
       };
+      panel = mkOption {
+        type = types.nullOr (
+          types.enum [
+            "on"
+            "off"
+          ]
+        );
+        default = null;
+        description = ''
+          The display panel. `off` turns the panel off while Android keeps
+          drawing, and turns it off again within seconds when the phone wakes.
+          `null` leaves the panel alone.
+        '';
+      };
     };
   };
 
@@ -125,6 +139,7 @@ let
         ) d.apps;
       }
       // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
+      // lib.optionalAttrs (d.panel != null) { inherit (d) panel; }
     ) cfg.devices;
   };
 in

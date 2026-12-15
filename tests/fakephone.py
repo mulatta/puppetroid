@@ -26,6 +26,7 @@ class FakePhone:
         imes: AbstractSet[str] = frozenset(),
         input_method: str | None = None,
         op_defaults: dict[str, str] | None = None,
+        panel: str = "on",
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -36,8 +37,15 @@ class FakePhone:
         self.enabled_imes: set[str] = set()
         self.input_method = input_method
         self.op_defaults = op_defaults if op_defaults is not None else {}
+        self.panel = panel
         self.writes: list[tuple[str, ...]] = []
         self.reads = 0
+
+    def set_panel(self, on: bool) -> None:
+        state = "on" if on else "off"
+        self.writes.append(("set_panel", state))
+        if "panel" not in self.stuck:
+            self.panel = state
 
     def install(self, apk: Path) -> None:
         self.writes.append(("install", str(apk)))
@@ -75,6 +83,8 @@ class FakePhone:
                 return self._appops_get(target, op)
             case ("dumpsys", "package", package):
                 return self._dumpsys(package)
+            case ("dumpsys", "SurfaceFlinger", "--displays"):
+                return f"Display 0\n    powerMode={self.panel.upper()}\n"
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
                 return f"{self.input_method or 'null'}\n"
         self.writes.append(args)

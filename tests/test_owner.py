@@ -164,5 +164,59 @@ class OwnerRuns(unittest.TestCase):
         self.assertEqual(self.status()["findings"][0]["reason"], "COMMAND_FAILED")
 
 
+class PanelChecks(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = root / "config.json"
+        self.state = root / "state"
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.runs: list[str] = []
+        self.checked: list[str] = []
+        self.lit = True
+        self.findings: list[Finding] = []
+
+    def run_device(self, name: str, desired: Desired) -> list[Finding]:
+        self.runs.append(name)
+        return self.findings
+
+    def panel_lit(self, name: str) -> bool:
+        self.checked.append(name)
+        return self.lit
+
+    def check(self, panel: str | None, times: int = 1) -> None:
+        device = {} if panel is None else {"panel": panel}
+        self.config.write_text(json.dumps({"version": 1, "devices": {"phone": device}}))
+
+        async def go():
+            owner = Owner(
+                self.config, self.state, run=self.run_device, panel_lit=self.panel_lit
+            )
+            owner.load()
+            for _ in range(times):
+                await owner.check_panels()
+                await owner.settle()
+
+        asyncio.run(go())
+
+    def test_a_lit_panel_declared_off_runs_reconcile(self):
+        self.check("off")
+        self.assertEqual(self.runs, ["phone"])
+
+    def test_a_dark_panel_runs_nothing(self):
+        self.lit = False
+        self.check("off")
+        self.assertEqual((self.checked, self.runs), (["phone"], []))
+
+    def test_only_a_panel_declared_off_is_checked(self):
+        self.check("on")
+        self.check(None)
+        self.assertEqual((self.checked, self.runs), ([], []))
+
+    def test_a_panel_that_failed_to_turn_off_waits_for_a_scheduled_run(self):
+        self.findings = [Finding("panel", Reason.DIFFERS, "on", "off")]
+        self.check("off", times=3)
+        self.assertEqual(self.runs, ["phone"])
+
+
 if __name__ == "__main__":
     unittest.main()

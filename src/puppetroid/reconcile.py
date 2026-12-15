@@ -15,6 +15,7 @@ from .model import (
     Namespace,
     Observed,
     Package,
+    PanelState,
     PermissionKey,
     Phase,
     PutSetting,
@@ -23,6 +24,7 @@ from .model import (
     Scope,
     SetAppOp,
     SetInputMethod,
+    SetPanel,
     SettingKey,
     Uninstall,
     diff,
@@ -32,6 +34,7 @@ from .parse import (
     parse_appop,
     parse_package_names,
     parse_package_versions,
+    parse_panel,
     parse_permissions,
     parse_settings_get,
     parse_settings_list,
@@ -49,6 +52,8 @@ class Phone(Protocol):
     def shell(self, *args: str) -> str: ...
 
     def install(self, apk: Path) -> None: ...
+
+    def set_panel(self, on: bool) -> None: ...
 
 
 def read_apps(phone: Phone) -> dict[Package, AppState]:
@@ -74,6 +79,10 @@ def read_input_method(phone: Phone) -> str | None:
     return parse_settings_get(
         phone.shell("settings", "--user", USER, "get", "secure", "default_input_method")
     )
+
+
+def read_panel(phone: Phone) -> PanelState:
+    return parse_panel(phone.shell("dumpsys", "SurfaceFlinger", "--displays"))
 
 
 def read_permissions(phone: Phone, package: Package) -> PackagePermissions:
@@ -133,6 +142,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         unreadable_appops=unreadable_appops,
         settings=settings,
         input_method=read_input_method(phone) if desired.input_method else None,
+        panel=read_panel(phone) if desired.panel else None,
     )
 
 
@@ -159,6 +169,8 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("ime", "set", "--user", USER, component)
         case PutSetting(namespace, key, value):
             phone.shell("settings", "--user", USER, "put", namespace, key, value)
+        case SetPanel(state):
+            phone.set_panel(state == "on")
         case _:
             assert_never(action)
 

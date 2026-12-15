@@ -16,6 +16,7 @@ class Observe(unittest.TestCase):
         phone = FakePhone(
             apps={"org.example.app": FakeApp(3, enabled=False)},
             settings={"global": {"k": "1"}, "secure": {}, "system": {}},
+            panel="off",
         )
         out = io.StringIO()
         with (
@@ -28,6 +29,7 @@ class Observe(unittest.TestCase):
         )["p"]
         self.assertEqual(desired.apps[Package("org.example.app")].state, "disabled")
         self.assertEqual(desired.settings, {("global", "k"): "1"})
+        self.assertEqual(desired.panel, "off")
 
 
 if __name__ == "__main__":

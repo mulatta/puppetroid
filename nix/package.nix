@@ -2,7 +2,14 @@
   lib,
   python3Packages,
   android-tools,
+  runCommand,
+  scrcpy,
 }:
+let
+  scrcpyServer = runCommand "scrcpy-server-${scrcpy.version}" { } ''
+    cp ${scrcpy}/share/scrcpy/scrcpy-server $out
+  '';
+in
 python3Packages.buildPythonApplication {
   pname = "puppetroid";
   version = "0.1.0";
@@ -30,6 +37,12 @@ python3Packages.buildPythonApplication {
     "PATH"
     ":"
     (lib.makeBinPath [ android-tools ])
+    "--set-default"
+    "PUPPETROID_SCRCPY_SERVER"
+    scrcpyServer
+    "--set-default"
+    "PUPPETROID_SCRCPY_VERSION"
+    scrcpy.version
   ];
 
   meta.mainProgram = "puppetroid";

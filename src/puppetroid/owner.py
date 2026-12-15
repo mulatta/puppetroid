@@ -14,9 +14,12 @@ from pathlib import Path
 from .adb import connect
 from .config import ConfigError, parse_config
 from .model import Desired, Finding, Reason
-from .reconcile import CommandFailed, reconcile
+from .reconcile import CommandFailed, read_panel, reconcile
 
 type Run = Callable[[str, Desired], list[Finding]]
+type PanelCheck = Callable[[str], bool]
+
+PANEL_CHECK = 10
 
 
 def log(message: str) -> None:
@@ -72,6 +75,11 @@ def run_device(name: str, desired: Desired) -> list[Finding]:
     return reconcile(phone, desired)
 
 
+def panel_lit(name: str) -> bool:
+    phone = connect(name)
+    return not isinstance(phone, Finding) and read_panel(phone) == "on"
+
+
 def write_status(directory: Path, status: dict[str, object]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     temporary = directory / ".status.json.tmp"
@@ -80,10 +88,18 @@ def write_status(directory: Path, status: dict[str, object]) -> None:
 
 
 class Owner:
-    def __init__(self, config: Path, state: Path, run: Run = run_device):
+    def __init__(
+        self,
+        config: Path,
+        state: Path,
+        run: Run = run_device,
+        panel_lit: PanelCheck = panel_lit,
+    ):
         self.config = config
         self.state = state
         self.run = run
+        self.panel_lit = panel_lit
+        self.panel_failed: set[str] = set()
         self.devices: dict[str, Desired] = {}
         self.config_hash = ""
         self.config_error: str | None = None
@@ -134,6 +150,22 @@ class Owner:
                 self.request(names[serial], "connected")
         self.ready = ready
 
+    async def check_panels(self) -> None:
+        for name, desired in self.devices.items():
+            turn = self.turns.get(name)
+            if (
+                desired.panel != "off"
+                or name in self.panel_failed
+                or (turn and turn.state is Turn.RECONCILING)
+            ):
+                continue
+            try:
+                lit = await asyncio.to_thread(self.panel_lit, name)
+            except (CommandFailed, ValueError, OSError):
+                continue
+            if lit:
+                self.request(name, "panel")
+
     async def _runs(self, name: str) -> None:
         while True:
             desired = self.devices.get(name)
@@ -148,6 +180,10 @@ class Owner:
         except (CommandFailed, ValueError, OSError) as e:
             findings = [Finding("", Reason.COMMAND_FAILED, detail=str(e))]
         log(f"{name}: run ended with {len(findings)} finding(s)")
+        if any(f.path == "panel" for f in findings):
+            self.panel_failed.add(name)
+        else:
+            self.panel_failed.discard(name)
         status: dict[str, object] = {
             "configHash": self.config_hash,
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -226,11 +262,17 @@ async def serve(config: Path, interval: int) -> int:
                 await asyncio.sleep(interval)
                 owner.request_all("interval")
 
+        async def panels() -> None:
+            while True:
+                await asyncio.sleep(PANEL_CHECK)
+                await owner.check_panels()
+
         waits = {
             asyncio.create_task(stop.wait()): "stopped",
             asyncio.create_task(track(tracker.stdout)): "adb track-devices ended",
             asyncio.create_task(server.wait()): "adb server exited",
             asyncio.create_task(tick()): "",
+            asyncio.create_task(panels()): "",
         }
         done, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
