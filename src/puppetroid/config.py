@@ -82,13 +82,17 @@ def _apps(value: Any, where: str) -> dict[Package, AppSpec]:
 
 
 def _device(value: Any, where: str) -> Desired:
-    fields = _fields(value, where, {"unlistedApps", "apps", "settings"})
+    fields = _fields(value, where, {"unlistedApps", "apps", "settings", "inputMethod"})
+    input_method = fields.get("inputMethod")
     return Desired(
         apps=_apps(fields.get("apps", {}), f"{where}.apps"),
         unlisted=_choice(
             fields.get("unlistedApps", "keep"), UNLISTED, f"{where}.unlistedApps"
         ),
         settings=_settings(fields.get("settings", {}), f"{where}.settings"),
+        input_method=None
+        if input_method is None
+        else _string(input_method, f"{where}.inputMethod"),
     )
 
 

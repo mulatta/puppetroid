@@ -8,7 +8,14 @@ from pathlib import Path
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
 from .model import NAMESPACES, Desired, Finding, diff
-from .reconcile import CommandFailed, observe, read_apps, read_settings, reconcile
+from .reconcile import (
+    CommandFailed,
+    observe,
+    read_apps,
+    read_input_method,
+    read_settings,
+    reconcile,
+)
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
@@ -57,7 +64,12 @@ def _observe(args: argparse.Namespace) -> int:
             settings.setdefault(ns, {})[key] = value
     print(
         json.dumps(
-            {"apps": apps, "settings": settings}, indent=None if args.json else 2
+            {
+                "apps": apps,
+                "inputMethod": read_input_method(phone),
+                "settings": settings,
+            },
+            indent=None if args.json else 2,
         )
     )
     return NO_DIFF

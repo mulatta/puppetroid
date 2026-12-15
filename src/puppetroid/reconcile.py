@@ -15,11 +15,17 @@ from .model import (
     Phase,
     PutSetting,
     Reason,
+    SetInputMethod,
     SettingKey,
     Uninstall,
     diff,
 )
-from .parse import parse_package_names, parse_package_versions, parse_settings_list
+from .parse import (
+    parse_package_names,
+    parse_package_versions,
+    parse_settings_get,
+    parse_settings_list,
+)
 
 USER = "0"
 
@@ -53,12 +59,22 @@ def read_settings(phone: Phone, namespace: Namespace) -> dict[SettingKey, str]:
     )
 
 
+def read_input_method(phone: Phone) -> str | None:
+    return parse_settings_get(
+        phone.shell("settings", "--user", USER, "get", "secure", "default_input_method")
+    )
+
+
 def observe(phone: Phone, desired: Desired) -> Observed:
     apps = read_apps(phone) if desired.apps or desired.unlisted == "remove" else {}
     settings: dict[SettingKey, str] = {}
     for ns in dict.fromkeys(ns for ns, _ in desired.settings):
         settings |= read_settings(phone, ns)
-    return Observed(apps=apps, settings=settings)
+    return Observed(
+        apps=apps,
+        settings=settings,
+        input_method=read_input_method(phone) if desired.input_method else None,
+    )
 
 
 def apply(phone: Phone, action: Action) -> None:
@@ -71,6 +87,9 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("pm", "enable", "--user", USER, package)
         case Disable(package):
             phone.shell("pm", "disable-user", "--user", USER, package)
+        case SetInputMethod(component):
+            phone.shell("ime", "enable", "--user", USER, component)
+            phone.shell("ime", "set", "--user", USER, component)
         case PutSetting(namespace, key, value):
             phone.shell("settings", "--user", USER, "put", namespace, key, value)
         case _:

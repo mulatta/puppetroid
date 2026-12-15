@@ -38,16 +38,19 @@ class Desired:
     apps: Mapping[Package, AppSpec] = field(default_factory=dict)
     unlisted: Unlisted = "keep"
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
+    input_method: str | None = None
 
 
 @dataclass(frozen=True)
 class Observed:
     apps: Mapping[Package, AppState] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
+    input_method: str | None = None
 
 
 class Phase(IntEnum):
     APPS = 1
+    INPUT_METHOD = 3
     SETTINGS = 4
 
 
@@ -133,7 +136,20 @@ class PutSetting:
         return self.value
 
 
-type Action = Install | Uninstall | Enable | Disable | PutSetting
+@dataclass(frozen=True)
+class SetInputMethod:
+    phase: ClassVar[Phase] = Phase.INPUT_METHOD
+    verb: ClassVar[str] = "set_input_method"
+    path: ClassVar[str] = "inputMethod"
+    component: str
+    current: str | None
+
+    @property
+    def desired(self) -> str:
+        return self.component
+
+
+type Action = Install | Uninstall | Enable | Disable | SetInputMethod | PutSetting
 
 
 class Reason(StrEnum):
@@ -165,14 +181,23 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         actions += [
             Uninstall(package, state.enabled)
             for package, state in observed.apps.items()
-            if state.third_party and package not in desired.apps
+            if state.third_party and package not in referenced(desired)
         ]
+    if desired.input_method and desired.input_method != observed.input_method:
+        actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
         PutSetting(ns, key, value, current=observed.settings.get((ns, key)))
         for (ns, key), value in desired.settings.items()
         if observed.settings.get((ns, key)) != value
     ]
     return sorted(actions, key=lambda a: a.phase), findings
+
+
+def referenced(desired: Desired) -> set[Package]:
+    packages = set(desired.apps)
+    if desired.input_method:
+        packages.add(Package(desired.input_method.split("/")[0]))
+    return packages
 
 
 def _app(

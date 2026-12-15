@@ -14,6 +14,11 @@ def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str
     return settings
 
 
+def parse_settings_get(text: str) -> str | None:
+    value = text.strip()
+    return None if value == "null" else value
+
+
 def parse_package_names(text: str) -> set[Package]:
     return {
         Package(line.removeprefix("package:").split()[0])
