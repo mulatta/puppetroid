@@ -6,11 +6,15 @@ from .apk import ApkError, read_apk
 from .model import (
     APP_TARGETS,
     NAMESPACES,
+    PERMISSION_TARGETS,
     UNLISTED,
     Apk,
     AppSpec,
     Desired,
     Package,
+    Permission,
+    PermissionKey,
+    PermissionTarget,
     SettingKey,
 )
 
@@ -81,14 +85,29 @@ def _apps(value: Any, where: str) -> dict[Package, AppSpec]:
     return apps
 
 
+def _permissions(value: Any, where: str) -> dict[PermissionKey, PermissionTarget]:
+    permissions: dict[PermissionKey, PermissionTarget] = {}
+    for package, entries in _object(value, where).items():
+        for permission, target in _object(entries, f"{where}.{package}").items():
+            permissions[(Package(package), Permission(permission))] = _choice(
+                target, PERMISSION_TARGETS, f"{where}.{package}.{permission}"
+            )
+    return permissions
+
+
 def _device(value: Any, where: str) -> Desired:
-    fields = _fields(value, where, {"unlistedApps", "apps", "settings", "inputMethod"})
+    fields = _fields(
+        value,
+        where,
+        {"unlistedApps", "apps", "permissions", "settings", "inputMethod"},
+    )
     input_method = fields.get("inputMethod")
     return Desired(
         apps=_apps(fields.get("apps", {}), f"{where}.apps"),
         unlisted=_choice(
             fields.get("unlistedApps", "keep"), UNLISTED, f"{where}.unlistedApps"
         ),
+        permissions=_permissions(fields.get("permissions", {}), f"{where}.permissions"),
         settings=_settings(fields.get("settings", {}), f"{where}.settings"),
         input_method=None
         if input_method is None

@@ -1,10 +1,15 @@
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import ClassVar, Literal, NewType
 
 Package = NewType("Package", str)
+Permission = NewType("Permission", str)
+type PermissionKey = tuple[Package, Permission]
+type PermissionTarget = Literal["grant", "deny"]
+PERMISSION_TARGETS: tuple[PermissionTarget, ...] = ("grant", "deny")
 type Namespace = Literal["global", "secure", "system"]
 NAMESPACES: tuple[Namespace, ...] = ("global", "secure", "system")
 type SettingKey = tuple[Namespace, str]
@@ -37,6 +42,7 @@ class AppState:
 class Desired:
     apps: Mapping[Package, AppSpec] = field(default_factory=dict)
     unlisted: Unlisted = "keep"
+    permissions: Mapping[PermissionKey, PermissionTarget] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
 
@@ -44,12 +50,15 @@ class Desired:
 @dataclass(frozen=True)
 class Observed:
     apps: Mapping[Package, AppState] = field(default_factory=dict)
+    permissions: Mapping[PermissionKey, bool] = field(default_factory=dict)
+    install_permissions: AbstractSet[PermissionKey] = frozenset()
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
 
 
 class Phase(IntEnum):
     APPS = 1
+    GRANTS = 2
     INPUT_METHOD = 3
     SETTINGS = 4
 
@@ -137,6 +146,34 @@ class PutSetting:
 
 
 @dataclass(frozen=True)
+class Grant:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "grant"
+    desired: ClassVar[str] = "grant"
+    package: Package
+    permission: Permission
+    current: PermissionTarget | None
+
+    @property
+    def path(self) -> str:
+        return f"permissions.{self.package}.{self.permission}"
+
+
+@dataclass(frozen=True)
+class Revoke:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "revoke"
+    desired: ClassVar[str] = "deny"
+    package: Package
+    permission: Permission
+    current: PermissionTarget | None
+
+    @property
+    def path(self) -> str:
+        return f"permissions.{self.package}.{self.permission}"
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -149,12 +186,23 @@ class SetInputMethod:
         return self.component
 
 
-type Action = Install | Uninstall | Enable | Disable | SetInputMethod | PutSetting
+type Action = (
+    Install
+    | Uninstall
+    | Enable
+    | Disable
+    | Grant
+    | Revoke
+    | SetInputMethod
+    | PutSetting
+)
 
 
 class Reason(StrEnum):
     DIFFERS = "DIFFERS"
     NOT_INSTALLABLE = "NOT_INSTALLABLE"
+    NOT_RUNTIME = "NOT_RUNTIME"
+    NO_PACKAGE = "NO_PACKAGE"
     COMMAND_FAILED = "COMMAND_FAILED"
     UNAUTHORIZED = "UNAUTHORIZED"
     DEVICE_GONE = "DEVICE_GONE"
@@ -183,6 +231,13 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
             for package, state in observed.apps.items()
             if state.third_party and package not in referenced(desired)
         ]
+    installing = {a.package for a in actions if isinstance(a, Install)}
+    for (package, permission), target in desired.permissions.items():
+        permission_actions, finding = _permission(
+            package, permission, target, observed, installing
+        )
+        actions += permission_actions
+        findings += finding
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
@@ -194,10 +249,39 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
 
 
 def referenced(desired: Desired) -> set[Package]:
-    packages = set(desired.apps)
+    packages = set(desired.apps) | {package for package, _ in desired.permissions}
     if desired.input_method:
         packages.add(Package(desired.input_method.split("/")[0]))
     return packages
+
+
+def _permission(
+    package: Package,
+    permission: Permission,
+    target: PermissionTarget,
+    observed: Observed,
+    installing: AbstractSet[Package],
+) -> tuple[list[Action], list[Finding]]:
+    path = f"permissions.{package}.{permission}"
+    current: PermissionTarget | None = None
+    if package in observed.apps:
+        granted = observed.permissions.get((package, permission))
+        if granted is None:
+            if (package, permission) in observed.install_permissions:
+                if target == "grant":
+                    return [], []
+                return [], [Finding(path, Reason.NOT_RUNTIME, "grant", target)]
+            return [], [Finding(path, Reason.NOT_RUNTIME, None, target)]
+        current = "grant" if granted else "deny"
+        if current == target:
+            return [], []
+    elif package not in installing:
+        if target == "deny":
+            return [], []
+        return [], [Finding(path, Reason.NO_PACKAGE, "absent", target)]
+    if target == "grant":
+        return [Grant(package, permission, current)], []
+    return [Revoke(package, permission, current)], []
 
 
 def _app(

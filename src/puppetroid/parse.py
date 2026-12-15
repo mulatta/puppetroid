@@ -1,4 +1,6 @@
-from .model import Namespace, Package, SettingKey
+from dataclasses import dataclass
+
+from .model import Namespace, Package, Permission, SettingKey
 
 
 def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str]:
@@ -34,3 +36,46 @@ def parse_package_versions(text: str) -> dict[Package, int]:
             package, version = line.removeprefix("package:").split()[:2]
             versions[Package(package)] = int(version.removeprefix("versionCode:"))
     return versions
+
+
+@dataclass(frozen=True)
+class PackagePermissions:
+    runtime: dict[Permission, bool]
+    install: frozenset[Permission]
+
+
+def parse_permissions(package: Package, text: str) -> PackagePermissions:
+    runtime: dict[Permission, bool] = {}
+    install: set[Permission] = set()
+    section = ""
+    in_entry = in_user = in_runtime = in_install = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            section = stripped
+            in_entry = False
+        elif indent == 2:
+            in_entry = (
+                section == "Packages:" and stripped.startswith(f"Package [{package}]")
+            ) or (section == "Shared users:" and stripped.startswith("SharedUser ["))
+            in_user = in_runtime = in_install = False
+        elif not in_entry:
+            continue
+        elif indent == 4:
+            if stripped.startswith("User "):
+                in_user = stripped.startswith("User 0:")
+            in_install = stripped == "install permissions:"
+            in_runtime = False
+        elif indent == 6 and in_install:
+            name, _, rest = stripped.partition(": granted=")
+            if rest.startswith("true"):
+                install.add(Permission(name))
+        elif indent == 6:
+            in_runtime = in_user and stripped == "runtime permissions:"
+        elif indent == 8 and in_runtime:
+            name, _, rest = stripped.partition(": granted=")
+            runtime[Permission(name)] = rest.startswith("true")
+    return PackagePermissions(runtime, frozenset(install))

@@ -184,7 +184,10 @@ class Reconcile(unittest.TestCase):
                 "org.example.extra": FakeApp(1),
                 "android.system": FakeApp(1, third_party=False),
             },
-            apks={new: ("org.example.new", 3), old: ("org.example.old", 2)},
+            apks={
+                new: ("org.example.new", FakeApp(3)),
+                old: ("org.example.old", FakeApp(2)),
+            },
         )
         desired = Desired(
             apps={
@@ -210,7 +213,7 @@ class Reconcile(unittest.TestCase):
 
     def test_never_downgrades(self):
         apk = Path("/apk/app.apk")
-        phone = FakePhone(apps={APP: FakeApp(9)}, apks={apk: (APP, 5)})
+        phone = FakePhone(apps={APP: FakeApp(9)}, apks={apk: (APP, FakeApp(5))})
         desired = Desired(apps={APP: AppSpec("installed", Apk(apk, 5))})
         self.assertEqual(reconcile(phone, desired), [])
         self.assertEqual(phone.writes, [])
@@ -235,7 +238,7 @@ class Reconcile(unittest.TestCase):
 
     def test_reports_failed_install_once(self):
         apk = Path("/apk/app.apk")
-        phone = FakePhone(apks={apk: (APP, 5)}, failing={APP})
+        phone = FakePhone(apks={apk: (APP, FakeApp(5))}, failing={APP})
         findings = reconcile(
             phone, Desired(apps={APP: AppSpec("installed", Apk(apk, 5))})
         )
@@ -246,7 +249,7 @@ class Reconcile(unittest.TestCase):
 
     def test_failed_install_skips_the_disable_that_follows(self):
         apk = Path("/apk/app.apk")
-        phone = FakePhone(apks={apk: (APP, 5)}, failing={APP})
+        phone = FakePhone(apks={apk: (APP, FakeApp(5))}, failing={APP})
         findings = reconcile(
             phone, Desired(apps={APP: AppSpec("disabled", Apk(apk, 5))})
         )

@@ -8,21 +8,26 @@ from .model import (
     Disable,
     Enable,
     Finding,
+    Grant,
     Install,
     Namespace,
     Observed,
     Package,
+    PermissionKey,
     Phase,
     PutSetting,
     Reason,
+    Revoke,
     SetInputMethod,
     SettingKey,
     Uninstall,
     diff,
 )
 from .parse import (
+    PackagePermissions,
     parse_package_names,
     parse_package_versions,
+    parse_permissions,
     parse_settings_get,
     parse_settings_list,
 )
@@ -65,13 +70,28 @@ def read_input_method(phone: Phone) -> str | None:
     )
 
 
+def read_permissions(phone: Phone, package: Package) -> PackagePermissions:
+    return parse_permissions(package, phone.shell("dumpsys", "package", package))
+
+
 def observe(phone: Phone, desired: Desired) -> Observed:
-    apps = read_apps(phone) if desired.apps or desired.unlisted == "remove" else {}
+    needs_apps = desired.apps or desired.unlisted == "remove" or desired.permissions
+    apps = read_apps(phone) if needs_apps else {}
+    permissions: dict[PermissionKey, bool] = {}
+    install_permissions: set[PermissionKey] = set()
+    for package in dict.fromkeys(package for package, _ in desired.permissions):
+        if package in apps:
+            held = read_permissions(phone, package)
+            for permission, granted in held.runtime.items():
+                permissions[(package, permission)] = granted
+            install_permissions |= {(package, p) for p in held.install}
     settings: dict[SettingKey, str] = {}
     for ns in dict.fromkeys(ns for ns, _ in desired.settings):
         settings |= read_settings(phone, ns)
     return Observed(
         apps=apps,
+        permissions=permissions,
+        install_permissions=install_permissions,
         settings=settings,
         input_method=read_input_method(phone) if desired.input_method else None,
     )
@@ -87,6 +107,10 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("pm", "enable", "--user", USER, package)
         case Disable(package):
             phone.shell("pm", "disable-user", "--user", USER, package)
+        case Grant(package, permission):
+            phone.shell("pm", "grant", "--user", USER, package, permission)
+        case Revoke(package, permission):
+            phone.shell("pm", "revoke", "--user", USER, package, permission)
         case SetInputMethod(component):
             phone.shell("ime", "enable", "--user", USER, component)
             phone.shell("ime", "set", "--user", USER, component)

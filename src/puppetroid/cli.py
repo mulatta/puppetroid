@@ -7,12 +7,13 @@ from pathlib import Path
 
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
-from .model import NAMESPACES, Desired, Finding, diff
+from .model import NAMESPACES, Desired, Finding, Package, diff
 from .reconcile import (
     CommandFailed,
     observe,
     read_apps,
     read_input_method,
+    read_permissions,
     read_settings,
     reconcile,
 )
@@ -58,6 +59,16 @@ def _observe(args: argparse.Namespace) -> int:
         package: {"state": "installed" if state.enabled else "disabled"}
         for package, state in sorted(read_apps(phone).items())
     }
+    permissions = {
+        package: {
+            permission: "grant" if granted else "deny"
+            for permission, granted in sorted(
+                read_permissions(phone, package).runtime.items()
+            )
+        }
+        for package in args.package
+        if package in apps
+    }
     settings: dict[str, dict[str, str]] = {}
     for ns in NAMESPACES:
         for (_, key), value in read_settings(phone, ns).items():
@@ -66,6 +77,7 @@ def _observe(args: argparse.Namespace) -> int:
         json.dumps(
             {
                 "apps": apps,
+                "permissions": permissions,
                 "inputMethod": read_input_method(phone),
                 "settings": settings,
             },
@@ -123,7 +135,13 @@ def _parser() -> argparse.ArgumentParser:
     for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
         sub = commands.add_parser(name, parents=[common])
         sub.add_argument("device")
-        sub.set_defaults(run=run)
+        sub.set_defaults(run=run, package=[])
+    commands.choices["observe"].add_argument(
+        "--package",
+        action="append",
+        type=Package,
+        help="also print the runtime permissions of this package",
+    )
     return parser
 
 

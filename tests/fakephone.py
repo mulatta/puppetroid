@@ -1,5 +1,5 @@
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from puppetroid.reconcile import CommandFailed
@@ -10,6 +10,7 @@ class FakeApp:
     version: int
     enabled: bool = True
     third_party: bool = True
+    runtime: dict[str, bool] = field(default_factory=dict)
 
 
 class FakePhone:
@@ -18,7 +19,7 @@ class FakePhone:
         *,
         apps: dict[str, FakeApp] | None = None,
         settings: dict[str, dict[str, str]] | None = None,
-        apks: dict[Path, tuple[str, int]] | None = None,
+        apks: dict[Path, tuple[str, FakeApp]] | None = None,
         stuck: AbstractSet[str] = frozenset(),
         failing: AbstractSet[str] = frozenset(),
         imes: AbstractSet[str] = frozenset(),
@@ -37,14 +38,17 @@ class FakePhone:
 
     def install(self, apk: Path) -> None:
         self.writes.append(("install", str(apk)))
-        package, version = self.apks[apk]
+        package, app = self.apks[apk]
         if package in self.failing:
             raise CommandFailed("INSTALL_FAILED_INVALID_APK")
         current = self.apps.get(package)
-        if current and current.version > version:
+        if current and current.version > app.version:
             raise CommandFailed("INSTALL_FAILED_VERSION_DOWNGRADE")
-        if package not in self.stuck:
-            self.apps[package] = FakeApp(version, current.enabled if current else True)
+        if package in self.stuck:
+            return
+        if current:
+            app = replace(app, enabled=current.enabled, runtime=current.runtime)
+        self.apps[package] = replace(app, runtime=dict(app.runtime))
 
     def shell(self, *args: str) -> str:
         self.reads += 1
@@ -64,6 +68,8 @@ class FakePhone:
                 )
             case ("settings", "--user", "0", "list", ns):
                 return "".join(f"{k}={v}\n" for k, v in self.settings[ns].items())
+            case ("dumpsys", "package", package):
+                return self._dumpsys(package)
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
                 return f"{self.input_method or 'null'}\n"
         self.writes.append(args)
@@ -76,6 +82,12 @@ class FakePhone:
                 app = self._app(package)
                 if package not in self.stuck:
                     app.enabled = verb == "enable"
+            case ("pm", "grant" | "revoke" as verb, "--user", "0", package, perm):
+                app = self._app(package)
+                if perm not in app.runtime:
+                    raise CommandFailed(f"{perm} is not a changeable permission type")
+                if perm not in self.stuck:
+                    app.runtime[perm] = verb == "grant"
             case ("ime", "enable" | "set" as verb, "--user", "0", component):
                 if component not in self.imes:
                     raise CommandFailed(f"Unknown input method {component}")
@@ -91,6 +103,25 @@ class FakePhone:
             case _:
                 raise AssertionError(args)
         return ""
+
+    def _dumpsys(self, package: str) -> str:
+        app = self._app(package)
+
+        def runtime(flip: bool) -> str:
+            return "".join(
+                f"        {p}: granted={str(g != flip).lower()}, flags=[ ]\n"
+                for p, g in app.runtime.items()
+            )
+
+        entry = (
+            f"  Package [{package}] (1a2b):\n"
+            "    User 0: ceDataInode=1 installed=true enabled=0\n"
+            "      runtime permissions:\n"
+        )
+        return (
+            f"Packages:\n{entry}{runtime(False)}"
+            f"Hidden system packages:\n{entry}{runtime(True)}"
+        )
 
     def _app(self, package: str) -> FakeApp:
         if package not in self.apps:

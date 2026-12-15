@@ -170,7 +170,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package that a permission, an app op, or the input method names |
 | `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent`. A `disabled` app without `apk` that is not on the phone needs nothing. An `absent` app is uninstalled for user 0 |
 | `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it |
-| `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A declaration that would change an install-time permission gets the finding `NOT_RUNTIME` |
+| `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system` |
 | `inputMethod` | The component name of the default input method |
@@ -273,7 +273,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Apps and versions | `pm list packages --user 0 --show-versioncode` | `package:<pkg> versionCode:<n>`, one per line |
 | Disabled apps | `pm list packages --user 0 -d` | `package:<pkg>`, one per line |
 | Third-party apps | `pm list packages --user 0 -3` | `package:<pkg>`, one per line |
-| Permissions | `dumpsys package <pkg>` | In the package's entry in the `Packages:` block, or for an app with a shared user ID in the `Shared users:` block, under `User 0:` and `runtime permissions:`, `<perm>: granted=<bool>, flags=[ ... ]` |
+| Permissions | `dumpsys package <pkg>` | In the package's entry in the `Packages:` block, or for an app with a shared user ID in the `Shared users:` block, under `User 0:` and `runtime permissions:`, `<perm>: granted=<bool>, flags=[ ... ]`. Install-time permissions are under `install permissions:` in the same entry, `<perm>: granted=<bool>` |
 | App ops | `cmd appops get --user 0 <pkg> <OP>`, for each declared op | `Uid mode: <OP>: <mode>` for the UID scope and `<OP>: <mode>` for the package scope. An op with neither prints `No operations.` and `Default mode: <mode>` |
 | App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
@@ -290,8 +290,9 @@ The parsers must avoid three traps:
   the `Packages:` block and the `Shared users:` block, and nothing else. An
   app with a shared user ID has no runtime permissions in its own entry. They
   are in its shared user's entry under `Shared users:`, which the dump of one
-  package limits to that package's shared user. The parser skips
-  `install permissions:`, which are fixed at install time.
+  package limits to that package's shared user. The parser reads
+  `install permissions:` only to tell a granted install-time permission
+  from one the package does not request.
 - `cmd appops get <pkg>` with no op prints the UID scope block and then the
   package scope block, with no heading between them, and only the first line
   carries `Uid mode:`. puppetroid does not read that dump. Asked for one op,
@@ -389,7 +390,8 @@ def apply(device: Device, action: Action) -> None: ...
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
 | `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
-| `NOT_RUNTIME` | The declared permission is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
+| `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
+| `NO_PACKAGE` | A permission is declared `grant` for a package that is not on the phone, and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
