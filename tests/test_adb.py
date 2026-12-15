@@ -86,6 +86,7 @@ if args[0] == "forward" and args[1] != "--remove":
     server = socket.socket(socket.AF_UNIX)
     server.bind(args[1].removeprefix("localfilesystem:"))
     server.listen()
+    server.settimeout(10)
     if os.fork():
         sys.exit(0)
     null = os.open(os.devnull, os.O_RDWR)
