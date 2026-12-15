@@ -1,0 +1,115 @@
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from .adb import Adb, connect
+from .config import ConfigError, parse_config
+from .model import Desired, Finding, diff
+from .reconcile import CommandFailed, observe, reconcile
+
+OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
+NO_DIFF, ERROR, DIFFERS = 0, 1, 2
+
+
+def _config_path(arg: str | None) -> Path:
+    return Path(
+        arg or os.environ.get("PUPPETROID_CONFIG") or "/etc/puppetroid/config.json"
+    )
+
+
+def _desired(args: argparse.Namespace) -> Desired:
+    devices = parse_config(json.loads(_config_path(args.config).read_text()))
+    if args.device not in devices:
+        raise ConfigError(f"device {args.device!r} is not declared")
+    return devices[args.device]
+
+
+def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None:
+    if as_json:
+        print(json.dumps({"device": device, "findings": [asdict(f) for f in findings]}))
+        return
+    for f in findings:
+        values = f" ({f.current!r} -> {f.desired!r})" if f.desired is not None else ""
+        detail = f": {f.detail}" if f.detail else ""
+        print(f"{device}: {f.reason} {f.path or 'device'}{values}{detail}")
+
+
+def _phone(args: argparse.Namespace) -> Adb:
+    phone = connect(args.device)
+    if isinstance(phone, Finding):
+        _print_findings(args.device, [phone], args.json)
+        raise SystemExit(ERROR)
+    return phone
+
+
+def _observe(args: argparse.Namespace) -> int:
+    settings: dict[str, dict[str, str]] = {}
+    for (ns, key), value in observe(_phone(args)).settings.items():
+        settings.setdefault(ns, {})[key] = value
+    print(json.dumps({"settings": settings}, indent=None if args.json else 2))
+    return NO_DIFF
+
+
+def _plan(args: argparse.Namespace) -> int:
+    desired = _desired(args)
+    actions = diff(desired, observe(_phone(args)))
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "device": args.device,
+                    "actions": [
+                        {
+                            "action": "put_setting",
+                            "path": a.path,
+                            "current": a.current,
+                            "desired": a.value,
+                        }
+                        for a in actions
+                    ],
+                }
+            )
+        )
+    else:
+        for a in actions:
+            print(f"{args.device}: put {a.path} {a.current!r} -> {a.value!r}")
+        if not actions:
+            print(f"{args.device}: no changes")
+    return DIFFERS if actions else NO_DIFF
+
+
+def _apply(args: argparse.Namespace) -> int:
+    findings = reconcile(_phone(args), _desired(args))
+    _print_findings(args.device, findings, args.json)
+    if not findings and not args.json:
+        print(f"{args.device}: converged")
+    return DIFFERS if findings else NO_DIFF
+
+
+def _parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config")
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--direct", action="store_true")
+    parser = argparse.ArgumentParser(prog="puppetroid")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
+        sub = commands.add_parser(name, parents=[common])
+        sub.add_argument("device")
+        sub.set_defaults(run=run)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if not args.direct:
+        print(f"puppetroid: no owner at {OWNER_SOCKET}; pass --direct", file=sys.stderr)
+        return ERROR
+    try:
+        return args.run(args)
+    except (ConfigError, CommandFailed, OSError, json.JSONDecodeError) as e:
+        print(f"puppetroid: {e}", file=sys.stderr)
+        return ERROR

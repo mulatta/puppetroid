@@ -643,7 +643,8 @@ not know.
 
 When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
 the command to the owner, so the phone still has one writer. With `--direct`,
-the CLI starts its own adb and talks to the phone itself. Direct mode is for
+the CLI talks to the phone itself through the adb server on adb's default
+port, which adb starts if none runs. Direct mode is for
 macOS and for development, where no owner runs.
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
