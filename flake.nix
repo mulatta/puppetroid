@@ -41,13 +41,35 @@
     {
       inherit packages devShells formatter;
 
-      checks = eachSystem (system: {
-        devshell-default = devShells.${system}.default;
-        puppetroid = packages.${system}.puppetroid;
-        formatting = formatter.${system}.check self;
-        spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
-          inherit (packages.${system}) quint;
+      nixosModules.default =
+        { pkgs, ... }:
+        {
+          imports = [ ./nix/module.nix ];
+          puppetroid.package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid;
         };
-      });
+
+      checks = eachSystem (
+        system:
+        {
+          devshell-default = devShells.${system}.default;
+          puppetroid = packages.${system}.puppetroid;
+          formatting = formatter.${system}.check self;
+          spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
+            inherit (packages.${system}) quint;
+          };
+        }
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          serve =
+            (import nixpkgs {
+              inherit system;
+              config = {
+                allowUnfree = true;
+                android_sdk.accept_license = true;
+              };
+            }).callPackage
+              ./nix/test.nix
+              { module = self.nixosModules.default; };
+        }
+      );
     };
 }

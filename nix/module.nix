@@ -1,0 +1,208 @@
+{
+  config,
+  lib,
+  pkgs,
+  utils,
+  ...
+}:
+let
+  inherit (lib) mkOption types;
+  cfg = config.puppetroid;
+
+  device = types.submodule {
+    options = {
+      unlistedApps = mkOption {
+        type = types.enum [
+          "keep"
+          "remove"
+        ];
+        default = "keep";
+        description = "What to do with apps that the declaration does not list.";
+      };
+      apps = mkOption {
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              state = mkOption {
+                type = types.enum [
+                  "installed"
+                  "disabled"
+                  "absent"
+                ];
+                description = "The state of the app for user 0.";
+              };
+              apk = mkOption {
+                type = types.nullOr types.path;
+                default = null;
+                description = "The APK to install. Its versionCode is a floor.";
+              };
+            };
+          }
+        );
+        default = { };
+        description = "Apps by package name.";
+      };
+      permissions = mkOption {
+        type = types.attrsOf (
+          types.attrsOf (
+            types.enum [
+              "grant"
+              "deny"
+            ]
+          )
+        );
+        default = { };
+        example = {
+          "com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
+        };
+        description = "Runtime permissions by package and permission name.";
+      };
+      appops = mkOption {
+        type =
+          let
+            modes = types.attrsOf (
+              types.enum [
+                "allow"
+                "ignore"
+                "deny"
+                "default"
+                "foreground"
+              ]
+            );
+          in
+          types.attrsOf (
+            types.submodule {
+              options = {
+                uid = mkOption {
+                  type = modes;
+                  default = { };
+                  description = "App op modes in the UID scope.";
+                };
+                package = mkOption {
+                  type = modes;
+                  default = { };
+                  description = "App op modes in the package scope.";
+                };
+              };
+            }
+          );
+        default = { };
+        example = {
+          "com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
+        };
+        description = "App op modes by package, scope, and op name as `cmd appops get` prints it.";
+      };
+      settings = lib.genAttrs [ "global" "secure" "system" ] (
+        namespace:
+        mkOption {
+          type = types.attrsOf types.str;
+          default = { };
+          description = "Settings in the `${namespace}` namespace.";
+        }
+      );
+      inputMethod = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "com.android.adbkeyboard/.AdbIME";
+        description = "The component name of the default input method.";
+      };
+    };
+  };
+
+  configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
+    version = 1;
+    devices = lib.mapAttrs (
+      _: d:
+      {
+        inherit (d)
+          unlistedApps
+          permissions
+          appops
+          settings
+          ;
+        apps = lib.mapAttrs (
+          _: app: { inherit (app) state; } // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
+        ) d.apps;
+      }
+      // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
+    ) cfg.devices;
+  };
+in
+{
+  options.puppetroid = {
+    enable = lib.mkEnableOption "the puppetroid owner, its adb server, and the udev rule for Android phones";
+    package = mkOption {
+      type = types.package;
+      description = "The puppetroid package.";
+    };
+    environmentFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "/run/secrets/puppetroid.env";
+      description = ''
+        A file of `NAME=value` lines outside the store that holds
+        `PUPPETROID_SERIAL_<NAME>` for each device and `ADB_VENDOR_KEYS`.
+      '';
+    };
+    interval = mkOption {
+      type = types.ints.positive;
+      default = 300;
+      description = "Seconds between scheduled reconcile runs.";
+    };
+    devices = mkOption {
+      type = types.attrsOf device;
+      default = { };
+      description = "The phones plugged into this machine, by device name.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = lib.versionAtLeast config.systemd.package.version "258";
+        message = "puppetroid matches Android phones by the udev property that systemd 258 and later set.";
+      }
+    ]
+    ++ map (name: {
+      assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
+      message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
+    }) (lib.attrNames cfg.devices);
+
+    users.users.puppetroid = {
+      isSystemUser = true;
+      group = "puppetroid";
+      home = "/var/lib/puppetroid";
+    };
+    users.groups.puppetroid = { };
+
+    services.udev.extraRules = ''
+      SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_DEBUG_APPLIANCE}=="android", GROUP="puppetroid", MODE="0660"
+    '';
+
+    environment.etc."puppetroid/config.json".source = configFile;
+
+    systemd.services.puppetroid = {
+      description = "puppetroid owner";
+      wantedBy = [ "multi-user.target" ];
+      reloadTriggers = [ configFile ];
+      serviceConfig = {
+        Type = "notify";
+        ExecStart = utils.escapeSystemdExecArgs [
+          (lib.getExe cfg.package)
+          "serve"
+          "--interval"
+          (toString cfg.interval)
+        ];
+        ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
+        User = "puppetroid";
+        Group = "puppetroid";
+        EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
+        RuntimeDirectory = "puppetroid";
+        RuntimeDirectoryMode = "0750";
+        StateDirectory = "puppetroid";
+        StateDirectoryMode = "0700";
+        Restart = "on-failure";
+      };
+    };
+  };
+}

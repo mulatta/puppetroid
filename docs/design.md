@@ -401,8 +401,10 @@ def apply(device: Device, action: Action) -> None: ...
 
 ## One reconcile run
 
-1. Check that the phone is connected. If the phone is missing or has not
-   authorized the host, record that and stop.
+1. Check that the phone is connected and has finished booting. If the phone
+   is missing or has not authorized the host, record that and stop. A phone
+   that has just connected answers adb before its system services start, so
+   the run waits for `sys.boot_completed`.
 2. Read the state. Reading needs no exclusive access.
 3. Compute `diff`. If there are no actions, record the result and stop.
 4. Wait for the device's write turn. An open lease holds it until the lease
@@ -429,12 +431,16 @@ remains. The owner is the only writer of the file. The file holds:
 `puppetroid serve` is the owner. It runs as one systemd service for the host
 and does these things:
 
-- Starts one adb server as its child, on a unix socket in a directory that
-  only the owner can open. No other process connects to adb.
+- Starts one adb server as its child, on the unix socket
+  `/run/puppetroid/adb/adb.sock`, in a directory that only the owner can
+  open. No other process connects to adb.
 - Reads `adb track-devices` and matches each serial against the
   `PUPPETROID_SERIAL_<NAME>` variables.
 - Runs reconcile when a phone connects, when the config changes, and every
-  `interval` seconds. On `nixos-rebuild switch`, systemd sends `SIGHUP`
+  `interval` seconds. A request that arrives during a run of the same device
+  adds one run after it, however many arrive. A config that fails to parse
+  on `SIGHUP` leaves the last one in use, and each `status.json` names the
+  error until a config parses. On `nixos-rebuild switch`, systemd sends `SIGHUP`
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
@@ -522,11 +528,12 @@ and one adb server. Everything else is per device: the declaration, the
 serial, the write turn, `status.json`, and the findings.
 
 - Reconcile runs per device, in parallel, and each adb command has a timeout,
-  so a phone that stops responding does not hold up the others.
+  so a phone that stops responding does not hold up the others. A timeout
+  kills the adb client, which stops the command on the phone.
 - Each handoff gets its own scrcpy port, which `handoff.take` returns and
   `view` forwards, so two handoffs on one host do not both want port 27183.
 - A connected phone whose serial matches no declared device is reported in
-  the status as unmanaged. The owner does not touch it.
+  the log as unmanaged, without its serial. The owner does not touch it.
 - An adapter uses one device. Two accounts on two phones are two adapter
   registrations, and an adapter module may create one service per instance.
 - A Raspberry Pi cannot supply enough current to charge several phones from
@@ -688,7 +695,8 @@ Every command prints for people by default and prints JSON with `--json`.
 | 1 | The serial variables, the `settings` device option, the types, the `settings` resource, and the CLI in direct mode | On a real phone, `plan --direct` exits 0 after a second `apply --direct`, and `plan --direct` reports a setting that someone changed on the phone |
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
 | Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and TLC finds that every state other than `idle` reaches `idle` under the fairness of [The write turn](#the-write-turn) |
-| 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json`, and the Nix module | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
+| 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json` without revert counts, and the Nix module. The flake check `serve` runs it in a NixOS VM against an emulator | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
+| After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
 | 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
 | With the first adapter | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
@@ -703,6 +711,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The lease timeout | Short enough that reconcile is not held off for long. No number has evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
+| adb command timeouts | 60 seconds for a command, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on. The rule itself is not yet checked on a host. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
