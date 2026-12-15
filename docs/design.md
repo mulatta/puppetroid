@@ -458,6 +458,59 @@ A lease belongs to one connection. When the connection closes or the timeout
 passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
 cannot keep the phone.
 
+### The write turn
+
+Each device has one write turn, held by at most one party at a time. The
+owner keeps it as a state machine per device, and every state other than
+`idle` has an exit for success and an exit for failure, so no crash, timeout,
+or unplugged cable can leave a phone held forever.
+
+| State | Who may write | Entered by | Left by |
+| --- | --- | --- | --- |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
+| `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
+| `leased` | One adapter | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `idle`, after `idleScreen` is restored. `handoff.request` from the holder: `handoff`. `handoff.take`: `handoff`, and the adapter loses its lease |
+| `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle` or `leased` | `handoff.return` or the handoff timeout: `returning` |
+| `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
+
+A request that the state does not allow waits for `idle`, up to its own
+timeout, except `handoff.take`, which preempts a lease.
+
+These failures have fixed exits:
+
+- **The owner restarts.** Leases end with their connections. A handoff is
+  stored in the state directory with its deadline, so the owner resumes it
+  after a restart and an adapter does not write while an operator works. The
+  relay socket opens again, and the operator's `view` reconnects.
+- **The phone is unplugged.** The state stays, and its timeouts keep running.
+  A lease or a handoff whose timeout passes while the phone is away ends as
+  usual, and the reconcile of `returning` waits for the phone.
+- **An adapter dies.** Its connection closes and its lease ends. A handoff
+  that it requested continues, and the adapter, once restarted, reads the
+  state and waits.
+
+The owner keeps one state machine per device, so these properties must hold
+for every order of events: at most one party writes a device, and every state
+other than `idle` returns to `idle` once its timeout can pass. The Quint model
+of [Build order](#build-order) checks both before the owner is written.
+
+### Several phones
+
+A host owns every phone that its configuration declares, through one owner
+and one adb server. Everything else is per device: the declaration, the
+serial, the write turn, `status.json`, and the findings.
+
+- Reconcile runs per device, in parallel, and each adb command has a timeout,
+  so a phone that stops responding does not hold up the others.
+- Each handoff gets its own scrcpy port, which `handoff.take` returns and
+  `view` forwards, so two handoffs on one host do not both want port 27183.
+- A connected phone whose serial matches no declared device is reported in
+  the status as unmanaged. The owner does not touch it.
+- An adapter uses one device. Two accounts on two phones are two adapter
+  registrations, and an adapter module may create one service per instance.
+- A Raspberry Pi cannot supply enough current to charge several phones from
+  its own ports. Use a powered USB hub.
+
 ### Adapters
 
 An adapter is a separate process, not a plugin of the owner. App parsers break
@@ -612,6 +665,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | --- | --- | --- |
 | 1 | The serial variables, the `settings` device option, the types, the `settings` resource, and the CLI in direct mode | On a real phone, `plan --direct` exits 0 after a second `apply --direct`, and `plan --direct` reports a setting that someone changed on the phone |
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
+| Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and model checking finds no state other than `idle` that cannot return to `idle` |
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json`, and the Nix module | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
 | 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
