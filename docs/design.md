@@ -29,6 +29,7 @@ Three roles use a phone:
 | Owner | `puppetroid serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
 | Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
 | Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
+| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through a handoff only |
 
 The owner and its adapters work the way ModemManager and its clients do on
 Linux. ModemManager owns the modem, and no client sends AT commands to it.
@@ -52,6 +53,8 @@ puppetroid does these things:
   each, together with the health that adapters report.
 - Run the operations that adapters request on a phone, one writer at a time,
   and return the screen to its idle state after each lease.
+- Hand a phone over to an operator and back, and let the operator see and
+  control its screen from another machine during the handoff.
 
 puppetroid does not do these things:
 
@@ -207,6 +210,7 @@ owner's socket.
 | `enable` | Turns on the owner, its socket, and the udev rule |
 | `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
+| `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -444,6 +448,9 @@ from root or the owner's user is the CLI and can act on every device.
 | `device.wait_ready` | Returns when the phone is connected and the adapter's `requires` items have no finding for the current config |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout |
+| `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
+| `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
+| `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | Phone ops | Operations on the phone inside a lease, such as input, screen reads, and `adb reverse`. Their vocabulary follows phone-harness and is fixed with the first adapter |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner |
 
@@ -470,6 +477,78 @@ An adapter has these duties:
 
 What an adapter offers its consumers is not part of this design.
 
+### Handoff
+
+Some work on the phone needs a person: a login that expired, an SMS
+verification, a captcha, a dialog that no adapter knows. A handoff moves the
+write turn from an adapter to an operator and back. It is a lease whose
+holder is a person.
+
+1. An adapter calls `handoff.request` with a reason, or an operator runs
+   `puppetroid handoff take <device>` without one. An operator's take
+   revokes the adapter's lease, the same way a timeout does.
+2. The owner records the handoff and its reason in `status.json`. Telling a
+   person about it is the job of a consumer that watches the status, such as
+   an alert. The owner sends no notifications.
+3. While the handoff lasts, reconcile does not write the device, and the
+   owner opens the relay socket of [Remote view](#remote-view).
+4. The operator runs `puppetroid handoff return <device>`, or the handoff
+   timeout passes. The owner closes the relay and every connection through
+   it, stops any scrcpy server left on the phone, and runs reconcile once,
+   because the operator may have changed declared state.
+5. The adapter gets its turn back. It reads the screen again before it acts,
+   because it cannot know what the operator did. The owner does not restore
+   `idleScreen` on a return, because the operator may have left the screen
+   where the adapter must continue.
+
+`handoff.take` and `handoff.return` are accepted from the users in
+`operators`, by `SO_PEERCRED` as for adapters.
+
+### Remote view
+
+An operator sees and controls the screen with scrcpy, unchanged, from another
+machine. scrcpy needs an adb server: it pushes its server to the phone and
+opens a tunnel through adb. The owner's adb server is private, so during a
+handoff the owner opens a relay socket,
+`/run/puppetroid/handoff/<device>.sock`, owned by the group
+`puppetroid-operators`. The relay copies bytes to the owner's adb server and
+closes when the handoff ends.
+
+`puppetroid view <host> <device>` on the operator's machine opens two SSH
+forwards and runs scrcpy through them. It follows scrcpy's tunnel guide
+(`doc/tunnels.md`) with a forward tunnel:
+
+```sh
+ssh -o ExitOnForwardFailure=yes -N \
+  -L 5038:/run/puppetroid/handoff/<device>.sock \
+  -L 27183:localhost:27183 <host>
+ADB_SERVER_SOCKET=tcp:localhost:5038 \
+  scrcpy -s <serial> --force-adb-forward -m 1024 --max-fps 15 -b 2M --no-audio
+```
+
+These facts were measured on the test phone with plain adb, before the owner
+existed:
+
+- Two scrcpy sessions run on one phone at once, each with its own `scid`.
+- `--turn-screen-off` turns off the panel only. Android keeps drawing, and the
+  mirror shows the screen at full brightness.
+- Over WireGuard from outside, at about 15 ms round trip, a session with the
+  options above followed every screen change at once. The first try, with
+  scrcpy's defaults of 8 Mbit/s and audio, seemed to hang. That was not
+  reproduced.
+- scrcpy sends no frames while the screen does not change, so `--print-fps`
+  shows 0 on a still screen. That is not a hang.
+- At the native 1080x2408, the phone's hardware encoder failed, and scrcpy
+  retried at a lower size. `-m 1024` avoids the failure.
+- Without a forward through SSH, `ADB_SERVER_SOCKET` makes adb start a local
+  server on the forwarded port, and that server then holds the port. The CLI
+  checks the forward before it runs adb.
+
+`--stay-awake` changes `global.stay_on_while_plugged_in` while scrcpy runs and
+restores it when scrcpy exits, so it fights reconcile over a declared setting.
+`puppetroid view` never passes it. Declare
+`settings.global.stay_on_while_plugged_in` instead.
+
 ## Package
 
 puppetroid is one Python package with one CLI. The package runs every effect:
@@ -481,7 +560,21 @@ socket, and writes `status.json`. The Nix module produces data only:
 - the udev rule that gives the owner's user access to Android USB devices
 
 The package wraps its executable so that `PATH` starts with the external tools
-it calls, `android-tools` for adb. The package needs no tool from the host.
+it calls. The package needs no tool from the host.
+
+One Python source builds two packages. They differ only in the tools on
+`PATH`, because the host and the operator's machine run different commands:
+
+| Package | Tools on `PATH` | Used on |
+| --- | --- | --- |
+| `puppetroid` | adb | The host. The NixOS module uses it |
+| `puppetroid-client` | adb, scrcpy, ssh | The operator's machine, often macOS |
+
+scrcpy brings SDL and FFmpeg, which a headless host does not need.
+`puppetroid view` in the host package fails with a message that names
+`puppetroid-client`. The host and the client can run different versions, so
+`handoff.take` carries a protocol version and the owner refuses one it does
+not know.
 
 ## CLI
 
@@ -492,6 +585,8 @@ it calls, `android-tools` for adb. The package needs no tool from the host.
 | `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
+| `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
+| `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
 When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
 the command to the owner, so the phone still has one writer. With `--direct`,
@@ -509,6 +604,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660. Adapters reach it through the group |
+| `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order
 
@@ -518,6 +614,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json`, and the Nix module | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
 | 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
+| 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
 | With the first adapter | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
 
 ## Open decisions
@@ -525,6 +622,9 @@ Every command prints for people by default and prints JSON with `--json`.
 | Decision | Recommendation |
 | --- | --- |
 | A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
+| What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later |
+| The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
+| A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The lease timeout | Short enough that reconcile is not held off for long. No number has evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
