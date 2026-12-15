@@ -187,6 +187,7 @@ in
       reloadTriggers = [ configFile ];
       serviceConfig = {
         Type = "notify";
+        ExecStartPre = "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android";
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)
           "serve"
