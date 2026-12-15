@@ -1,0 +1,168 @@
+import asyncio
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from puppetroid.model import Desired, Finding, Reason
+from puppetroid.owner import DeviceTurn, Owner, parse_devices, read_frames
+from puppetroid.reconcile import CommandFailed
+
+SERIAL = "TESTSERIAL01"
+CONFIG = {"version": 1, "devices": {"phone": {"settings": {"global": {"k": "1"}}}}}
+
+
+def frame(payload: str) -> bytes:
+    data = payload.encode()
+    return f"{len(data):04x}".encode() + data
+
+
+class TrackDevices(unittest.TestCase):
+    def test_payload_maps_serials_to_states(self):
+        self.assertEqual(
+            parse_devices("A1\tdevice\nemulator-5554\toffline\n"),
+            {"A1": "device", "emulator-5554": "offline"},
+        )
+
+    def test_empty_payload_is_no_device(self):
+        self.assertEqual(parse_devices(""), {})
+
+    def test_frames_split_by_length(self):
+        async def collect() -> list[dict[str, str]]:
+            reader = asyncio.StreamReader()
+            reader.feed_data(frame("A1\toffline\n") + frame("A1\tdevice\n"))
+            reader.feed_data(frame(""))
+            reader.feed_eof()
+            return [states async for states in read_frames(reader)]
+
+        self.assertEqual(
+            asyncio.run(collect()), [{"A1": "offline"}, {"A1": "device"}, {}]
+        )
+
+
+class Turn(unittest.TestCase):
+    def test_requests_during_a_run_coalesce_into_one_more_run(self):
+        turn = DeviceTurn()
+        self.assertTrue(turn.request())
+        self.assertFalse(turn.request())
+        self.assertFalse(turn.request())
+        self.assertTrue(turn.finish())
+        self.assertFalse(turn.finish())
+        self.assertTrue(turn.request())
+
+
+class OwnerRuns(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = root / "config.json"
+        self.config.write_text(json.dumps(CONFIG))
+        self.state = root / "state"
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
+        )
+        self.runs: list[str] = []
+        self.release = threading.Event()
+        self.release.set()
+
+    def run_device(self, name: str, desired: Desired) -> list[Finding]:
+        self.release.wait()
+        self.runs.append(name)
+        return [Finding("settings.global.k", Reason.DIFFERS, "0", "1")]
+
+    def owner(self) -> Owner:
+        owner = Owner(self.config, self.state, run=self.run_device)
+        owner.load()
+        return owner
+
+    def status(self) -> dict:
+        return json.loads((self.state / "phone" / "status.json").read_text())
+
+    def test_first_device_list_runs_every_declared_device(self):
+        async def go():
+            owner = self.owner()
+            owner.on_devices({})
+            await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.runs, ["phone"])
+
+    def test_a_phone_that_becomes_ready_runs_once(self):
+        async def go():
+            owner = self.owner()
+            owner.on_devices({})
+            await owner.settle()
+            owner.on_devices({SERIAL: "offline"})
+            owner.on_devices({SERIAL: "device"})
+            owner.on_devices({SERIAL: "device"})
+            await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.runs, ["phone", "phone"])
+
+    def test_requests_during_a_run_add_one_run(self):
+        async def go():
+            owner = self.owner()
+            self.release.clear()
+            owner.request_all("interval")
+            await asyncio.sleep(0.05)
+            owner.request_all("interval")
+            owner.request_all("interval")
+            self.release.set()
+            await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.runs, ["phone", "phone"])
+
+    def test_status_names_the_findings_and_never_the_serial(self):
+        async def go():
+            owner = self.owner()
+            owner.request_all("interval")
+            await owner.settle()
+
+        asyncio.run(go())
+        status = self.status()
+        self.assertEqual(status["findings"][0]["reason"], "DIFFERS")
+        self.assertEqual(len(status["configHash"]), 64)
+        self.assertIn("time", status)
+        self.assertNotIn(SERIAL, json.dumps(status))
+        self.assertEqual(
+            list((self.state / "phone").iterdir()),
+            [self.state / "phone" / "status.json"],
+        )
+
+    def test_a_bad_reload_keeps_the_last_config_and_says_so(self):
+        async def go():
+            owner = self.owner()
+            self.config.write_text("{")
+            owner.load()
+            owner.request_all("reload")
+            await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.runs, ["phone"])
+        self.assertIn("configError", self.status())
+
+    def test_a_failing_run_is_recorded_and_the_owner_goes_on(self):
+        def broken(name: str, desired: Desired) -> list[Finding]:
+            raise CommandFailed("phone: boom")
+
+        async def go():
+            owner = Owner(self.config, self.state, run=broken)
+            owner.load()
+            owner.request_all("interval")
+            await owner.settle()
+            owner.request_all("interval")
+            await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.status()["findings"][0]["reason"], "COMMAND_FAILED")
+
+
+if __name__ == "__main__":
+    unittest.main()

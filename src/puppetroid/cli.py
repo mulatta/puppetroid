@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
 from .model import NAMESPACES, Desired, Finding, Package, diff
+from .owner import serve
 from .reconcile import (
     CommandFailed,
     observe,
@@ -125,6 +127,10 @@ def _apply(args: argparse.Namespace) -> int:
     return DIFFERS if findings else NO_DIFF
 
 
+def _serve(args: argparse.Namespace) -> int:
+    return asyncio.run(serve(_config_path(args.config), args.interval))
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config")
@@ -142,6 +148,10 @@ def _parser() -> argparse.ArgumentParser:
         type=Package,
         help="also print the runtime permissions of this package",
     )
+    serve_parser = commands.add_parser("serve")
+    serve_parser.add_argument("--config")
+    serve_parser.add_argument("--interval", type=int, default=300)
+    serve_parser.set_defaults(run=_serve, direct=True)
     return parser
 
 
