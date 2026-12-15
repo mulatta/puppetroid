@@ -1,10 +1,46 @@
 # Design
 
-puppetroid does for Android phones what NixOS does for machines. You declare
-a phone's state in Nix. puppetroid converges the phone to that state over adb
-and reports every item it could not converge. A service that uses a converged
-phone is a workload. puppetroid defines how a workload attaches to a phone.
-The logic that drives apps belongs to each workload.
+puppetroid manages Android phones as part of a host's infrastructure. You
+declare a phone's state in Nix. One process on the host owns each phone,
+converges it to the declared state over adb, and is the only process that
+talks to it. Adapters that know a specific app reach the phone through that
+process. Consumers, such as bots, use the adapters and never touch the phone.
+
+## Model
+
+A managed phone is a host that cannot run our agent. puppetroid runs that
+agent on the host at the other end of the USB cable. A phone holds three kinds
+of state, and each needs a different kind of management:
+
+| Kind | Examples | Can it be rebuilt? | Managed by |
+| --- | --- | --- | --- |
+| Declared state | Installed apps, permissions, app ops, settings, the input method | Yes, from the declaration | The owner converges it |
+| Bootstrapped state | An account login, an SMS verification, app data | No. A person sets it up once | An adapter checks its health, and the owner reports it |
+| Runtime state | The app on screen, an operation in progress | It changes within seconds | The owner serializes access to it |
+
+The bootstrapped state makes a phone a pet, not cattle. It is closer to a
+database server than to a stateless machine: its configuration is declared,
+its data is protected, and its health is checked all the time.
+
+Three roles use a phone:
+
+| Role | What it is | Where it runs | Reaches the phone |
+| --- | --- | --- | --- |
+| Owner | `puppetroid serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
+| Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
+| Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
+
+The owner and its adapters work the way ModemManager and its clients do on
+Linux. ModemManager owns the modem, and no client sends AT commands to it.
+
+The owner has one writer per phone by construction. Reconcile and adapters
+never write the phone at the same time, and no file lock or promise between
+processes keeps them apart.
+
+An app can revert declared state. For example, a keyboard app can make itself
+the default input method again. A value that adb sets is not fixed the way a
+device owner policy is, so the owner cannot prevent the revert. It detects the
+revert, reports `REVERTED`, and applies that item less often.
 
 ## Scope
 
@@ -13,15 +49,17 @@ puppetroid does these things:
 - Converge a phone to its declared apps, permissions, app ops, system
   settings, and input method.
 - Record, for each phone, the items it could not converge and the reason for
-  each.
-- Attach workloads to converged phones. This covers state requirements, start
-  order, connection details, and exclusive access.
+  each, together with the health that adapters report.
+- Run the operations that adapters request on a phone, one writer at a time,
+  and return the screen to its idle state after each lease.
 
 puppetroid does not do these things:
 
-- Run a server that drives a specific app. A workload does that.
-- Serve an HTTP API. A workload that needs HTTP opens its own.
-- Explore a phone with an LLM agent. Use phone-harness for that.
+- Know any specific app. Adapters do.
+- Serve consumers. An adapter opens whatever API its consumers need.
+- Decide which operations to run in which order, such as exploring a phone
+  with an LLM. Adapters and consumers decide. phone-harness covers
+  exploration.
 - Declare state inside apps, such as a login, in-app settings, or data.
 - Wireless adb and a device owner agent. The first version leaves both out.
 
@@ -32,6 +70,8 @@ puppetroid does not do these things:
   authorized for the host.
 - The first version manages user 0 only.
 - The code uses the Python standard library only.
+- puppetroid does not depend on a secret manager or a deployment tool. Every
+  secret and credential reaches puppetroid through an environment variable.
 
 ## Prior art
 
@@ -46,12 +86,25 @@ puppetroid does not do these things:
 - **Headwind MDM.** A self-hosted MDM. Its agent is a launcher that runs in
   device owner mode.
 - **phone-harness.** A tool that drives a phone over adb. It runs one action
-  for each call and then exits, so it keeps no state.
+  for each call and then exits, so it keeps no state. Its operations form a
+  named vocabulary, such as `input.tap` and `screen.text`, with one backend
+  for each platform. It has no lock, so two processes can drive one phone at
+  once.
+- **nix-android.** Declares a phone's apps and Android state in Nix and
+  converges the phone over adb from the host, with `plan`, `switch`, and
+  `status`. It covers apps with version floors, runtime permissions and their
+  flags, package app ops, settings, the input method, default roles,
+  suspension, and battery optimization exemptions. A person reads each plan
+  and runs each switch. It has no long-running process, no attach trigger,
+  and no way for other programs to use the phone. Its engine is Bash and jq,
+  it supports only Pixel phones on stock Android or GrapheneOS, and it does
+  not build for ARM Linux because nixpkgs has no `aapt2` there.
 
 Every MDM above uses a device owner agent on the phone that pulls a policy.
 puppetroid uses the host to push state over adb. When the phone is a dedicated
 device on a USB cable, adb needs no agent app and no factory reset, so adb
-fits. No existing tool declares phone state over adb.
+fits. nix-android pushes state over adb too, but a person runs every switch.
+puppetroid converges without a person and lets adapters share the phone.
 
 puppetroid takes four ideas from AMAPI:
 
@@ -60,86 +113,129 @@ puppetroid takes four ideas from AMAPI:
 - Non-compliance reported as a path and a reason.
 - A record of the config version that was applied.
 
-## Three kinds of phone state
+puppetroid takes these rules from nix-android, which tested them on phones:
 
-| Kind | Examples | Enforced by | puppetroid |
-| --- | --- | --- | --- |
-| State that the OS owns | Installed apps, permissions, app ops, system settings | Android system services | Converges it |
-| Coupling between OS states | Install before grant, permissions that overlap app ops | The OS | Handles it with apply order and checks at evaluation |
-| State inside apps | Login, in-app settings, data | The app | Leaves it alone. A workload checks it |
-
-An app can revert OS state. For example, a keyboard app can make itself the
-default input method again. A value that adb sets is not fixed the way a
-device owner policy is, so puppetroid cannot prevent the revert. puppetroid
-detects it, reports `REVERTED`, and applies that item less often.
-
-## Two layers
-
-The options use two namespaces:
-
-| Layer | Namespace | NixOS counterpart |
-| --- | --- | --- |
-| Device state | `puppetroid.devices.<name>` | `systemd.services`, `users.users` |
-| Services that use a device | `puppetroid.workloads.<name>` | `services.nginx` |
-
-A workload declares the state it needs in `requires`. The module system merges
-that state into the declaration of the target device. The device state layer
-does not know about workloads. When two workloads require different values for
-one item, Nix evaluation fails.
+- A declared APK is a version floor. puppetroid installs it when the app is
+  absent or older. A newer installed version satisfies the declaration.
+  puppetroid never downgrades, because a downgrade can require wiping app
+  data.
+- An install or upgrade can reset an app's permissions and app ops, so
+  reconcile reads them again after an install and applies them in the same
+  run.
+- `pm grant` and `pm revoke` change runtime permissions only. A declared
+  change to an install-time permission is a finding, not an action.
+- App ops are read one declared op at a time, not as a whole dump.
 
 ## Nix options
 
 ```nix
-{ config, pkgs, ... }:
+{ pkgs, ... }:
 {
+  puppetroid.enable = true;
+  puppetroid.environmentFile = "/run/secrets/puppetroid.env";
+
   puppetroid.devices.phone1 = {
-    serialFile = config.clan.core.vars.generators.puppetroid-phone1.files.serial.path;
     unlistedApps = "keep";
     apps = {
       "com.android.adbkeyboard" = {
         state = "installed";
         apk = pkgs.adbkeyboard;
       };
-      "com.example.messenger".state = "installed";
       "com.example.bloat".state = "disabled";
     };
-    permissions."com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
-    appops."com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
     settings.global.stay_on_while_plugged_in = "3";
     inputMethod = "com.android.adbkeyboard/.AdbIME";
+    idleScreen = "home";
   };
 
-  puppetroid.workloads.bridge = {
+  puppetroid.adapters.messenger = {
     device = "phone1";
-    command = "${pkgs.some-bridge}/bin/bridge";
-    requires.apps."com.example.messenger".state = "installed";
+    user = "messenger-adapter";
+    requires = {
+      apps."com.example.messenger".state = "installed";
+      permissions."com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
+      appops."com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
+    };
   };
 }
 ```
 
+### Device options
+
 | Option | Rule |
 | --- | --- |
-| `serialFile` | Path to a file that holds the serial. The value never enters Nix evaluation or the store |
-| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls them |
-| `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent` |
-| `apps.<pkg>.apk` | The APK to install. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it |
-| `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone |
+| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package that a permission, an app op, or the input method names |
+| `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent`. A `disabled` app without `apk` that is not on the phone needs nothing. An `absent` app is uninstalled for user 0 |
+| `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it |
+| `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A declaration that would change an install-time permission gets the finding `NOT_RUNTIME` |
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system` |
 | `inputMethod` | The component name of the default input method |
+| `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
 
 Setting values are strings because adb's `settings` stores every value as a
 string. Typed options for common settings can come later. Each typed option
 lowers to a string setting, the way typed NixOS options sit on top of
 `boot.kernel.sysctl`.
 
-The module writes these options to `/etc/puppetroid/config.json` with
-`pkgs.formats.json`. The file starts with `"version": 1`, and puppetroid
-refuses a version it does not know. The flake also exposes the same options
-through `lib.evalModules`. On macOS, `nix eval --json` then produces the same
-JSON for the CLI.
+A device name matches `[a-z][a-z0-9_]*`. The name fixes the name of the
+environment variable that holds the serial, so the name has no hyphen. See
+[Secrets and credentials](#secrets-and-credentials).
 
-## Serial numbers
+### Adapter options
+
+An adapter registers itself under `puppetroid.adapters.<name>`. The
+registration is data. The adapter's own NixOS module defines the adapter's
+systemd service, the way the nginx module defines `systemd.services.nginx`.
+puppetroid writes no unit for an adapter, because each adapter picks its own
+language, user, state directory, and the API it opens to consumers.
+
+| Option | Rule |
+| --- | --- |
+| `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
+| `user` | The unix user that runs the adapter. The owner accepts a connection as this adapter only from this user |
+| `requires` | Device state in the shape of the device options. The module system merges it into the declaration of `device`. When two adapters require different values for one item, Nix evaluation fails |
+
+The adapter's service sets `After=` and `Requires=` on `puppetroid.service`,
+runs as `user`, and adds the group `puppetroid` so that it can open the
+owner's socket.
+
+### Host options
+
+| Option | Rule |
+| --- | --- |
+| `enable` | Turns on the owner, its socket, and the udev rule |
+| `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
+| `interval` | Seconds between scheduled reconcile runs. The default is 300 |
+
+A machine declares only the phones that are plugged into it, so a device has
+no host field. The owner and the adapters of a phone run on the machine that
+holds its USB cable. Consumers can run anywhere, because they reach only the
+adapter's API. Which machine holds which phone is a decision of the
+configuration that deploys puppetroid. puppetroid has no fleet layer.
+
+The module writes the device and adapter options to
+`/etc/puppetroid/config.json` with `pkgs.formats.json`. The file starts with
+`"version": 1`, and puppetroid refuses a version it does not know. The flake
+also exposes the same options through `lib.evalModules`. On macOS,
+`nix eval --json` then produces the same JSON for the CLI.
+
+## Secrets and credentials
+
+puppetroid reads secrets and credentials from environment variables only. It
+names no tool that writes them. sops-nix, agenix, another secret manager, or a
+file written by hand can write the `environmentFile`. On macOS, the CLI reads
+the same variables from the shell.
+
+| Variable | Holds | Read by |
+| --- | --- | --- |
+| `PUPPETROID_SERIAL_<NAME>` | The serial of device `<name>`, with the name in upper case | The owner, and the CLI in direct mode |
+| `ADB_VENDOR_KEYS` | The path to the private key that the phones authorized. adb itself reads this variable | The adb server that the owner starts |
+
+Adapters receive neither variable. They name a device, and the owner resolves
+it.
+
+### Serial numbers
 
 A serial is a device identifier, not a credential. adb authenticates with the
 RSA key that the phone authorized, so a serial alone does not connect to a
@@ -147,9 +243,18 @@ phone. On the host, every user can read the serial from
 `/sys/bus/usb/devices/*/serial`. The place to keep the serial out of is the
 source repository where the declaration is committed.
 
-- The serial is a secret clan var. The config JSON holds only the file path.
-- puppetroid reads the file at run time.
+- The serial never enters Nix evaluation, the store, or the config JSON.
+- puppetroid reads `PUPPETROID_SERIAL_<NAME>` at run time. A device whose
+  variable is unset or empty gets the finding `NO_SERIAL`, and the other
+  devices go on.
 - Logs and `status.json` name the device, never the serial.
+
+### The adb key
+
+The adb key is the credential. The adb server holds it and authenticates to
+each phone with it. Only the owner's user can read the key file. Moving a
+phone to another host means authorizing that host's key on the phone again.
+No declaration does that step.
 
 ## Library
 
@@ -161,25 +266,38 @@ The formats below were checked on a Samsung phone that runs Android 14
 
 | Resource | Command | Format |
 | --- | --- | --- |
-| Apps and versions | `pm list packages --show-versioncode -U` | `package:<pkg> versionCode:<n> uid:<n>`, one per line |
-| Disabled apps | `pm list packages -d` | `package:<pkg>`, one per line |
-| Permissions | `dumpsys package <pkg>` | In the `Packages:` block, under `User 0:` and `runtime permissions:`, `<perm>: granted=<bool>, flags=[ ... ]` |
-| App ops | `cmd appops get <pkg>`, `cmd appops get <uid>` | `<OP>: <mode>`, one per line. Only the first line has a `Uid mode:` prefix |
+| Apps and versions | `pm list packages --user 0 --show-versioncode` | `package:<pkg> versionCode:<n>`, one per line |
+| Disabled apps | `pm list packages --user 0 -d` | `package:<pkg>`, one per line |
+| Third-party apps | `pm list packages --user 0 -3` | `package:<pkg>`, one per line |
+| Permissions | `dumpsys package <pkg>` | In the package's entry in the `Packages:` block, or for an app with a shared user ID in the `Shared users:` block, under `User 0:` and `runtime permissions:`, `<perm>: granted=<bool>, flags=[ ... ]` |
+| App ops | `cmd appops get --user 0 <pkg> <OP>`, for each declared op | `Uid mode: <OP>: <mode>` for the UID scope and `<OP>: <mode>` for the package scope. An op with neither prints `No operations.` and `Default mode: <mode>` |
+| App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
 | Android version | `getprop ro.build.version.sdk` | One number |
+| Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
 
 The parsers must avoid three traps:
 
 - `dumpsys package <pkg>` prints thousands of lines. The first part is the
   activity, receiver, and service resolver tables. An updated system app
   appears a second time, with its factory image version, in the
-  `Hidden system packages:` block. The parser reads the `Packages:` block only.
-  It skips `install permissions:`, which are fixed at install time.
-- `cmd appops get <pkg>` prints the UID scope block and then the package scope
-  block, with no heading between them. The `; time=...` suffix is an access
-  record and does not separate the blocks. The parser counts the lines of
-  `cmd appops get <uid>` and splits the package output at that count.
+  `Hidden system packages:` block. The parser reads the package's entry in
+  the `Packages:` block and the `Shared users:` block, and nothing else. An
+  app with a shared user ID has no runtime permissions in its own entry. They
+  are in its shared user's entry under `Shared users:`, which the dump of one
+  package limits to that package's shared user. The parser skips
+  `install permissions:`, which are fixed at install time.
+- `cmd appops get <pkg>` with no op prints the UID scope block and then the
+  package scope block, with no heading between them, and only the first line
+  carries `Uid mode:`. puppetroid does not read that dump. Asked for one op,
+  appops prefixes every UID scope line with `Uid mode:`, so each line says
+  its own scope. The `; time=...` suffix is an access record.
+- Setting a scope to the op's default mode deletes that scope's entry, so
+  the scope prints no line afterwards. A scope without a line holds the
+  op's default mode. The literal mode `default` is a different, stored
+  value. The parser reads the default from `Default mode:` when neither
+  scope has a line, and from the nobody UID otherwise.
 - `dumpsys <service> --proto` prints binary protobuf, which the standard
   library cannot read. The appops service does not support the option at all.
   The parsers read text.
@@ -229,14 +347,31 @@ def observe(device: Device) -> Observed: ...
 def apply(device: Device, action: Action) -> None: ...
 ```
 
-- The config JSON, the serial file, and adb output are each parsed once, at
-  the boundary. Code inside the boundary uses only the parsed types.
+- The config JSON, the environment, adb output, and requests on the owner's
+  socket are each parsed once, at the boundary. Code inside the boundary uses
+  only the parsed types.
+- The config parser reads the package name and the versionCode of each
+  declared APK from its binary `AndroidManifest.xml`, with `zipfile` and
+  `struct`. nixpkgs builds `aapt2` for x86_64 Linux and Apple Silicon macOS
+  only, so `aapt2` cannot run on an ARM Linux host. An APK whose package name
+  differs from the declared package is a config error.
 - `diff` is a pure function and never calls adb. It returns an `Action` for
   each difference it can fix and a `Finding` for each difference it cannot.
 - `Action` is a closed union. `apply` handles every case with `match`, and ty
   reports a missing case.
-- Actions apply in fixed phases: install and enable first, then permissions
-  and app ops, then the input method, then settings.
+- Actions apply in fixed phases: app actions first (install, enable,
+  disable, and uninstall), then permissions and app ops, then the input
+  method, then settings. Each action type names its phase. When an app
+  action ran, reconcile reads the state again and computes `diff` again
+  before the next phase, because an install can reset the app's permissions
+  and app ops.
+- Install runs `adb install -r --user 0`, without `-d`, so the phone itself
+  also refuses a downgrade. Disable runs `pm disable-user`.
+- Setting an app op runs `cmd appops set`, with `--uid` for the UID scope,
+  and then `cmd appops write-settings`, so the mode survives a reboot that
+  comes before the service's delayed write.
+- Setting the input method runs `ime enable` and then `ime set`, because
+  `ime set` refuses an input method that is not enabled.
 
 ### Reasons
 
@@ -247,18 +382,20 @@ def apply(device: Device, action: Action) -> None: ...
 | `UNSUPPORTED` | This Android version cannot do the action |
 | `COMMAND_FAILED` | An adb command exited with an error |
 | `REVERTED` | The item differed again on consecutive runs after a successful apply |
-| `LOCKED` | Another process held the device lock, so nothing was applied |
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
+| `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
+| `NOT_RUNTIME` | The declared permission is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
+| `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
 
 1. Check that the phone is connected. If the phone is missing or has not
    authorized the host, record that and stop.
-2. Read the state, without the lock.
+2. Read the state. Reading needs no exclusive access.
 3. Compute `diff`. If there are no actions, record the result and stop.
-4. Take the device lock. If the lock is held, record `LOCKED` and stop. Do not
-   wait.
+4. Wait for the device's write turn. An open lease holds it until the lease
+   ends, and the lease timeout bounds the wait.
 5. Apply the actions in order. Record a failed action as `COMMAND_FAILED` and
    go on to the next action.
 6. Read the state again and compute `diff` again. Record what still differs.
@@ -266,74 +403,132 @@ def apply(device: Device, action: Action) -> None: ...
 Each step acts on the phone's current state, not on the record of an earlier
 run. So wherever an earlier run stopped, the next run finishes the work.
 
-The result goes to `/var/lib/puppetroid/<name>/status.json`. puppetroid writes
-a temporary file and renames it into place, so no half-written file remains.
-The file holds:
+The owner writes the result to `/var/lib/puppetroid/<device>/status.json`. It
+writes a temporary file and renames it into place, so no half-written file
+remains. The owner is the only writer of the file. The file holds:
 
 - The hash of the applied config JSON and the time of the run.
-- The `Finding` list.
+- The `Finding` list of the device.
+- The last health report of each adapter of the device.
 - A count of consecutive reverts for each item. When a count passes a limit,
   puppetroid reports `REVERTED` and applies that item less often.
+
+## The owner
+
+`puppetroid serve` is the owner. It runs as one systemd service for the host
+and does these things:
+
+- Starts one adb server as its child, on a unix socket in a directory that
+  only the owner can open. No other process connects to adb.
+- Reads `adb track-devices` and matches each serial against the
+  `PUPPETROID_SERIAL_<NAME>` variables.
+- Runs reconcile when a phone connects, when the config changes, and every
+  `interval` seconds. On `nixos-rebuild switch`, systemd sends `SIGHUP`
+  through `reloadTriggers`, and the owner reads the config again without a
+  restart.
+- Serves adapters on `/run/puppetroid/owner.sock`.
+- Writes each device's `status.json`.
+
+### The socket
+
+The socket takes one JSON object per line in each direction. A request is
+`{"id", "op", "args"}`, and a response is `{"id", "ok", "result"}` or
+`{"id", "ok": false, "error"}`.
+
+The owner reads the peer's uid with `SO_PEERCRED`. A connection from the user
+of a registered adapter can act on that adapter's device only. A connection
+from root or the owner's user is the CLI and can act on every device.
+
+| Op | What it does |
+| --- | --- |
+| `device.wait_ready` | Returns when the phone is connected and the adapter's `requires` items have no finding for the current config |
+| `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout |
+| Phone ops | Operations on the phone inside a lease, such as input, screen reads, and `adb reverse`. Their vocabulary follows phone-harness and is fixed with the first adapter |
+| `plan`, `apply`, `status` | The CLI's commands, run by the owner |
+
+A lease belongs to one connection. When the connection closes or the timeout
+passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
+cannot keep the phone.
+
+### Adapters
+
+An adapter is a separate process, not a plugin of the owner. App parsers break
+when the app changes its format, and a break in one adapter must not stop
+reconcile or another adapter. As a separate process, an adapter also picks its
+own language and dependencies, restarts alone, and can reach only its own
+device.
+
+An adapter has these duties:
+
+- It declares the device state it needs in `requires` and never changes that
+  state itself, because the owner would revert the change.
+- It calls `device.wait_ready` before it uses the phone.
+- It checks the state inside its app, such as a login, and sends the result
+  with `health.report`.
+- It writes the phone only inside a lease and keeps each lease short.
+
+What an adapter offers its consumers is not part of this design.
+
+## Package
+
+puppetroid is one Python package with one CLI. The package runs every effect:
+it starts adb, reads and writes the phone, schedules reconcile, serves the
+socket, and writes `status.json`. The Nix module produces data only:
+
+- `/etc/puppetroid/config.json`
+- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`
+- the udev rule that gives the owner's user access to Android USB devices
+
+The package wraps its executable so that `PATH` starts with the external tools
+it calls, `android-tools` for adb. The package needs no tool from the host.
 
 ## CLI
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration. Use it as a first draft of a declaration |
-| `puppetroid plan --config <file> <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
-| `puppetroid apply --config <file> <device>` | Runs reconcile once |
+| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their versionCode, the input method, and every setting. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid plan <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
+| `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
+| `puppetroid serve` | Runs the owner |
+
+When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
+the command to the owner, so the phone still has one writer. With `--direct`,
+the CLI starts its own adb and talks to the phone itself. Direct mode is for
+macOS and for development, where no owner runs.
+
+`--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
 Every command prints for people by default and prints JSON with `--json`.
 
-## systemd and the workload contract
+## systemd and udev
 
-| Unit | What it does |
+| Piece | What it does |
 | --- | --- |
-| `puppetroid-adb.service` | Runs one adb server for the host on a fixed port |
-| `puppetroid-attach@<kernel name>.service` | udev starts it when an Android USB device connects. It matches the device's serial against each `serialFile` and starts the reconcile unit of the matching device |
-| `puppetroid-reconcile@<name>.service`, `.timer` | Converges one device once. The timer's default interval is 5 minutes |
-| `puppetroid-workload-<name>.service` | Runs one workload |
-
-The module does not write a udev rule for each serial, because the serial is
-unknown at build time. One rule matches every Android USB device, and the
-attach unit matches the serial at run time.
-
-The module gives each workload unit four things:
-
-1. **State requirements.** `requires` is merged into the declaration of the
-   target device.
-2. **Start order.** The workload starts after the reconcile unit of its
-   device.
-3. **Connection details.** A small wrapper reads `serialFile`, sets
-   `ANDROID_SERIAL`, and runs the command with `ANDROID_ADB_SERVER_PORT`. The
-   serial value never appears in the unit definition.
-4. **Exclusive access.** Each device has one `/run/puppetroid/<name>.lock`.
-   Reconcile holds a `flock` on it while it applies actions. A workload holds
-   it while it drives the phone.
-
-A workload checks the state inside apps. At start, the workload checks its own
-preconditions, such as a login. If a precondition fails, the workload exits
-with an error, and systemd shows the failure.
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON |
+| udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time |
+| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660. Adapters reach it through the group |
 
 ## Build order
 
 | Step | Content | Done when |
 | --- | --- | --- |
-| 1 | The `serialFile` and `settings` device options, the types, the `settings` resource, and the CLI | On a real phone, `plan` exits 0 after a second `apply`, and `plan` reports a setting that someone changed on the phone |
+| 1 | The serial variables, the `settings` device option, the types, the `settings` resource, and the CLI in direct mode | On a real phone, `plan --direct` exits 0 after a second `apply --direct`, and `plan --direct` reports a setting that someone changed on the phone |
 | 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
-| 3 | The reconcile unit and timer, the attach unit, and `status.json` | A setting that someone changed on the phone returns to the declared value at the next timer run |
-| 4 | The `workloads` options, start order, the wrapper, and the lock | A test workload makes an app install through `requires` and starts only after reconcile finishes |
-| When needed | A Python helper for workloads: the lock, ADBKeyBoard input, and UI dump parsing | The first real workload shows that it needs the helper |
+| 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json`, and the Nix module | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
+| 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
+| With the first adapter | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
 
 ## Open decisions
 
 | Decision | Recommendation |
 | --- | --- |
-| When to reinstall after `apk` changes | Read the versionCode with `aapt2` at Nix build time and put it in the config JSON. Reconcile compares numbers only |
-| An installed version newer than the declared one | Do not downgrade. Report `DIFFERS`. A downgrade can require wiping app data |
-| A workload that holds the lock for a long time | Reconcile does not wait and records `LOCKED` |
+| A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
+| The lease timeout | Short enough that reconcile is not held off for long. No number has evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
-| udev and the attach unit | Not yet checked on Android devices |
+| The udev rule | Not yet checked on Android devices |
+| A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
+| Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |
