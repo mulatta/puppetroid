@@ -5,6 +5,7 @@ from typing import Protocol, assert_never
 from .model import (
     SCOPES,
     Action,
+    AddWifi,
     AppOpKey,
     AppState,
     Desired,
@@ -21,6 +22,7 @@ from .model import (
     Phase,
     PutSetting,
     Reason,
+    RemoveWifi,
     Revoke,
     Scope,
     SetAppOp,
@@ -39,6 +41,7 @@ from .parse import (
     parse_permissions,
     parse_settings_get,
     parse_settings_list,
+    parse_suggestions,
 )
 
 USER = "0"
@@ -59,6 +62,8 @@ class Outcome:
 
 class Phone(Protocol):
     def shell(self, *args: str) -> str: ...
+
+    def shell_stdin(self, *args: str) -> str: ...
 
     def install(self, apk: Path) -> None: ...
 
@@ -92,6 +97,10 @@ def read_input_method(phone: Phone) -> str | None:
 
 def read_panel(phone: Phone) -> PanelState:
     return parse_panel(phone.shell("dumpsys", "SurfaceFlinger", "--displays"))
+
+
+def read_suggestions(phone: Phone) -> frozenset[str]:
+    return frozenset(parse_suggestions(phone.shell("cmd", "wifi", "list-suggestions")))
 
 
 def read_permissions(phone: Phone, package: Package) -> PackagePermissions:
@@ -152,6 +161,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         settings=settings,
         input_method=read_input_method(phone) if desired.input_method else None,
         panel=read_panel(phone) if desired.panel else None,
+        wifi=read_suggestions(phone) if desired.wifi else frozenset(),
     )
 
 
@@ -180,6 +190,18 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("settings", "--user", USER, "put", namespace, key, value)
         case SetPanel(state):
             phone.set_panel(state == "on")
+        case AddWifi(network=network):
+            psk = [network.psk] if network.psk else []
+            phone.shell_stdin(
+                "cmd",
+                "wifi",
+                "add-suggestion",
+                network.ssid or "",
+                network.security,
+                *psk,
+            )
+        case RemoveWifi(ssid):
+            phone.shell_stdin("cmd", "wifi", "remove-suggestion", ssid)
         case _:
             assert_never(action)
 

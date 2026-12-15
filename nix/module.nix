@@ -106,6 +106,32 @@ let
         example = "com.android.adbkeyboard/.AdbIME";
         description = "The component name of the default input method.";
       };
+      wifi = mkOption {
+        type = types.attrsOf (
+          types.submodule {
+            options.security = mkOption {
+              type = types.enum [
+                "open"
+                "owe"
+                "wpa2"
+                "wpa3"
+              ];
+              description = "The security type of the network.";
+            };
+          }
+        );
+        default = { };
+        example = {
+          home.security = "wpa2";
+        };
+        description = ''
+          Wi-Fi networks by label, which the owner keeps suggested to the phone.
+          The SSID and passphrase of label `<label>` come from
+          `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK` in
+          {option}`puppetroid.environmentFile`. Other networks that adb suggested
+          are removed.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -134,6 +160,7 @@ let
           appops
           settings
           ;
+        wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
         apps = lib.mapAttrs (
           _: app: { inherit (app) state; } // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
         ) d.apps;
@@ -156,7 +183,8 @@ in
       example = "/run/secrets/puppetroid.env";
       description = ''
         A file of `NAME=value` lines outside the store that holds
-        `PUPPETROID_SERIAL_<NAME>` for each device and `ADB_VENDOR_KEYS`.
+        `PUPPETROID_SERIAL_<NAME>` for each device, the Wi-Fi variables of
+        each `wifi` label, and `ADB_VENDOR_KEYS`.
       '';
     };
     interval = mkOption {
@@ -181,7 +209,16 @@ in
     ++ map (name: {
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
-    }) (lib.attrNames cfg.devices);
+    }) (lib.attrNames cfg.devices)
+    ++ lib.concatLists (
+      lib.mapAttrsToList (
+        name: d:
+        map (label: {
+          assertion = builtins.match "[a-z][a-z0-9_]*" label != null;
+          message = "puppetroid.devices.${name}.wifi.${label}: a label matches [a-z][a-z0-9_]*.";
+        }) (lib.attrNames d.wifi)
+      ) cfg.devices
+    );
 
     users.users.puppetroid = {
       isSystemUser = true;

@@ -153,6 +153,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     };
     settings.global.stay_on_while_plugged_in = "3";
     inputMethod = "com.android.adbkeyboard/.AdbIME";
+    wifi.home.security = "wpa2";
     panel = "off";
     idleScreen = "home";
   };
@@ -180,6 +181,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system` |
 | `inputMethod` | The component name of the default input method |
+| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
 
@@ -241,6 +243,7 @@ the same variables from the shell.
 | Variable | Holds | Read by |
 | --- | --- | --- |
 | `PUPPETROID_SERIAL_<NAME>` | The serial of device `<name>`, with the name in upper case | The owner, and the CLI in direct mode |
+| `PUPPETROID_WIFI_<LABEL>_SSID`, `PUPPETROID_WIFI_<LABEL>_PSK` | The SSID and passphrase of the Wi-Fi network `<label>`, with the label in upper case. An SSID names a place, so it stays out of the repository too | The owner, and the CLI in direct mode |
 | `ADB_VENDOR_KEYS` | The path to the private key that the phones authorized. adb itself reads this variable | The adb server that the owner starts |
 
 Adapters receive neither variable. They name a device, and the owner resolves
@@ -287,6 +290,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
+| Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
 | Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
@@ -339,6 +343,7 @@ class Desired:
     settings: Mapping[tuple[Namespace, str], str]
     input_method: str | None
     panel: Literal["on", "off"] | None
+    wifi: Mapping[str, WifiNetwork]
 
 @dataclass(frozen=True)
 class Observed:
@@ -349,8 +354,9 @@ class Observed:
     settings: Mapping[tuple[Namespace, str], str | None]
     input_method: str | None
     panel: Literal["on", "off"] | None
+    wifi: AbstractSet[str]
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel | AddWifi | RemoveWifi
 
 @dataclass(frozen=True)
 class Finding:
@@ -378,7 +384,7 @@ def apply(device: Device, action: Action) -> None: ...
   reports a missing case.
 - Actions apply in fixed phases: app actions first (install, enable,
   disable, and uninstall), then permissions and app ops, then the input
-  method, then settings, then the panel. Each action type names its phase. When an app
+  method, then settings, then Wi-Fi, then the panel. Each action type names its phase. When an app
   action ran, reconcile reads the state again and computes `diff` again
   before the next phase, because an install can reset the app's permissions
   and app ops.
@@ -389,6 +395,17 @@ def apply(device: Device, action: Action) -> None: ...
   comes before the service's delayed write.
 - Setting the input method runs `ime enable` and then `ime set`, because
   `ime set` refuses an input method that is not enabled.
+- Adding a Wi-Fi network runs `cmd wifi add-suggestion <ssid> <security>
+  [<passphrase>]`, and removing one runs `cmd wifi remove-suggestion`. The
+  command goes to `adb shell` on standard input, not as arguments, because
+  every user on the host can read the arguments of a running process. On
+  Android 14, `cmd wifi add-network` and `connect-network` refuse the shell
+  user, and `add-suggestion` is the command left to it. The phone treats the
+  suggestions of `com.android.shell` as approved by the user, which was
+  checked on the test phone and on the emulator, connects to a suggested
+  network on its own, and keeps the suggestions across a reboot. adb cannot
+  read a stored passphrase, so a changed passphrase does not show as a
+  difference.
 - Setting the panel runs scrcpy's server without the scrcpy client. The
   package carries the server jar of nixpkgs' `scrcpy`, alone, and the
   version string that the server requires of its client. puppetroid pushes
@@ -417,6 +434,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
 | `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
+| `NO_SECRET` | A variable that an item needs, such as a Wi-Fi SSID or passphrase, is unset or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
 | `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
@@ -772,5 +790,6 @@ Every command prints for people by default and prints JSON with `--json`.
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
+| A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

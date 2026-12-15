@@ -48,6 +48,7 @@ testers.runNixOSTest {
             puppetroid_fight = "declared";
           };
           panel = "off";
+          wifi.emulator.security = "open";
         };
       };
 
@@ -56,6 +57,7 @@ testers.runNixOSTest {
 
       environment.etc."puppetroid.env".text = ''
         PUPPETROID_SERIAL_PHONE=emulator-5554
+        PUPPETROID_WIFI_EMULATOR_SSID=AndroidWifi
         ADB_VENDOR_KEYS=${adbkey}/adbkey
       '';
 
@@ -115,6 +117,12 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} shell settings put global puppetroid_test drifted")
         machine.wait_until_succeeds(get, timeout=120)
         machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (interval)'")
+
+    with subtest("a declared network is suggested and a stray one goes"):
+        suggested = f"{adb} shell cmd wifi list-suggestions"
+        machine.wait_until_succeeds(f"{suggested} | grep -q '^AndroidWifi '", timeout=60)
+        machine.succeed(f"echo 'cmd wifi add-suggestion stray wpa2 strayphrase' | {adb} shell")
+        machine.wait_until_succeeds(f"! {suggested} | grep -q '^stray '", timeout=60)
 
     with subtest("a panel declared off is off"):
         machine.wait_until_succeeds(panel, timeout=60)

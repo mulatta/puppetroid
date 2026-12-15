@@ -1,4 +1,6 @@
+import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from .model import (
     PERMISSION_TARGETS,
     SCOPES,
     UNLISTED,
+    WIFI_SECURITIES,
     Apk,
     AppOpKey,
     AppOpMode,
@@ -21,6 +24,7 @@ from .model import (
     PermissionKey,
     PermissionTarget,
     SettingKey,
+    WifiNetwork,
 )
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -119,7 +123,24 @@ def _appops(value: Any, where: str) -> dict[AppOpKey, AppOpMode]:
     return appops
 
 
-def _device(value: Any, where: str) -> Desired:
+def _wifi(value: Any, where: str, environ: Mapping[str, str]) -> dict[str, WifiNetwork]:
+    networks: dict[str, WifiNetwork] = {}
+    for label, spec in _object(value, where).items():
+        at = f"{where}.{label}"
+        if not DEVICE_NAME.fullmatch(label):
+            raise ConfigError(f"{at}: label must match {DEVICE_NAME.pattern}")
+        fields = _fields(spec, at, {"security"})
+        security = _choice(fields.get("security"), WIFI_SECURITIES, f"{at}.security")
+        prefix = f"PUPPETROID_WIFI_{label.upper()}"
+        networks[label] = WifiNetwork(
+            security,
+            environ.get(f"{prefix}_SSID") or None,
+            environ.get(f"{prefix}_PSK") or None,
+        )
+    return networks
+
+
+def _device(value: Any, where: str, environ: Mapping[str, str]) -> Desired:
     fields = _fields(
         value,
         where,
@@ -131,6 +152,7 @@ def _device(value: Any, where: str) -> Desired:
             "settings",
             "inputMethod",
             "panel",
+            "wifi",
         },
     )
     input_method = fields.get("inputMethod")
@@ -147,10 +169,13 @@ def _device(value: Any, where: str) -> Desired:
         if input_method is None
         else _string(input_method, f"{where}.inputMethod"),
         panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
+        wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
     )
 
 
-def parse_config(value: Any) -> dict[str, Desired]:
+def parse_config(
+    value: Any, environ: Mapping[str, str] = os.environ
+) -> dict[str, Desired]:
     top = _object(value, "config")
     if top.get("version") != 1:
         raise ConfigError(f"config: unsupported version {top.get('version')!r}")
@@ -158,5 +183,5 @@ def parse_config(value: Any) -> dict[str, Desired]:
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
-        devices[name] = _device(device, f"devices.{name}")
+        devices[name] = _device(device, f"devices.{name}", environ)
     return devices

@@ -27,6 +27,7 @@ class FakePhone:
         input_method: str | None = None,
         op_defaults: dict[str, str] | None = None,
         panel: str = "on",
+        suggestions: AbstractSet[str] = frozenset(),
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -38,6 +39,10 @@ class FakePhone:
         self.input_method = input_method
         self.op_defaults = op_defaults if op_defaults is not None else {}
         self.panel = panel
+        self.suggestions: dict[str, tuple[str, str | None]] = {
+            ssid: ("open", None) for ssid in suggestions
+        }
+        self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
         self.reads = 0
 
@@ -61,6 +66,18 @@ class FakePhone:
             app = replace(app, enabled=current.enabled, runtime=current.runtime)
         self.apps[package] = replace(app, runtime=dict(app.runtime), appops={})
 
+    def shell_stdin(self, *args: str) -> str:
+        self.stdin_writes.append(args)
+        match args:
+            case ("cmd", "wifi", "add-suggestion", ssid, security, *psk):
+                if ssid not in self.stuck:
+                    self.suggestions[ssid] = (security, psk[0] if psk else None)
+            case ("cmd", "wifi", "remove-suggestion", ssid):
+                self.suggestions.pop(ssid, None)
+            case _:
+                raise AssertionError(args)
+        return ""
+
     def shell(self, *args: str) -> str:
         self.reads += 1
         match args:
@@ -83,6 +100,13 @@ class FakePhone:
                 return self._appops_get(target, op)
             case ("dumpsys", "package", package):
                 return self._dumpsys(package)
+            case ("cmd", "wifi", "list-suggestions"):
+                if not self.suggestions:
+                    return "No suggestions on this device\n"
+                return "SSID                         Security type(s)\n" + "".join(
+                    f"{ssid:<32} {security}\n"
+                    for ssid, (security, _) in self.suggestions.items()
+                )
             case ("dumpsys", "SurfaceFlinger", "--displays"):
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):

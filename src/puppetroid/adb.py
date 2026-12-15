@@ -23,7 +23,7 @@ class Adb:
     serial: str
 
     def _run(
-        self, *args: str, timeout: float | None = None
+        self, *args: str, timeout: float | None = None, stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
         try:
             return subprocess.run(
@@ -31,13 +31,16 @@ class Adb:
                 check=False,
                 capture_output=True,
                 text=True,
+                input=stdin,
                 timeout=TIMEOUT if timeout is None else timeout,
             )
         except subprocess.TimeoutExpired as e:
             raise CommandFailed(f"{self.name}: adb {args[0]} timed out") from e
 
-    def _check(self, *args: str, timeout: float | None = None) -> str:
-        result = self._run(*args, timeout=timeout)
+    def _check(
+        self, *args: str, timeout: float | None = None, stdin: str | None = None
+    ) -> str:
+        result = self._run(*args, timeout=timeout, stdin=stdin)
         if result.returncode != 0:
             message = (result.stderr or result.stdout).strip()
             raise CommandFailed(message.replace(self.serial, self.name))
@@ -45,6 +48,9 @@ class Adb:
 
     def shell(self, *args: str) -> str:
         return self._check("shell", shlex.join(args))
+
+    def shell_stdin(self, *args: str) -> str:
+        return self._check("shell", stdin=shlex.join(args) + "\n")
 
     def install(self, apk: Path) -> None:
         self._check("install", "-r", "--user", USER, str(apk), timeout=INSTALL_TIMEOUT)

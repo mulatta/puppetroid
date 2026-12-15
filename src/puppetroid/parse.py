@@ -32,6 +32,13 @@ def parse_panel(text: str) -> PanelState:
     return "off" if all(mode.upper() == "OFF" for mode in modes) else "on"
 
 
+def parse_suggestions(text: str) -> set[str]:
+    lines = text.splitlines()
+    if not lines or lines[0].startswith("No suggestions"):
+        return set()
+    return {line.rsplit(None, 1)[0] for line in lines[1:] if line.strip()}
+
+
 def parse_package_names(text: str) -> set[Package]:
     return {
         Package(line.removeprefix("package:").split()[0])

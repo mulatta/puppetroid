@@ -30,6 +30,8 @@ type Unlisted = Literal["keep", "remove"]
 UNLISTED: tuple[Unlisted, ...] = ("keep", "remove")
 type PanelState = Literal["on", "off"]
 PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
+type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
+WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,18 @@ class Apk:
 class AppSpec:
     state: AppTarget
     apk: Apk | None = None
+
+
+@dataclass(frozen=True)
+class WifiNetwork:
+    security: WifiSecurity
+    ssid: str | None
+    psk: str | None = field(default=None, repr=False)
+
+    @property
+    def resolved(self) -> bool:
+        needs_psk = self.security in ("wpa2", "wpa3")
+        return bool(self.ssid) and (bool(self.psk) or not needs_psk)
 
 
 @dataclass(frozen=True)
@@ -60,6 +74,7 @@ class Desired:
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
     panel: PanelState | None = None
+    wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -72,6 +87,7 @@ class Observed:
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
     panel: PanelState | None = None
+    wifi: AbstractSet[str] = frozenset()
 
 
 class Phase(IntEnum):
@@ -79,7 +95,8 @@ class Phase(IntEnum):
     GRANTS = 2
     INPUT_METHOD = 3
     SETTINGS = 4
-    PANEL = 5
+    NETWORK = 5
+    PANEL = 6
 
 
 @dataclass(frozen=True)
@@ -237,6 +254,30 @@ class SetPanel:
         return self.state
 
 
+@dataclass(frozen=True)
+class AddWifi:
+    phase: ClassVar[Phase] = Phase.NETWORK
+    verb: ClassVar[str] = "add_wifi"
+    current: ClassVar[str] = "absent"
+    desired: ClassVar[str] = "present"
+    label: str
+    network: WifiNetwork
+
+    @property
+    def path(self) -> str:
+        return f"wifi.{self.label}"
+
+
+@dataclass(frozen=True)
+class RemoveWifi:
+    phase: ClassVar[Phase] = Phase.NETWORK
+    verb: ClassVar[str] = "remove_wifi"
+    path: ClassVar[str] = "wifi"
+    current: ClassVar[str] = "unlisted"
+    desired: ClassVar[str] = "absent"
+    ssid: str
+
+
 type Action = (
     Install
     | Uninstall
@@ -248,6 +289,8 @@ type Action = (
     | SetInputMethod
     | PutSetting
     | SetPanel
+    | AddWifi
+    | RemoveWifi
 )
 
 
@@ -260,6 +303,7 @@ class Reason(StrEnum):
     UNAUTHORIZED = "UNAUTHORIZED"
     DEVICE_GONE = "DEVICE_GONE"
     NO_SERIAL = "NO_SERIAL"
+    NO_SECRET = "NO_SECRET"
     REVERTED = "REVERTED"
 
 
@@ -311,6 +355,10 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         for (ns, key), value in desired.settings.items()
         if observed.settings.get((ns, key)) != value
     ]
+    if desired.wifi:
+        wifi_actions, wifi_findings = _wifi(desired.wifi, observed.wifi)
+        actions += wifi_actions
+        findings += wifi_findings
     if desired.panel and desired.panel != observed.panel:
         actions.append(SetPanel(desired.panel, observed.panel))
     return sorted(actions, key=lambda a: a.phase), findings
@@ -323,6 +371,26 @@ def referenced(desired: Desired) -> set[Package]:
     if desired.input_method:
         packages.add(Package(desired.input_method.split("/")[0]))
     return packages
+
+
+def _wifi(
+    declared: Mapping[str, WifiNetwork], suggested: AbstractSet[str]
+) -> tuple[list[Action], list[Finding]]:
+    unresolved = [
+        Finding(f"wifi.{label}", Reason.NO_SECRET)
+        for label, network in declared.items()
+        if not network.resolved
+    ]
+    if unresolved:
+        return [], unresolved
+    ssids = {network.ssid for network in declared.values()}
+    actions: list[Action] = [
+        AddWifi(label, network)
+        for label, network in declared.items()
+        if network.ssid not in suggested
+    ]
+    actions += [RemoveWifi(ssid) for ssid in sorted(suggested - ssids)]
+    return actions, []
 
 
 def _permission(

@@ -22,6 +22,8 @@ args = sys.argv[1:]
 if args[2:] == ["shell", "slow"]:
     import time
     time.sleep(30)
+if args[2:] == ["shell"]:
+    args.append(sys.stdin.read())
 if args[2:] == ["shell", "missing"]:
     sys.stderr.write(f"adb: device '{args[1]}' not found\\n")
     sys.exit(1)
@@ -46,6 +48,12 @@ class AdbCommands(unittest.TestCase):
         self.assertEqual(
             shlex.split(args[3]), ["settings", "put", "system", "k", value]
         )
+
+    def test_stdin_shell_keeps_its_arguments_off_the_command_line(self):
+        args = json.loads(self.adb.shell_stdin("cmd", "wifi", "add", "pass word"))
+        self.assertEqual(args[:3], ["-s", SERIAL, "shell"])
+        self.assertEqual(shlex.split(args[3]), ["cmd", "wifi", "add", "pass word"])
+        self.assertEqual(len(args), 4)
 
     def test_error_names_the_device_not_the_serial(self):
         with self.assertRaises(CommandFailed) as raised:
