@@ -75,8 +75,11 @@ puppetroid does not do these things:
 - The code uses the Python standard library only.
 - puppetroid does not depend on a secret manager or a deployment tool. Every
   secret and credential reaches puppetroid through an environment variable.
-- An adb command that the owner gives up on, at its timeout or when the adb
-  server stops, also stops on the phone. Not yet checked on a phone.
+- An adb command that the owner gives up on also stops on the phone. Checked
+  on one Android 14 phone over USB. Killing the adb client stops the command
+  within 2 seconds. Unplugging the cable stops it within 1 second. Killing the
+  adb server leaves it running until a new server connects, and it is gone
+  before the first command over that connection.
 
 ## Prior art
 
