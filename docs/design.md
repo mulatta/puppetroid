@@ -445,8 +445,29 @@ remains. The owner is the only writer of the file. The file holds:
 - The hash of the applied config JSON and the time of the run.
 - The `Finding` list of the device.
 - The last health report of each adapter of the device.
-- A count of consecutive reverts for each item. When a count passes a limit,
-  puppetroid reports `REVERTED` and applies that item less often.
+- `reverts`, a count of consecutive reverts for each item that has one. See
+  [Reverts](#reverts).
+
+### Reverts
+
+An item reverts when a run applied it and the item no longer differed at
+the end of that run, and the next run finds it differing again. The owner
+counts consecutive reverts for each item of each device:
+
+- A revert adds one. A run that finds a fixed item still in its declared
+  state removes the item's count.
+- A run that could not read the phone, because it is gone, unauthorized, or
+  a command failed before the read, leaves every count alone.
+- A count of 3 or more holds the item. A run started by the schedule or by
+  the panel check does not apply a held item and reports it as `REVERTED`
+  with its current and declared value. A run started by the owner's start,
+  by a phone that connects, or by a config reload applies every item, so a
+  held item gets one more try at those moments.
+- A config that loads clears every count, because the declaration changed.
+- The counts live in the owner's memory, so a restart clears them.
+- The panel is never counted. The phone turns it on whenever it wakes, which
+  is not an app fighting the declaration, and holding it would leave the
+  panel lit.
 
 ## The owner
 

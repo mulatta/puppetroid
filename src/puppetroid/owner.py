@@ -6,7 +6,7 @@ import signal
 import socket
 import sys
 from collections.abc import AsyncIterator, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -14,10 +14,14 @@ from pathlib import Path
 from .adb import connect
 from .config import ConfigError, parse_config
 from .model import Desired, Finding, Reason
-from .reconcile import CommandFailed, read_panel, reconcile
+from .reconcile import CommandFailed, Outcome, read_panel, reconcile_run
 
-type Run = Callable[[str, Desired], list[Finding]]
+type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
+
+LIMIT = 3
+UNCOUNTED = frozenset({"panel"})
+SCHEDULED = frozenset({"interval", "panel"})
 
 PANEL_CHECK = 10
 
@@ -67,12 +71,31 @@ class DeviceTurn:
         return False
 
 
-def run_device(name: str, desired: Desired) -> list[Finding]:
+@dataclass
+class Reverts:
+    counts: dict[str, int] = field(default_factory=dict)
+    fixed: frozenset[str] = frozenset()
+
+    def held(self) -> frozenset[str]:
+        return frozenset(path for path, n in self.counts.items() if n >= LIMIT)
+
+    def update(self, outcome: Outcome) -> None:
+        if not outcome.observed:
+            return
+        for path in self.fixed:
+            if path in outcome.differed:
+                self.counts[path] = self.counts.get(path, 0) + 1
+            else:
+                self.counts.pop(path, None)
+        self.fixed = outcome.fixed - UNCOUNTED
+
+
+def run_device(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
     phone = connect(name)
     if isinstance(phone, Finding):
-        return [phone]
+        return Outcome([phone], observed=False)
     phone.wait_booted()
-    return reconcile(phone, desired)
+    return reconcile_run(phone, desired, hold)
 
 
 def panel_lit(name: str) -> bool:
@@ -100,6 +123,8 @@ class Owner:
         self.run = run
         self.panel_lit = panel_lit
         self.panel_failed: set[str] = set()
+        self.reverts: dict[str, Reverts] = {}
+        self.forced: set[str] = set()
         self.devices: dict[str, Desired] = {}
         self.config_hash = ""
         self.config_error: str | None = None
@@ -118,12 +143,15 @@ class Owner:
         self.devices = devices
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
+        self.reverts.clear()
         return True
 
     def request(self, name: str, cause: str) -> None:
         if name not in self.devices:
             return
         log(f"{name}: reconcile requested ({cause})")
+        if cause not in SCHEDULED:
+            self.forced.add(name)
         if self.turns.setdefault(name, DeviceTurn()).request():
             task = asyncio.create_task(self._runs(name))
             self.tasks.add(task)
@@ -169,16 +197,24 @@ class Owner:
     async def _runs(self, name: str) -> None:
         while True:
             desired = self.devices.get(name)
+            reverts = self.reverts.setdefault(name, Reverts())
+            hold = frozenset() if name in self.forced else reverts.held()
+            self.forced.discard(name)
             if desired is not None:
-                await asyncio.to_thread(self._run_once, name, desired)
+                await asyncio.to_thread(self._run_once, name, desired, hold)
             if not self.turns[name].finish():
                 return
 
-    def _run_once(self, name: str, desired: Desired) -> None:
+    def _run_once(self, name: str, desired: Desired, hold: frozenset[str]) -> None:
         try:
-            findings = self.run(name, desired)
+            outcome = self.run(name, desired, hold)
         except (CommandFailed, ValueError, OSError) as e:
-            findings = [Finding("", Reason.COMMAND_FAILED, detail=str(e))]
+            outcome = Outcome(
+                [Finding("", Reason.COMMAND_FAILED, detail=str(e))], observed=False
+            )
+        findings = outcome.findings
+        reverts = self.reverts.setdefault(name, Reverts())
+        reverts.update(outcome)
         log(f"{name}: run ended with {len(findings)} finding(s)")
         if any(f.path == "panel" for f in findings):
             self.panel_failed.add(name)
@@ -189,6 +225,8 @@ class Owner:
             "time": datetime.now(UTC).isoformat(timespec="seconds"),
             "findings": [asdict(f) for f in findings],
         }
+        if reverts.counts:
+            status["reverts"] = dict(sorted(reverts.counts.items()))
         if self.config_error:
             status["configError"] = self.config_error
         write_status(self.state / name, status)

@@ -10,10 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 from puppetroid.model import Desired, Finding, Reason
-from puppetroid.owner import DeviceTurn, Owner, parse_devices, read_frames
-from puppetroid.reconcile import CommandFailed
+from puppetroid.owner import LIMIT, DeviceTurn, Owner, parse_devices, read_frames
+from puppetroid.reconcile import CommandFailed, Outcome
 
 SERIAL = "TESTSERIAL01"
+K = "settings.global.k"
 CONFIG = {"version": 1, "devices": {"phone": {"settings": {"global": {"k": "1"}}}}}
 
 
@@ -70,10 +71,10 @@ class OwnerRuns(unittest.TestCase):
         self.release = threading.Event()
         self.release.set()
 
-    def run_device(self, name: str, desired: Desired) -> list[Finding]:
+    def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
         self.release.wait()
         self.runs.append(name)
-        return [Finding("settings.global.k", Reason.DIFFERS, "0", "1")]
+        return Outcome([Finding("settings.global.k", Reason.DIFFERS, "0", "1")])
 
     def owner(self) -> Owner:
         owner = Owner(self.config, self.state, run=self.run_device)
@@ -149,7 +150,7 @@ class OwnerRuns(unittest.TestCase):
         self.assertIn("configError", self.status())
 
     def test_a_failing_run_is_recorded_and_the_owner_goes_on(self):
-        def broken(name: str, desired: Desired) -> list[Finding]:
+        def broken(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
             raise CommandFailed("phone: boom")
 
         async def go():
@@ -175,9 +176,9 @@ class PanelChecks(unittest.TestCase):
         self.lit = True
         self.findings: list[Finding] = []
 
-    def run_device(self, name: str, desired: Desired) -> list[Finding]:
+    def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
         self.runs.append(name)
-        return self.findings
+        return Outcome(self.findings)
 
     def panel_lit(self, name: str) -> bool:
         self.checked.append(name)
@@ -216,6 +217,53 @@ class PanelChecks(unittest.TestCase):
         self.findings = [Finding("panel", Reason.DIFFERS, "on", "off")]
         self.check("off", times=3)
         self.assertEqual(self.runs, ["phone"])
+
+
+class Holding(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = root / "config.json"
+        self.config.write_text(json.dumps(CONFIG))
+        self.state = root / "state"
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.holds: list[frozenset[str]] = []
+
+    def fighting(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
+        self.holds.append(hold)
+        if K in hold:
+            return Outcome([Finding(K, Reason.REVERTED, "0", "1")], frozenset({K}))
+        return Outcome([], frozenset({K}), frozenset({K}))
+
+    def runs(self, *causes: str, reload: bool = False) -> dict:
+        async def go():
+            owner = Owner(self.config, self.state, run=self.fighting)
+            owner.load()
+            for cause in causes:
+                owner.request("phone", cause)
+                await owner.settle()
+            if reload:
+                owner.load()
+                owner.request("phone", "interval")
+                await owner.settle()
+
+        asyncio.run(go())
+        return json.loads((self.state / "phone" / "status.json").read_text())
+
+    def test_a_scheduled_run_holds_an_item_past_the_limit(self):
+        status = self.runs(*["interval"] * (LIMIT + 2))
+        self.assertEqual(self.holds[-1], {K})
+        self.assertEqual(self.holds[:-1], [frozenset()] * (LIMIT + 1))
+        self.assertEqual(status["findings"][0]["reason"], "REVERTED")
+        self.assertEqual(status["reverts"], {K: LIMIT + 1})
+
+    def test_a_connected_phone_gets_every_item_applied(self):
+        self.runs(*["interval"] * (LIMIT + 1), "connected")
+        self.assertEqual(self.holds[-1], frozenset())
+
+    def test_a_reload_starts_the_counts_again(self):
+        status = self.runs(*["interval"] * (LIMIT + 1), reload=True)
+        self.assertEqual(self.holds[-1], frozenset())
+        self.assertNotIn("reverts", status)
 
 
 if __name__ == "__main__":

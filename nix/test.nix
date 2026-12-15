@@ -43,7 +43,10 @@ testers.runNixOSTest {
         interval = 20;
         environmentFile = "/etc/puppetroid.env";
         devices.phone = {
-          settings.global.puppetroid_test = "declared";
+          settings.global = {
+            puppetroid_test = "declared";
+            puppetroid_fight = "declared";
+          };
           panel = "off";
         };
       };
@@ -131,5 +134,18 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} reconnect")
         machine.wait_until_succeeds(get, timeout=60)
         machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (connected)'")
+
+    with subtest("an item that the phone changes after each run reaches REVERTED"):
+        ended = "journalctl -u puppetroid -o cat | grep -c 'phone: run ended'"
+        for _ in range(5):
+            runs = int(machine.succeed(ended))
+            machine.wait_until_succeeds(f"[ $({ended}) -gt {runs} ]", timeout=60)
+            machine.succeed(f"{adb} shell settings put global puppetroid_fight drifted")
+        machine.wait_until_succeeds(
+            "jq -e '.findings[] | select(.reason == \"REVERTED\" and .path == \"settings.global.puppetroid_fight\")' "
+            "/var/lib/puppetroid/phone/status.json",
+            timeout=60,
+        )
+        machine.succeed(f"{adb} shell settings get global puppetroid_fight | grep -x drifted")
   '';
 }

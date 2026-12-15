@@ -260,6 +260,7 @@ class Reason(StrEnum):
     UNAUTHORIZED = "UNAUTHORIZED"
     DEVICE_GONE = "DEVICE_GONE"
     NO_SERIAL = "NO_SERIAL"
+    REVERTED = "REVERTED"
 
 
 @dataclass(frozen=True)

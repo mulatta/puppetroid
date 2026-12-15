@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, assert_never
 
@@ -46,6 +47,14 @@ NOBODY_UID = "9999"
 
 class CommandFailed(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Outcome:
+    findings: list[Finding]
+    differed: frozenset[str] = frozenset()
+    fixed: frozenset[str] = frozenset()
+    observed: bool = True
 
 
 class Phone(Protocol):
@@ -196,23 +205,44 @@ def _apply_all(phone: Phone, actions: list[Action]) -> list[Finding]:
 
 
 def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
+    return reconcile_run(phone, desired).findings
+
+
+def reconcile_run(
+    phone: Phone, desired: Desired, hold: frozenset[str] = frozenset()
+) -> Outcome:
     actions, findings = diff(desired, observe(phone, desired))
+    differed = frozenset(a.path for a in actions)
+    held = [
+        Finding(a.path, Reason.REVERTED, a.current, a.desired)
+        for a in actions
+        if a.path in hold
+    ]
+    actions = [a for a in actions if a.path not in hold]
     if not actions:
-        return findings
+        return Outcome(held + findings, differed)
     failed: list[Finding] = []
+    applied: set[str] = set()
     for phase in Phase:
         todo = [a for a in actions if a.phase is phase]
+        applied |= {a.path for a in todo}
         failed += _apply_all(phone, todo)
         if todo and phase is Phase.APPS:
             actions, _ = diff(desired, observe(phone, desired))
+            actions = [a for a in actions if a.path not in hold]
     actions, findings = diff(desired, observe(phone, desired))
+    actions = [a for a in actions if a.path not in hold]
     failed_paths = {f.path for f in failed}
-    return (
-        failed
+    remaining = {a.path for a in actions} | failed_paths
+    return Outcome(
+        held
+        + failed
         + findings
         + [
             Finding(a.path, Reason.DIFFERS, a.current, a.desired)
             for a in actions
             if a.path not in failed_paths
-        ]
+        ],
+        differed,
+        frozenset(applied - remaining),
     )
