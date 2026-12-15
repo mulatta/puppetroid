@@ -1,4 +1,6 @@
 import struct
+import zipfile
+from pathlib import Path
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 VERSION_CODE = 0x0101021B
@@ -76,3 +78,10 @@ def axml(
     )
     chunks = _pool(strings, utf8) + resmap + namespace + element + ext + body
     return struct.pack("<HHI", 0x0003, 8, 8 + len(chunks)) + chunks
+
+
+def write_apk(path: Path, package: str, version_code: int) -> Path:
+    manifest = axml([("", VERSION_CODE, version_code), ("package", None, package)])
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+    return path

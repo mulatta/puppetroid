@@ -7,8 +7,8 @@ from pathlib import Path
 
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
-from .model import Desired, Finding, diff
-from .reconcile import CommandFailed, observe, reconcile
+from .model import NAMESPACES, Desired, Finding, diff
+from .reconcile import CommandFailed, observe, read_apps, read_settings, reconcile
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
@@ -46,16 +46,26 @@ def _phone(args: argparse.Namespace) -> Adb:
 
 
 def _observe(args: argparse.Namespace) -> int:
+    phone = _phone(args)
+    apps = {
+        package: {"state": "installed" if state.enabled else "disabled"}
+        for package, state in sorted(read_apps(phone).items())
+    }
     settings: dict[str, dict[str, str]] = {}
-    for (ns, key), value in observe(_phone(args)).settings.items():
-        settings.setdefault(ns, {})[key] = value
-    print(json.dumps({"settings": settings}, indent=None if args.json else 2))
+    for ns in NAMESPACES:
+        for (_, key), value in read_settings(phone, ns).items():
+            settings.setdefault(ns, {})[key] = value
+    print(
+        json.dumps(
+            {"apps": apps, "settings": settings}, indent=None if args.json else 2
+        )
+    )
     return NO_DIFF
 
 
 def _plan(args: argparse.Namespace) -> int:
     desired = _desired(args)
-    actions = diff(desired, observe(_phone(args)))
+    actions, findings = diff(desired, observe(_phone(args), desired))
     if args.json:
         print(
             json.dumps(
@@ -63,22 +73,24 @@ def _plan(args: argparse.Namespace) -> int:
                     "device": args.device,
                     "actions": [
                         {
-                            "action": "put_setting",
+                            "action": a.verb,
                             "path": a.path,
                             "current": a.current,
-                            "desired": a.value,
+                            "desired": a.desired,
                         }
                         for a in actions
                     ],
+                    "findings": [asdict(f) for f in findings],
                 }
             )
         )
     else:
         for a in actions:
-            print(f"{args.device}: put {a.path} {a.current!r} -> {a.value!r}")
-        if not actions:
+            print(f"{args.device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
+        _print_findings(args.device, findings, as_json=False)
+        if not actions and not findings:
             print(f"{args.device}: no changes")
-    return DIFFERS if actions else NO_DIFF
+    return DIFFERS if actions or findings else NO_DIFF
 
 
 def _apply(args: argparse.Namespace) -> int:

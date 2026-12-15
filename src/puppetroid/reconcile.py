@@ -1,16 +1,27 @@
-from typing import Protocol
+from pathlib import Path
+from typing import Protocol, assert_never
 
 from .model import (
-    NAMESPACES,
     Action,
+    AppState,
     Desired,
+    Disable,
+    Enable,
     Finding,
+    Install,
+    Namespace,
     Observed,
+    Package,
+    Phase,
     PutSetting,
     Reason,
+    SettingKey,
+    Uninstall,
     diff,
 )
-from .parse import parse_settings_list
+from .parse import parse_package_names, parse_package_versions, parse_settings_list
+
+USER = "0"
 
 
 class CommandFailed(Exception):
@@ -20,25 +31,57 @@ class CommandFailed(Exception):
 class Phone(Protocol):
     def shell(self, *args: str) -> str: ...
 
+    def install(self, apk: Path) -> None: ...
 
-def observe(phone: Phone, namespaces: tuple[str, ...] = NAMESPACES) -> Observed:
-    settings = {}
-    for ns in NAMESPACES:
-        if ns in namespaces:
-            settings |= parse_settings_list(ns, phone.shell("settings", "list", ns))
-    return Observed(settings=settings)
+
+def read_apps(phone: Phone) -> dict[Package, AppState]:
+    def listing(*flags: str) -> str:
+        return phone.shell("pm", "list", "packages", "--user", USER, *flags)
+
+    versions = parse_package_versions(listing("--show-versioncode"))
+    disabled = parse_package_names(listing("-d"))
+    third_party = parse_package_names(listing("-3"))
+    return {
+        package: AppState(version, package not in disabled, package in third_party)
+        for package, version in versions.items()
+    }
+
+
+def read_settings(phone: Phone, namespace: Namespace) -> dict[SettingKey, str]:
+    return parse_settings_list(
+        namespace, phone.shell("settings", "--user", USER, "list", namespace)
+    )
+
+
+def observe(phone: Phone, desired: Desired) -> Observed:
+    apps = read_apps(phone) if desired.apps or desired.unlisted == "remove" else {}
+    settings: dict[SettingKey, str] = {}
+    for ns in dict.fromkeys(ns for ns, _ in desired.settings):
+        settings |= read_settings(phone, ns)
+    return Observed(apps=apps, settings=settings)
 
 
 def apply(phone: Phone, action: Action) -> None:
     match action:
+        case Install(apk=apk):
+            phone.install(apk.path)
+        case Uninstall(package):
+            phone.shell("pm", "uninstall", "--user", USER, package)
+        case Enable(package):
+            phone.shell("pm", "enable", "--user", USER, package)
+        case Disable(package):
+            phone.shell("pm", "disable-user", "--user", USER, package)
         case PutSetting(namespace, key, value):
-            phone.shell("settings", "put", namespace, key, value)
+            phone.shell("settings", "--user", USER, "put", namespace, key, value)
+        case _:
+            assert_never(action)
 
 
-def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
-    namespaces = tuple({ns for ns, _ in desired.settings})
+def _apply_all(phone: Phone, actions: list[Action]) -> list[Finding]:
     failed: list[Finding] = []
-    for action in diff(desired, observe(phone, namespaces)):
+    for action in actions:
+        if action.path in {f.path for f in failed}:
+            continue
         try:
             apply(phone, action)
         except CommandFailed as e:
@@ -47,13 +90,31 @@ def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
                     action.path,
                     Reason.COMMAND_FAILED,
                     action.current,
-                    action.value,
+                    action.desired,
                     str(e),
                 )
             )
+    return failed
+
+
+def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
+    actions, findings = diff(desired, observe(phone, desired))
+    if not actions:
+        return findings
+    failed: list[Finding] = []
+    for phase in Phase:
+        todo = [a for a in actions if a.phase is phase]
+        failed += _apply_all(phone, todo)
+        if todo and phase is Phase.APPS:
+            actions, _ = diff(desired, observe(phone, desired))
+    actions, findings = diff(desired, observe(phone, desired))
     failed_paths = {f.path for f in failed}
-    return failed + [
-        Finding(a.path, Reason.DIFFERS, a.current, a.value)
-        for a in diff(desired, observe(phone, namespaces))
-        if a.path not in failed_paths
-    ]
+    return (
+        failed
+        + findings
+        + [
+            Finding(a.path, Reason.DIFFERS, a.current, a.desired)
+            for a in actions
+            if a.path not in failed_paths
+        ]
+    )

@@ -633,7 +633,7 @@ not know.
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their versionCode, the input method, and every setting. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, and every setting. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
 | `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
