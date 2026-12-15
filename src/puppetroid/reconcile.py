@@ -2,7 +2,9 @@ from pathlib import Path
 from typing import Protocol, assert_never
 
 from .model import (
+    SCOPES,
     Action,
+    AppOpKey,
     AppState,
     Desired,
     Disable,
@@ -18,6 +20,8 @@ from .model import (
     PutSetting,
     Reason,
     Revoke,
+    Scope,
+    SetAppOp,
     SetInputMethod,
     SettingKey,
     Uninstall,
@@ -25,6 +29,7 @@ from .model import (
 )
 from .parse import (
     PackagePermissions,
+    parse_appop,
     parse_package_names,
     parse_package_versions,
     parse_permissions,
@@ -33,6 +38,7 @@ from .parse import (
 )
 
 USER = "0"
+NOBODY_UID = "9999"
 
 
 class CommandFailed(Exception):
@@ -74,8 +80,28 @@ def read_permissions(phone: Phone, package: Package) -> PackagePermissions:
     return parse_permissions(package, phone.shell("dumpsys", "package", package))
 
 
+def read_appop(phone: Phone, package: Package, op: str) -> dict[AppOpKey, str]:
+    def get(target: str) -> str:
+        return phone.shell("cmd", "appops", "get", "--user", USER, target, op)
+
+    modes = parse_appop(op, get(package))
+    default = modes.default
+    if default is None and None in (modes.uid, modes.package):
+        default = parse_appop(op, get(NOBODY_UID)).default
+    current: dict[Scope, str | None] = {
+        "uid": modes.uid or default,
+        "package": modes.package or default,
+    }
+    return {(package, scope, op): mode for scope, mode in current.items() if mode}
+
+
 def observe(phone: Phone, desired: Desired) -> Observed:
-    needs_apps = desired.apps or desired.unlisted == "remove" or desired.permissions
+    needs_apps = (
+        desired.apps
+        or desired.unlisted == "remove"
+        or desired.permissions
+        or desired.appops
+    )
     apps = read_apps(phone) if needs_apps else {}
     permissions: dict[PermissionKey, bool] = {}
     install_permissions: set[PermissionKey] = set()
@@ -85,6 +111,17 @@ def observe(phone: Phone, desired: Desired) -> Observed:
             for permission, granted in held.runtime.items():
                 permissions[(package, permission)] = granted
             install_permissions |= {(package, p) for p in held.install}
+    appops: dict[AppOpKey, str] = {}
+    unreadable_appops: dict[AppOpKey, str] = {}
+    for package, op in dict.fromkeys(
+        (package, op) for package, _, op in desired.appops
+    ):
+        if package not in apps:
+            continue
+        try:
+            appops |= read_appop(phone, package, op)
+        except CommandFailed as e:
+            unreadable_appops |= {(package, scope, op): str(e) for scope in SCOPES}
     settings: dict[SettingKey, str] = {}
     for ns in dict.fromkeys(ns for ns, _ in desired.settings):
         settings |= read_settings(phone, ns)
@@ -92,6 +129,8 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         apps=apps,
         permissions=permissions,
         install_permissions=install_permissions,
+        appops=appops,
+        unreadable_appops=unreadable_appops,
         settings=settings,
         input_method=read_input_method(phone) if desired.input_method else None,
     )
@@ -111,6 +150,10 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("pm", "grant", "--user", USER, package, permission)
         case Revoke(package, permission):
             phone.shell("pm", "revoke", "--user", USER, package, permission)
+        case SetAppOp(package, scope, op, mode):
+            uid = ["--uid"] if scope == "uid" else []
+            phone.shell("cmd", "appops", "set", "--user", USER, *uid, package, op, mode)
+            phone.shell("cmd", "appops", "write-settings")
         case SetInputMethod(component):
             phone.shell("ime", "enable", "--user", USER, component)
             phone.shell("ime", "set", "--user", USER, component)

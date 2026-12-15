@@ -4,11 +4,15 @@ from typing import Any
 
 from .apk import ApkError, read_apk
 from .model import (
+    APP_OP_MODES,
     APP_TARGETS,
     NAMESPACES,
     PERMISSION_TARGETS,
+    SCOPES,
     UNLISTED,
     Apk,
+    AppOpKey,
+    AppOpMode,
     AppSpec,
     Desired,
     Package,
@@ -19,6 +23,7 @@ from .model import (
 )
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
+APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 
 
 class ConfigError(Exception):
@@ -95,11 +100,29 @@ def _permissions(value: Any, where: str) -> dict[PermissionKey, PermissionTarget
     return permissions
 
 
+def _appops(value: Any, where: str) -> dict[AppOpKey, AppOpMode]:
+    appops: dict[AppOpKey, AppOpMode] = {}
+    for package, scopes in _object(value, where).items():
+        fields = _fields(scopes, f"{where}.{package}", set(SCOPES))
+        for scope in SCOPES:
+            at = f"{where}.{package}.{scope}"
+            for op, mode in _object(fields.get(scope, {}), at).items():
+                if not APP_OP.fullmatch(op):
+                    raise ConfigError(
+                        f"{at}.{op}: name the op as appops prints it, "
+                        "such as RUN_IN_BACKGROUND"
+                    )
+                appops[(Package(package), scope, op)] = _choice(
+                    mode, APP_OP_MODES, f"{at}.{op}"
+                )
+    return appops
+
+
 def _device(value: Any, where: str) -> Desired:
     fields = _fields(
         value,
         where,
-        {"unlistedApps", "apps", "permissions", "settings", "inputMethod"},
+        {"unlistedApps", "apps", "permissions", "appops", "settings", "inputMethod"},
     )
     input_method = fields.get("inputMethod")
     return Desired(
@@ -108,6 +131,7 @@ def _device(value: Any, where: str) -> Desired:
             fields.get("unlistedApps", "keep"), UNLISTED, f"{where}.unlistedApps"
         ),
         permissions=_permissions(fields.get("permissions", {}), f"{where}.permissions"),
+        appops=_appops(fields.get("appops", {}), f"{where}.appops"),
         settings=_settings(fields.get("settings", {}), f"{where}.settings"),
         input_method=None
         if input_method is None

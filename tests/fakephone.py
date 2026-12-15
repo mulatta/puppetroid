@@ -11,6 +11,7 @@ class FakeApp:
     enabled: bool = True
     third_party: bool = True
     runtime: dict[str, bool] = field(default_factory=dict)
+    appops: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 class FakePhone:
@@ -24,6 +25,7 @@ class FakePhone:
         failing: AbstractSet[str] = frozenset(),
         imes: AbstractSet[str] = frozenset(),
         input_method: str | None = None,
+        op_defaults: dict[str, str] | None = None,
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -33,6 +35,7 @@ class FakePhone:
         self.imes = imes
         self.enabled_imes: set[str] = set()
         self.input_method = input_method
+        self.op_defaults = op_defaults if op_defaults is not None else {}
         self.writes: list[tuple[str, ...]] = []
         self.reads = 0
 
@@ -48,7 +51,7 @@ class FakePhone:
             return
         if current:
             app = replace(app, enabled=current.enabled, runtime=current.runtime)
-        self.apps[package] = replace(app, runtime=dict(app.runtime))
+        self.apps[package] = replace(app, runtime=dict(app.runtime), appops={})
 
     def shell(self, *args: str) -> str:
         self.reads += 1
@@ -68,6 +71,8 @@ class FakePhone:
                 )
             case ("settings", "--user", "0", "list", ns):
                 return "".join(f"{k}={v}\n" for k, v in self.settings[ns].items())
+            case ("cmd", "appops", "get", "--user", "0", target, op):
+                return self._appops_get(target, op)
             case ("dumpsys", "package", package):
                 return self._dumpsys(package)
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
@@ -88,6 +93,18 @@ class FakePhone:
                     raise CommandFailed(f"{perm} is not a changeable permission type")
                 if perm not in self.stuck:
                     app.runtime[perm] = verb == "grant"
+            case ("cmd", "appops", "set", "--user", "0", *rest):
+                *uid, package, op, mode = rest
+                modes = self._app(package).appops
+                key = ("uid" if uid == ["--uid"] else "package", op)
+                if op in self.stuck:
+                    pass
+                elif mode == self.op_defaults[op]:
+                    modes.pop(key, None)
+                else:
+                    modes[key] = mode
+            case ("cmd", "appops", "write-settings"):
+                pass
             case ("ime", "enable" | "set" as verb, "--user", "0", component):
                 if component not in self.imes:
                     raise CommandFailed(f"Unknown input method {component}")
@@ -103,6 +120,19 @@ class FakePhone:
             case _:
                 raise AssertionError(args)
         return ""
+
+    def _appops_get(self, target: str, op: str) -> str:
+        if op not in self.op_defaults:
+            raise CommandFailed(f"Unknown operation string: {op}")
+        modes = {} if target == "9999" else self._app(target).appops
+        lines = []
+        if ("uid", op) in modes:
+            lines.append(f"Uid mode: {op}: {modes['uid', op]}")
+        if ("package", op) in modes:
+            lines.append(f"{op}: {modes['package', op]}; time=+1m ago")
+        if not lines:
+            lines = ["No operations.", f"Default mode: {self.op_defaults[op]}"]
+        return "".join(f"{line}\n" for line in lines)
 
     def _dumpsys(self, package: str) -> str:
         app = self._app(package)

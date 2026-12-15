@@ -13,6 +13,17 @@ PERMISSION_TARGETS: tuple[PermissionTarget, ...] = ("grant", "deny")
 type Namespace = Literal["global", "secure", "system"]
 NAMESPACES: tuple[Namespace, ...] = ("global", "secure", "system")
 type SettingKey = tuple[Namespace, str]
+type Scope = Literal["uid", "package"]
+SCOPES: tuple[Scope, ...] = ("uid", "package")
+type AppOpKey = tuple[Package, Scope, str]
+type AppOpMode = Literal["allow", "ignore", "deny", "default", "foreground"]
+APP_OP_MODES: tuple[AppOpMode, ...] = (
+    "allow",
+    "ignore",
+    "deny",
+    "default",
+    "foreground",
+)
 type AppTarget = Literal["installed", "disabled", "absent"]
 APP_TARGETS: tuple[AppTarget, ...] = ("installed", "disabled", "absent")
 type Unlisted = Literal["keep", "remove"]
@@ -43,6 +54,7 @@ class Desired:
     apps: Mapping[Package, AppSpec] = field(default_factory=dict)
     unlisted: Unlisted = "keep"
     permissions: Mapping[PermissionKey, PermissionTarget] = field(default_factory=dict)
+    appops: Mapping[AppOpKey, AppOpMode] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
 
@@ -52,6 +64,8 @@ class Observed:
     apps: Mapping[Package, AppState] = field(default_factory=dict)
     permissions: Mapping[PermissionKey, bool] = field(default_factory=dict)
     install_permissions: AbstractSet[PermissionKey] = frozenset()
+    appops: Mapping[AppOpKey, str] = field(default_factory=dict)
+    unreadable_appops: Mapping[AppOpKey, str] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
 
@@ -174,6 +188,25 @@ class Revoke:
 
 
 @dataclass(frozen=True)
+class SetAppOp:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "set_appop"
+    package: Package
+    scope: Scope
+    op: str
+    mode: AppOpMode
+    current: str | None
+
+    @property
+    def path(self) -> str:
+        return f"appops.{self.package}.{self.scope}.{self.op}"
+
+    @property
+    def desired(self) -> str:
+        return self.mode
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -193,6 +226,7 @@ type Action = (
     | Disable
     | Grant
     | Revoke
+    | SetAppOp
     | SetInputMethod
     | PutSetting
 )
@@ -238,6 +272,18 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         )
         actions += permission_actions
         findings += finding
+    for key, mode in desired.appops.items():
+        package, scope, op = key
+        path = f"appops.{package}.{scope}.{op}"
+        current = observed.appops.get(key)
+        if key in observed.unreadable_appops:
+            detail = observed.unreadable_appops[key]
+            findings.append(Finding(path, Reason.COMMAND_FAILED, None, mode, detail))
+        elif package not in observed.apps and package not in installing:
+            if mode in ("allow", "foreground"):
+                findings.append(Finding(path, Reason.NO_PACKAGE, "absent", mode))
+        elif current != mode:
+            actions.append(SetAppOp(package, scope, op, mode, current))
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
@@ -249,7 +295,9 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
 
 
 def referenced(desired: Desired) -> set[Package]:
-    packages = set(desired.apps) | {package for package, _ in desired.permissions}
+    packages = set(desired.apps)
+    packages |= {package for package, _ in desired.permissions}
+    packages |= {package for package, _, _ in desired.appops}
     if desired.input_method:
         packages.add(Package(desired.input_method.split("/")[0]))
     return packages

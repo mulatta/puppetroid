@@ -79,3 +79,25 @@ def parse_permissions(package: Package, text: str) -> PackagePermissions:
             name, _, rest = stripped.partition(": granted=")
             runtime[Permission(name)] = rest.startswith("true")
     return PackagePermissions(runtime, frozenset(install))
+
+
+@dataclass(frozen=True)
+class AppOpModes:
+    uid: str | None
+    package: str | None
+    default: str | None
+
+
+def parse_appop(op: str, text: str) -> AppOpModes:
+    modes: dict[str, str] = {}
+    for line in text.splitlines():
+        entry = line.split(";")[0].strip()
+        for prefix, key in (
+            (f"Uid mode: {op}: ", "uid"),
+            (f"{op}: ", "package"),
+            ("Default mode: ", "default"),
+        ):
+            if entry.startswith(prefix):
+                modes[key] = entry.removeprefix(prefix)
+                break
+    return AppOpModes(modes.get("uid"), modes.get("package"), modes.get("default"))
