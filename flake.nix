@@ -28,6 +28,7 @@
       packages = eachSystem (system: rec {
         puppetroid = pkgsFor.${system}.callPackage ./nix/package.nix { };
         default = puppetroid;
+        quint = pkgsFor.${system}.callPackage ./nix/quint.nix { };
       });
 
       devShells = eachSystem (system: {
