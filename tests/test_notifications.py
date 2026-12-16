@@ -31,7 +31,7 @@ class ParseConfig(unittest.TestCase):
 
     def _device(self, device: dict, companion: str | None = None) -> Desired:
         config = {"version": 1, "companion": companion, "devices": {"p": device}}
-        return parse_config(config)["p"]
+        return parse_config(config).devices["p"]
 
     def test_notifications_install_the_companion(self):
         apk = write_apk(self.dir / "companion.apk", COMPANION, 3)
@@ -58,6 +58,34 @@ class ParseConfig(unittest.TestCase):
             self._device({"notifications": [1]})
 
 
+class ParseAdapters(unittest.TestCase):
+    def config(self, adapters: dict) -> dict:
+        return {
+            "version": 1,
+            "devices": {"phone": {"notifications": [APP]}},
+            "adapters": adapters,
+        }
+
+    def test_an_adapter_names_its_device_and_requires(self):
+        adapters = parse_config(
+            self.config(
+                {"messenger": {"device": "phone", "requires": {"notifications": [APP]}}}
+            )
+        ).adapters
+        self.assertEqual(adapters["messenger"].device, "phone")
+        self.assertEqual(adapters["messenger"].requires.notifications, {APP})
+
+    def test_rejects_an_adapter_of_an_undeclared_device(self):
+        with self.assertRaises(ConfigError):
+            parse_config(
+                self.config({"messenger": {"device": "other", "requires": {}}})
+            )
+
+    def test_no_adapters_is_none(self):
+        config = {"version": 1, "devices": {}}
+        self.assertEqual(parse_config(config).adapters, {})
+
+
 class Reconcile(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -69,7 +97,7 @@ class Reconcile(unittest.TestCase):
             "companion": None if apk is None else str(apk),
             "devices": {"p": {"notifications": [APP]}},
         }
-        return parse_config(config)["p"]
+        return parse_config(config).devices["p"]
 
     def test_installs_the_companion_and_allows_its_listener(self):
         phone = FakePhone(

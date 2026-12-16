@@ -32,7 +32,7 @@ def _config_path(arg: str | None) -> Path:
 
 
 def _desired(args: argparse.Namespace) -> Desired:
-    devices = parse_config(json.loads(_config_path(args.config).read_text()))
+    devices = parse_config(json.loads(_config_path(args.config).read_text())).devices
     if args.device not in devices:
         raise ConfigError(f"device {args.device!r} is not declared")
     return devices[args.device]

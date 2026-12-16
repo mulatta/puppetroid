@@ -135,7 +135,7 @@ class Owner:
     def load(self) -> bool:
         try:
             data = self.config.read_bytes()
-            devices = parse_config(json.loads(data))
+            devices = parse_config(json.loads(data)).devices
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")

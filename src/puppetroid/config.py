@@ -1,6 +1,7 @@
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,18 @@ APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 
 class ConfigError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Adapter:
+    device: str
+    requires: Desired
+
+
+@dataclass(frozen=True)
+class Config:
+    devices: dict[str, Desired]
+    adapters: dict[str, Adapter]
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -192,9 +205,7 @@ def _device(
     )
 
 
-def parse_config(
-    value: Any, environ: Mapping[str, str] = os.environ
-) -> dict[str, Desired]:
+def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     top = _object(value, "config")
     if top.get("version") != 1:
         raise ConfigError(f"config: unsupported version {top.get('version')!r}")
@@ -205,4 +216,15 @@ def parse_config(
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
         devices[name] = _device(device, f"devices.{name}", environ, apk)
-    return devices
+    adapters: dict[str, Adapter] = {}
+    for name, adapter in _object(top.get("adapters", {}), "adapters").items():
+        where = f"adapters.{name}"
+        fields = _fields(adapter, where, {"device", "requires"})
+        device = _string(fields.get("device"), f"{where}.device")
+        if device not in devices:
+            raise ConfigError(f"{where}.device: {device!r} is not declared")
+        requires = _device(
+            fields.get("requires", {}), f"{where}.requires", environ, apk
+        )
+        adapters[name] = Adapter(device, requires)
+    return Config(devices, adapters)

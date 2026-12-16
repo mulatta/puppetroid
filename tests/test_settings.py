@@ -27,7 +27,9 @@ class ParseConfig(unittest.TestCase):
         config = parse_config(
             {"version": 1, "devices": {"phone1": {"settings": {"global": {"k": "3"}}}}}
         )
-        self.assertEqual(config, {"phone1": Desired(settings={("global", "k"): "3"})})
+        self.assertEqual(
+            config.devices, {"phone1": Desired(settings={("global", "k"): "3"})}
+        )
 
     def test_rejects_unknown_version(self):
         with self.assertRaises(ConfigError):

@@ -30,7 +30,7 @@ class ParseSettingsGet(unittest.TestCase):
 
 class ParseConfig(unittest.TestCase):
     def _device(self, device: dict) -> Desired:
-        return parse_config({"version": 1, "devices": {"p": device}})["p"]
+        return parse_config({"version": 1, "devices": {"p": device}}).devices["p"]
 
     def test_reads_input_method(self):
         self.assertEqual(self._device({"inputMethod": IME}).input_method, IME)
