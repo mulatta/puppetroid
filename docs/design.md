@@ -850,6 +850,53 @@ showed the keyguard after a median of 0.58 seconds, at most 0.64 seconds. A
 notification still reached the test adapter, and a reply still reached the
 test app, while the keyguard showed. A real phone is not checked yet.
 
+### The uiautomator server
+
+The package `uiautomator` is an APK that holds the device-side server of
+[uiautomator2](https://github.com/openatx/uiautomator2). It reads the elements
+on the screen, and taps and types, Korean included, over JSON-RPC. The phone
+ops are its first user, so the owner does not start it yet.
+
+Upstream's entry point listens on TCP port 9008 of every network interface
+and asks for no credentials, and one of its methods runs shell commands. An
+app with the `INTERNET` permission, or a machine that reaches the phone over
+the network, could act as the shell user.
+The package builds upstream's source unchanged and adds its own entry point,
+`puppetroid.uiautomator.Main`, which opens no port:
+
+- It takes one argument, the name of an abstract unix socket, and listens
+  there. `adb forward localfilesystem:<path> localabstract:<name>` reaches it
+  through a unix socket on the host. A forward from a TCP port would let in
+  every user of the host, because the server sees adbd as the peer.
+- It serves only peers whose uid is root or shell. adbd runs as shell.
+- It exits with 1 when the name is taken. Any app can bind an abstract name,
+  so the caller passes a new random name on each start, and it sends nothing
+  before the server prints `listening`. Since Android 10, an app cannot list
+  the names in use.
+- It drops an accessibility event that upstream's code fails on. Upstream's
+  listener for toasts throws on a notification event without a class name. Any
+  app can send such an event, and it ended upstream's server.
+- It answers one request on each connection and closes it. NanoHTTPD runs a
+  request again and again when its headers are longer than 8192 bytes. Only
+  `/stop` gets no answer, because the server closes every connection first.
+
+The APK is not installed. The shell user runs it from a file:
+
+```
+CLASSPATH=/data/local/tmp/uiautomator.apk app_process / puppetroid.uiautomator.Main <name>
+```
+
+Gradle builds the APK in the Nix sandbox from the dependencies that
+`nix/uiautomator-deps.json` pins. To move to another upstream release, run
+this command, which rewrites the version, the source hash, and that file:
+
+```
+nix run nixpkgs#nix-update -- --flake uiautomator --version <version>
+```
+
+Nothing updates it automatically. Update it for a security fix, for a new
+Android version, or for a bug in a method that puppetroid calls.
+
 ### The write turn
 
 Each device has one write turn, held by at most one party at a time. The

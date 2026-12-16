@@ -54,6 +54,7 @@
             app = ./companion/testapp;
             testKeystore = ./companion/test.keystore;
           };
+          uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator.nix { };
         }
       );
 
