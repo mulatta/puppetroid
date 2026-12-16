@@ -279,7 +279,7 @@ def _apply_all(phone: Phone, actions: list[Action]) -> list[Finding]:
             continue
         try:
             apply(phone, action)
-        except CommandFailed as e:
+        except (CommandFailed, ValueError, OSError) as e:
             failed.append(
                 Finding(
                     action.path,

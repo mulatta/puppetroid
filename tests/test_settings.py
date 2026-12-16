@@ -1,3 +1,4 @@
+import errno
 import unittest
 
 from fakephone import FakePhone
@@ -5,7 +6,7 @@ from fakephone import FakePhone
 from puppetroid.config import ConfigError, parse_config
 from puppetroid.model import Desired, Observed, PutSetting, Reason, diff
 from puppetroid.parse import parse_settings_list
-from puppetroid.reconcile import reconcile
+from puppetroid.reconcile import CommandFailed, reconcile
 
 
 class ParseSettingsList(unittest.TestCase):
@@ -104,6 +105,27 @@ class Reconcile(unittest.TestCase):
             [(f.path, f.reason, f.current, f.desired) for f in findings],
             [("settings.global.a", Reason.DIFFERS, "0", "1")],
         )
+
+    def test_no_kind_of_failure_stops_the_other_actions(self):
+        errors = {
+            "a": CommandFailed("refused"),
+            "b": OSError(errno.ENOSPC, "no space left"),
+            "c": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+        }
+
+        class Failing(FakePhone):
+            def shell(self, *args: str) -> str:
+                if "put" in args and args[-2] in errors:
+                    raise errors[args[-2]]
+                return super().shell(*args)
+
+        phone = Failing(settings={"global": {}})
+        desired = Desired(settings={("global", k): "1" for k in "abcd"})
+        self.assertEqual(
+            [(f.path, f.reason) for f in reconcile(phone, desired)],
+            [(f"settings.global.{k}", Reason.COMMAND_FAILED) for k in "abc"],
+        )
+        self.assertEqual(phone.settings["global"], {"d": "1"})
 
 
 if __name__ == "__main__":
