@@ -102,6 +102,9 @@
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test;
           };
+          uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator-test.nix {
+            inherit (packages.${system}) companion-test uiautomator;
+          };
         }
       );
     };

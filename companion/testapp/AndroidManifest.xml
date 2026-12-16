@@ -9,5 +9,8 @@
     <receiver android:name=".Post" android:exported="true" />
     <receiver android:name=".Intrude" android:exported="true" />
     <receiver android:name=".Reply" android:exported="false" />
+    <receiver android:name=".Announce" android:exported="true" />
+    <receiver android:name=".Reach" android:exported="true" />
+    <activity android:name=".Type" android:exported="true" />
   </application>
 </manifest>
