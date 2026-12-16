@@ -28,6 +28,7 @@ class FakePhone:
         op_defaults: dict[str, str] | None = None,
         panel: str = "on",
         suggestions: AbstractSet[str] = frozenset(),
+        listeners: AbstractSet[str] = frozenset(),
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -42,6 +43,7 @@ class FakePhone:
         self.suggestions: dict[str, tuple[str, str | None]] = {
             ssid: ("open", None) for ssid in suggestions
         }
+        self.listeners = set(listeners)
         self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
         self.reads = 0
@@ -111,6 +113,15 @@ class FakePhone:
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
                 return f"{self.input_method or 'null'}\n"
+            case (
+                "settings",
+                "--user",
+                "0",
+                "get",
+                "secure",
+                "enabled_notification_listeners",
+            ):
+                return f"{':'.join(sorted(self.listeners)) or 'null'}\n"
         self.writes.append(args)
         match args:
             case ("pm", "uninstall", "--user", "0", package):
@@ -148,6 +159,9 @@ class FakePhone:
                     raise CommandFailed(f"{component} is not enabled")
                 elif component not in self.stuck:
                     self.input_method = component
+            case ("cmd", "notification", "allow_listener", component, "0"):
+                if "notifications" not in self.stuck:
+                    self.listeners.add(component)
             case ("settings", "--user", "0", "put", ns, key, value):
                 if key not in self.stuck:
                     self.settings[ns][key] = value

@@ -32,6 +32,8 @@ type PanelState = Literal["on", "off"]
 PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
 type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
 WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
+COMPANION = Package("puppetroid.companion")
+LISTENER = f"{COMPANION}/{COMPANION}.Listener"
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Desired:
     input_method: str | None = None
     panel: PanelState | None = None
     wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
+    notifications: AbstractSet[Package] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,7 @@ class Observed:
     input_method: str | None = None
     panel: PanelState | None = None
     wifi: AbstractSet[str] = frozenset()
+    listeners: AbstractSet[str] = frozenset()
 
 
 class Phase(IntEnum):
@@ -229,6 +233,16 @@ class SetAppOp:
 
 
 @dataclass(frozen=True)
+class AllowListener:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "allow_listener"
+    path: ClassVar[str] = "notifications"
+    current: ClassVar[str] = "disallowed"
+    desired: ClassVar[str] = "allowed"
+    component: str
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -286,6 +300,7 @@ type Action = (
     | Grant
     | Revoke
     | SetAppOp
+    | AllowListener
     | SetInputMethod
     | PutSetting
     | SetPanel
@@ -348,6 +363,13 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
                 findings.append(Finding(path, Reason.NO_PACKAGE, "absent", mode))
         elif current != mode:
             actions.append(SetAppOp(package, scope, op, mode, current))
+    if desired.notifications:
+        if COMPANION not in observed.apps and COMPANION not in installing:
+            findings.append(
+                Finding("notifications", Reason.NO_PACKAGE, "absent", "allowed")
+            )
+        elif LISTENER not in observed.listeners:
+            actions.append(AllowListener(LISTENER))
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [

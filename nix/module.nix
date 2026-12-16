@@ -132,6 +132,17 @@ let
           are removed.
         '';
       };
+      notifications = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "com.example.messenger" ];
+        description = ''
+          Packages whose notifications adapters may receive. A list that is not
+          empty makes the owner install the companion from
+          {option}`puppetroid.companionApk` and allow it as a notification
+          listener.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -151,6 +162,7 @@ let
 
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
+    companion = if cfg.companionApk == null then null else "${cfg.companionApk}";
     devices = lib.mapAttrs (
       _: d:
       {
@@ -159,6 +171,7 @@ let
           permissions
           appops
           settings
+          notifications
           ;
         wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
         apps = lib.mapAttrs (
@@ -176,6 +189,14 @@ in
     package = mkOption {
       type = types.package;
       description = "The puppetroid package.";
+    };
+    companionApk = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        The APK of the companion app, which a device with `notifications`
+        needs. With `null`, such a device must already have the companion.
+      '';
     };
     environmentFile = mkOption {
       type = types.nullOr types.str;
