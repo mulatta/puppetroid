@@ -435,6 +435,12 @@ def apply(device: Device, action: Action) -> None: ...
   action ran, reconcile reads the state again and computes `diff` again
   before the next phase, because an install can reset the app's permissions
   and app ops.
+- Before it reads anything else, a run reads the panel and sets it when it
+  differs. A phone that connects with its screen on goes dark after one read
+  and the panel action, not after every other read and action of the run.
+  The panel phase still comes last and reads the panel again, because an
+  earlier action may wake the screen. A panel that failed at the start is
+  not tried again in the same run.
 - Install runs `adb install -r --user 0`, without `-d`, so the phone itself
   also refuses a downgrade. Disable runs `pm disable-user`.
 - Setting an app op runs `cmd appops set`, with `--uid` for the UID scope,
@@ -487,6 +493,13 @@ def apply(device: Device, action: Action) -> None: ...
   `SET_DISPLAY_POWER`: the byte 10, then 0 for off or 1 for on. When
   puppetroid closes the connection, the server exits. With `cleanup=false`
   the panel keeps its state after that, so no process stays on the phone.
+  The push, the forward, the first byte, the message, and the server's exit
+  share one limit of 20 seconds, and removing the forward may take 5 more.
+  scrcpy's own client gives the server 10 seconds to answer. The limit is
+  shorter than the 60 seconds of other adb commands, because the rest of the
+  run waits for the panel. When the limit passes, the connection breaks, or
+  the server exits with an error, only the panel gets `COMMAND_FAILED`.
+  puppetroid then stops its `adb shell`, and the run goes on.
   scrcpy sets the power of every physical display. On the test phone,
   `screencap` returned the full screen while the panel was off. The panel
   came on when the power key woke the phone, and it stayed on: scrcpy holds a
@@ -499,7 +512,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `DIFFERS` | The value differs, and this run did not fix it |
 | `NOT_INSTALLABLE` | An `installed` app without `apk` is not on the phone |
 | `UNSUPPORTED` | This Android version cannot do the action |
-| `COMMAND_FAILED` | An adb command exited with an error |
+| `COMMAND_FAILED` | An adb command exited with an error or ran out of time, the host refused something the command needs, such as a process or a temporary file, or the phone's answer was not readable |
 | `REVERTED` | The item differed again on consecutive runs after a successful apply |
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
@@ -515,13 +528,26 @@ def apply(device: Device, action: Action) -> None: ...
    is missing or has not authorized the host, record that and stop. A phone
    that has just connected answers adb before its system services start, so
    the run waits for `sys.boot_completed`.
-2. Read the state. Reading needs no exclusive access.
-3. Compute `diff`. If there are no actions, record the result and stop.
-4. Wait for the device's write turn. An open lease holds it until the lease
-   ends, and the lease timeout bounds the wait.
-5. Apply the actions in order. Record a failed action as `COMMAND_FAILED` and
-   go on to the next action.
-6. Read the state again and compute `diff` again. Record what still differs.
+2. If the device declares a panel, read the panel. If it differs, wait for
+   the device's write turn and set the panel. The run then keeps the turn
+   until it ends.
+3. Read the state. Reading needs no exclusive access.
+4. Compute `diff`. If there are no actions, record the result and stop.
+5. Wait for the device's write turn, unless the run took it in step 2. An
+   open lease holds the turn until the lease ends, and the lease timeout
+   bounds the wait in both steps.
+6. Apply the actions in order. Record a failed action as `COMMAND_FAILED`,
+   whether the phone or the host made it fail, and go on to the next action.
+7. Read the state again and compute `diff` again. Record what still differs.
+
+The owner has no leases yet, so nothing else writes the phone and a run
+never waits in step 2 or 5. Once leases exist, a phone that connects while
+its lease is open keeps its panel lit until the lease ends, because setting
+the panel is a write like any other.
+
+When a read fails, other than the read of an app op, the run ends with
+`COMMAND_FAILED` for the device. The result also keeps the finding of each
+action that had already failed.
 
 Each step acts on the phone's current state, not on the record of an earlier
 run. So wherever an earlier run stopped, the next run finishes the work.
