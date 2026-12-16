@@ -55,6 +55,7 @@ puppetroid does these things:
   and return the screen to its idle state after each lease.
 - Pass the notifications of chosen apps to adapters, and run a notification's
   reply action for them.
+- Lock a phone when it loses USB power, if its declaration asks for that.
 - Hand a phone over to an operator and back, and let the operator see and
   control its screen from another machine during the handoff.
 
@@ -162,6 +163,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     wifi.home.security = "wpa2";
     panel = "off";
     idleScreen = "home";
+    lockOnUnplug = true;
   };
 
   puppetroid.adapters.messenger = {
@@ -191,6 +193,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
 | `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
+| `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 
 Setting values are strings because adb's `settings` stores every value as a
 string. Typed options for common settings can come later. Each typed option
@@ -323,6 +326,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
 | Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source, not yet on a phone: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
 | Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
+| Device admins | `dumpsys device_policy` | Under `Enabled Device Admins (User 0, provisioningState: <n>):`, one line `<component>:` for each active admin, such as `puppetroid.companion/.Admin`, followed by that admin's lines, which are indented deeper. A blank line ends the list. An admin that is being removed stays in the list until it has received `DEVICE_ADMIN_DISABLED`. Checked on the Android 14 emulator, not yet on a phone |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
 | Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
@@ -376,6 +380,7 @@ class Desired:
     input_method: str | None
     panel: Literal["on", "off"] | None
     wifi: Mapping[str, WifiNetwork]
+    lock_on_unplug: bool
 
 @dataclass(frozen=True)
 class Observed:
@@ -387,8 +392,9 @@ class Observed:
     input_method: str | None
     panel: Literal["on", "off"] | None
     wifi: AbstractSet[str]
+    admin_active: bool
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel | AddWifi | RemoveWifi
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin
 
 @dataclass(frozen=True)
 class Finding:
@@ -414,9 +420,12 @@ def apply(device: Device, action: Action) -> None: ...
   each difference it can fix and a `Finding` for each difference it cannot.
 - `Action` is a closed union. `apply` handles every case with `match`, and ty
   reports a missing case.
-- Actions apply in fixed phases: app actions first (install, enable,
-  disable, and uninstall), then permissions and app ops, then the input
-  method, then settings, then Wi-Fi, then the panel. Each action type names its phase. When an app
+- Actions apply in fixed phases: deactivating the companion's device admin
+  first, because Android refuses to uninstall a package whose admin is
+  active, then app actions (install, enable, disable, and uninstall), then
+  permissions, app ops, the notification listener, and activating the admin,
+  then the input method, then settings, then Wi-Fi, then the panel. Each
+  action type names its phase. When an app
   action ran, reconcile reads the state again and computes `diff` again
   before the next phase, because an install can reset the app's permissions
   and app ops.
@@ -425,6 +434,17 @@ def apply(device: Device, action: Action) -> None: ...
 - Setting an app op runs `cmd appops set`, with `--uid` for the UID scope,
   and then `cmd appops write-settings`, so the mode survives a reboot that
   comes before the service's delayed write.
+- Activating the companion's admin runs
+  `dpm set-active-admin --user 0 puppetroid.companion/.Admin`. The shell may
+  remove only a `testOnly` admin, by `forceRemoveActiveAdmin` in Android 14,
+  so deactivating sends
+  `am broadcast --user 0 --include-stopped-packages -n puppetroid.companion/.DeactivateReceiver`,
+  and the companion calls `removeActiveAdmin` on its own admin. Android
+  removes the admin only after the admin has received
+  `DEVICE_ADMIN_DISABLED`, so the action reads `dumpsys device_policy` every
+  0.2 seconds until the admin is gone, for at most 5 seconds. The owner reads
+  the admin on every run, even when nothing else is declared, so that a
+  `lockOnUnplug` turned off still removes it.
 - Setting the input method runs `ime enable` and then `ime set`, because
   `ime set` refuses an input method that is not enabled.
 - Adding a Wi-Fi network runs `cmd wifi add-suggestion <ssid> <security>
@@ -468,7 +488,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
 | `NO_SECRET` | A variable that an item needs, such as a Wi-Fi SSID or passphrase, is unset or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
-| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications`, the companion is not on the phone and this run does not install it |
+| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications` and `lockOnUnplug`, the companion is not on the phone and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -749,11 +769,42 @@ branches on the code:
 The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.
 
-The APK contains only Java code, so one build runs on every phone. nixpkgs has no
+The APK contains only Java code and the admin's policy file, so one build runs
+on every phone. nixpkgs has no
 `aapt2` for ARM Linux. A configuration for an ARM host takes the unsigned APK
 from the packages of `x86_64-linux`, so it needs a builder or a cache for that
 system. The host signs the APK at start, as
 [The companion's signing key](#the-companions-signing-key) describes.
+
+### Locking on unplug
+
+A phone that someone takes from its host should be locked. With
+`lockOnUnplug`, the companion locks the phone when it loses USB power:
+
+1. The companion holds a device admin, `puppetroid.companion/.Admin`, whose
+   policy file lists only `force-lock`. The admin can lock the screen and
+   nothing else.
+2. The notification listener runs in a process that Android keeps alive
+   while it is bound. When the listener starts, it registers a receiver for
+   `ACTION_POWER_DISCONNECTED`. Android 8 and later deliver this broadcast
+   only to receivers registered at run time, never to one that a manifest
+   declares.
+3. On the broadcast, the receiver calls `DevicePolicyManager.lockNow()` if the
+   admin is active. Without the admin it only logs the broadcast.
+
+The owner keeps the admin as the resource `admin`, which
+[Observe commands](#observe-commands) and the actions under [Types](#types)
+describe. The receiver that removes the admin requires
+`android.permission.DUMP`, like the token's, so another app cannot make the
+companion give up its admin.
+
+`BatteryService` in Android 14 sends `ACTION_POWER_DISCONNECTED` when the plug
+type goes from any charger to none. `cmd battery unplug` sets every charger
+offline and runs the same code, so the emulator check `lock` uses it in place
+of a cable. On the Android 14 emulator, with a PIN set, ten such unplugs
+showed the keyguard after a median of 0.58 seconds, at most 0.64 seconds. A
+notification still reached the test adapter, and a reply still reached the
+test app, while the keyguard showed. A real phone is not checked yet.
 
 ### The write turn
 
