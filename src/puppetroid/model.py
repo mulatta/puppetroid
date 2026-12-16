@@ -30,6 +30,10 @@ type Unlisted = Literal["keep", "remove"]
 UNLISTED: tuple[Unlisted, ...] = ("keep", "remove")
 type PanelState = Literal["on", "off"]
 PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
+type ZenState = Literal["off", "priority", "alarms", "none"]
+ZEN_STATES: tuple[ZenState, ...] = ("off", "priority", "alarms", "none")
+ZEN_MODE: SettingKey = ("global", "zen_mode")
+ZEN_MODE_ETAG: SettingKey = ("global", "zen_mode_config_etag")
 type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
 WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
 COMPANION = Package("puppetroid.companion")
@@ -77,6 +81,7 @@ class Desired:
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
     panel: PanelState | None = None
+    dnd: ZenState | None = None
     wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
     notifications: AbstractSet[Package] = frozenset()
     lock_on_unplug: bool = False
@@ -92,6 +97,7 @@ class Observed:
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
     input_method: str | None = None
     panel: PanelState | None = None
+    dnd: ZenState | None = None
     wifi: AbstractSet[str] = frozenset()
     listeners: AbstractSet[str] = frozenset()
     admin_active: bool = False
@@ -291,6 +297,19 @@ class SetPanel:
 
 
 @dataclass(frozen=True)
+class SetDnd:
+    phase: ClassVar[Phase] = Phase.SETTINGS
+    verb: ClassVar[str] = "set_dnd"
+    path: ClassVar[str] = "dnd"
+    state: ZenState
+    current: ZenState | None
+
+    @property
+    def desired(self) -> str:
+        return self.state
+
+
+@dataclass(frozen=True)
 class AddWifi:
     phase: ClassVar[Phase] = Phase.NETWORK
     verb: ClassVar[str] = "add_wifi"
@@ -327,6 +346,7 @@ type Action = (
     | DeactivateAdmin
     | SetInputMethod
     | PutSetting
+    | SetDnd
     | SetPanel
     | AddWifi
     | RemoveWifi
@@ -411,6 +431,8 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         for (ns, key), value in desired.settings.items()
         if observed.settings.get((ns, key)) != value
     ]
+    if desired.dnd and desired.dnd != observed.dnd:
+        actions.append(SetDnd(desired.dnd, observed.dnd))
     if desired.wifi:
         wifi_actions, wifi_findings = _wifi(desired.wifi, observed.wifi)
         actions += wifi_actions
@@ -439,6 +461,7 @@ def paths(desired: Desired) -> frozenset[str]:
         ("wifi", desired.wifi),
         ("inputMethod", desired.input_method),
         ("panel", desired.panel),
+        ("dnd", desired.dnd),
         ("notifications", desired.notifications),
         ("admin", desired.lock_on_unplug),
     ):

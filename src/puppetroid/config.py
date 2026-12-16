@@ -16,6 +16,8 @@ from .model import (
     SCOPES,
     UNLISTED,
     WIFI_SECURITIES,
+    ZEN_MODE,
+    ZEN_STATES,
     Apk,
     AppOpKey,
     AppOpMode,
@@ -82,6 +84,11 @@ def _settings(value: Any, where: str) -> dict[SettingKey, str]:
         namespace = _choice(ns, NAMESPACES, f"{where}.{ns}")
         for key, v in _object(entries, f"{where}.{ns}").items():
             settings[(namespace, key)] = _string(v, f"{where}.{ns}.{key}")
+    if ZEN_MODE in settings:
+        raise ConfigError(
+            f"{where}.global.zen_mode: declare dnd instead, "
+            "because Android writes its own zen_mode back over a settings put"
+        )
     return settings
 
 
@@ -182,6 +189,7 @@ def _device(
             "settings",
             "inputMethod",
             "panel",
+            "dnd",
             "wifi",
             "notifications",
             "lockOnUnplug",
@@ -189,6 +197,7 @@ def _device(
     )
     input_method = fields.get("inputMethod")
     panel = fields.get("panel")
+    dnd = fields.get("dnd")
     apps = _apps(fields.get("apps", {}), f"{where}.apps")
     notifications = _notifications(
         fields.get("notifications", []), f"{where}.notifications"
@@ -210,6 +219,7 @@ def _device(
         if input_method is None
         else _string(input_method, f"{where}.inputMethod"),
         panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
+        dnd=None if dnd is None else _choice(dnd, ZEN_STATES, f"{where}.dnd"),
         wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
         notifications=notifications,
         lock_on_unplug=lock_on_unplug,

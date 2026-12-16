@@ -8,12 +8,21 @@ from pathlib import Path
 
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
-from .model import NAMESPACES, Desired, Finding, Package, diff
+from .model import (
+    NAMESPACES,
+    ZEN_MODE,
+    ZEN_MODE_ETAG,
+    Desired,
+    Finding,
+    Package,
+    diff,
+)
 from .owner import serve
 from .reconcile import (
     CommandFailed,
     observe,
     read_apps,
+    read_dnd,
     read_input_method,
     read_panel,
     read_permissions,
@@ -75,7 +84,8 @@ def _observe(args: argparse.Namespace) -> int:
     settings: dict[str, dict[str, str]] = {}
     for ns in NAMESPACES:
         for (_, key), value in read_settings(phone, ns).items():
-            settings.setdefault(ns, {})[key] = value
+            if (ns, key) not in (ZEN_MODE, ZEN_MODE_ETAG):
+                settings.setdefault(ns, {})[key] = value
     print(
         json.dumps(
             {
@@ -84,6 +94,7 @@ def _observe(args: argparse.Namespace) -> int:
                 "inputMethod": read_input_method(phone),
                 "settings": settings,
                 "panel": read_panel(phone),
+                "dnd": read_dnd(phone),
             },
             indent=None if args.json else 2,
         )

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from puppetroid.reconcile import CommandFailed
 
+ZEN_MODES = {"off": "0", "priority": "1", "none": "2", "alarms": "3"}
+
 
 @dataclass
 class FakeApp:
@@ -30,6 +32,7 @@ class FakePhone:
         suggestions: AbstractSet[str] = frozenset(),
         listeners: AbstractSet[str] = frozenset(),
         admins: AbstractSet[str] = frozenset(),
+        dnd: str = "off",
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -46,6 +49,7 @@ class FakePhone:
         }
         self.listeners = set(listeners)
         self.admins = set(admins)
+        self.dnd = dnd
         self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
         self.reads: list[tuple[str, ...]] = []
@@ -99,7 +103,10 @@ class FakePhone:
                     f"package:{p}\n" for p, a in self.apps.items() if a.third_party
                 )
             case ("settings", "--user", "0", "list", ns):
-                return "".join(f"{k}={v}\n" for k, v in self.settings[ns].items())
+                zen = {"zen_mode": self._zen_mode()} if ns == "global" else {}
+                return "".join(
+                    f"{k}={v}\n" for k, v in (self.settings[ns] | zen).items()
+                )
             case ("cmd", "appops", "get", "--user", "0", target, op):
                 return self._appops_get(target, op)
             case ("dumpsys", "package", package):
@@ -120,6 +127,8 @@ class FakePhone:
                 )
             case ("dumpsys", "SurfaceFlinger", "--displays"):
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
+            case ("settings", "--user", "0", "get", "global", "zen_mode"):
+                return f"{self._zen_mode()}\n"
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
                 return f"{self.input_method or 'null'}\n"
             case (
@@ -173,6 +182,12 @@ class FakePhone:
             case ("cmd", "notification", "allow_listener", component, "0"):
                 if "notifications" not in self.stuck:
                     self.listeners.add(component)
+            case ("cmd", "notification", "set_dnd", state):
+                if "dnd" not in self.stuck:
+                    self.dnd = state
+                    self.settings.setdefault("global", {})["zen_mode_config_etag"] = (
+                        f"etag-{state}"
+                    )
             case ("dpm", "set-active-admin", "--user", "0", admin):
                 self._app(admin.split("/")[0])
                 self.admins.add(admin)
@@ -187,12 +202,18 @@ class FakePhone:
             ):
                 if "admin" not in self.stuck:
                     self.admins.discard("puppetroid.companion/.Admin")
+            # Android 14 ZenModeHelper writes its own mode back over a settings put.
+            case ("settings", "--user", "0", "put", "global", "zen_mode", _):
+                pass
             case ("settings", "--user", "0", "put", ns, key, value):
                 if key not in self.stuck:
                     self.settings[ns][key] = value
             case _:
                 raise AssertionError(args)
         return ""
+
+    def _zen_mode(self) -> str:
+        return ZEN_MODES.get(self.dnd, self.dnd)
 
     def _appops_get(self, target: str, op: str) -> str:
         if op not in self.op_defaults:

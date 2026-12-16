@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from .model import Namespace, Package, PanelState, Permission, SettingKey
+from .model import Namespace, Package, PanelState, Permission, SettingKey, ZenState
 
 
 def parse_settings_list(namespace: Namespace, text: str) -> dict[SettingKey, str]:
@@ -35,6 +35,21 @@ def parse_panel(text: str) -> PanelState:
     if not modes:
         raise ValueError("dumpsys SurfaceFlinger lists no display")
     return "off" if all(mode.upper() == "OFF" for mode in modes) else "on"
+
+
+ZEN_MODES: dict[str, ZenState] = {
+    "0": "off",
+    "1": "priority",
+    "2": "none",
+    "3": "alarms",
+}
+
+
+def parse_zen_mode(text: str) -> ZenState:
+    value = text.strip()
+    if value not in ZEN_MODES:
+        raise ValueError(f"zen_mode is {value!r}, not one of {list(ZEN_MODES)}")
+    return ZEN_MODES[value]
 
 
 def parse_admins(text: str) -> frozenset[str]:

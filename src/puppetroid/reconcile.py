@@ -7,6 +7,7 @@ from .model import (
     ADMIN,
     COMPANION,
     SCOPES,
+    ZEN_MODE,
     Action,
     ActivateAdmin,
     AddWifi,
@@ -32,10 +33,12 @@ from .model import (
     Revoke,
     Scope,
     SetAppOp,
+    SetDnd,
     SetInputMethod,
     SetPanel,
     SettingKey,
     Uninstall,
+    ZenState,
     diff,
 )
 from .parse import (
@@ -50,6 +53,7 @@ from .parse import (
     parse_settings_get,
     parse_settings_list,
     parse_suggestions,
+    parse_zen_mode,
 )
 
 USER = "0"
@@ -130,6 +134,10 @@ def read_panel(phone: Phone) -> PanelState:
     return parse_panel(phone.shell("dumpsys", "SurfaceFlinger", "--displays"))
 
 
+def read_dnd(phone: Phone) -> ZenState:
+    return parse_zen_mode(phone.shell("settings", "--user", USER, "get", *ZEN_MODE))
+
+
 def read_suggestions(phone: Phone) -> frozenset[str]:
     return frozenset(parse_suggestions(phone.shell("cmd", "wifi", "list-suggestions")))
 
@@ -192,6 +200,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         settings=settings,
         input_method=read_input_method(phone) if desired.input_method else None,
         panel=read_panel(phone) if desired.panel else None,
+        dnd=read_dnd(phone) if desired.dnd else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
         listeners=read_listeners(phone)
         if desired.notifications or desired.lock_on_unplug
@@ -243,6 +252,8 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("ime", "set", "--user", USER, component)
         case PutSetting(namespace, key, value):
             phone.shell("settings", "--user", USER, "put", namespace, key, value)
+        case SetDnd(state):
+            phone.shell("cmd", "notification", "set_dnd", state)
         case SetPanel(state):
             phone.set_panel(state == "on")
         case AddWifi(network=network):
