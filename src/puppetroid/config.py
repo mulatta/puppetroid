@@ -1,6 +1,7 @@
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ from .apk import ApkError, read_apk
 from .model import (
     APP_OP_MODES,
     APP_TARGETS,
+    COMPANION,
     NAMESPACES,
     PANEL_STATES,
     PERMISSION_TARGETS,
@@ -33,6 +35,18 @@ APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 
 class ConfigError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Adapter:
+    device: str
+    requires: Desired
+
+
+@dataclass(frozen=True)
+class Config:
+    devices: dict[str, Desired]
+    adapters: dict[str, Adapter]
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -140,7 +154,17 @@ def _wifi(value: Any, where: str, environ: Mapping[str, str]) -> dict[str, WifiN
     return networks
 
 
-def _device(value: Any, where: str, environ: Mapping[str, str]) -> Desired:
+def _notifications(value: Any, where: str) -> frozenset[Package]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    return frozenset(
+        Package(_string(package, f"{where}[{i}]")) for i, package in enumerate(value)
+    )
+
+
+def _device(
+    value: Any, where: str, environ: Mapping[str, str], companion: Apk | None
+) -> Desired:
     fields = _fields(
         value,
         where,
@@ -153,12 +177,19 @@ def _device(value: Any, where: str, environ: Mapping[str, str]) -> Desired:
             "inputMethod",
             "panel",
             "wifi",
+            "notifications",
         },
     )
     input_method = fields.get("inputMethod")
     panel = fields.get("panel")
+    apps = _apps(fields.get("apps", {}), f"{where}.apps")
+    notifications = _notifications(
+        fields.get("notifications", []), f"{where}.notifications"
+    )
+    if notifications:
+        apps.setdefault(COMPANION, AppSpec("installed", companion))
     return Desired(
-        apps=_apps(fields.get("apps", {}), f"{where}.apps"),
+        apps=apps,
         unlisted=_choice(
             fields.get("unlistedApps", "keep"), UNLISTED, f"{where}.unlistedApps"
         ),
@@ -170,18 +201,30 @@ def _device(value: Any, where: str, environ: Mapping[str, str]) -> Desired:
         else _string(input_method, f"{where}.inputMethod"),
         panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
         wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
+        notifications=notifications,
     )
 
 
-def parse_config(
-    value: Any, environ: Mapping[str, str] = os.environ
-) -> dict[str, Desired]:
+def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     top = _object(value, "config")
     if top.get("version") != 1:
         raise ConfigError(f"config: unsupported version {top.get('version')!r}")
+    companion = top.get("companion")
+    apk = None if companion is None else _apk(COMPANION, companion, "companion")
     devices: dict[str, Desired] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
-        devices[name] = _device(device, f"devices.{name}", environ)
-    return devices
+        devices[name] = _device(device, f"devices.{name}", environ, apk)
+    adapters: dict[str, Adapter] = {}
+    for name, adapter in _object(top.get("adapters", {}), "adapters").items():
+        where = f"adapters.{name}"
+        fields = _fields(adapter, where, {"device", "requires"})
+        device = _string(fields.get("device"), f"{where}.device")
+        if device not in devices:
+            raise ConfigError(f"{where}.device: {device!r} is not declared")
+        requires = _device(
+            fields.get("requires", {}), f"{where}.requires", environ, apk
+        )
+        adapters[name] = Adapter(device, requires)
+    return Config(devices, adapters)

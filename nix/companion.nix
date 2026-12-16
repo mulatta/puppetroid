@@ -6,7 +6,7 @@
   zip,
   pname ? "puppetroid-companion",
   app ? ../companion,
-  keystore ? ../companion/test.keystore,
+  testKeystore ? null,
 }:
 let
   buildTools = "34.0.0";
@@ -44,13 +44,17 @@ stdenvNoCC.mkDerivation {
     $tools/d8 --release --min-api 30 --lib $platform --output . $(find classes -name '*.class')
     zip -j unsigned.apk classes.dex
     $tools/zipalign -p 4 unsigned.apk aligned.apk
-    $tools/apksigner sign --ks ${keystore} --ks-pass pass:android --out signed.apk aligned.apk
+  ''
+  + lib.optionalString (testKeystore != null) ''
+    $tools/apksigner sign --ks ${testKeystore} --ks-pass pass:android aligned.apk
+  ''
+  + ''
     runHook postBuild
   '';
 
   installPhase = ''
     runHook preInstall
-    cp signed.apk $out
+    cp aligned.apk $out
     runHook postInstall
   '';
 }

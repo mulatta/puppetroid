@@ -26,7 +26,7 @@ class Observe(unittest.TestCase):
             self.assertEqual(cli.main(["observe", "--direct", "p"]), cli.NO_DIFF)
         desired = parse_config(
             {"version": 1, "devices": {"p": json.loads(out.getvalue())}}
-        )["p"]
+        ).devices["p"]
         self.assertEqual(desired.apps[Package("org.example.app")].state, "disabled")
         self.assertEqual(desired.settings, {("global", "k"): "1"})
         self.assertEqual(desired.panel, "off")

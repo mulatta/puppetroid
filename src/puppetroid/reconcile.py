@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, assert_never
@@ -6,6 +7,7 @@ from .model import (
     SCOPES,
     Action,
     AddWifi,
+    AllowListener,
     AppOpKey,
     AppState,
     Desired,
@@ -35,6 +37,7 @@ from .model import (
 from .parse import (
     PackagePermissions,
     parse_appop,
+    parse_listeners,
     parse_package_names,
     parse_package_versions,
     parse_panel,
@@ -46,6 +49,8 @@ from .parse import (
 
 USER = "0"
 NOBODY_UID = "9999"
+# NotificationManagerService writes the listener setting 250 ms after a grant.
+LISTENER_SAVE = 0.5
 
 
 class CommandFailed(Exception):
@@ -92,6 +97,19 @@ def read_settings(phone: Phone, namespace: Namespace) -> dict[SettingKey, str]:
 def read_input_method(phone: Phone) -> str | None:
     return parse_settings_get(
         phone.shell("settings", "--user", USER, "get", "secure", "default_input_method")
+    )
+
+
+def read_listeners(phone: Phone) -> frozenset[str]:
+    return parse_listeners(
+        phone.shell(
+            "settings",
+            "--user",
+            USER,
+            "get",
+            "secure",
+            "enabled_notification_listeners",
+        )
     )
 
 
@@ -162,6 +180,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         input_method=read_input_method(phone) if desired.input_method else None,
         panel=read_panel(phone) if desired.panel else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
+        listeners=read_listeners(phone) if desired.notifications else frozenset(),
     )
 
 
@@ -183,6 +202,9 @@ def apply(phone: Phone, action: Action) -> None:
             uid = ["--uid"] if scope == "uid" else []
             phone.shell("cmd", "appops", "set", "--user", USER, *uid, package, op, mode)
             phone.shell("cmd", "appops", "write-settings")
+        case AllowListener(component):
+            phone.shell("cmd", "notification", "allow_listener", component, USER)
+            time.sleep(LISTENER_SAVE)
         case SetInputMethod(component):
             phone.shell("ime", "enable", "--user", USER, component)
             phone.shell("ime", "set", "--user", USER, component)

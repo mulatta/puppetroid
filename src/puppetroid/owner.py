@@ -12,9 +12,11 @@ from enum import StrEnum
 from pathlib import Path
 
 from .adb import connect
-from .config import ConfigError, parse_config
-from .model import Desired, Finding, Reason
+from .companion import Companion, Opener, open_companion
+from .config import Adapter, ConfigError, parse_config
+from .model import Desired, Finding, Reason, paths
 from .reconcile import CommandFailed, Outcome, read_panel, reconcile_run
+from .socket import listen
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
@@ -90,6 +92,13 @@ class Reverts:
         self.fixed = outcome.fixed - UNCOUNTED
 
 
+@dataclass(frozen=True)
+class Ran:
+    config_hash: str
+    time: str
+    findings: list[Finding]
+
+
 def run_device(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
     phone = connect(name)
     if isinstance(phone, Finding):
@@ -117,15 +126,24 @@ class Owner:
         state: Path,
         run: Run = run_device,
         panel_lit: PanelCheck = panel_lit,
+        open_link: Opener = open_companion,
     ):
         self.config = config
         self.state = state
         self.run = run
         self.panel_lit = panel_lit
+        self.open_link = open_link
         self.panel_failed: set[str] = set()
         self.reverts: dict[str, Reverts] = {}
         self.forced: set[str] = set()
         self.devices: dict[str, Desired] = {}
+        self.adapters: dict[str, Adapter] = {}
+        self.companions: dict[str, Companion] = {}
+        self.links: dict[str, asyncio.Task[None]] = {}
+        self.connected: set[str] = set()
+        self.ran: dict[str, Ran] = {}
+        self.health: dict[str, list[Finding]] = {}
+        self.changed = asyncio.Event()
         self.config_hash = ""
         self.config_error: str | None = None
         self.turns: dict[str, DeviceTurn] = {}
@@ -135,16 +153,65 @@ class Owner:
     def load(self) -> bool:
         try:
             data = self.config.read_bytes()
-            devices = parse_config(json.loads(data))
+            config = parse_config(json.loads(data))
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
             return False
-        self.devices = devices
+        self.devices = config.devices
+        self.adapters = config.adapters
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         self.reverts.clear()
+        self.companions = {
+            name: self.companions.get(name) or Companion(name, log)
+            for name, desired in self.devices.items()
+            if desired.notifications
+        }
+        for name, companion in self.companions.items():
+            companion.feed.readers = {
+                adapter: spec.requires.notifications
+                for adapter, spec in self.adapters.items()
+                if spec.device == name
+            }
+        self._sync_links()
+        self._touch()
         return True
+
+    def _touch(self) -> None:
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+    def _sync_links(self) -> None:
+        for name in list(self.links):
+            if name not in self.connected or name not in self.companions:
+                self.links.pop(name).cancel()
+        for name, companion in self.companions.items():
+            if name in self.connected and name not in self.links:
+                self.links[name] = asyncio.create_task(companion.run(self.open_link))
+
+    def adapter_ready(self, adapter: str) -> bool:
+        spec = self.adapters.get(adapter)
+        if spec is None or spec.device not in self.connected:
+            return False
+        ran = self.ran.get(spec.device)
+        if ran is None or ran.config_hash != self.config_hash:
+            return False
+        items = paths(spec.requires)
+        return not any(f.path == "" or f.path in items for f in ran.findings)
+
+    async def wait_ready(self, adapter: str) -> None:
+        while True:
+            changed = self.changed
+            if self.adapter_ready(adapter):
+                return
+            await changed.wait()
+
+    def report_health(self, adapter: str, findings: list[Finding]) -> None:
+        self.health[adapter] = findings
+        device = self.adapters[adapter].device
+        if device in self.ran:
+            self._write_status(device)
 
     def request(self, name: str, cause: str) -> None:
         if name not in self.devices:
@@ -168,6 +235,7 @@ class Owner:
             for name in self.devices
         }
         new = ready if self.ready is None else ready - self.ready
+        self.connected = {names[serial] for serial in ready & names.keys()}
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
@@ -177,6 +245,8 @@ class Owner:
             for serial in new & names.keys():
                 self.request(names[serial], "connected")
         self.ready = ready
+        self._sync_links()
+        self._touch()
 
     async def check_panels(self) -> None:
         for name, desired in self.devices.items():
@@ -201,11 +271,18 @@ class Owner:
             hold = frozenset() if name in self.forced else reverts.held()
             self.forced.discard(name)
             if desired is not None:
-                await asyncio.to_thread(self._run_once, name, desired, hold)
+                config_hash = self.config_hash
+                findings = await asyncio.to_thread(self._run_once, name, desired, hold)
+                time = datetime.now(UTC).isoformat(timespec="seconds")
+                self.ran[name] = Ran(config_hash, time, findings)
+                self._write_status(name)
+                self._touch()
             if not self.turns[name].finish():
                 return
 
-    def _run_once(self, name: str, desired: Desired, hold: frozenset[str]) -> None:
+    def _run_once(
+        self, name: str, desired: Desired, hold: frozenset[str]
+    ) -> list[Finding]:
         try:
             outcome = self.run(name, desired, hold)
         except (CommandFailed, ValueError, OSError) as e:
@@ -220,12 +297,23 @@ class Owner:
             self.panel_failed.add(name)
         else:
             self.panel_failed.discard(name)
+        return findings
+
+    def _write_status(self, name: str) -> None:
+        ran = self.ran[name]
+        health = [
+            finding
+            for adapter, spec in sorted(self.adapters.items())
+            if spec.device == name
+            for finding in self.health.get(adapter, [])
+        ]
         status: dict[str, object] = {
-            "configHash": self.config_hash,
-            "time": datetime.now(UTC).isoformat(timespec="seconds"),
-            "findings": [asdict(f) for f in findings],
+            "configHash": ran.config_hash,
+            "time": ran.time,
+            "findings": [asdict(f) for f in ran.findings + health],
         }
-        if reverts.counts:
+        reverts = self.reverts.get(name)
+        if reverts and reverts.counts:
             status["reverts"] = dict(sorted(reverts.counts.items()))
         if self.config_error:
             status["configError"] = self.config_error
@@ -261,6 +349,7 @@ async def serve(config: Path, interval: int) -> int:
     owner = Owner(config, Path(os.environ["STATE_DIRECTORY"]))
     if not owner.load():
         return 1
+    adapters = await listen(owner, runtime / "owner.sock")
     adb_dir = runtime / "adb"
     adb_dir.mkdir(mode=0o700, exist_ok=True)
     adb_socket = adb_dir / "adb.sock"
@@ -324,6 +413,7 @@ async def serve(config: Path, interval: int) -> int:
             return 1
         return 0
     finally:
+        adapters.close()
         for process in (tracker, server):
             if process is not None and process.returncode is None:
                 process.terminate()

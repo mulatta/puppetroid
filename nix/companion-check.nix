@@ -1,10 +1,12 @@
 {
+  lib,
   testers,
   runCommand,
   android-tools,
   androidenv,
   python3,
-  companion,
+  apksigner,
+  module,
   companion-test,
 }:
 let
@@ -26,6 +28,17 @@ testers.runNixOSTest {
   name = "puppetroid-companion";
 
   nodes.machine = {
+    imports = [ module ];
+
+    puppetroid = {
+      enable = true;
+      companion = {
+        keystoreFile = "/run/companion.keystore";
+        keystorePasswordFile = "/run/companion.password";
+      };
+    };
+    systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
+
     virtualisation = {
       memorySize = 6144;
       cores = 4;
@@ -38,6 +51,7 @@ testers.runNixOSTest {
 
     environment.systemPackages = [
       android-tools
+      apksigner
       python3
     ];
 
@@ -76,11 +90,21 @@ testers.runNixOSTest {
   };
 
   testScript = ''
+    signed = "/var/lib/puppetroid/companion.apk"
+
     machine.wait_for_unit("multi-user.target")
+
+    with subtest("the owner signs the companion with the keystore that only root reads"):
+        machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+        machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
+        machine.succeed("systemctl start puppetroid.service")
+        machine.succeed("systemctl stop puppetroid.service")
+        machine.succeed(f"apksigner verify --print-certs {signed} | grep -q 'SHA-256 digest: 72f03d6cabd8394d3a77727c9df6e00297eed631763cdcfbf42f58ed7dd803ee'")
+
     machine.succeed("systemctl start emulator.service")
     machine.wait_for_console_text("Boot completed", timeout=900)
     machine.wait_until_succeeds("adb shell getprop sys.boot_completed | grep -x 1", timeout=300)
-    machine.succeed("adb install ${companion}")
+    machine.succeed(f"adb install {signed}")
     machine.succeed("adb install ${companion-test}")
     machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
     machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")

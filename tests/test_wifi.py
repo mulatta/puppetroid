@@ -40,7 +40,7 @@ class ParseSuggestions(unittest.TestCase):
 class ParseConfig(unittest.TestCase):
     def _wifi(self, wifi: dict, env: dict[str, str]) -> dict:
         config = {"version": 1, "devices": {"p": {"wifi": wifi}}}
-        return dict(parse_config(config, env)["p"].wifi)
+        return dict(parse_config(config, env).devices["p"].wifi)
 
     def test_reads_the_network_from_the_environment(self):
         self.assertEqual(

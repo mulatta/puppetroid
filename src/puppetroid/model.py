@@ -32,6 +32,8 @@ type PanelState = Literal["on", "off"]
 PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
 type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
 WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
+COMPANION = Package("puppetroid.companion")
+LISTENER = f"{COMPANION}/{COMPANION}.Listener"
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class Desired:
     input_method: str | None = None
     panel: PanelState | None = None
     wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
+    notifications: AbstractSet[Package] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,7 @@ class Observed:
     input_method: str | None = None
     panel: PanelState | None = None
     wifi: AbstractSet[str] = frozenset()
+    listeners: AbstractSet[str] = frozenset()
 
 
 class Phase(IntEnum):
@@ -229,6 +233,16 @@ class SetAppOp:
 
 
 @dataclass(frozen=True)
+class AllowListener:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "allow_listener"
+    path: ClassVar[str] = "notifications"
+    current: ClassVar[str] = "disallowed"
+    desired: ClassVar[str] = "allowed"
+    component: str
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -286,6 +300,7 @@ type Action = (
     | Grant
     | Revoke
     | SetAppOp
+    | AllowListener
     | SetInputMethod
     | PutSetting
     | SetPanel
@@ -305,6 +320,7 @@ class Reason(StrEnum):
     NO_SERIAL = "NO_SERIAL"
     NO_SECRET = "NO_SECRET"
     REVERTED = "REVERTED"
+    UNHEALTHY = "UNHEALTHY"
 
 
 @dataclass(frozen=True)
@@ -348,6 +364,13 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
                 findings.append(Finding(path, Reason.NO_PACKAGE, "absent", mode))
         elif current != mode:
             actions.append(SetAppOp(package, scope, op, mode, current))
+    if desired.notifications:
+        if COMPANION not in observed.apps and COMPANION not in installing:
+            findings.append(
+                Finding("notifications", Reason.NO_PACKAGE, "absent", "allowed")
+            )
+        elif LISTENER not in observed.listeners:
+            actions.append(AllowListener(LISTENER))
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
@@ -371,6 +394,23 @@ def referenced(desired: Desired) -> set[Package]:
     if desired.input_method:
         packages.add(Package(desired.input_method.split("/")[0]))
     return packages
+
+
+def paths(desired: Desired) -> frozenset[str]:
+    items = {f"apps.{package}" for package in desired.apps}
+    items |= {f"permissions.{package}.{p}" for package, p in desired.permissions}
+    items |= {f"appops.{package}.{scope}.{op}" for package, scope, op in desired.appops}
+    items |= {f"settings.{ns}.{key}" for ns, key in desired.settings}
+    items |= {f"wifi.{label}" for label in desired.wifi}
+    for path, declared in (
+        ("wifi", desired.wifi),
+        ("inputMethod", desired.input_method),
+        ("panel", desired.panel),
+        ("notifications", desired.notifications),
+    ):
+        if declared:
+            items.add(path)
+    return frozenset(items)
 
 
 def _wifi(

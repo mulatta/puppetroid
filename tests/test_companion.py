@@ -1,0 +1,330 @@
+import asyncio
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fakecompanion import Adapter, FakeCompanion, Phone
+
+from puppetroid import companion
+from puppetroid.model import COMPANION, Desired, Finding, Reason
+from puppetroid.owner import Owner
+from puppetroid.reconcile import Outcome
+from puppetroid.socket import listen
+
+SERIAL = "TESTSERIAL01"
+MSG = "com.example.messenger"
+SMS = "com.example.sms"
+UNREAD = "com.example.weather"
+CONFIG = {
+    "version": 1,
+    "devices": {"phone": {"notifications": [MSG, SMS]}},
+    "adapters": {
+        "messenger": {"device": "phone", "requires": {"notifications": [MSG]}},
+        "sms": {"device": "phone", "requires": {"notifications": [SMS]}},
+    },
+}
+
+
+class OwnerSocket(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config.json"
+        config.write_text(json.dumps(CONFIG))
+        self.state = root / "state"
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(
+            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
+        )
+        self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
+        self.findings: list[Finding] = []
+        self.companion = FakeCompanion()
+        self.owner = Owner(
+            config, self.state, run=self.run_device, open_link=self.companion.open
+        )
+        self.owner.load()
+        self.socket = root / "owner.sock"
+        server = await listen(self.owner, self.socket)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.addCleanup(self.owner.on_devices, {})
+        self.owner.on_devices({SERIAL: "device"})
+
+    def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
+        return Outcome(list(self.findings))
+
+    async def up(self, session: str = "s1") -> Phone:
+        phone = await self.companion.phone()
+        phone.hello(session)
+        return phone
+
+    async def adapter(self, name: str = "messenger") -> Adapter:
+        adapter = await Adapter.connect(self.socket, name)
+        self.addAsyncCleanup(adapter.close)
+        return adapter
+
+    async def subscribed(self, name: str = "messenger") -> Adapter:
+        adapter = await self.adapter(name)
+        await adapter.call("notifications.subscribe")
+        return adapter
+
+
+class Link(OwnerSocket):
+    async def test_a_wrong_token_closes_the_link(self):
+        phone = await self.companion.phone()
+        phone.hello(token="wrong")
+        self.assertTrue(await phone.closed())
+
+    async def test_each_connection_gets_a_new_token(self):
+        first = await self.companion.phone()
+        first.hello(token="wrong")
+        second = await self.companion.phone()
+        self.assertNotEqual(first.token, second.token)
+
+    async def test_an_unknown_message_closes_the_link(self):
+        phone = await self.up()
+        phone.send(type="removed", key="k")
+        self.assertTrue(await phone.closed())
+
+    async def test_a_line_above_the_limit_closes_the_link(self):
+        phone = await self.up()
+        phone.send_raw(b"{" + b" " * companion.MAX_LINE + b"}\n")
+        self.assertTrue(await phone.closed())
+
+    async def test_a_line_at_the_limit_arrives(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        bare = len(
+            json.dumps(
+                {"type": "posted", "seq": 1, "package": MSG, "key": "k", "text": ""}
+            ).encode()
+        )
+        text = "x" * (companion.MAX_LINE - bare)
+        phone.send(type="posted", seq=1, package=MSG, key="k", text=text)
+        self.assertEqual((await messenger.event())["text"], text)
+
+
+class Subscribe(OwnerSocket):
+    async def test_an_adapter_receives_its_packages_only(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        phone.post(UNREAD)
+        phone.post(SMS)
+        seq = phone.post(MSG, "안녕하세요")
+        event = await messenger.event()
+        self.assertEqual(
+            {k: event[k] for k in ("event", "session", "seq", "package", "text")},
+            {
+                "event": "posted",
+                "session": "s1",
+                "seq": seq,
+                "package": MSG,
+                "text": "안녕하세요",
+            },
+        )
+        self.assertEqual(
+            event["actions"], [{"index": 0, "title": "Reply", "inputs": ["reply"]}]
+        )
+
+    async def test_ack_reaches_the_companion_only_after_the_adapter_acked(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.post(MSG)
+        event = await messenger.event()
+        reply = asyncio.create_task(
+            messenger.call(
+                "notifications.reply",
+                session="s1",
+                key=event["key"],
+                action=0,
+                text="답장",
+            )
+        )
+        first = await phone.receive()
+        assert first is not None
+        self.assertEqual(first["type"], "reply")
+        phone.send(type="result", id=first["id"], outcome="executed")
+        await reply
+        await messenger.call("notifications.ack", session="s1", seq=seq)
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seq})
+
+    async def test_an_adapter_that_restarts_receives_what_it_did_not_ack(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seqs = [phone.post(MSG) for _ in range(3)]
+        for seq in seqs:
+            self.assertEqual((await messenger.event())["seq"], seq)
+        await messenger.call("notifications.ack", session="s1", seq=seqs[0])
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seqs[0]})
+        await messenger.close()
+        again = await self.subscribed()
+        self.assertEqual([(await again.event())["seq"] for _ in seqs[1:]], seqs[1:])
+
+    async def test_two_adapters_ack_independently(self):
+        messenger = await self.subscribed()
+        sms = await self.subscribed("sms")
+        phone = await self.up()
+        first = phone.post(MSG)
+        second = phone.post(SMS)
+        self.assertEqual((await messenger.event())["seq"], first)
+        self.assertEqual((await sms.event())["seq"], second)
+        await sms.call("notifications.ack", session="s1", seq=second)
+        reply = asyncio.create_task(
+            messenger.call(
+                "notifications.reply", session="s1", key="k", action=0, text="t"
+            )
+        )
+        sent = await phone.receive()
+        assert sent is not None
+        self.assertEqual(sent["type"], "reply")
+        phone.send(type="result", id=sent["id"], outcome="failed", reason="no key")
+        self.assertEqual(await reply, {"outcome": "failed", "reason": "no key"})
+        await messenger.call("notifications.ack", session="s1", seq=first)
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": second})
+
+    async def test_a_reconnected_companion_resends_without_duplicates(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.post(MSG)
+        self.assertEqual((await messenger.event())["seq"], seq)
+        phone.close()
+        phone = await self.up()
+        phone.post(MSG, seq=seq)
+        later = phone.post(MSG, seq=seq + 1)
+        self.assertEqual((await messenger.event())["seq"], later)
+
+
+class Reply(OwnerSocket):
+    async def reply(self, messenger: Adapter) -> asyncio.Task:
+        return asyncio.create_task(
+            messenger.call(
+                "notifications.reply", session="s1", key="k", action=0, text="답장"
+            )
+        )
+
+    async def test_an_executed_reply_carries_the_text(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        reply = await self.reply(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        self.assertEqual(
+            {k: sent[k] for k in ("type", "key", "action", "text")},
+            {"type": "reply", "key": "k", "action": 0, "text": "답장"},
+        )
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        self.assertEqual(await reply, {"outcome": "executed"})
+
+    async def test_a_link_that_breaks_after_reply_gives_unknown(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        reply = await self.reply(messenger)
+        self.assertIsNotNone(await phone.receive())
+        phone.close()
+        self.assertEqual(await reply, {"outcome": "unknown"})
+
+    async def test_a_reply_without_a_result_gives_unknown(self):
+        self.enterContext(mock.patch.object(companion, "REPLY_TIMEOUT", 0.1))
+        messenger = await self.adapter()
+        phone = await self.up()
+        reply = await self.reply(messenger)
+        self.assertIsNotNone(await phone.receive())
+        self.assertEqual(await reply, {"outcome": "unknown"})
+
+    async def test_an_action_that_is_not_an_index_is_an_error(self):
+        messenger = await self.adapter()
+        await self.up()
+        response = await messenger.request(
+            "notifications.reply", session="s1", key="k", action="Reply", text="t"
+        )
+        self.assertFalse(response["ok"])
+
+    async def test_a_reply_to_an_old_session_fails_without_sending(self):
+        messenger = await self.adapter()
+        phone = await self.up("s2")
+        self.assertEqual((await (await self.reply(messenger)))["outcome"], "failed")
+        current = asyncio.create_task(
+            messenger.call(
+                "notifications.reply", session="s2", key="k", action=0, text="t2"
+            )
+        )
+        sent = await phone.receive()
+        assert sent is not None
+        self.assertEqual(sent["text"], "t2")
+        current.cancel()
+
+
+class Adapters(OwnerSocket):
+    async def test_hello_names_a_registered_adapter(self):
+        adapter = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(adapter.close)
+        response = await adapter.request("hello", adapter="stranger")
+        self.assertFalse(response["ok"])
+        self.assertEqual(
+            await adapter.call("hello", adapter="sms"), {"device": "phone"}
+        )
+
+    async def test_notification_ops_need_hello(self):
+        adapter = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(adapter.close)
+        response = await adapter.request("notifications.subscribe")
+        self.assertFalse(response["ok"])
+
+    async def test_an_unknown_op_is_an_error(self):
+        adapter = await self.adapter()
+        self.assertFalse((await adapter.request("screen.dance"))["ok"])
+
+    async def test_text_that_is_not_unicode_is_an_error(self):
+        messenger = await self.adapter()
+        await self.up()
+        response = await asyncio.wait_for(
+            messenger.request(
+                "notifications.reply",
+                session="s1",
+                key="k",
+                action=0,
+                text="\ud800",
+            ),
+            1,
+        )
+        self.assertFalse(response["ok"])
+        self.assertFalse((await messenger.request("screen.dance"))["ok"])
+
+    async def test_wait_ready_returns_once_its_requires_have_no_finding(self):
+        self.findings = [Finding(f"apps.{COMPANION}", Reason.NOT_INSTALLABLE)]
+        await self.owner.settle()
+        self.owner.request("phone", "interval")
+        await self.owner.settle()
+        messenger = await self.adapter()
+        waiting = asyncio.create_task(messenger.call("device.wait_ready"))
+        await asyncio.sleep(0.05)
+        self.assertFalse(waiting.done())
+        self.findings = [Finding("settings.global.other", Reason.DIFFERS)]
+        self.owner.request("phone", "interval")
+        self.assertEqual(await waiting, {})
+
+    async def test_health_report_lands_in_status(self):
+        await self.owner.settle()
+        messenger = await self.adapter()
+        await messenger.call(
+            "health.report", findings=[{"path": "login", "detail": "expired"}]
+        )
+        status = json.loads((self.state / "phone" / "status.json").read_text())
+        self.assertIn(
+            {
+                "path": "adapters.messenger.login",
+                "reason": "UNHEALTHY",
+                "current": None,
+                "desired": None,
+                "detail": "expired",
+            },
+            status["findings"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

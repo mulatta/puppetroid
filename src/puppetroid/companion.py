@@ -1,0 +1,278 @@
+import asyncio
+import json
+import os
+import secrets
+import socket
+from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .adb import connect
+from .model import COMPANION, Finding
+from .reconcile import CommandFailed
+
+RECEIVER = f"{COMPANION}/.TokenReceiver"
+ADDRESS = "localabstract:puppetroid"
+VERSION = 1
+MAX_LINE = 262144
+START_TIMEOUT = 15
+REPLY_TIMEOUT = 30
+RETRY = 5
+OUTCOMES = ("executed", "failed")
+UNKNOWN = {"outcome": "unknown"}
+
+type Opener = Callable[[str, str], Awaitable[socket.socket]]
+type Message = dict[str, Any]
+type Outcome = dict[str, str]
+
+
+class LinkError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Down:
+    pass
+
+
+@dataclass(frozen=True)
+class Starting:
+    token: str
+
+
+@dataclass(frozen=True)
+class Up:
+    session: str
+    writer: asyncio.StreamWriter
+    replies: dict[str, asyncio.Future[Outcome]] = field(default_factory=dict)
+
+    def send(self, message: Message) -> None:
+        self.writer.write(encode(message))
+
+
+type Link = Down | Starting | Up
+
+
+def encode(message: Message) -> bytes:
+    return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+
+
+async def read_message(reader: asyncio.StreamReader) -> Message | None:
+    line = await reader.readline()
+    if not line.endswith(b"\n"):
+        return None
+    message = json.loads(line)
+    if not isinstance(message, dict):
+        raise LinkError("a line is not a JSON object")
+    return message
+
+
+def _field[T](message: Message, name: str, kind: type[T]) -> T:
+    value = message.get(name)
+    if not isinstance(value, kind) or isinstance(value, bool):
+        raise LinkError(f"{message.get('type')}: {name} is not a {kind.__name__}")
+    return value
+
+
+@dataclass
+class Feed:
+    readers: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
+    held: dict[tuple[str, int], Message] = field(default_factory=dict)
+    acked: dict[str, dict[str, int]] = field(default_factory=dict)
+    through: dict[str, int] = field(default_factory=dict)
+    queues: dict[str, set[asyncio.Queue[Message]]] = field(default_factory=dict)
+
+    def _readers(self, event: Message) -> set[str]:
+        return {
+            a for a, packages in self.readers.items() if event["package"] in packages
+        }
+
+    def _acked(self, adapter: str, session: str, seq: int) -> bool:
+        return self.acked.get(adapter, {}).get(session, -1) >= seq
+
+    def post(self, event: Message) -> None:
+        session, seq = event["session"], event["seq"]
+        if (session, seq) in self.held or seq <= self.through.get(session, -1):
+            return
+        self.held[session, seq] = event
+        for adapter in self._readers(event):
+            for queue in self.queues.get(adapter, ()):
+                queue.put_nowait(event)
+
+    def ack(self, adapter: str, session: str, seq: int) -> None:
+        positions = self.acked.setdefault(adapter, {})
+        positions[session] = max(positions.get(session, -1), seq)
+
+    def advance(self, session: str) -> int | None:
+        through = self.through.get(session, -1)
+        for seq in sorted(seq for s, seq in self.held if s == session):
+            event = self.held[session, seq]
+            if not all(self._acked(a, session, seq) for a in self._readers(event)):
+                break
+            del self.held[session, seq]
+            through = seq
+        if through <= self.through.get(session, -1):
+            return None
+        self.through[session] = through
+        return through
+
+    def subscribe(self, adapter: str) -> asyncio.Queue[Message]:
+        queue: asyncio.Queue[Message] = asyncio.Queue()
+        for (session, seq), event in self.held.items():
+            if adapter in self._readers(event) and not self._acked(
+                adapter, session, seq
+            ):
+                queue.put_nowait(event)
+        self.queues.setdefault(adapter, set()).add(queue)
+        return queue
+
+    def unsubscribe(self, adapter: str, queue: asyncio.Queue[Message]) -> None:
+        self.queues.get(adapter, set()).discard(queue)
+
+
+class Companion:
+    def __init__(self, name: str, log: Callable[[str], None]):
+        self.name = name
+        self.log = log
+        self.link: Link = Down()
+        self.feed = Feed()
+        self.failure = ""
+
+    async def run(self, open: Opener) -> None:
+        while True:
+            try:
+                await self._connect(open)
+            except (LinkError, CommandFailed, OSError, TimeoutError, ValueError) as e:
+                reason = str(e) or type(e).__name__
+                if reason != self.failure:
+                    self.log(f"{self.name}: companion link closed: {reason}")
+                self.failure = reason
+            await asyncio.sleep(RETRY)
+
+    async def _connect(self, open: Opener) -> None:
+        token = secrets.token_urlsafe(32)
+        self.link = Starting(token)
+        writer: asyncio.StreamWriter | None = None
+        try:
+            sock = await asyncio.wait_for(open(self.name, token), START_TIMEOUT)
+            reader, writer = await asyncio.open_connection(sock=sock, limit=MAX_LINE)
+            hello = await asyncio.wait_for(read_message(reader), START_TIMEOUT)
+            if hello is None:
+                raise LinkError("closed before hello")
+            if hello.get("type") != "hello" or not secrets.compare_digest(
+                _field(hello, "token", str), token
+            ):
+                raise LinkError("the first line is not a hello with the token")
+            if hello.get("version") != VERSION:
+                raise LinkError(f"unsupported version {hello.get('version')!r}")
+            up = Up(_field(hello, "session", str), writer)
+            self.link = up
+            self.failure = ""
+            self.log(
+                f"{self.name}: companion link up, "
+                f"{hello.get('dropped', 0)} notification(s) dropped"
+            )
+            if up.session in self.feed.through:
+                up.send({"type": "ack", "seq": self.feed.through[up.session]})
+            while (message := await read_message(reader)) is not None:
+                self._receive(up, message)
+            raise LinkError("the companion closed the link")
+        finally:
+            link, self.link = self.link, Down()
+            if isinstance(link, Up):
+                for future in link.replies.values():
+                    if not future.done():
+                        future.set_result(UNKNOWN)
+            if writer is not None:
+                writer.close()
+
+    def _receive(self, up: Up, message: Message) -> None:
+        match message.get("type"):
+            case "posted":
+                seq = _field(message, "seq", int)
+                if seq < 0:
+                    raise LinkError(f"posted: seq {seq} is negative")
+                _field(message, "package", str)
+                _field(message, "key", str)
+                event = {k: v for k, v in message.items() if k != "type"}
+                self.feed.post({"event": "posted", "session": up.session} | event)
+                self._advance(up.session)
+            case "result":
+                outcome = _field(message, "outcome", str)
+                if outcome not in OUTCOMES:
+                    raise LinkError(f"result: unknown outcome {outcome!r}")
+                future = up.replies.get(_field(message, "id", str))
+                if future is not None and not future.done():
+                    reason = message.get("reason")
+                    result = {"outcome": outcome}
+                    future.set_result(result | ({"reason": reason} if reason else {}))
+            case other:
+                raise LinkError(f"unknown message type {other!r}")
+
+    def _advance(self, session: str) -> None:
+        through = self.feed.advance(session)
+        link = self.link
+        if through is not None and isinstance(link, Up) and link.session == session:
+            link.send({"type": "ack", "seq": through})
+
+    def ack(self, adapter: str, session: str, seq: int) -> None:
+        self.feed.ack(adapter, session, seq)
+        self._advance(session)
+
+    async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
+        link = self.link
+        if not isinstance(link, Up):
+            return {"outcome": "failed", "reason": "the companion is not connected"}
+        if link.session != session:
+            return {"outcome": "failed", "reason": "the session ended"}
+        id = secrets.token_hex(8)
+        line = encode(
+            {"type": "reply", "id": id, "key": key, "action": action, "text": text}
+        )
+        if len(line) > MAX_LINE:
+            return {"outcome": "failed", "reason": "the reply is too long"}
+        future = asyncio.get_running_loop().create_future()
+        link.replies[id] = future
+        link.writer.write(line)
+        try:
+            return await asyncio.wait_for(future, REPLY_TIMEOUT)
+        except TimeoutError:
+            return UNKNOWN
+        finally:
+            link.replies.pop(id, None)
+
+
+async def open_companion(name: str, token: str) -> socket.socket:
+    phone = await asyncio.to_thread(connect, name)
+    if isinstance(phone, Finding):
+        raise LinkError(f"the phone is not ready: {phone.reason}")
+    directory = Path(os.environ["RUNTIME_DIRECTORY"]) / "companion"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / f"{name}.sock"
+    path.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX)
+    try:
+        listener.bind(str(path))
+        listener.listen(1)
+        listener.setblocking(False)
+        await asyncio.to_thread(phone.reverse, ADDRESS, f"localfilesystem:{path}")
+        await asyncio.to_thread(
+            phone.shell_stdin,
+            "am",
+            "broadcast",
+            "-n",
+            RECEIVER,
+            "--es",
+            "token",
+            token,
+            "--es",
+            "address",
+            ADDRESS,
+        )
+        connection, _ = await asyncio.get_running_loop().sock_accept(listener)
+        return connection
+    finally:
+        listener.close()
+        path.unlink(missing_ok=True)

@@ -1,5 +1,6 @@
 {
   config,
+  options,
   lib,
   pkgs,
   utils,
@@ -9,7 +10,7 @@ let
   inherit (lib) mkOption types;
   cfg = config.puppetroid;
 
-  device = types.submodule {
+  deviceModule = {
     options = {
       unlistedApps = mkOption {
         type = types.enum [
@@ -132,6 +133,17 @@ let
           are removed.
         '';
       };
+      notifications = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "com.example.messenger" ];
+        description = ''
+          Packages whose notifications adapters may receive. A list that is not
+          empty makes the owner install the companion that
+          {option}`puppetroid.companion.keystoreFile` signs and allow it as a
+          notification listener.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -149,25 +161,59 @@ let
     };
   };
 
+  device = types.submoduleWith { modules = [ deviceModule ]; };
+
+  deviceJson =
+    d:
+    {
+      inherit (d)
+        unlistedApps
+        permissions
+        appops
+        settings
+        notifications
+        ;
+      wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
+      apps = lib.mapAttrs (
+        _: app: { inherit (app) state; } // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
+      ) d.apps;
+    }
+    // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
+    // lib.optionalAttrs (d.panel != null) { inherit (d) panel; };
+
+  requires =
+    a:
+    (lib.evalModules {
+      modules = [
+        deviceModule
+        a.requires
+      ];
+    }).config;
+
+  declared = lib.unique (
+    lib.concatMap (d: lib.attrNames d.value) (
+      lib.filter (d: d.file != toString ./module.nix) options.puppetroid.devices.definitionsWithLocations
+    )
+  );
+
+  signsCompanion = cfg.companion.keystoreFile != null;
+  signedCompanion = "/var/lib/puppetroid/companion.apk";
+
+  signCompanion = pkgs.writeShellScript "puppetroid-sign-companion" ''
+    exec ${lib.getExe' pkgs.apksigner "apksigner"} sign \
+      --ks "$CREDENTIALS_DIRECTORY/companion-keystore" \
+      --ks-pass "file:$CREDENTIALS_DIRECTORY/companion-keystore-password" \
+      --out ${signedCompanion} ${cfg.companion.apk}
+  '';
+
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
-    devices = lib.mapAttrs (
-      _: d:
-      {
-        inherit (d)
-          unlistedApps
-          permissions
-          appops
-          settings
-          ;
-        wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
-        apps = lib.mapAttrs (
-          _: app: { inherit (app) state; } // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
-        ) d.apps;
-      }
-      // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
-      // lib.optionalAttrs (d.panel != null) { inherit (d) panel; }
-    ) cfg.devices;
+    companion = if signsCompanion then signedCompanion else null;
+    devices = lib.mapAttrs (_: deviceJson) cfg.devices;
+    adapters = lib.mapAttrs (_: a: {
+      inherit (a) device;
+      requires = deviceJson (requires a);
+    }) cfg.adapters;
   };
 in
 {
@@ -176,6 +222,47 @@ in
     package = mkOption {
       type = types.package;
       description = "The puppetroid package.";
+    };
+    companion = {
+      apk = mkOption {
+        type = types.path;
+        defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.companion";
+        description = ''
+          The unsigned APK of the companion app, which a device with
+          `notifications` needs. The owner's unit signs it each time it starts.
+        '';
+      };
+      keystoreFile = mkOption {
+        type = types.nullOr (
+          types.pathWith {
+            inStore = false;
+            absolute = true;
+          }
+        );
+        default = null;
+        example = "/run/secrets/puppetroid-companion.keystore";
+        description = ''
+          A keystore outside the store that holds the one key that signs the
+          companion. Android refuses an update that another key signed, so a
+          new key means uninstalling the companion from each phone. With
+          `null`, the owner installs no companion, and a device with
+          `notifications` must already have it.
+        '';
+      };
+      keystorePasswordFile = mkOption {
+        type = types.nullOr (
+          types.pathWith {
+            inStore = false;
+            absolute = true;
+          }
+        );
+        default = null;
+        example = "/run/secrets/puppetroid-companion.password";
+        description = ''
+          A file outside the store whose first line is the password of
+          {option}`puppetroid.companion.keystoreFile` and of its key.
+        '';
+      };
     };
     environmentFile = mkOption {
       type = types.nullOr types.str;
@@ -197,19 +284,58 @@ in
       default = { };
       description = "The phones plugged into this machine, by device name.";
     };
+    adapters = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            device = mkOption {
+              type = types.str;
+              description = "The device that the adapter may use. This machine must declare it.";
+            };
+            requires = mkOption {
+              type = types.deferredModule;
+              default = { };
+              example = {
+                notifications = [ "com.example.messenger" ];
+                apps."com.example.messenger".state = "installed";
+              };
+              description = ''
+                Device state that the adapter needs, in the shape of a device.
+                It merges into the declaration of {option}`device`, and two
+                different values for one item fail evaluation.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      description = "Adapters by name. Each adapter's own module defines its service.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
+    puppetroid.devices = lib.mkMerge (
+      lib.mapAttrsToList (_: a: { ${a.device} = a.requires; }) cfg.adapters
+    );
+
     assertions = [
       {
         assertion = lib.versionAtLeast config.systemd.package.version "258";
         message = "puppetroid matches Android phones by the udev property that systemd 258 and later set.";
+      }
+      {
+        assertion = signsCompanion == (cfg.companion.keystorePasswordFile != null);
+        message = "puppetroid.companion: keystoreFile and keystorePasswordFile are set together.";
       }
     ]
     ++ map (name: {
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
     }) (lib.attrNames cfg.devices)
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = lib.elem a.device declared;
+      message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
+    }) cfg.adapters
     ++ lib.concatLists (
       lib.mapAttrsToList (
         name: d:
@@ -239,7 +365,14 @@ in
       reloadTriggers = [ configFile ];
       serviceConfig = {
         Type = "notify";
-        ExecStartPre = "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android";
+        ExecStartPre = [
+          "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android"
+        ]
+        ++ lib.optional signsCompanion signCompanion;
+        LoadCredential = lib.mkIf signsCompanion [
+          "companion-keystore:${cfg.companion.keystoreFile}"
+          "companion-keystore-password:${cfg.companion.keystorePasswordFile}"
+        ];
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)
           "serve"

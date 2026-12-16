@@ -21,6 +21,11 @@ def parse_settings_get(text: str) -> str | None:
     return None if value == "null" else value
 
 
+def parse_listeners(text: str) -> frozenset[str]:
+    value = parse_settings_get(text)
+    return frozenset(value.split(":")) if value else frozenset()
+
+
 def parse_panel(text: str) -> PanelState:
     modes = [
         line.strip().removeprefix("powerMode=")

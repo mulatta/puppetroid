@@ -225,6 +225,8 @@ runs as the user `puppetroid`.
 | `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
+| `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
+| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -240,10 +242,11 @@ also exposes the same options through `lib.evalModules`. On macOS,
 
 ## Secrets and credentials
 
-puppetroid reads secrets and credentials from environment variables only. It
-names no tool that writes them. sops-nix, agenix, another secret manager, or a
-file written by hand can write the `environmentFile`. On macOS, the CLI reads
-the same variables from the shell.
+puppetroid reads secrets and credentials from environment variables, and the
+companion's signing key from two files. It names no tool that writes them.
+sops-nix, agenix, clan vars, another secret manager, or a file written by hand
+can write the `environmentFile` and the key files. On macOS, the CLI reads the
+same variables from the shell.
 
 | Variable | Holds | Read by |
 | --- | --- | --- |
@@ -277,6 +280,29 @@ each phone with it. Only the owner's user can read the key file. Moving a
 phone to another host means authorizing that host's key on the phone again.
 No declaration does that step.
 
+### The companion's signing key
+
+The flake builds the companion unsigned, so the key never enters the store or
+the repository. The host signs it each time `puppetroid.service` starts:
+
+1. `companion.keystoreFile` is a keystore with one key, and
+   `companion.keystorePasswordFile` holds its password on the first line. The
+   key's own password is the same. Both files may be readable by root only.
+2. The unit passes both files with `LoadCredential=`, so the owner's user reads
+   them only inside the unit's credentials directory.
+3. A step in `ExecStartPre=` runs `apksigner` from nixpkgs, which builds on
+   every Linux system, and writes the signed APK to
+   `/var/lib/puppetroid/companion.apk`. The config JSON names that file as the
+   companion. The owner reads it as any other APK and knows nothing of signing.
+
+Android refuses an update that another key signed. A new key therefore means
+uninstalling the companion from each phone, after which the owner installs the
+newly signed one. Keep the key in the secret manager's backup.
+
+`companion/test.keystore` is a key for the emulator checks only. Its password
+is `android` and it is public, so a phone must never run a companion that it
+signed.
+
 ## Library
 
 ### Observe commands
@@ -295,6 +321,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
+| Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source, not yet on a phone: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
 | Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
@@ -441,7 +468,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
 | `NO_SECRET` | A variable that an item needs, such as a Wi-Fi SSID or passphrase, is unset or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
-| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it |
+| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications`, the companion is not on the phone and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -519,6 +546,8 @@ and does these things:
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
+- Opens the link to the companion of each connected device that declares
+  `notifications`, and opens it again after it breaks.
 - Writes each device's `status.json`.
 
 ### The socket
@@ -548,6 +577,35 @@ check, because every adapter runs as the owner's user. A connection without
 | Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner |
 
+A request line is at most 262144 bytes before its newline. The owner answers
+each request when it is done, so the responses to requests on one connection
+may come in another order than the requests. A malformed request gets
+`"ok": false` with `"id": null`, and the connection stays open.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `hello` | `adapter`: the registered name | `device`: the adapter's device |
+| `device.wait_ready` | None | `{}`, once the phone is connected and the last reconcile run for the current config left no finding on an item of the adapter's `requires` and none on the whole device |
+| `health.report` | `findings`: a list of `{"path", "detail"}` | `{}`. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY` |
+| `notifications.subscribe` | None | `{}`, followed by events on the same connection |
+| `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
+| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`, and `reason` when the companion gave one. `failed` without sending anything when the link is down or `session` is no longer the companion's |
+
+An event line has `event` and no `id`, so a client tells it from a response.
+`notifications.subscribe` sends one event per notification:
+
+```json
+{"event": "posted", "session": "…", "seq": 12, "package": "com.example.messenger", "key": "…", "tag": null, "post_time": 0, "title": "…", "text": "…", "messages": [], "is_group": false, "shortcut_label": null, "extras": {}, "actions": []}
+```
+
+Every field after `session` is the companion's `posted` message without its
+`type`. The stream starts with the notifications of the adapter's packages that
+it has not acknowledged, in the order they arrived, and continues with new ones.
+One connection holds one subscription, and closing the connection ends it. An
+event line can be longer than 262144 bytes by the two fields that the owner
+adds, so a client reads lines of up to 524288 bytes. The ops on notifications
+need `hello` with an adapter whose `requires.notifications` is not empty.
+
 A lease belongs to one connection. When the connection closes or the timeout
 passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
 cannot keep the phone.
@@ -571,7 +629,7 @@ creates. On the Android 14 emulator image, with SELinux enforcing, the
 companion connected to `localabstract:puppetroid` and logcat showed no `avc`
 denial for it. A real phone is not checked yet.
 
-Each line is one JSON object in UTF-8 and at most 262144 bytes with its
+Each line is one JSON object in UTF-8 and at most 262144 bytes before its
 newline. A peer closes the link on a longer line:
 
 | Direction | Message | Fields |
@@ -590,12 +648,35 @@ newline. A peer closes the link on a longer line:
   `android.permission.DUMP`. The adb shell holds that permission, and ordinary
   apps cannot get it.
 - The companion keeps up to 500 notifications in memory until the owner
-  acknowledges them, and counts those that it drops. The owner stores none. It
-  acknowledges a notification after the adapter did.
+  acknowledges them, and counts those that it drops. The owner keeps the
+  notifications that an adapter has not acknowledged in memory only, never on
+  disk, so an adapter that subscribes again receives them. Its `ack` names the
+  highest `seq` up to which every adapter whose `requires.notifications` holds a
+  notification's package acknowledged that notification. A notification that no
+  adapter reads counts as acknowledged at once.
 - A reply action cannot leave the phone. The companion keeps the latest action
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+
+The owner opens the link of a device while the phone is connected and the
+device declares `notifications`:
+
+1. It listens on `companion/<device>.sock` in its runtime directory and runs
+   `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
+   supports a `localfilesystem` socket on the host side of a reverse on every
+   host but Windows, by `socket_spec.cpp`.
+2. It sends a new random token through the shell's standard input, so the token
+   is not in the host's process list:
+   `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
+3. The first line must be `hello` with that token and `version` 1 within 15
+   seconds. The token is good for that one connection.
+
+A wrong token, a message of an unknown type, a line that is not a JSON object,
+and a line longer than 262144 bytes before its newline each close the link.
+After any break the owner tries again every 5 seconds while the phone stays
+connected, with a new token. The companion never connects by itself. The
+address on the phone is one constant, `ADDRESS` in `companion.py`.
 
 A reply has one of three outcomes:
 
@@ -609,8 +690,10 @@ The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.
 
 The APK contains only Java code, so one build runs on every phone. nixpkgs has no
-`aapt2` for ARM Linux. A configuration for an ARM host takes the APK from the
-packages of `x86_64-linux`, so it needs a builder or a cache for that system.
+`aapt2` for ARM Linux. A configuration for an ARM host takes the unsigned APK
+from the packages of `x86_64-linux`, so it needs a builder or a cache for that
+system. The host signs the APK at start, as
+[The companion's signing key](#the-companions-signing-key) describes.
 
 ### The write turn
 
@@ -784,7 +867,8 @@ it starts adb, reads and writes the phone, schedules reconcile, serves the
 socket, and writes `status.json`. The Nix module produces data only:
 
 - `/etc/puppetroid/config.json`
-- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`
+- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`, and
+  whose `ExecStartPre` signs the companion when a keystore is set
 - the udev rule that gives the owner's user access to Android USB devices
 
 The package wraps its executable so that `PATH` starts with the external tools
@@ -831,7 +915,7 @@ Every command prints for people by default and prints JSON with `--json`.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660 |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |

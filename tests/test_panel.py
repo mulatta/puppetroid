@@ -34,7 +34,7 @@ class ParsePanel(unittest.TestCase):
 
 class ParseConfig(unittest.TestCase):
     def _device(self, device: dict) -> Desired:
-        return parse_config({"version": 1, "devices": {"p": device}})["p"]
+        return parse_config({"version": 1, "devices": {"p": device}}).devices["p"]
 
     def test_reads_panel(self):
         self.assertEqual(self._device({"panel": "off"}).panel, "off")

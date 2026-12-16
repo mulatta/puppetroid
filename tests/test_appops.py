@@ -52,7 +52,7 @@ class ParseAppOp(unittest.TestCase):
 
 class ParseConfig(unittest.TestCase):
     def _device(self, device: dict) -> Desired:
-        return parse_config({"version": 1, "devices": {"p": device}})["p"]
+        return parse_config({"version": 1, "devices": {"p": device}}).devices["p"]
 
     def test_reads_both_scopes(self):
         desired = self._device(
