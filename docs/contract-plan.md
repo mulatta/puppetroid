@@ -18,18 +18,18 @@ for them.
 
 Files: `companion/`, `nix/companion.nix`, `flake.nix`.
 
-- [ ] Build the APK from Java with `aapt2`, `javac`, `d8`, and `apksigner`, without
+- [x] Build the APK from Java with `aapt2`, `javac`, `d8`, and `apksigner`, without
       Gradle, on `x86_64-linux` and `aarch64-darwin`.
 - [ ] Decide where the signing key lives. Android refuses an update that another
       key signed, so every build must use the same key.
-- [ ] Implement the listener, the queue, the reply action, and the token receiver.
-- [ ] Build a test app that posts a `MessagingStyle` notification with a reply
+- [x] Implement the listener, the queue, the reply action, and the token receiver.
+- [x] Build a test app that posts a `MessagingStyle` notification with a reply
       action and shows the text that it receives.
-- [ ] Find out first whether an ordinary app can connect to a `localabstract`
+- [x] Find out first whether an ordinary app can connect to a `localabstract`
       socket of `adb reverse`. If it cannot, use `tcp` on the phone's loopback
       address.
 - [ ] Unit: none. The emulator checks cover the app.
-- [ ] Live, on an emulator with a netcat listener as the host: a Korean
+- [x] Live, on an emulator with a netcat listener as the host: a Korean
       notification arrives, and a Korean reply reaches the test app.
 - [ ] Performance: none. C2 measures the whole link.
 

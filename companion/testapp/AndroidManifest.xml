@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="puppetroid.testapp"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <application android:label="puppetroid test app" android:allowBackup="false">
+    <receiver android:name=".Post" android:exported="true" />
+    <receiver android:name=".Intrude" android:exported="true" />
+    <receiver android:name=".Reply" android:exported="false" />
+  </application>
+</manifest>

@@ -558,7 +558,21 @@ adb cannot run a notification's reply action with a text, so a small app on the
 phone does it. The companion is an Android app in `companion/`. It holds a
 notification listener and knows no specific app.
 
-`adb reverse` connects the companion to the owner. Each line is one JSON object:
+`adb reverse` connects the companion to the owner. The owner creates a token,
+runs `adb reverse localabstract:<name> ...`, and sends
+`am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
+Each broadcast drops the companion's current link and connects once. The
+companion never reconnects on its own, so the owner sends a new broadcast with
+a new token after a link breaks. The address may also be `tcp:<port>` on the
+phone's loopback.
+
+An ordinary app may connect to the `localabstract` socket that `adb reverse`
+creates. On the Android 14 emulator image, with SELinux enforcing, the
+companion connected to `localabstract:puppetroid` and logcat showed no `avc`
+denial for it. A real phone is not checked yet.
+
+Each line is one JSON object in UTF-8 and at most 262144 bytes with its
+newline. A peer closes the link on a longer line:
 
 | Direction | Message | Fields |
 | --- | --- | --- |

@@ -1,0 +1,168 @@
+package puppetroid.companion;
+
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.util.Log;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.LinkedBlockingQueue;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class Link {
+    static final String TAG = "puppetroid";
+    static final int MAX_LINE = 262144;
+    private static final byte[] END = new byte[0];
+
+    enum State { CONNECTING, UP, IDLE }
+
+    final String token;
+    private final Store store;
+    private final String address;
+    private final LinkedBlockingQueue<byte[]> outbox = new LinkedBlockingQueue<>();
+    private volatile State state = State.CONNECTING;
+    private Closeable socket;
+
+    Link(Store store, String token, String address) {
+        this.store = store;
+        this.token = token;
+        this.address = address;
+    }
+
+    void start() {
+        new Thread(this::run, "link").start();
+    }
+
+    boolean isUp() {
+        return state == State.UP;
+    }
+
+    void up() {
+        state = State.UP;
+    }
+
+    void send(JSONObject message) {
+        byte[] line = (message.toString() + "\n").getBytes(StandardCharsets.UTF_8);
+        if (line.length > MAX_LINE) {
+            Log.w(TAG, "dropping a line of " + line.length + " bytes");
+            return;
+        }
+        outbox.add(line);
+    }
+
+    void close() {
+        Closeable current;
+        synchronized (this) {
+            state = State.IDLE;
+            current = socket;
+        }
+        outbox.add(END);
+        if (current != null) {
+            try {
+                current.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private void run() {
+        try {
+            InputStream in;
+            OutputStream out;
+            if (address.startsWith("localabstract:")) {
+                LocalSocket local = new LocalSocket();
+                if (!attach(local)) {
+                    return;
+                }
+                local.connect(new LocalSocketAddress(
+                        address.substring("localabstract:".length()), LocalSocketAddress.Namespace.ABSTRACT));
+                in = local.getInputStream();
+                out = local.getOutputStream();
+            } else if (address.startsWith("tcp:")) {
+                Socket tcp = new Socket();
+                if (!attach(tcp)) {
+                    return;
+                }
+                tcp.connect(new InetSocketAddress(
+                        InetAddress.getLoopbackAddress(), Integer.parseInt(address.substring("tcp:".length()))));
+                in = tcp.getInputStream();
+                out = tcp.getOutputStream();
+            } else {
+                Log.w(TAG, "unknown address " + address);
+                return;
+            }
+            Log.i(TAG, "connected to " + address);
+            if (!store.opened(this)) {
+                return;
+            }
+            OutputStream sink = out;
+            new Thread(() -> write(sink), "link-write").start();
+            read(new BufferedInputStream(in));
+        } catch (IOException | JSONException | RuntimeException e) {
+            Log.w(TAG, "link to " + address + " ended: " + e);
+        } finally {
+            close();
+        }
+    }
+
+    private synchronized boolean attach(Closeable opened) {
+        if (state == State.IDLE) {
+            return false;
+        }
+        socket = opened;
+        return true;
+    }
+
+    private void write(OutputStream out) {
+        try {
+            for (byte[] line = outbox.take(); line != END; line = outbox.take()) {
+                out.write(line);
+                out.flush();
+            }
+        } catch (IOException | InterruptedException e) {
+            Log.w(TAG, "write to " + address + " ended: " + e);
+        } finally {
+            close();
+        }
+    }
+
+    private void read(InputStream in) throws IOException, JSONException {
+        for (String line = readLine(in); line != null; line = readLine(in)) {
+            JSONObject message = new JSONObject(line);
+            String type = message.getString("type");
+            if (type.equals("ack")) {
+                store.ack(message.getLong("seq"));
+            } else if (type.equals("reply")) {
+                send(store.reply(
+                        message.getString("id"),
+                        message.getString("key"),
+                        message.getInt("action"),
+                        message.getString("text")));
+            } else {
+                throw new JSONException("unknown message type " + type);
+            }
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        for (int b = in.read(); b >= 0; b = in.read()) {
+            if (b == '\n') {
+                return new String(line.toByteArray(), StandardCharsets.UTF_8);
+            }
+            if (line.size() == MAX_LINE) {
+                throw new IOException("line longer than " + MAX_LINE + " bytes");
+            }
+            line.write(b);
+        }
+        return null;
+    }
+}
