@@ -225,7 +225,8 @@ runs as the user `puppetroid`.
 | `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
-| `companionApk` | The APK of the [companion](#the-companion). A device with `notifications` installs it. With `null`, the default, such a device must already have the companion, or it gets the finding `NOT_INSTALLABLE` |
+| `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
+| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -241,10 +242,11 @@ also exposes the same options through `lib.evalModules`. On macOS,
 
 ## Secrets and credentials
 
-puppetroid reads secrets and credentials from environment variables only. It
-names no tool that writes them. sops-nix, agenix, another secret manager, or a
-file written by hand can write the `environmentFile`. On macOS, the CLI reads
-the same variables from the shell.
+puppetroid reads secrets and credentials from environment variables, and the
+companion's signing key from two files. It names no tool that writes them.
+sops-nix, agenix, clan vars, another secret manager, or a file written by hand
+can write the `environmentFile` and the key files. On macOS, the CLI reads the
+same variables from the shell.
 
 | Variable | Holds | Read by |
 | --- | --- | --- |
@@ -277,6 +279,29 @@ The adb key is the credential. The adb server holds it and authenticates to
 each phone with it. Only the owner's user can read the key file. Moving a
 phone to another host means authorizing that host's key on the phone again.
 No declaration does that step.
+
+### The companion's signing key
+
+The flake builds the companion unsigned, so the key never enters the store or
+the repository. The host signs it each time `puppetroid.service` starts:
+
+1. `companion.keystoreFile` is a keystore with one key, and
+   `companion.keystorePasswordFile` holds its password on the first line. The
+   key's own password is the same. Both files may be readable by root only.
+2. The unit passes both files with `LoadCredential=`, so the owner's user reads
+   them only inside the unit's credentials directory.
+3. A step in `ExecStartPre=` runs `apksigner` from nixpkgs, which builds on
+   every Linux system, and writes the signed APK to
+   `/var/lib/puppetroid/companion.apk`. The config JSON names that file as the
+   companion. The owner reads it as any other APK and knows nothing of signing.
+
+Android refuses an update that another key signed. A new key therefore means
+uninstalling the companion from each phone, after which the owner installs the
+newly signed one. Keep the key in the secret manager's backup.
+
+`companion/test.keystore` is a key for the emulator checks only. Its password
+is `android` and it is public, so a phone must never run a companion that it
+signed.
 
 ## Library
 
@@ -665,8 +690,10 @@ The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.
 
 The APK contains only Java code, so one build runs on every phone. nixpkgs has no
-`aapt2` for ARM Linux. A configuration for an ARM host takes the APK from the
-packages of `x86_64-linux`, so it needs a builder or a cache for that system.
+`aapt2` for ARM Linux. A configuration for an ARM host takes the unsigned APK
+from the packages of `x86_64-linux`, so it needs a builder or a cache for that
+system. The host signs the APK at start, as
+[The companion's signing key](#the-companions-signing-key) describes.
 
 ### The write turn
 
@@ -840,7 +867,8 @@ it starts adb, reads and writes the phone, schedules reconcile, serves the
 socket, and writes `status.json`. The Nix module produces data only:
 
 - `/etc/puppetroid/config.json`
-- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`
+- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`, and
+  whose `ExecStartPre` signs the companion when a keystore is set
 - the udev rule that gives the owner's user access to Android USB devices
 
 The package wraps its executable so that `PATH` starts with the external tools
@@ -887,7 +915,7 @@ Every command prints for people by default and prints JSON with `--json`.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660 |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |

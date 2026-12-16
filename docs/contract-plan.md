@@ -18,10 +18,13 @@ for them.
 
 Files: `companion/`, `nix/companion.nix`, `flake.nix`.
 
-- [x] Build the APK from Java with `aapt2`, `javac`, `d8`, and `apksigner`, without
-      Gradle, on `x86_64-linux` and `aarch64-darwin`.
-- [ ] Decide where the signing key lives. Android refuses an update that another
-      key signed, so every build must use the same key.
+- [x] Build the APK from Java with `aapt2`, `javac`, and `d8`, without Gradle, on
+      `x86_64-linux` and `aarch64-darwin`.
+- [x] Decide where the signing key lives. Android refuses an update that another
+      key signed, so every build must use the same key. The build stays
+      unsigned, and the host signs it at start with a key from two files that a
+      secret manager writes. See
+      [the companion's signing key](design.md#the-companions-signing-key).
 - [x] Implement the listener, the queue, the reply action, and the token receiver.
 - [x] Build a test app that posts a `MessagingStyle` notification with a reply
       action and shows the text that it receives.
