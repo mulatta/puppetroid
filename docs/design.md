@@ -53,12 +53,15 @@ puppetroid does these things:
   each, together with the health that adapters report.
 - Run the operations that adapters request on a phone, one writer at a time,
   and return the screen to its idle state after each lease.
+- Pass the notifications of chosen apps to adapters, and run a notification's
+  reply action for them.
 - Hand a phone over to an operator and back, and let the operator see and
   control its screen from another machine during the handoff.
 
 puppetroid does not do these things:
 
-- Know any specific app. Adapters do.
+- Know any specific app. Adapters do. This repository also holds adapters, under
+  `adapters/`, and the owner never imports them.
 - Serve consumers. An adapter opens whatever API its consumers need.
 - Decide which operations to run in which order, such as exploring a phone
   with an LLM. Adapters and consumers decide. phone-harness covers
@@ -72,7 +75,10 @@ puppetroid does not do these things:
 - Each phone is connected to the host over USB, and USB debugging is
   authorized for the host.
 - The first version manages user 0 only.
-- The code uses the Python standard library only.
+- The owner and the CLI use the Python standard library only. An adapter may
+  have dependencies.
+- The unix user `puppetroid` is the security boundary on the host. The owner and
+  the adapters run as that user and trust each other.
 - puppetroid does not depend on a secret manager or a deployment tool. Every
   secret and credential reaches puppetroid through an environment variable.
 - An adb command that the owner gives up on also stops on the phone. Checked
@@ -160,8 +166,8 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 
   puppetroid.adapters.messenger = {
     device = "phone1";
-    user = "messenger-adapter";
     requires = {
+      notifications = [ "com.example.messenger" ];
       apps."com.example.messenger".state = "installed";
       permissions."com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
       appops."com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
@@ -184,6 +190,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
+| `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 
 Setting values are strings because adb's `settings` stores every value as a
 string. Typed options for common settings can come later. Each typed option
@@ -200,17 +207,15 @@ An adapter registers itself under `puppetroid.adapters.<name>`. The
 registration is data. The adapter's own NixOS module defines the adapter's
 systemd service, the way the nginx module defines `systemd.services.nginx`.
 puppetroid writes no unit for an adapter, because each adapter picks its own
-language, user, state directory, and the API it opens to consumers.
+language, state directory, and the API it opens to consumers.
 
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that runs the adapter. The owner accepts a connection as this adapter only from this user |
 | `requires` | Device state in the shape of the device options. The module system merges it into the declaration of `device`. When two adapters require different values for one item, Nix evaluation fails |
 
-The adapter's service sets `After=` and `Requires=` on `puppetroid.service`,
-runs as `user`, and adds the group `puppetroid` so that it can open the
-owner's socket.
+The adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
+runs as the user `puppetroid`.
 
 ### Host options
 
@@ -522,24 +527,76 @@ The socket takes one JSON object per line in each direction. A request is
 `{"id", "op", "args"}`, and a response is `{"id", "ok", "result"}` or
 `{"id", "ok": false, "error"}`.
 
-The owner reads the peer's uid with `SO_PEERCRED`. A connection from the user
-of a registered adapter can act on that adapter's device only. A connection
-from root or the owner's user is the CLI and can act on every device.
+The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
+user, and, for handoff ops only, the users in `operators`. The first request of
+an adapter is `hello` with its registered name, and the connection can then act
+on that adapter's device only. The name prevents mistakes. It is not a security
+check, because every adapter runs as the owner's user. A connection without
+`hello` is the CLI.
 
 | Op | What it does |
 | --- | --- |
 | `device.wait_ready` | Returns when the phone is connected and the adapter's `requires` items have no finding for the current config |
+| `notifications.subscribe` | Streams the notifications of the packages in the adapter's `requires.notifications`, starting with those that no adapter acknowledged |
+| `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
+| `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| Phone ops | Operations on the phone inside a lease, such as input, screen reads, and `adb reverse`. Their vocabulary follows phone-harness and is fixed with the first adapter |
+| Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner |
 
 A lease belongs to one connection. When the connection closes or the timeout
 passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
 cannot keep the phone.
+
+### The companion
+
+adb cannot run a notification's reply action with a text, so a small app on the
+phone does it. The companion is an Android app in `companion/`. It holds a
+notification listener and knows no specific app.
+
+`adb reverse` connects the companion to the owner. Each line is one JSON object:
+
+| Direction | Message | Fields |
+| --- | --- | --- |
+| Phone to host | `hello` | `token`, `session`, `version`, `dropped` |
+| Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `is_group`, `shortcut_label`, `extras`, `actions` |
+| Phone to host | `result` | `id`, `outcome` |
+| Host to phone | `ack` | `seq` |
+| Host to phone | `reply` | `id`, `key`, `action`, `text` |
+
+- The companion sends every extra whose value is a number, a boolean, or a short
+  string. An adapter can then follow a format change of its app without a new
+  APK.
+- Other apps on the phone may reach the socket. The owner creates a token for
+  each connection and passes it to a receiver of the companion that requires
+  `android.permission.DUMP`. The adb shell holds that permission, and ordinary
+  apps cannot get it.
+- The companion keeps up to 500 notifications in memory until the owner
+  acknowledges them, and counts those that it drops. The owner stores none. It
+  acknowledges a notification after the adapter did.
+- A reply action cannot leave the phone. The companion keeps the latest action
+  of each notification `key` in memory. `session` changes when the companion
+  restarts, and every older `key` is then invalid. Notifications that are still
+  shown are sent again under the new session.
+
+A reply has one of three outcomes:
+
+| Outcome | Meaning |
+| --- | --- |
+| `executed` | Android accepted the reply action. It does not say that the app delivered the text |
+| `failed` | The action did not run, for example because the `key` is unknown |
+| `unknown` | The link broke, or 30 seconds passed, between the request and the result |
+
+The owner never repeats a reply. An adapter must not repeat one whose outcome is
+`unknown`, or a person may get the same message twice.
+
+The APK contains only Java code, so one build runs on every phone. nixpkgs has no
+`aapt2` for ARM Linux. A configuration for an ARM host takes the APK from the
+packages of `x86_64-linux`, so it needs a builder or a cache for that system.
 
 ### The write turn
 
@@ -624,9 +681,13 @@ An adapter has these duties:
 - It calls `device.wait_ready` before it uses the phone.
 - It checks the state inside its app, such as a login, and sends the result
   with `health.report`.
-- It writes the phone only inside a lease and keeps each lease short.
+- It changes the screen only inside a lease and keeps each lease short.
+- It acknowledges a notification only after it stored what it needs.
 
-What an adapter offers its consumers is not part of this design.
+What an adapter offers its consumers is not part of this design. The contract
+names operations of a phone, not of a messenger. A messenger that replies through
+notifications and an SMS adapter that can write to any number share no useful
+send operation.
 
 ### Handoff
 
@@ -655,7 +716,7 @@ holder is a person.
    where the adapter must continue.
 
 `handoff.take` and `handoff.return` are accepted from the users in
-`operators`, by `SO_PEERCRED` as for adapters.
+`operators`, by `SO_PEERCRED`.
 
 ### Remote view
 
@@ -758,7 +819,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | --- | --- |
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
-| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660. Adapters reach it through the group |
+| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660 |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order
@@ -771,9 +832,10 @@ Every command prints for people by default and prints JSON with `--json`.
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json` without revert counts, and the Nix module. The flake check `serve` runs it in a NixOS VM against an emulator | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
 | Panel | The `panel` device option, the scrcpy server jar in the package, and the panel check every 10 seconds | In the VM, the emulator's panel turns off, and after the power key sleeps and wakes the emulator, the panel turns off again within seconds |
 | After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
-| 4 | The socket, leases, `idleScreen`, adapter registration, and `SO_PEERCRED` checks | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and is refused on another device |
+| 4a | The socket, `hello`, adapter registration, `device.wait_ready`, `health.report`, the companion, and the notification ops. [The contract plan](contract-plan.md) splits this step into changes | A test adapter gets a Korean notification from a test app and replies to it |
+| 4b | Leases and `idleScreen`, with the first adapter that needs the screen | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
-| With the first adapter | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
+| With the first adapter that needs the screen | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
 
 ## Open decisions
 
