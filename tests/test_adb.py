@@ -1,7 +1,10 @@
+import errno
 import json
 import os
 import shlex
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -9,9 +12,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fakephone import FakePhone
+
 from puppetroid import adb as adb_module
 from puppetroid.adb import Adb
-from puppetroid.reconcile import CommandFailed
+from puppetroid.model import Desired, Finding
+from puppetroid.reconcile import CommandFailed, reconcile
 
 SERIAL = "TESTSERIAL01"
 
@@ -84,10 +90,14 @@ def record(entry):
         f.write(json.dumps(entry) + "\\n")
 record(args)
 done = log + ".done"
+pid = log + ".pid"
 if args[0] == "shell":
-    for _ in range(100):
+    with open(pid + ".tmp", "w") as f:
+        f.write(str(os.getpid()))
+    os.rename(pid + ".tmp", pid)
+    for _ in range(200):
         if os.path.exists(done):
-            sys.exit(0)
+            sys.exit(os.environ.get("FAKE_PANEL") == "fail")
         time.sleep(0.05)
     sys.exit(1)
 if args[0] == "forward" and args[1] != "--remove":
@@ -101,10 +111,35 @@ if args[0] == "forward" and args[1] != "--remove":
     for fd in (0, 1, 2):
         os.dup2(null, fd)
     connection, _ = server.accept()
+    while not os.path.exists(pid):
+        time.sleep(0.01)
+    mode = os.environ.get("FAKE_PANEL")
+    if mode == "silent":
+        connection.settimeout(15)
+        connection.recv(1)
+        sys.exit(0)
+    if mode == "linger":
+        time.sleep(3)
     connection.sendall(b"\\0")
+    if mode == "hangup":
+        sys.exit(0)
     record(list(connection.recv(2)))
-    open(done, "w").close()
+    if mode != "linger":
+        open(done, "w").close()
 """
+
+
+class ReadsPastHangup(socket.socket):
+    def recv(self, *args: int) -> bytes:
+        first = super().recv(*args)
+        while super().recv(1):
+            pass
+        return first
+
+
+class PanelOverAdb(FakePhone):
+    def set_panel(self, on: bool) -> None:
+        Adb("phone", SERIAL).set_panel(on)
 
 
 class Panel(unittest.TestCase):
@@ -122,6 +157,18 @@ class Panel(unittest.TestCase):
             "PUPPETROID_SCRCPY_VERSION": "9.9",
         }
         self.enterContext(mock.patch.dict(os.environ, environment))
+        self.processes: list[subprocess.Popen] = []
+        self.refused: str | None = None
+        popen = subprocess.Popen
+
+        def spawn(command: list[str], **kwargs) -> subprocess.Popen:
+            if self.refused in command:
+                raise OSError(errno.ENOMEM, "cannot allocate memory")
+            process = popen(command, **kwargs)
+            self.processes.append(process)
+            return process
+
+        self.enterContext(mock.patch.object(subprocess, "Popen", spawn))
 
     def entries(self) -> list[list]:
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -139,6 +186,64 @@ class Panel(unittest.TestCase):
         self.assertIn([10, 0], entries)
         forward = next(e for e in entries if e[0] == "forward")
         self.assertEqual(entries[-1], ["forward", "--remove", forward[1]])
+
+    def assert_only_the_panel_fails(self, mode: str = "") -> Finding:
+        self.enterContext(mock.patch.dict(os.environ, {"FAKE_PANEL": mode}))
+        phone = PanelOverAdb(settings={"global": {"k": "0"}}, panel="on")
+        findings = reconcile(
+            phone, Desired(settings={("global", "k"): "1"}, panel="off")
+        )
+        self.assertEqual(
+            [(f.path, f.reason) for f in findings], [("panel", "COMMAND_FAILED")]
+        )
+        self.assertEqual(phone.settings["global"]["k"], "1")
+        self.assertEqual([p.args for p in self.processes if p.poll() is None], [])
+        return findings[0]
+
+    def assert_forward_removed(self) -> None:
+        self.assertEqual(self.entries()[-1][:2], ["forward", "--remove"])
+
+    def test_a_server_that_stays_silent_fails_only_the_panel(self):
+        self.enterContext(mock.patch.object(adb_module, "PANEL_TIMEOUT", 2))
+        started = time.monotonic()
+        self.assert_only_the_panel_fails("silent")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assert_forward_removed()
+
+    def test_a_late_server_that_does_not_exit_gets_one_timeout(self):
+        self.enterContext(mock.patch.object(adb_module, "PANEL_TIMEOUT", 4))
+        started = time.monotonic()
+        self.assert_only_the_panel_fails("linger")
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertIn([10, 0], self.entries())
+        self.assert_forward_removed()
+
+    def test_a_server_that_hangs_up_fails_only_the_panel(self):
+        self.enterContext(mock.patch.object(socket, "socket", ReadsPastHangup))
+        self.assert_only_the_panel_fails("hangup")
+        self.assert_forward_removed()
+
+    def test_a_server_that_exits_with_an_error_fails_and_is_not_tried_again(self):
+        self.assert_only_the_panel_fails("fail")
+        self.assertEqual(self.entries().count([10, 0]), 1)
+        self.assert_forward_removed()
+
+    def test_a_full_disk_fails_only_the_panel(self):
+        full = OSError(errno.ENOSPC, "no space left on device")
+        self.enterContext(
+            mock.patch.object(tempfile, "TemporaryDirectory", side_effect=full)
+        )
+        self.assert_only_the_panel_fails()
+
+    def test_a_forward_that_cannot_be_removed_fails_only_the_panel(self):
+        self.refused = "--remove"
+        finding = self.assert_only_the_panel_fails()
+        self.assertIn("cannot allocate memory", str(finding.detail))
+
+    def test_a_forward_that_cannot_be_removed_keeps_the_first_failure(self):
+        self.refused = "--remove"
+        finding = self.assert_only_the_panel_fails("fail")
+        self.assertIn("exited with 1", str(finding.detail))
 
     def test_without_the_scrcpy_server_it_fails(self):
         del os.environ["PUPPETROID_SCRCPY_SERVER"]

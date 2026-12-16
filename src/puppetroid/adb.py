@@ -1,3 +1,4 @@
+import contextlib
 import os
 import secrets
 import shlex
@@ -5,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,8 +15,15 @@ from .reconcile import USER, CommandFailed
 
 TIMEOUT = 60
 INSTALL_TIMEOUT = 300
+# scrcpy's own client gives this server 10 s to answer.
+PANEL_TIMEOUT = 20
+UNFORWARD_TIMEOUT = 5
 PANEL_JAR = "/data/local/tmp/puppetroid-panel.jar"
 SET_DISPLAY_POWER = 10
+
+
+def _left(deadline: float) -> float:
+    return max(deadline - time.monotonic(), 0)
 
 
 @dataclass(frozen=True)
@@ -70,60 +79,73 @@ class Adb:
         version = os.environ.get("PUPPETROID_SCRCPY_VERSION")
         if not jar or not version:
             raise CommandFailed("PUPPETROID_SCRCPY_SERVER and _VERSION are not set")
-        self._check("push", jar, PANEL_JAR)
+        deadline = time.monotonic() + PANEL_TIMEOUT
+        self._check("push", jar, PANEL_JAR, timeout=_left(deadline))
         scid = f"{secrets.randbelow(1 << 31):08x}"
-        server = subprocess.Popen(
+        command = shlex.join(
             [
-                "adb",
-                "-s",
-                self.serial,
-                "shell",
-                shlex.join(
-                    [
-                        f"CLASSPATH={PANEL_JAR}",
-                        "app_process",
-                        "/",
-                        "com.genymobile.scrcpy.Server",
-                        version,
-                        f"scid={scid}",
-                        "log_level=warn",
-                        "video=false",
-                        "audio=false",
-                        "control=true",
-                        "tunnel_forward=true",
-                        "send_device_meta=false",
-                        "cleanup=false",
-                        "power_on=false",
-                    ]
-                ),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+                f"CLASSPATH={PANEL_JAR}",
+                "app_process",
+                "/",
+                "com.genymobile.scrcpy.Server",
+                version,
+                f"scid={scid}",
+                "log_level=warn",
+                "video=false",
+                "audio=false",
+                "control=true",
+                "tunnel_forward=true",
+                "send_device_meta=false",
+                "cleanup=false",
+                "power_on=false",
+            ]
         )
         with tempfile.TemporaryDirectory() as directory:
-            local = f"localfilesystem:{directory}/panel.sock"
+            path = f"{directory}/panel.sock"
+            server = subprocess.Popen(
+                ["adb", "-s", self.serial, "shell", command],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             try:
-                self._check("forward", local, f"localabstract:scrcpy_{scid}")
-                with self._control(f"{directory}/panel.sock") as control:
-                    control.sendall(bytes([SET_DISPLAY_POWER, on]))
-                server.wait(timeout=TIMEOUT)
+                with self._forwarded(path, f"localabstract:scrcpy_{scid}", deadline):
+                    with self._control(path, deadline) as control:
+                        control.settimeout(_left(deadline))
+                        control.sendall(bytes([SET_DISPLAY_POWER, on]))
+                    status = server.wait(timeout=_left(deadline))
+                    if status != 0:
+                        raise CommandFailed(
+                            f"{self.name}: the panel server exited with {status}"
+                        )
             except subprocess.TimeoutExpired as e:
                 raise CommandFailed(
                     f"{self.name}: the panel server did not exit"
                 ) from e
             finally:
-                if server.poll() is None:
-                    server.kill()
-                    server.wait()
-                self._run("forward", "--remove", local)
+                server.kill()
+                server.wait()
 
-    def _control(self, path: str) -> socket.socket:
-        deadline = time.monotonic() + TIMEOUT
-        while time.monotonic() < deadline:
+    @contextlib.contextmanager
+    def _forwarded(self, path: str, remote: str, deadline: float) -> Generator[None]:
+        local = f"localfilesystem:{path}"
+        remove = ("forward", "--remove", local)
+        try:
+            self._check("forward", local, remote, timeout=_left(deadline))
+            yield
+        except BaseException:
+            with contextlib.suppress(CommandFailed, ValueError, OSError):
+                self._run(*remove, timeout=UNFORWARD_TIMEOUT)
+            raise
+        self._run(*remove, timeout=UNFORWARD_TIMEOUT)
+
+    def _control(self, path: str, deadline: float) -> socket.socket:
+        while _left(deadline) > 0:
             control = socket.socket(socket.AF_UNIX)
             try:
+                control.settimeout(_left(deadline))
                 control.connect(path)
+                control.settimeout(_left(deadline))
                 if control.recv(1) == b"\0":
                     return control
             except OSError:
