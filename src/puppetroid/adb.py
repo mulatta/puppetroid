@@ -62,6 +62,9 @@ class Adb:
             timeout=INSTALL_TIMEOUT,
         )
 
+    def reverse(self, remote: str, local: str) -> None:
+        self._check("reverse", remote, local)
+
     def set_panel(self, on: bool) -> None:
         jar = os.environ.get("PUPPETROID_SCRCPY_SERVER")
         version = os.environ.get("PUPPETROID_SCRCPY_VERSION")

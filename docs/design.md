@@ -225,6 +225,7 @@ runs as the user `puppetroid`.
 | `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
+| `companionApk` | The APK of the [companion](#the-companion). A device with `notifications` installs it. With `null`, the default, such a device must already have the companion, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -442,7 +443,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
 | `NO_SECRET` | A variable that an item needs, such as a Wi-Fi SSID or passphrase, is unset or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
-| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it |
+| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications`, the companion is not on the phone and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -520,6 +521,8 @@ and does these things:
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
+- Opens the link to the companion of each connected device that declares
+  `notifications`, and opens it again after it breaks.
 - Writes each device's `status.json`.
 
 ### The socket
@@ -549,6 +552,35 @@ check, because every adapter runs as the owner's user. A connection without
 | Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner |
 
+A request line is at most 262144 bytes before its newline. The owner answers
+each request when it is done, so the responses to requests on one connection
+may come in another order than the requests. A malformed request gets
+`"ok": false` with `"id": null`, and the connection stays open.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `hello` | `adapter`: the registered name | `device`: the adapter's device |
+| `device.wait_ready` | None | `{}`, once the phone is connected and the last reconcile run for the current config left no finding on an item of the adapter's `requires` and none on the whole device |
+| `health.report` | `findings`: a list of `{"path", "detail"}` | `{}`. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY` |
+| `notifications.subscribe` | None | `{}`, followed by events on the same connection |
+| `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
+| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`, and `reason` when the companion gave one. `failed` without sending anything when the link is down or `session` is no longer the companion's |
+
+An event line has `event` and no `id`, so a client tells it from a response.
+`notifications.subscribe` sends one event per notification:
+
+```json
+{"event": "posted", "session": "…", "seq": 12, "package": "com.example.messenger", "key": "…", "tag": null, "post_time": 0, "title": "…", "text": "…", "messages": [], "is_group": false, "shortcut_label": null, "extras": {}, "actions": []}
+```
+
+Every field after `session` is the companion's `posted` message without its
+`type`. The stream starts with the notifications of the adapter's packages that
+it has not acknowledged, in the order they arrived, and continues with new ones.
+One connection holds one subscription, and closing the connection ends it. An
+event line can be longer than 262144 bytes by the two fields that the owner
+adds, so a client reads lines of up to 524288 bytes. The ops on notifications
+need `hello` with an adapter whose `requires.notifications` is not empty.
+
 A lease belongs to one connection. When the connection closes or the timeout
 passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
 cannot keep the phone.
@@ -572,7 +604,7 @@ creates. On the Android 14 emulator image, with SELinux enforcing, the
 companion connected to `localabstract:puppetroid` and logcat showed no `avc`
 denial for it. A real phone is not checked yet.
 
-Each line is one JSON object in UTF-8 and at most 262144 bytes with its
+Each line is one JSON object in UTF-8 and at most 262144 bytes before its
 newline. A peer closes the link on a longer line:
 
 | Direction | Message | Fields |
@@ -591,12 +623,35 @@ newline. A peer closes the link on a longer line:
   `android.permission.DUMP`. The adb shell holds that permission, and ordinary
   apps cannot get it.
 - The companion keeps up to 500 notifications in memory until the owner
-  acknowledges them, and counts those that it drops. The owner stores none. It
-  acknowledges a notification after the adapter did.
+  acknowledges them, and counts those that it drops. The owner keeps the
+  notifications that an adapter has not acknowledged in memory only, never on
+  disk, so an adapter that subscribes again receives them. Its `ack` names the
+  highest `seq` up to which every adapter whose `requires.notifications` holds a
+  notification's package acknowledged that notification. A notification that no
+  adapter reads counts as acknowledged at once.
 - A reply action cannot leave the phone. The companion keeps the latest action
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+
+The owner opens the link of a device while the phone is connected and the
+device declares `notifications`:
+
+1. It listens on `companion/<device>.sock` in its runtime directory and runs
+   `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
+   supports a `localfilesystem` socket on the host side of a reverse on every
+   host but Windows, by `socket_spec.cpp`.
+2. It sends a new random token through the shell's standard input, so the token
+   is not in the host's process list:
+   `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
+3. The first line must be `hello` with that token and `version` 1 within 15
+   seconds. The token is good for that one connection.
+
+A wrong token, a message of an unknown type, a line that is not a JSON object,
+and a line longer than 262144 bytes before its newline each close the link.
+After any break the owner tries again every 5 seconds while the phone stays
+connected, with a new token. The companion never connects by itself. The
+address on the phone is one constant, `ADDRESS` in `companion.py`.
 
 A reply has one of three outcomes:
 

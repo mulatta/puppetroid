@@ -320,6 +320,7 @@ class Reason(StrEnum):
     NO_SERIAL = "NO_SERIAL"
     NO_SECRET = "NO_SECRET"
     REVERTED = "REVERTED"
+    UNHEALTHY = "UNHEALTHY"
 
 
 @dataclass(frozen=True)
@@ -393,6 +394,23 @@ def referenced(desired: Desired) -> set[Package]:
     if desired.input_method:
         packages.add(Package(desired.input_method.split("/")[0]))
     return packages
+
+
+def paths(desired: Desired) -> frozenset[str]:
+    items = {f"apps.{package}" for package in desired.apps}
+    items |= {f"permissions.{package}.{p}" for package, p in desired.permissions}
+    items |= {f"appops.{package}.{scope}.{op}" for package, scope, op in desired.appops}
+    items |= {f"settings.{ns}.{key}" for ns, key in desired.settings}
+    items |= {f"wifi.{label}" for label in desired.wifi}
+    for path, declared in (
+        ("wifi", desired.wifi),
+        ("inputMethod", desired.input_method),
+        ("panel", desired.panel),
+        ("notifications", desired.notifications),
+    ):
+        if declared:
+            items.add(path)
+    return frozenset(items)
 
 
 def _wifi(
