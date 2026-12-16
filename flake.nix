@@ -90,6 +90,10 @@
           companion = (androidPkgsFor system).callPackage ./nix/companion-check.nix {
             inherit (packages.${system}) companion companion-test;
           };
+          notifications = (androidPkgsFor system).callPackage ./nix/notifications-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion companion-test;
+          };
         }
       );
     };

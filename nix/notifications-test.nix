@@ -1,0 +1,240 @@
+{
+  testers,
+  runCommand,
+  android-tools,
+  androidenv,
+  writers,
+  module,
+  companion,
+  companion-test,
+}:
+let
+  testPackage = "puppetroid.testapp";
+
+  sdk =
+    (androidenv.composeAndroidPackages {
+      platformVersions = [ "34" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "default" ];
+      abiVersions = [ "x86_64" ];
+    }).androidsdk;
+
+  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
+    mkdir $out
+    HOME=$TMPDIR adb keygen $out/adbkey
+  '';
+
+  testAdapter = writers.writePython3Bin "test-adapter" { flakeIgnore = [ "E501" ]; } ''
+    import json
+    import socket
+    import sys
+    import time
+
+    log_path, test_package = sys.argv[1], sys.argv[2]
+    connection = socket.socket(socket.AF_UNIX)
+    connection.connect("/run/puppetroid/owner.sock")
+    stream = connection.makefile("rwb")
+    backlog = []
+    counter = 0
+
+
+    def call(op, **args):
+        global counter
+        counter += 1
+        stream.write(json.dumps({"id": counter, "op": op, "args": args}).encode() + b"\n")
+        stream.flush()
+        while True:
+            message = json.loads(stream.readline())
+            if "event" in message:
+                backlog.append(message)
+            elif message["id"] == counter:
+                if not message["ok"]:
+                    raise SystemExit(message["error"])
+                return message["result"]
+
+
+    def record(entry):
+        with open(log_path, "a") as log:
+            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+    call("hello", adapter="test")
+    call("device.wait_ready")
+    call("notifications.subscribe")
+    record({"subscribed": time.time()})
+    while True:
+        event = backlog.pop(0) if backlog else json.loads(stream.readline())
+        record({"received": time.time(), "package": event["package"], "text": event["text"]})
+        if event["package"] == test_package:
+            record({"reply": call("notifications.reply", session=event["session"], key=event["key"], action=0, text="답장 확인")})
+        if not str(event["text"]).startswith("keep"):
+            call("notifications.ack", session=event["session"], seq=event["seq"])
+  '';
+in
+testers.runNixOSTest {
+  name = "puppetroid-notifications";
+
+  nodes.machine =
+    { lib, pkgs, ... }:
+    {
+      imports = [ module ];
+
+      virtualisation = {
+        memorySize = 6144;
+        cores = 4;
+        diskSize = 8192;
+      };
+      boot.kernelModules = [
+        "kvm-amd"
+        "kvm-intel"
+      ];
+
+      puppetroid = {
+        enable = true;
+        interval = 20;
+        environmentFile = "/etc/puppetroid.env";
+        companionApk = companion;
+        devices.phone = { };
+        adapters.test = {
+          device = "phone";
+          requires = {
+            notifications = [
+              "com.android.shell"
+              testPackage
+            ];
+            apps.${testPackage} = {
+              state = "installed";
+              apk = companion-test;
+            };
+            permissions.${testPackage}."android.permission.POST_NOTIFICATIONS" = "grant";
+          };
+        };
+      };
+
+      # adb scans emulator ports only when its server starts.
+      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
+
+      systemd.services.test-adapter = {
+        after = [ "puppetroid.service" ];
+        requires = [ "puppetroid.service" ];
+        serviceConfig = {
+          User = "puppetroid";
+          Group = "puppetroid";
+          StateDirectory = "test-adapter";
+          ExecStart = "${testAdapter}/bin/test-adapter /var/lib/test-adapter/events.jsonl ${testPackage}";
+        };
+      };
+
+      environment.etc."puppetroid.env".text = ''
+        PUPPETROID_SERIAL_PHONE=emulator-5554
+        ADB_VENDOR_KEYS=${adbkey}/adbkey
+      '';
+
+      environment.systemPackages = [
+        pkgs.android-tools
+        pkgs.jq
+      ];
+
+      systemd.services.emulator = {
+        environment = {
+          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
+          ANDROID_USER_HOME = "/var/lib/emulator";
+          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+        };
+        serviceConfig.StateDirectory = "emulator";
+        script = ''
+          mkdir -p $ANDROID_AVD_HOME/phone.avd
+          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
+          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/phone.avd
+          target=android-34
+          EOF
+          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.ramSize=2048
+          disk.dataPartition.size=2G
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          target=android-34
+          EOF
+          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+        '';
+      };
+    };
+
+  testScript = ''
+    import json
+
+    adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+    events = "/var/lib/test-adapter/events.jsonl"
+    listener = "puppetroid.companion/puppetroid.companion.Listener"
+    allowed = f"{adb} shell settings get secure enabled_notification_listeners | grep -q {listener}"
+
+    def received(text):
+        return f"jq 'select(.text == \"{text}\")' {events} | jq -s length"
+
+    def post(tag, text):
+        machine.succeed(f"{adb} shell \"cmd notification post -t title {tag} '{text}'\"")
+
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("systemctl start emulator.service")
+    machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("systemctl start puppetroid.service")
+
+    with subtest("the companion is installed and allowed as a listener"):
+        machine.wait_until_succeeds(f"{adb} shell pm list packages puppetroid.companion | grep -q .", timeout=300)
+        machine.wait_until_succeeds(allowed, timeout=120)
+        machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
+
+    with subtest("a test adapter receives a Korean notification"):
+        machine.succeed("systemctl start test-adapter.service")
+        machine.wait_until_succeeds(f"jq -e 'select(.subscribed)' {events}", timeout=300)
+        post("greet", "안녕하세요")
+        machine.wait_until_succeeds(f"[ $({received('안녕하세요')}) -ge 1 ]", timeout=30)
+
+    with subtest("a Korean reply reaches the test app"):
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
+        machine.wait_until_succeeds(f"jq -e 'select(.reply.outcome == \"executed\")' {events}", timeout=60)
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q '답장 확인'", timeout=30)
+
+    with subtest("an adapter that restarts receives what it did not acknowledge"):
+        post("keep", "keep-1")
+        machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 1 ]", timeout=30)
+        machine.succeed("systemctl restart test-adapter.service")
+        machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 2 ]", timeout=60)
+
+    with subtest("a listener removed on the phone returns at the next scheduled run"):
+        since = machine.succeed("date +%s").strip()
+        machine.succeed(f"{adb} shell cmd notification disallow_listener {listener}")
+        machine.wait_until_fails(allowed, timeout=10)
+        machine.wait_until_succeeds(allowed, timeout=120)
+        machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (interval)'")
+        post("after", "after-1")
+        machine.wait_until_succeeds(f"[ $({received('after-1')}) -ge 1 ]", timeout=60)
+
+    with subtest("100 notifications reach the adapter, 95% within 1 second"):
+        machine.succeed(
+            "for i in $(seq 1 100); do "
+            "date +%s.%N | sed \"s/^/$i /\" >> /tmp/sent; "
+            f"{adb} shell cmd notification post -t perf perf \"perf-$i\"; "
+            "sleep 0.2; done"
+        )
+        machine.sleep(5)
+        sent = dict(line.split() for line in machine.succeed("cat /tmp/sent").splitlines())
+        arrived: dict[str, float] = {}
+        for line in machine.succeed(f"cat {events}").splitlines():
+            entry = json.loads(line)
+            text = str(entry.get("text", ""))
+            if text.startswith("perf-"):
+                arrived.setdefault(text.removeprefix("perf-"), float(entry["received"]))
+        missing = sorted(set(sent) - set(arrived), key=int)
+        assert not missing, f"notifications that never arrived: {missing}"
+        latencies = sorted(arrived[i] - float(t) for i, t in sent.items())
+        p95 = latencies[94]
+        print(f"post to adapter: median {latencies[49]:.3f} s, p95 {p95:.3f} s")
+        assert p95 <= 1.0, f"p95 {p95:.3f} s is above 1 second"
+  '';
+}
