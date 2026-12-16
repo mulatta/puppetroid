@@ -87,6 +87,9 @@
           serve = (androidPkgsFor system).callPackage ./nix/test.nix {
             module = self.nixosModules.default;
           };
+          companion = (androidPkgsFor system).callPackage ./nix/companion-check.nix {
+            inherit (packages.${system}) companion companion-test;
+          };
         }
       );
     };
