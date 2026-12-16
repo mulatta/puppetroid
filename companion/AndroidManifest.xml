@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="puppetroid.companion"
-    android:versionCode="1"
-    android:versionName="0.1.0">
+    android:versionCode="2"
+    android:versionName="0.2.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <application android:label="puppetroid companion" android:allowBackup="false">
@@ -10,6 +10,19 @@
         android:name=".TokenReceiver"
         android:exported="true"
         android:permission="android.permission.DUMP" />
+    <receiver
+        android:name=".DeactivateReceiver"
+        android:exported="true"
+        android:permission="android.permission.DUMP" />
+    <receiver
+        android:name=".Admin"
+        android:exported="true"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data android:name="android.app.device_admin" android:resource="@xml/admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
+    </receiver>
     <service
         android:name=".Listener"
         android:exported="true"

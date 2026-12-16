@@ -16,6 +16,7 @@ let
       buildToolsVersions = [ buildTools ];
       includeEmulator = false;
     }).androidsdk;
+  resources = builtins.pathExists (app + "/res");
 in
 stdenvNoCC.mkDerivation {
   name = "${pname}.apk";
@@ -25,6 +26,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.unions [
       (app + "/AndroidManifest.xml")
       (app + "/src")
+      (lib.fileset.maybeMissing (app + "/res"))
     ];
   };
 
@@ -37,7 +39,13 @@ stdenvNoCC.mkDerivation {
     runHook preBuild
     platform=${sdk}/libexec/android-sdk/platforms/android-34/android.jar
     tools=${sdk}/libexec/android-sdk/build-tools/${buildTools}
-    $tools/aapt2 link --manifest AndroidManifest.xml -I $platform -o unsigned.apk
+  ''
+  + lib.optionalString resources ''
+    $tools/aapt2 compile --dir res -o res.zip
+  ''
+  + ''
+    $tools/aapt2 link --manifest AndroidManifest.xml -I $platform -o unsigned.apk \
+      ${lib.optionalString resources "-R res.zip"}
     mkdir classes
     javac -source 8 -target 8 -bootclasspath $platform:$tools/core-lambda-stubs.jar -Xlint:-options -encoding UTF-8 \
       -d classes $(find src -name '*.java')

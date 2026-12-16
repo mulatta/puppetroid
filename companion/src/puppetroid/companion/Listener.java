@@ -3,6 +3,12 @@ package puppetroid.companion;
 import android.app.Notification;
 import android.app.Person;
 import android.app.RemoteInput;
+import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ShortcutInfo;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
@@ -16,6 +22,32 @@ import org.json.JSONObject;
 public final class Listener extends NotificationListenerService {
     private static final int MAX_STRING = 1024;
     private static final int MAX_POSTED = Link.MAX_LINE - 64;
+
+    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            DevicePolicyManager policy = getSystemService(DevicePolicyManager.class);
+            if (policy.isAdminActive(new ComponentName(context, Admin.class))) {
+                policy.lockNow();
+                Log.i(Link.TAG, "power disconnected, locked");
+            } else {
+                Log.i(Link.TAG, "power disconnected, admin inactive");
+            }
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        // Android 8 and later deliver this broadcast to no receiver that a manifest declares.
+        registerReceiver(unplugged, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
+    }
+
+    @Override
+    public void onDestroy() {
+        unregisterReceiver(unplugged);
+        super.onDestroy();
+    }
 
     @Override
     public void onListenerConnected() {
