@@ -144,6 +144,17 @@ let
           notification listener.
         '';
       };
+      lockOnUnplug = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Lock the phone when it loses USB power. The owner installs the
+          companion, allows it as a notification listener, and makes it a
+          device admin that may only lock the screen. `false` removes that
+          admin. A lock stops nobody unless the phone has a PIN, a pattern,
+          or a password.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -172,6 +183,7 @@ let
         appops
         settings
         notifications
+        lockOnUnplug
         ;
       wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
       apps = lib.mapAttrs (
