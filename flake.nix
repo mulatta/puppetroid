@@ -97,6 +97,10 @@
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test;
           };
+          lock = (androidPkgsFor system).callPackage ./nix/lock-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test;
+          };
         }
       );
     };
