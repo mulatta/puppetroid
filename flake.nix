@@ -23,13 +23,38 @@
 
       pkgsFor = eachSystem (system: import nixpkgs { inherit system; });
 
+      androidPkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          config = {
+            allowUnfree = true;
+            android_sdk.accept_license = true;
+          };
+        };
+
+      apkSystems = [
+        "x86_64-linux"
+        "aarch64-darwin"
+      ];
+
       formatter = eachSystem (system: pkgsFor.${system}.treefmt.withConfig ./nix/treefmt.nix);
 
-      packages = eachSystem (system: rec {
-        puppetroid = pkgsFor.${system}.callPackage ./nix/package.nix { };
-        default = puppetroid;
-        quint = pkgsFor.${system}.callPackage ./nix/quint.nix { };
-      });
+      packages = eachSystem (
+        system:
+        rec {
+          puppetroid = pkgsFor.${system}.callPackage ./nix/package.nix { };
+          default = puppetroid;
+          quint = pkgsFor.${system}.callPackage ./nix/quint.nix { };
+        }
+        // lib.optionalAttrs (lib.elem system apkSystems) {
+          companion = (androidPkgsFor system).callPackage ./nix/companion.nix { };
+          companion-test = (androidPkgsFor system).callPackage ./nix/companion.nix {
+            pname = "puppetroid-companion-test";
+            app = ./companion/testapp;
+          };
+        }
+      );
 
       devShells = eachSystem (system: {
         default = import ./nix/devshell.nix {
@@ -59,16 +84,9 @@
           };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
-          serve =
-            (import nixpkgs {
-              inherit system;
-              config = {
-                allowUnfree = true;
-                android_sdk.accept_license = true;
-              };
-            }).callPackage
-              ./nix/test.nix
-              { module = self.nixosModules.default; };
+          serve = (androidPkgsFor system).callPackage ./nix/test.nix {
+            module = self.nixosModules.default;
+          };
         }
       );
     };

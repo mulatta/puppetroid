@@ -1,0 +1,56 @@
+{
+  lib,
+  stdenvNoCC,
+  androidenv,
+  jdk17_headless,
+  zip,
+  pname ? "puppetroid-companion",
+  app ? ../companion,
+  keystore ? ../companion/test.keystore,
+}:
+let
+  buildTools = "34.0.0";
+  sdk =
+    (androidenv.composeAndroidPackages {
+      platformVersions = [ "34" ];
+      buildToolsVersions = [ buildTools ];
+      includeEmulator = false;
+    }).androidsdk;
+in
+stdenvNoCC.mkDerivation {
+  name = "${pname}.apk";
+
+  src = lib.fileset.toSource {
+    root = app;
+    fileset = lib.fileset.unions [
+      (app + "/AndroidManifest.xml")
+      (app + "/src")
+    ];
+  };
+
+  nativeBuildInputs = [
+    jdk17_headless
+    zip
+  ];
+
+  buildPhase = ''
+    runHook preBuild
+    platform=${sdk}/libexec/android-sdk/platforms/android-34/android.jar
+    tools=${sdk}/libexec/android-sdk/build-tools/${buildTools}
+    $tools/aapt2 link --manifest AndroidManifest.xml -I $platform -o unsigned.apk
+    mkdir classes
+    javac -source 8 -target 8 -bootclasspath $platform:$tools/core-lambda-stubs.jar -Xlint:-options -encoding UTF-8 \
+      -d classes $(find src -name '*.java')
+    $tools/d8 --release --min-api 30 --lib $platform --output . $(find classes -name '*.class')
+    zip -j unsigned.apk classes.dex
+    $tools/zipalign -p 4 unsigned.apk aligned.apk
+    $tools/apksigner sign --ks ${keystore} --ks-pass pass:android --out signed.apk aligned.apk
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    runHook preInstall
+    cp signed.apk $out
+    runHook postInstall
+  '';
+}
