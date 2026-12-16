@@ -169,6 +169,24 @@ let
           `null` leaves the panel alone.
         '';
       };
+      dnd = mkOption {
+        type = types.nullOr (
+          types.enum [
+            "off"
+            "priority"
+            "alarms"
+            "none"
+          ]
+        );
+        default = null;
+        example = "none";
+        description = ''
+          Do Not Disturb, as `cmd notification set_dnd` names its states.
+          `none` silences every notification, alarm, and call. Notification
+          listeners such as the companion still receive every notification.
+          `null` leaves Do Not Disturb alone.
+        '';
+      };
     };
   };
 
@@ -191,7 +209,8 @@ let
       ) d.apps;
     }
     // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
-    // lib.optionalAttrs (d.panel != null) { inherit (d) panel; };
+    // lib.optionalAttrs (d.panel != null) { inherit (d) panel; }
+    // lib.optionalAttrs (d.dnd != null) { inherit (d) dnd; };
 
   requires =
     a:
@@ -348,6 +367,16 @@ in
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
     }) cfg.adapters
+    ++
+      lib.mapAttrsToList
+        (option: d: {
+          assertion = !d.settings.global ? zen_mode;
+          message = "puppetroid.${option}.settings.global.zen_mode: declare puppetroid.${option}.dnd instead, because Android writes its own zen_mode back over a settings put.";
+        })
+        (
+          lib.mapAttrs' (name: lib.nameValuePair "devices.${name}") cfg.devices
+          // lib.mapAttrs' (name: a: lib.nameValuePair "adapters.${name}.requires" (requires a)) cfg.adapters
+        )
     ++ lib.concatLists (
       lib.mapAttrsToList (
         name: d:
