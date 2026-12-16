@@ -57,9 +57,9 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
     def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
         return Outcome(list(self.findings))
 
-    async def up(self, session: str = "s1") -> Phone:
+    async def up(self, session: str = "s1", dropped: int = 0) -> Phone:
         phone = await self.companion.phone()
-        phone.hello(session)
+        phone.hello(session, dropped=dropped)
         return phone
 
     async def adapter(self, name: str = "messenger") -> Adapter:
@@ -182,7 +182,9 @@ class Subscribe(OwnerSocket):
         assert sent is not None
         self.assertEqual(sent["type"], "reply")
         phone.send(type="result", id=sent["id"], outcome="failed", reason="no key")
-        self.assertEqual(await reply, {"outcome": "failed", "reason": "no key"})
+        self.assertEqual(
+            await reply, {"outcome": "failed", "reason": "rejected", "detail": "no key"}
+        )
         await messenger.call("notifications.ack", session="s1", seq=first)
         self.assertEqual(await phone.receive(), {"type": "ack", "seq": second})
 
@@ -243,10 +245,38 @@ class Reply(OwnerSocket):
         )
         self.assertFalse(response["ok"])
 
+    async def test_a_reply_while_the_link_is_down_may_be_sent_again(self):
+        messenger = await self.adapter()
+        self.assertEqual(
+            await (await self.reply(messenger)),
+            {"outcome": "failed", "reason": "not_connected"},
+        )
+        phone = await self.up()
+        again = await self.reply(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        self.assertEqual(await again, {"outcome": "executed"})
+
+    async def test_a_failure_from_the_companion_keeps_its_reason(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        reply = await self.reply(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(type="result", id=sent["id"], outcome="failed", reason="unknown key")
+        self.assertEqual(
+            await reply,
+            {"outcome": "failed", "reason": "rejected", "detail": "unknown key"},
+        )
+
     async def test_a_reply_to_an_old_session_fails_without_sending(self):
         messenger = await self.adapter()
         phone = await self.up("s2")
-        self.assertEqual((await (await self.reply(messenger)))["outcome"], "failed")
+        self.assertEqual(
+            await (await self.reply(messenger)),
+            {"outcome": "failed", "reason": "session_ended"},
+        )
         current = asyncio.create_task(
             messenger.call(
                 "notifications.reply", session="s2", key="k", action=0, text="t2"
@@ -256,6 +286,77 @@ class Reply(OwnerSocket):
         assert sent is not None
         self.assertEqual(sent["text"], "t2")
         current.cancel()
+
+
+class Dropped(OwnerSocket):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.enterContext(mock.patch.object(companion, "LIMIT", 3))
+
+    def overflow(self, phone: Phone) -> list[int]:
+        return [phone.post(MSG) for _ in range(companion.LIMIT + 1)]
+
+    async def test_an_overflow_drops_the_oldest_and_acks_it(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seqs = self.overflow(phone)
+        self.assertEqual([(await messenger.event())["seq"] for _ in seqs], seqs)
+        self.assertEqual(
+            await messenger.event(),
+            {"event": "dropped", "where": "owner", "session": "s1", "count": 1},
+        )
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seqs[0]})
+
+    async def test_an_adapter_that_subscribes_later_learns_of_the_drop_first(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        seqs = self.overflow(phone)
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seqs[0]})
+        await messenger.call("notifications.subscribe")
+        self.assertEqual(
+            await messenger.event(),
+            {"event": "dropped", "where": "owner", "session": "s1", "count": 1},
+        )
+        self.assertEqual([(await messenger.event())["seq"] for _ in seqs[1:]], seqs[1:])
+
+    async def test_only_the_readers_of_a_dropped_notification_are_told(self):
+        sms = await self.subscribed("sms")
+        phone = await self.up()
+        self.overflow(phone)
+        last = phone.post(SMS)
+        self.assertEqual((await sms.event())["seq"], last)
+
+    async def test_the_phone_reports_its_increase_per_session(self):
+        messenger = await self.subscribed()
+        phone = await self.up(dropped=2)
+        self.assertEqual(
+            await messenger.event(),
+            {"event": "dropped", "where": "phone", "session": "s1", "count": 2},
+        )
+        phone.close()
+        phone = await self.up(dropped=5)
+        self.assertEqual(
+            await messenger.event(),
+            {"event": "dropped", "where": "phone", "session": "s1", "count": 3},
+        )
+        phone.close()
+        phone = await self.up("s2", dropped=1)
+        self.assertEqual(
+            await messenger.event(),
+            {"event": "dropped", "where": "phone", "session": "s2", "count": 1},
+        )
+        phone.close()
+        phone = await self.up("s2", dropped=1)
+        seq = phone.post(MSG)
+        self.assertEqual((await messenger.event())["seq"], seq)
+
+    async def test_status_counts_what_was_dropped(self):
+        await self.owner.settle()
+        phone = await self.up(dropped=2)
+        seqs = self.overflow(phone)
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seqs[0]})
+        status = json.loads((self.state / "phone" / "status.json").read_text())
+        self.assertEqual(status["dropped"], {"owner": 1, "phone": 2})
 
 
 class Adapters(OwnerSocket):

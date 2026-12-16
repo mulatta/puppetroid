@@ -497,6 +497,12 @@ remains. The owner is the only writer of the file. The file holds:
 - The last health report of each adapter of the device.
 - `reverts`, a count of consecutive reverts for each item that has one. See
   [Reverts](#reverts).
+- `dropped`, as `{"owner": <n>, "phone": <n>}`: the notifications of the
+  device that were lost since the owner started. `owner` counts those that the
+  owner dropped from its memory before every reading adapter acknowledged them,
+  and `phone` counts those that the companion dropped before it sent them. The
+  key appears once either count is above zero, and the owner rewrites the file
+  when a count grows. See [The socket](#the-socket).
 
 ### Reverts
 
@@ -575,7 +581,7 @@ check, because every adapter runs as the owner's user. A connection without
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
-| `plan`, `apply`, `status` | The CLI's commands, run by the owner |
+| `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
@@ -589,7 +595,7 @@ may come in another order than the requests. A malformed request gets
 | `health.report` | `findings`: a list of `{"path", "detail"}` | `{}`. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY` |
 | `notifications.subscribe` | None | `{}`, followed by events on the same connection |
 | `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
-| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`, and `reason` when the companion gave one. `failed` without sending anything when the link is down or `session` is no longer the companion's |
+| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 
 An event line has `event` and no `id`, so a client tells it from a response.
 `notifications.subscribe` sends one event per notification:
@@ -603,7 +609,35 @@ Every field after `session` is the companion's `posted` message without its
 it has not acknowledged, in the order they arrived, and continues with new ones.
 One connection holds one subscription, and closing the connection ends it. An
 event line can be longer than 262144 bytes by the two fields that the owner
-adds, so a client reads lines of up to 524288 bytes. The ops on notifications
+adds, so a client reads lines of up to 524288 bytes.
+
+The stream also tells an adapter when notifications of its packages were lost:
+
+```json
+{"event": "dropped", "where": "owner", "session": "…", "count": 1}
+```
+
+- `where` is `owner` when the owner dropped them from its memory, and `phone`
+  when the companion dropped them before it sent them.
+- `session` is the companion session that the lost notifications belonged to.
+- `count` is the number lost since the last `dropped` event that this adapter
+  received for the same `where` and `session`. It is never a running total.
+- The owner holds at most 500 notifications per device in memory, the same
+  limit as the companion. When one more arrives, the owner drops the oldest and
+  treats it as acknowledged, so its `ack` to the companion moves past it. Each
+  adapter that reads that notification's package and has not acknowledged it
+  gets a `dropped` event with `where` set to `owner` and `count` 1.
+- The companion's `hello` carries `dropped`, the number it dropped so far in its
+  session. When that number is higher than in the last `hello` of the same
+  session, every adapter of the device that reads notifications gets a `dropped`
+  event with `where` set to `phone` and the difference as `count`. The companion
+  does not say which packages it dropped, so the owner tells every such adapter.
+- An adapter that has no subscription when a loss happens gets the sum per
+  `where` and `session` at the start of its next subscription, before the
+  notifications that it has not acknowledged.
+
+`status.json` keeps the device's totals under `dropped`. See
+[One reconcile run](#one-reconcile-run). The ops on notifications
 need `hello` with an adapter whose `requires.notifications` is not empty.
 
 A lease belongs to one connection. When the connection closes or the timeout
@@ -648,9 +682,11 @@ newline. A peer closes the link on a longer line:
   `android.permission.DUMP`. The adb shell holds that permission, and ordinary
   apps cannot get it.
 - The companion keeps up to 500 notifications in memory until the owner
-  acknowledges them, and counts those that it drops. The owner keeps the
-  notifications that an adapter has not acknowledged in memory only, never on
-  disk, so an adapter that subscribes again receives them. Its `ack` names the
+  acknowledges them, and counts those that it drops. The owner keeps up to 500
+  notifications per device that an adapter has not acknowledged, in memory only,
+  never on disk, so an adapter that subscribes again receives them. Both sides
+  drop their oldest notification first, and adapters learn of each loss through
+  a `dropped` event. See [The socket](#the-socket). Its `ack` names the
   highest `seq` up to which every adapter whose `requires.notifications` holds a
   notification's package acknowledged that notification. A notification that no
   adapter reads counts as acknowledged at once.
@@ -658,6 +694,21 @@ newline. A peer closes the link on a longer line:
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+
+A notification moves from the phone to the host at these times:
+
+- While the link is up, the companion sends each notification as soon as
+  Android posts it.
+- While the link is down, the companion holds up to 500 notifications and sends
+  them after its next `hello`. Past 500, it drops the oldest and counts it in
+  `dropped`.
+- The companion forgets a notification once the owner's `ack` covers it, and
+  not before, unless the 500 are full.
+- If Android kills the companion's process, every notification that the
+  companion held and the owner did not receive is lost, and no `dropped` count
+  shows it, because the count lived in that process. When the listener starts
+  again, it posts every notification that the phone still shows under a new
+  session, so only those that the phone no longer shows stay lost.
 
 The owner opens the link of a device while the phone is connected and the
 device declares `notifications`:
@@ -685,6 +736,15 @@ A reply has one of three outcomes:
 | `executed` | Android accepted the reply action. It does not say that the app delivered the text |
 | `failed` | The action did not run, for example because the `key` is unknown |
 | `unknown` | The link broke, or 30 seconds passed, between the request and the result |
+
+A `failed` reply has a `reason`, one of a fixed set of codes. An adapter
+branches on the code:
+
+| `reason` | Who decided | What happened | What the adapter does |
+| --- | --- | --- | --- |
+| `not_connected` | The owner | No link to the companion was up, so the owner sent nothing | It may send the same reply again later. The owner opens a new link every 5 seconds while the phone is connected. If the companion restarted in the meantime, the next try gets `session_ended` |
+| `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It does not repeat this reply. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
+| `rejected` | The companion | The companion received the reply and did not run the action. `detail` holds the companion's text, such as `unknown key`, `no action 1`, `action takes no text`, or `action canceled` | It does not repeat this reply, because the companion would give the same answer |
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.
@@ -906,6 +966,8 @@ the command to the owner, so the phone still has one writer. With `--direct`,
 the CLI talks to the phone itself through the adb server on adb's default
 port, which adb starts if none runs. Direct mode is for
 macOS and for development, where no owner runs.
+The owner does not serve these commands yet. See
+[Open decisions](#open-decisions).
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
@@ -952,4 +1014,5 @@ Every command prints for people by default and prints JSON with `--json`.
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
+| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, and the CLI without `--direct` stops. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

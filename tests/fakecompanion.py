@@ -28,13 +28,15 @@ class Phone:
     def send_raw(self, data: bytes) -> None:
         self.writer.write(data)
 
-    def hello(self, session: str = "s1", token: str | None = None) -> None:
+    def hello(
+        self, session: str = "s1", token: str | None = None, dropped: int = 0
+    ) -> None:
         self.send(
             type="hello",
             token=self.token if token is None else token,
             session=session,
             version=1,
-            dropped=0,
+            dropped=dropped,
         )
 
     def post(self, package: str, text: str = "안녕", seq: int | None = None) -> int:

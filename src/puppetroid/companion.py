@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .adb import connect
 from .model import COMPANION, Finding
@@ -20,12 +20,14 @@ MAX_LINE = 262144
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
 RETRY = 5
+LIMIT = 500
 OUTCOMES = ("executed", "failed")
 UNKNOWN = {"outcome": "unknown"}
 
 type Opener = Callable[[str, str], Awaitable[socket.socket]]
 type Message = dict[str, Any]
 type Outcome = dict[str, str]
+type Where = Literal["owner", "phone"]
 
 
 class LinkError(Exception):
@@ -82,7 +84,12 @@ class Feed:
     held: dict[tuple[str, int], Message] = field(default_factory=dict)
     acked: dict[str, dict[str, int]] = field(default_factory=dict)
     through: dict[str, int] = field(default_factory=dict)
+    told: dict[str, int] = field(default_factory=dict)
     queues: dict[str, set[asyncio.Queue[Message]]] = field(default_factory=dict)
+    dropped: dict[Where, int] = field(default_factory=lambda: {"owner": 0, "phone": 0})
+    reported: dict[str, int] = field(default_factory=dict)
+    missed: dict[str, dict[tuple[Where, str], int]] = field(default_factory=dict)
+    changed: Callable[[], None] = lambda: None
 
     def _readers(self, event: Message) -> set[str]:
         return {
@@ -92,14 +99,43 @@ class Feed:
     def _acked(self, adapter: str, session: str, seq: int) -> bool:
         return self.acked.get(adapter, {}).get(session, -1) >= seq
 
+    def _send(self, adapter: str, event: Message) -> None:
+        for queue in self.queues.get(adapter, ()):
+            queue.put_nowait(event)
+
+    def _lose(self, adapters: set[str], where: Where, session: str, count: int) -> None:
+        for adapter in adapters:
+            if self.queues.get(adapter):
+                self._send(adapter, dropped(where, session, count))
+            else:
+                missed = self.missed.setdefault(adapter, {})
+                missed[where, session] = missed.get((where, session), 0) + count
+
     def post(self, event: Message) -> None:
         session, seq = event["session"], event["seq"]
         if (session, seq) in self.held or seq <= self.through.get(session, -1):
             return
         self.held[session, seq] = event
         for adapter in self._readers(event):
-            for queue in self.queues.get(adapter, ()):
-                queue.put_nowait(event)
+            self._send(adapter, event)
+        while len(self.held) > LIMIT:
+            (old, n), oldest = next(iter(self.held.items()))
+            del self.held[old, n]
+            self.through[old] = n
+            lost = {a for a in self._readers(oldest) if not self._acked(a, old, n)}
+            if lost:
+                self.dropped["owner"] += 1
+                self._lose(lost, "owner", old, 1)
+                self.changed()
+
+    def hello(self, session: str, total: int) -> None:
+        count = total - self.reported.get(session, 0)
+        if count <= 0:
+            return
+        self.reported[session] = total
+        self.dropped["phone"] += count
+        self._lose({a for a, p in self.readers.items() if p}, "phone", session, count)
+        self.changed()
 
     def ack(self, adapter: str, session: str, seq: int) -> None:
         positions = self.acked.setdefault(adapter, {})
@@ -113,13 +149,15 @@ class Feed:
                 break
             del self.held[session, seq]
             through = seq
-        if through <= self.through.get(session, -1):
+        if through <= self.told.get(session, -1):
             return None
-        self.through[session] = through
+        self.through[session] = self.told[session] = through
         return through
 
     def subscribe(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
+        for (where, session), count in self.missed.pop(adapter, {}).items():
+            queue.put_nowait(dropped(where, session, count))
         for (session, seq), event in self.held.items():
             if adapter in self._readers(event) and not self._acked(
                 adapter, session, seq
@@ -132,12 +170,21 @@ class Feed:
         self.queues.get(adapter, set()).discard(queue)
 
 
+def dropped(where: Where, session: str, count: int) -> Message:
+    return {"event": "dropped", "where": where, "session": session, "count": count}
+
+
 class Companion:
-    def __init__(self, name: str, log: Callable[[str], None]):
+    def __init__(
+        self,
+        name: str,
+        log: Callable[[str], None],
+        changed: Callable[[], None] = lambda: None,
+    ):
         self.name = name
         self.log = log
         self.link: Link = Down()
-        self.feed = Feed()
+        self.feed = Feed(changed=changed)
         self.failure = ""
 
     async def run(self, open: Opener) -> None:
@@ -168,12 +215,11 @@ class Companion:
             if hello.get("version") != VERSION:
                 raise LinkError(f"unsupported version {hello.get('version')!r}")
             up = Up(_field(hello, "session", str), writer)
+            total = _field(hello, "dropped", int)
             self.link = up
             self.failure = ""
-            self.log(
-                f"{self.name}: companion link up, "
-                f"{hello.get('dropped', 0)} notification(s) dropped"
-            )
+            self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
+            self.feed.hello(up.session, total)
             if up.session in self.feed.through:
                 up.send({"type": "ack", "seq": self.feed.through[up.session]})
             while (message := await read_message(reader)) is not None:
@@ -205,9 +251,12 @@ class Companion:
                     raise LinkError(f"result: unknown outcome {outcome!r}")
                 future = up.replies.get(_field(message, "id", str))
                 if future is not None and not future.done():
-                    reason = message.get("reason")
                     result = {"outcome": outcome}
-                    future.set_result(result | ({"reason": reason} if reason else {}))
+                    if outcome == "failed":
+                        result["reason"] = "rejected"
+                        if isinstance(detail := message.get("reason"), str):
+                            result["detail"] = detail
+                    future.set_result(result)
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -224,15 +273,13 @@ class Companion:
     async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
         link = self.link
         if not isinstance(link, Up):
-            return {"outcome": "failed", "reason": "the companion is not connected"}
+            return {"outcome": "failed", "reason": "not_connected"}
         if link.session != session:
-            return {"outcome": "failed", "reason": "the session ended"}
+            return {"outcome": "failed", "reason": "session_ended"}
         id = secrets.token_hex(8)
         line = encode(
             {"type": "reply", "id": id, "key": key, "action": action, "text": text}
         )
-        if len(line) > MAX_LINE:
-            return {"outcome": "failed", "reason": "the reply is too long"}
         future = asyncio.get_running_loop().create_future()
         link.replies[id] = future
         link.writer.write(line)
