@@ -5,7 +5,6 @@
   androidenv,
   writers,
   module,
-  companion,
   companion-test,
 }:
 let
@@ -94,7 +93,10 @@ testers.runNixOSTest {
         enable = true;
         interval = 20;
         environmentFile = "/etc/puppetroid.env";
-        companionApk = companion;
+        companion = {
+          keystoreFile = "/run/companion.keystore";
+          keystorePasswordFile = "/run/companion.password";
+        };
         devices.phone = { };
         adapters.test = {
           device = "phone";
@@ -182,6 +184,8 @@ testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
     machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+    machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
     machine.succeed("systemctl start puppetroid.service")
 
     with subtest("the companion is installed and allowed as a listener"):

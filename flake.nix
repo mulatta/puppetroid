@@ -52,6 +52,7 @@
           companion-test = (androidPkgsFor system).callPackage ./nix/companion.nix {
             pname = "puppetroid-companion-test";
             app = ./companion/testapp;
+            testKeystore = ./companion/test.keystore;
           };
         }
       );
@@ -71,6 +72,7 @@
         {
           imports = [ ./nix/module.nix ];
           puppetroid.package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid;
+          puppetroid.companion.apk = lib.mkDefault packages.x86_64-linux.companion;
         };
 
       checks = eachSystem (
@@ -88,11 +90,12 @@
             module = self.nixosModules.default;
           };
           companion = (androidPkgsFor system).callPackage ./nix/companion-check.nix {
-            inherit (packages.${system}) companion companion-test;
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test;
           };
           notifications = (androidPkgsFor system).callPackage ./nix/notifications-test.nix {
             module = self.nixosModules.default;
-            inherit (packages.${system}) companion companion-test;
+            inherit (packages.${system}) companion-test;
           };
         }
       );
