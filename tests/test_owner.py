@@ -9,9 +9,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fakephone import FakePhone
+
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import LIMIT, DeviceTurn, Owner, parse_devices, read_frames
-from puppetroid.reconcile import CommandFailed, Outcome
+from puppetroid.reconcile import CommandFailed, Outcome, reconcile_run
 
 SERIAL = "TESTSERIAL01"
 K = "settings.global.k"
@@ -217,6 +219,29 @@ class PanelChecks(unittest.TestCase):
         self.findings = [Finding("panel", Reason.DIFFERS, "on", "off")]
         self.check("off", times=3)
         self.assertEqual(self.runs, ["phone"])
+
+    def test_a_panel_that_failed_waits_when_the_rest_of_the_run_fails_too(self):
+        class Failing(FakePhone):
+            def set_panel(self, on: bool) -> None:
+                raise CommandFailed("no panel")
+
+            def shell(self, *args: str) -> str:
+                if args == ("dumpsys", "device_policy"):
+                    raise CommandFailed("no policy")
+                return super().shell(*args)
+
+        def run(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
+            self.runs.append(name)
+            return reconcile_run(Failing(panel="on"), desired, hold)
+
+        self.enterContext(mock.patch.object(self, "run_device", run))
+        self.check("off", times=3)
+        self.assertEqual(self.runs, ["phone"])
+        status = json.loads((self.state / "phone" / "status.json").read_text())
+        self.assertEqual(
+            [(f["path"], f["detail"]) for f in status["findings"]],
+            [("", "no policy"), ("panel", "no panel")],
+        )
 
 
 class Holding(unittest.TestCase):

@@ -71,6 +71,12 @@ class CommandFailed(Exception):
     pass
 
 
+class RunFailed(CommandFailed):
+    def __init__(self, message: str, findings: list[Finding]):
+        super().__init__(message)
+        self.findings = findings
+
+
 @dataclass(frozen=True)
 class Outcome:
     findings: list[Finding]
@@ -307,8 +313,18 @@ def _panel(phone: Phone, desired: Desired, skip: AbstractSet[str]) -> list[Actio
 def reconcile_run(
     phone: Phone, desired: Desired, hold: frozenset[str] = frozenset()
 ) -> Outcome:
+    failed: list[Finding] = []
+    try:
+        return _run(phone, desired, hold, failed)
+    except (CommandFailed, ValueError, OSError) as e:
+        raise RunFailed(str(e), failed) from e
+
+
+def _run(
+    phone: Phone, desired: Desired, hold: frozenset[str], failed: list[Finding]
+) -> Outcome:
     early = _panel(phone, desired, hold)
-    failed = _apply_all(phone, early)
+    failed += _apply_all(phone, early)
     skip = hold | {f.path for f in failed}
     actions, findings = diff(desired, observe(phone, desired))
     applied = {a.path for a in early}

@@ -16,7 +16,7 @@ from .adb import connect
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
-from .reconcile import CommandFailed, Outcome, read_panel, reconcile_run
+from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
@@ -290,8 +290,10 @@ class Owner:
         try:
             outcome = self.run(name, desired, hold)
         except (CommandFailed, ValueError, OSError) as e:
+            failed = e.findings if isinstance(e, RunFailed) else []
             outcome = Outcome(
-                [Finding("", Reason.COMMAND_FAILED, detail=str(e))], observed=False
+                [Finding("", Reason.COMMAND_FAILED, detail=str(e)), *failed],
+                observed=False,
             )
         findings = outcome.findings
         reverts = self.reverts.setdefault(name, Reverts())
