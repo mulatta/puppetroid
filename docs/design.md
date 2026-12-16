@@ -162,6 +162,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     inputMethod = "com.android.adbkeyboard/.AdbIME";
     wifi.home.security = "wpa2";
     panel = "off";
+    dnd = "none";
     idleScreen = "home";
     lockOnUnplug = true;
   };
@@ -187,10 +188,11 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it |
 | `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
-| `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system` |
+| `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
 | `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
+| `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
 | `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
@@ -327,6 +329,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source, not yet on a phone: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
 | Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
 | Device admins | `dumpsys device_policy` | Under `Enabled Device Admins (User 0, provisioningState: <n>):`, one line `<component>:` for each active admin, such as `puppetroid.companion/.Admin`, followed by that admin's lines, which are indented deeper. A blank line ends the list. An admin that is being removed stays in the list until it has received `DEVICE_ADMIN_DISABLED`. Checked on the Android 14 emulator, not yet on a phone |
+| Do Not Disturb | `settings get global zen_mode` | One number: `0` off, `1` priority, `2` none, `3` alarms. Any other text is an error. Read from the Android 14 source and checked on the emulator, not yet on a phone |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
 | Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
@@ -379,6 +382,7 @@ class Desired:
     settings: Mapping[tuple[Namespace, str], str]
     input_method: str | None
     panel: Literal["on", "off"] | None
+    dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: Mapping[str, WifiNetwork]
     lock_on_unplug: bool
 
@@ -391,10 +395,11 @@ class Observed:
     settings: Mapping[tuple[Namespace, str], str | None]
     input_method: str | None
     panel: Literal["on", "off"] | None
+    dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: AbstractSet[str]
     admin_active: bool
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin
 
 @dataclass(frozen=True)
 class Finding:
@@ -424,7 +429,8 @@ def apply(device: Device, action: Action) -> None: ...
   first, because Android refuses to uninstall a package whose admin is
   active, then app actions (install, enable, disable, and uninstall), then
   permissions, app ops, the notification listener, and activating the admin,
-  then the input method, then settings, then Wi-Fi, then the panel. Each
+  then the input method, then settings and Do Not Disturb, then Wi-Fi, then
+  the panel. Each
   action type names its phase. When an app
   action ran, reconcile reads the state again and computes `diff` again
   before the next phase, because an install can reset the app's permissions
@@ -447,6 +453,18 @@ def apply(device: Device, action: Action) -> None: ...
   `lockOnUnplug` turned off still removes it.
 - Setting the input method runs `ime enable` and then `ime set`, because
   `ime set` refuses an input method that is not enabled.
+- Setting Do Not Disturb runs `cmd notification set_dnd <state>`. The
+  action does not write `zen_mode` with `settings put`: in Android 14,
+  `ZenModeHelper` keeps its own mode and writes it back to `zen_mode`
+  whenever another writer changes the setting. A `settings.global.zen_mode`
+  in a declaration is written back the same way, so it never converges
+  unless it already matches. The Nix module and the config parser refuse it
+  in a device and in an adapter's `requires`, with or without `dnd`, and
+  `observe` prints the mode as `dnd` and leaves `zen_mode` out of the
+  settings. `observe` also leaves out `global.zen_mode_config_etag`, a hash
+  that `ZenModeHelper` writes each time Do Not Disturb changes. A declaration
+  of it is not refused, because Android does not write it back over a
+  `settings put`, so it converges.
 - Adding a Wi-Fi network runs `cmd wifi add-suggestion <ssid> <security>
   [<passphrase>]`, and removing one runs `cmd wifi remove-suggestion`. The
   command goes to `adb shell` on standard input, not as arguments, because
@@ -1004,7 +1022,7 @@ not know.
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, and every setting. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
 | `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
@@ -1042,6 +1060,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and TLC finds that every state other than `idle` reaches `idle` under the fairness of [The write turn](#the-write-turn) |
 | 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json` without revert counts, and the Nix module. The flake check `serve` runs it in a NixOS VM against an emulator | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
 | Panel | The `panel` device option, the scrcpy server jar in the package, and the panel check every 10 seconds | In the VM, the emulator's panel turns off, and after the power key sleeps and wakes the emulator, the panel turns off again within seconds |
+| Do Not Disturb | The `dnd` device option and resource | In the VM, a run sets the emulator to `none`. After a `set_dnd off` on the phone, the first scheduled run returns it to `none` and ends with no findings. In `none`, `dumpsys notification` shows `mIntercept=true` on the record of the shell notification that reaches the test adapter and on the record of the test app's notification that the adapter replies to, and the reply reaches the test app |
 | After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
 | 4a | The socket, `hello`, adapter registration, `device.wait_ready`, `health.report`, the companion, and the notification ops. [The contract plan](contract-plan.md) splits this step into changes | A test adapter gets a Korean notification from a test app and replies to it |
 | 4b | Leases and `idleScreen`, with the first adapter that needs the screen | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does |
