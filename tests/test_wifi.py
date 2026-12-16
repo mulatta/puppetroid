@@ -134,7 +134,7 @@ class Reconcile(unittest.TestCase):
     def test_an_undeclared_wifi_is_not_read(self):
         phone = FakePhone(suggestions={"stray"})
         self.assertEqual(reconcile(phone, Desired()), [])
-        self.assertEqual(phone.reads, 0)
+        self.assertNotIn(("cmd", "wifi", "list-suggestions"), phone.reads)
 
 
 if __name__ == "__main__":

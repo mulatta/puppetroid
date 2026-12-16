@@ -34,6 +34,7 @@ type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
 WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
 COMPANION = Package("puppetroid.companion")
 LISTENER = f"{COMPANION}/{COMPANION}.Listener"
+ADMIN = f"{COMPANION}/.Admin"
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class Desired:
     panel: PanelState | None = None
     wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
     notifications: AbstractSet[Package] = frozenset()
+    lock_on_unplug: bool = False
 
 
 @dataclass(frozen=True)
@@ -92,15 +94,17 @@ class Observed:
     panel: PanelState | None = None
     wifi: AbstractSet[str] = frozenset()
     listeners: AbstractSet[str] = frozenset()
+    admin_active: bool = False
 
 
 class Phase(IntEnum):
-    APPS = 1
-    GRANTS = 2
-    INPUT_METHOD = 3
-    SETTINGS = 4
-    NETWORK = 5
-    PANEL = 6
+    RELEASE = 1
+    APPS = 2
+    GRANTS = 3
+    INPUT_METHOD = 4
+    SETTINGS = 5
+    NETWORK = 6
+    PANEL = 7
 
 
 @dataclass(frozen=True)
@@ -243,6 +247,24 @@ class AllowListener:
 
 
 @dataclass(frozen=True)
+class ActivateAdmin:
+    phase: ClassVar[Phase] = Phase.GRANTS
+    verb: ClassVar[str] = "activate_admin"
+    path: ClassVar[str] = "admin"
+    current: ClassVar[str] = "inactive"
+    desired: ClassVar[str] = "active"
+
+
+@dataclass(frozen=True)
+class DeactivateAdmin:
+    phase: ClassVar[Phase] = Phase.RELEASE
+    verb: ClassVar[str] = "deactivate_admin"
+    path: ClassVar[str] = "admin"
+    current: ClassVar[str] = "active"
+    desired: ClassVar[str] = "inactive"
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -301,6 +323,8 @@ type Action = (
     | Revoke
     | SetAppOp
     | AllowListener
+    | ActivateAdmin
+    | DeactivateAdmin
     | SetInputMethod
     | PutSetting
     | SetPanel
@@ -364,13 +388,22 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
                 findings.append(Finding(path, Reason.NO_PACKAGE, "absent", mode))
         elif current != mode:
             actions.append(SetAppOp(package, scope, op, mode, current))
-    if desired.notifications:
-        if COMPANION not in observed.apps and COMPANION not in installing:
-            findings.append(
-                Finding("notifications", Reason.NO_PACKAGE, "absent", "allowed")
-            )
-        elif LISTENER not in observed.listeners:
-            actions.append(AllowListener(LISTENER))
+    companion_actions: list[Action] = []
+    if (desired.notifications or desired.lock_on_unplug) and (
+        LISTENER not in observed.listeners
+    ):
+        companion_actions.append(AllowListener(LISTENER))
+    if desired.lock_on_unplug and not observed.admin_active:
+        companion_actions.append(ActivateAdmin())
+    if COMPANION in observed.apps or COMPANION in installing:
+        actions += companion_actions
+    else:
+        findings += [
+            Finding(a.path, Reason.NO_PACKAGE, "absent", a.desired)
+            for a in companion_actions
+        ]
+    if observed.admin_active and not desired.lock_on_unplug:
+        actions.append(DeactivateAdmin())
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
@@ -407,6 +440,7 @@ def paths(desired: Desired) -> frozenset[str]:
         ("inputMethod", desired.input_method),
         ("panel", desired.panel),
         ("notifications", desired.notifications),
+        ("admin", desired.lock_on_unplug),
     ):
         if declared:
             items.add(path)

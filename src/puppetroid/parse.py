@@ -37,6 +37,24 @@ def parse_panel(text: str) -> PanelState:
     return "off" if all(mode.upper() == "OFF" for mode in modes) else "on"
 
 
+def parse_admins(text: str) -> frozenset[str]:
+    admins: set[str] = set()
+    depth: int | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if stripped.startswith("Enabled Device Admins (User "):
+            user_0 = stripped.startswith("Enabled Device Admins (User 0,")
+            depth = indent + 2 if user_0 else None
+        elif depth is None:
+            continue
+        elif not stripped or indent < depth:
+            depth = None
+        elif indent == depth and stripped.endswith(":"):
+            admins.add(stripped.removesuffix(":"))
+    return frozenset(admins)
+
+
 def parse_suggestions(text: str) -> set[str]:
     lines = text.splitlines()
     if not lines or lines[0].startswith("No suggestions"):

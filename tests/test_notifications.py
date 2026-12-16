@@ -130,7 +130,17 @@ class Reconcile(unittest.TestCase):
     def test_no_notifications_read_no_listener(self):
         phone = FakePhone(listeners={OTHER_LISTENER})
         self.assertEqual(reconcile(phone, Desired()), [])
-        self.assertEqual(phone.reads, 0)
+        self.assertNotIn(
+            (
+                "settings",
+                "--user",
+                "0",
+                "get",
+                "secure",
+                "enabled_notification_listeners",
+            ),
+            phone.reads,
+        )
 
 
 if __name__ == "__main__":

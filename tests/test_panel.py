@@ -84,7 +84,7 @@ class Reconcile(unittest.TestCase):
     def test_an_undeclared_panel_is_not_read(self):
         phone = FakePhone(panel="on")
         self.assertEqual(reconcile(phone, Desired()), [])
-        self.assertEqual(phone.reads, 0)
+        self.assertNotIn(("dumpsys", "SurfaceFlinger", "--displays"), phone.reads)
 
 
 if __name__ == "__main__":

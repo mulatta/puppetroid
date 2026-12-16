@@ -4,12 +4,16 @@ from pathlib import Path
 from typing import Protocol, assert_never
 
 from .model import (
+    ADMIN,
+    COMPANION,
     SCOPES,
     Action,
+    ActivateAdmin,
     AddWifi,
     AllowListener,
     AppOpKey,
     AppState,
+    DeactivateAdmin,
     Desired,
     Disable,
     Enable,
@@ -36,6 +40,7 @@ from .model import (
 )
 from .parse import (
     PackagePermissions,
+    parse_admins,
     parse_appop,
     parse_listeners,
     parse_package_names,
@@ -51,6 +56,10 @@ USER = "0"
 NOBODY_UID = "9999"
 # NotificationManagerService writes the listener setting 250 ms after a grant.
 LISTENER_SAVE = 0.5
+# DevicePolicyManagerService drops an admin only after the admin receives DEVICE_ADMIN_DISABLED.
+ADMIN_REMOVAL = 5.0
+ADMIN_POLL = 0.2
+DEACTIVATE = f"{COMPANION}/.DeactivateReceiver"
 
 
 class CommandFailed(Exception):
@@ -111,6 +120,10 @@ def read_listeners(phone: Phone) -> frozenset[str]:
             "enabled_notification_listeners",
         )
     )
+
+
+def read_admin(phone: Phone) -> bool:
+    return ADMIN in parse_admins(phone.shell("dumpsys", "device_policy"))
 
 
 def read_panel(phone: Phone) -> PanelState:
@@ -180,7 +193,10 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         input_method=read_input_method(phone) if desired.input_method else None,
         panel=read_panel(phone) if desired.panel else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
-        listeners=read_listeners(phone) if desired.notifications else frozenset(),
+        listeners=read_listeners(phone)
+        if desired.notifications or desired.lock_on_unplug
+        else frozenset(),
+        admin_active=read_admin(phone),
     )
 
 
@@ -205,6 +221,23 @@ def apply(phone: Phone, action: Action) -> None:
         case AllowListener(component):
             phone.shell("cmd", "notification", "allow_listener", component, USER)
             time.sleep(LISTENER_SAVE)
+        case ActivateAdmin():
+            phone.shell("dpm", "set-active-admin", "--user", USER, ADMIN)
+        case DeactivateAdmin():
+            phone.shell(
+                "am",
+                "broadcast",
+                "--user",
+                USER,
+                "--include-stopped-packages",
+                "-n",
+                DEACTIVATE,
+            )
+            deadline = time.monotonic() + ADMIN_REMOVAL
+            while read_admin(phone):
+                if time.monotonic() >= deadline:
+                    raise CommandFailed(f"{ADMIN} is still active")
+                time.sleep(ADMIN_POLL)
         case SetInputMethod(component):
             phone.shell("ime", "enable", "--user", USER, component)
             phone.shell("ime", "set", "--user", USER, component)

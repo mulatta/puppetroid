@@ -162,6 +162,12 @@ def _notifications(value: Any, where: str) -> frozenset[Package]:
     )
 
 
+def _boolean(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where}: expected a boolean")
+    return value
+
+
 def _device(
     value: Any, where: str, environ: Mapping[str, str], companion: Apk | None
 ) -> Desired:
@@ -178,6 +184,7 @@ def _device(
             "panel",
             "wifi",
             "notifications",
+            "lockOnUnplug",
         },
     )
     input_method = fields.get("inputMethod")
@@ -186,7 +193,10 @@ def _device(
     notifications = _notifications(
         fields.get("notifications", []), f"{where}.notifications"
     )
-    if notifications:
+    lock_on_unplug = _boolean(
+        fields.get("lockOnUnplug", False), f"{where}.lockOnUnplug"
+    )
+    if notifications or lock_on_unplug:
         apps.setdefault(COMPANION, AppSpec("installed", companion))
     return Desired(
         apps=apps,
@@ -202,6 +212,7 @@ def _device(
         panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
         wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
         notifications=notifications,
+        lock_on_unplug=lock_on_unplug,
     )
 
 

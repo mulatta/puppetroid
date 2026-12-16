@@ -29,6 +29,7 @@ class FakePhone:
         panel: str = "on",
         suggestions: AbstractSet[str] = frozenset(),
         listeners: AbstractSet[str] = frozenset(),
+        admins: AbstractSet[str] = frozenset(),
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -44,9 +45,10 @@ class FakePhone:
             ssid: ("open", None) for ssid in suggestions
         }
         self.listeners = set(listeners)
+        self.admins = set(admins)
         self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
-        self.reads = 0
+        self.reads: list[tuple[str, ...]] = []
 
     def set_panel(self, on: bool) -> None:
         state = "on" if on else "off"
@@ -81,7 +83,7 @@ class FakePhone:
         return ""
 
     def shell(self, *args: str) -> str:
-        self.reads += 1
+        self.reads.append(args)
         match args:
             case ("pm", "list", "packages", "--user", "0", "--show-versioncode"):
                 return "".join(
@@ -109,6 +111,13 @@ class FakePhone:
                     f"{ssid:<32} {security}\n"
                     for ssid, (security, _) in self.suggestions.items()
                 )
+            case ("dumpsys", "device_policy"):
+                return (
+                    "Enabled Device Admins (User 0, provisioningState: 0):\n"
+                    + "".join(
+                        f"  {admin}:\n    uid=10001\n" for admin in sorted(self.admins)
+                    )
+                )
             case ("dumpsys", "SurfaceFlinger", "--displays"):
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
             case ("settings", "--user", "0", "get", "secure", "default_input_method"):
@@ -126,6 +135,8 @@ class FakePhone:
         match args:
             case ("pm", "uninstall", "--user", "0", package):
                 self._app(package)
+                if any(admin.startswith(f"{package}/") for admin in self.admins):
+                    raise CommandFailed("DELETE_FAILED_DEVICE_POLICY_MANAGER")
                 if package not in self.stuck:
                     del self.apps[package]
             case ("pm", "enable" | "disable-user" as verb, "--user", "0", package):
@@ -162,6 +173,20 @@ class FakePhone:
             case ("cmd", "notification", "allow_listener", component, "0"):
                 if "notifications" not in self.stuck:
                     self.listeners.add(component)
+            case ("dpm", "set-active-admin", "--user", "0", admin):
+                self._app(admin.split("/")[0])
+                self.admins.add(admin)
+            case (
+                "am",
+                "broadcast",
+                "--user",
+                "0",
+                "--include-stopped-packages",
+                "-n",
+                "puppetroid.companion/.DeactivateReceiver",
+            ):
+                if "admin" not in self.stuck:
+                    self.admins.discard("puppetroid.companion/.Admin")
             case ("settings", "--user", "0", "put", ns, key, value):
                 if key not in self.stuck:
                     self.settings[ns][key] = value

@@ -93,7 +93,9 @@ class Reconcile(unittest.TestCase):
     def test_reads_the_phone_once_when_nothing_differs(self):
         phone = FakePhone(settings={"global": {"a": "1"}})
         self.assertEqual(reconcile(phone, Desired(settings={("global", "a"): "1"})), [])
-        self.assertEqual(phone.reads, 1)
+        self.assertEqual(
+            phone.reads.count(("settings", "--user", "0", "list", "global")), 1
+        )
 
     def test_reports_value_that_did_not_stick(self):
         phone = FakePhone(settings={"global": {"a": "0"}}, stuck={"a"})
