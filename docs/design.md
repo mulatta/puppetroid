@@ -581,7 +581,7 @@ check, because every adapter runs as the owner's user. A connection without
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
-| `plan`, `apply`, `status` | The CLI's commands, run by the owner |
+| `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
@@ -694,6 +694,21 @@ newline. A peer closes the link on a longer line:
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+
+A notification moves from the phone to the host at these times:
+
+- While the link is up, the companion sends each notification as soon as
+  Android posts it.
+- While the link is down, the companion holds up to 500 notifications and sends
+  them after its next `hello`. Past 500, it drops the oldest and counts it in
+  `dropped`.
+- The companion forgets a notification once the owner's `ack` covers it, and
+  not before, unless the 500 are full.
+- If Android kills the companion's process, every notification that the
+  companion held and the owner did not receive is lost, and no `dropped` count
+  shows it, because the count lived in that process. When the listener starts
+  again, it posts every notification that the phone still shows under a new
+  session, so only those that the phone no longer shows stay lost.
 
 The owner opens the link of a device while the phone is connected and the
 device declares `notifications`:
@@ -951,6 +966,8 @@ the command to the owner, so the phone still has one writer. With `--direct`,
 the CLI talks to the phone itself through the adb server on adb's default
 port, which adb starts if none runs. Direct mode is for
 macOS and for development, where no owner runs.
+The owner does not serve these commands yet. See
+[Open decisions](#open-decisions).
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
@@ -997,4 +1014,5 @@ Every command prints for people by default and prints JSON with `--json`.
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
+| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, and the CLI without `--direct` stops. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |
