@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 
 from .adb import connect
@@ -164,7 +165,8 @@ class Owner:
         self.config_error = None
         self.reverts.clear()
         self.companions = {
-            name: self.companions.get(name) or Companion(name, log)
+            name: self.companions.get(name)
+            or Companion(name, log, partial(self._status_changed, name))
             for name, desired in self.devices.items()
             if desired.notifications
         }
@@ -209,9 +211,11 @@ class Owner:
 
     def report_health(self, adapter: str, findings: list[Finding]) -> None:
         self.health[adapter] = findings
-        device = self.adapters[adapter].device
-        if device in self.ran:
-            self._write_status(device)
+        self._status_changed(self.adapters[adapter].device)
+
+    def _status_changed(self, name: str) -> None:
+        if name in self.ran:
+            self._write_status(name)
 
     def request(self, name: str, cause: str) -> None:
         if name not in self.devices:
@@ -315,6 +319,9 @@ class Owner:
         reverts = self.reverts.get(name)
         if reverts and reverts.counts:
             status["reverts"] = dict(sorted(reverts.counts.items()))
+        companion = self.companions.get(name)
+        if companion and any(companion.feed.dropped.values()):
+            status["dropped"] = dict(companion.feed.dropped)
         if self.config_error:
             status["configError"] = self.config_error
         write_status(self.state / name, status)

@@ -497,6 +497,12 @@ remains. The owner is the only writer of the file. The file holds:
 - The last health report of each adapter of the device.
 - `reverts`, a count of consecutive reverts for each item that has one. See
   [Reverts](#reverts).
+- `dropped`, as `{"owner": <n>, "phone": <n>}`: the notifications of the
+  device that were lost since the owner started. `owner` counts those that the
+  owner dropped from its memory before every reading adapter acknowledged them,
+  and `phone` counts those that the companion dropped before it sent them. The
+  key appears once either count is above zero, and the owner rewrites the file
+  when a count grows. See [The socket](#the-socket).
 
 ### Reverts
 
@@ -603,7 +609,35 @@ Every field after `session` is the companion's `posted` message without its
 it has not acknowledged, in the order they arrived, and continues with new ones.
 One connection holds one subscription, and closing the connection ends it. An
 event line can be longer than 262144 bytes by the two fields that the owner
-adds, so a client reads lines of up to 524288 bytes. The ops on notifications
+adds, so a client reads lines of up to 524288 bytes.
+
+The stream also tells an adapter when notifications of its packages were lost:
+
+```json
+{"event": "dropped", "where": "owner", "session": "…", "count": 1}
+```
+
+- `where` is `owner` when the owner dropped them from its memory, and `phone`
+  when the companion dropped them before it sent them.
+- `session` is the companion session that the lost notifications belonged to.
+- `count` is the number lost since the last `dropped` event that this adapter
+  received for the same `where` and `session`. It is never a running total.
+- The owner holds at most 500 notifications per device in memory, the same
+  limit as the companion. When one more arrives, the owner drops the oldest and
+  treats it as acknowledged, so its `ack` to the companion moves past it. Each
+  adapter that reads that notification's package and has not acknowledged it
+  gets a `dropped` event with `where` set to `owner` and `count` 1.
+- The companion's `hello` carries `dropped`, the number it dropped so far in its
+  session. When that number is higher than in the last `hello` of the same
+  session, every adapter of the device that reads notifications gets a `dropped`
+  event with `where` set to `phone` and the difference as `count`. The companion
+  does not say which packages it dropped, so the owner tells every such adapter.
+- An adapter that has no subscription when a loss happens gets the sum per
+  `where` and `session` at the start of its next subscription, before the
+  notifications that it has not acknowledged.
+
+`status.json` keeps the device's totals under `dropped`. See
+[One reconcile run](#one-reconcile-run). The ops on notifications
 need `hello` with an adapter whose `requires.notifications` is not empty.
 
 A lease belongs to one connection. When the connection closes or the timeout
@@ -648,9 +682,11 @@ newline. A peer closes the link on a longer line:
   `android.permission.DUMP`. The adb shell holds that permission, and ordinary
   apps cannot get it.
 - The companion keeps up to 500 notifications in memory until the owner
-  acknowledges them, and counts those that it drops. The owner keeps the
-  notifications that an adapter has not acknowledged in memory only, never on
-  disk, so an adapter that subscribes again receives them. Its `ack` names the
+  acknowledges them, and counts those that it drops. The owner keeps up to 500
+  notifications per device that an adapter has not acknowledged, in memory only,
+  never on disk, so an adapter that subscribes again receives them. Both sides
+  drop their oldest notification first, and adapters learn of each loss through
+  a `dropped` event. See [The socket](#the-socket). Its `ack` names the
   highest `seq` up to which every adapter whose `requires.notifications` holds a
   notification's package acknowledged that notification. A notification that no
   adapter reads counts as acknowledged at once.
