@@ -589,7 +589,7 @@ may come in another order than the requests. A malformed request gets
 | `health.report` | `findings`: a list of `{"path", "detail"}` | `{}`. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY` |
 | `notifications.subscribe` | None | `{}`, followed by events on the same connection |
 | `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
-| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`, and `reason` when the companion gave one. `failed` without sending anything when the link is down or `session` is no longer the companion's |
+| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 
 An event line has `event` and no `id`, so a client tells it from a response.
 `notifications.subscribe` sends one event per notification:
@@ -685,6 +685,15 @@ A reply has one of three outcomes:
 | `executed` | Android accepted the reply action. It does not say that the app delivered the text |
 | `failed` | The action did not run, for example because the `key` is unknown |
 | `unknown` | The link broke, or 30 seconds passed, between the request and the result |
+
+A `failed` reply has a `reason`, one of a fixed set of codes. An adapter
+branches on the code:
+
+| `reason` | Who decided | What happened | What the adapter does |
+| --- | --- | --- | --- |
+| `not_connected` | The owner | No link to the companion was up, so the owner sent nothing | It may send the same reply again later. The owner opens a new link every 5 seconds while the phone is connected. If the companion restarted in the meantime, the next try gets `session_ended` |
+| `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It does not repeat this reply. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
+| `rejected` | The companion | The companion received the reply and did not run the action. `detail` holds the companion's text, such as `unknown key`, `no action 1`, `action takes no text`, or `action canceled` | It does not repeat this reply, because the companion would give the same answer |
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.

@@ -182,7 +182,9 @@ class Subscribe(OwnerSocket):
         assert sent is not None
         self.assertEqual(sent["type"], "reply")
         phone.send(type="result", id=sent["id"], outcome="failed", reason="no key")
-        self.assertEqual(await reply, {"outcome": "failed", "reason": "no key"})
+        self.assertEqual(
+            await reply, {"outcome": "failed", "reason": "rejected", "detail": "no key"}
+        )
         await messenger.call("notifications.ack", session="s1", seq=first)
         self.assertEqual(await phone.receive(), {"type": "ack", "seq": second})
 
@@ -243,10 +245,38 @@ class Reply(OwnerSocket):
         )
         self.assertFalse(response["ok"])
 
+    async def test_a_reply_while_the_link_is_down_may_be_sent_again(self):
+        messenger = await self.adapter()
+        self.assertEqual(
+            await (await self.reply(messenger)),
+            {"outcome": "failed", "reason": "not_connected"},
+        )
+        phone = await self.up()
+        again = await self.reply(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        self.assertEqual(await again, {"outcome": "executed"})
+
+    async def test_a_failure_from_the_companion_keeps_its_reason(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        reply = await self.reply(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(type="result", id=sent["id"], outcome="failed", reason="unknown key")
+        self.assertEqual(
+            await reply,
+            {"outcome": "failed", "reason": "rejected", "detail": "unknown key"},
+        )
+
     async def test_a_reply_to_an_old_session_fails_without_sending(self):
         messenger = await self.adapter()
         phone = await self.up("s2")
-        self.assertEqual((await (await self.reply(messenger)))["outcome"], "failed")
+        self.assertEqual(
+            await (await self.reply(messenger)),
+            {"outcome": "failed", "reason": "session_ended"},
+        )
         current = asyncio.create_task(
             messenger.call(
                 "notifications.reply", session="s2", key="k", action=0, text="t2"

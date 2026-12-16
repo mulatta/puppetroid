@@ -205,9 +205,12 @@ class Companion:
                     raise LinkError(f"result: unknown outcome {outcome!r}")
                 future = up.replies.get(_field(message, "id", str))
                 if future is not None and not future.done():
-                    reason = message.get("reason")
                     result = {"outcome": outcome}
-                    future.set_result(result | ({"reason": reason} if reason else {}))
+                    if outcome == "failed":
+                        result["reason"] = "rejected"
+                        if isinstance(detail := message.get("reason"), str):
+                            result["detail"] = detail
+                    future.set_result(result)
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -224,15 +227,13 @@ class Companion:
     async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
         link = self.link
         if not isinstance(link, Up):
-            return {"outcome": "failed", "reason": "the companion is not connected"}
+            return {"outcome": "failed", "reason": "not_connected"}
         if link.session != session:
-            return {"outcome": "failed", "reason": "the session ended"}
+            return {"outcome": "failed", "reason": "session_ended"}
         id = secrets.token_hex(8)
         line = encode(
             {"type": "reply", "id": id, "key": key, "action": action, "text": text}
         )
-        if len(line) > MAX_LINE:
-            return {"outcome": "failed", "reason": "the reply is too long"}
         future = asyncio.get_running_loop().create_future()
         link.replies[id] = future
         link.writer.write(line)
