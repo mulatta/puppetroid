@@ -1,7 +1,9 @@
 import contextlib
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -56,6 +58,29 @@ class Observe(unittest.TestCase):
         self.assertEqual(reconcile(phone, desired), [])
         self.assertEqual(reconcile(phone, desired), [])
         self.assertEqual(phone.dnd, "none")
+
+
+class UnreadableOutput(unittest.TestCase):
+    def test_ends_in_a_diagnostic_and_exit_1(self):
+        for command in ("observe", "plan", "apply"):
+            phone = FakePhone(
+                settings={"global": {}, "secure": {}, "system": {}}, dnd="null"
+            )
+            err = io.StringIO()
+            with (
+                self.subTest(command=command),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.object(cli, "connect", return_value=phone),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+            ):
+                config = Path(directory) / "config.json"
+                config.write_text(
+                    json.dumps({"version": 1, "devices": {"p": {"dnd": "none"}}})
+                )
+                status = cli.main([command, "--direct", "--config", str(config), "p"])
+                self.assertEqual(status, cli.ERROR)
+                self.assertRegex(err.getvalue(), r"\Apuppetroid: .*zen_mode.*\n\Z")
 
 
 if __name__ == "__main__":

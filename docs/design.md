@@ -1040,6 +1040,10 @@ The owner does not serve these commands yet. See
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
+When the phone answers with text that puppetroid cannot read, such as a
+`zen_mode` of `null` or a SurfaceFlinger dump with no display, the CLI prints
+one line and exits 1.
+
 Every command prints for people by default and prints JSON with `--json`.
 
 ## systemd and udev

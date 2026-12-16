@@ -175,6 +175,6 @@ def main(argv: list[str] | None = None) -> int:
         return ERROR
     try:
         return args.run(args)
-    except (ConfigError, CommandFailed, OSError, json.JSONDecodeError) as e:
+    except (ConfigError, CommandFailed, OSError, ValueError) as e:
         print(f"puppetroid: {e}", file=sys.stderr)
         return ERROR
