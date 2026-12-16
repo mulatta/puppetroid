@@ -33,6 +33,37 @@ class ReconcileRun(unittest.TestCase):
         self.assertEqual(result.findings, [Finding(K, Reason.REVERTED, "0", "1")])
         self.assertEqual((result.differed, result.fixed), ({K}, frozenset()))
 
+    def test_a_panel_that_was_set_differed_and_is_fixed(self):
+        phone = FakePhone(panel="on")
+        self.assertEqual(
+            reconcile_run(phone, Desired(panel="off")), outcome({"panel"}, {"panel"})
+        )
+
+    def test_a_panel_set_next_to_a_setting_is_fixed_with_it(self):
+        phone = FakePhone(settings={"global": {"k": "0"}}, panel="on")
+        desired = Desired(settings=self.desired.settings, panel="off")
+        self.assertEqual(
+            reconcile_run(phone, desired), outcome({K, "panel"}, {K, "panel"})
+        )
+
+    def test_a_panel_that_stays_on_is_not_fixed(self):
+        phone = FakePhone(panel="on", stuck={"panel"})
+        result = reconcile_run(phone, Desired(panel="off"))
+        self.assertEqual((result.differed, result.fixed), ({"panel"}, frozenset()))
+
+    def test_a_held_panel_is_reported_and_not_written(self):
+        phone = FakePhone(settings={"global": {"k": "0"}}, panel="on")
+        result = reconcile_run(
+            phone,
+            Desired(settings=self.desired.settings, panel="off"),
+            hold=frozenset({"panel"}),
+        )
+        self.assertEqual([w[0] for w in phone.writes], ["settings"])
+        self.assertEqual(
+            result.findings, [Finding("panel", Reason.REVERTED, "on", "off")]
+        )
+        self.assertEqual((result.differed, result.fixed), ({K, "panel"}, {K}))
+
 
 class Counting(unittest.TestCase):
     def test_an_item_fixed_and_found_wrong_again_counts_up_to_held(self):

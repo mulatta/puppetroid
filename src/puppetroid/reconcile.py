@@ -1,4 +1,5 @@
 import time
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, assert_never
@@ -296,8 +297,8 @@ def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
     return reconcile_run(phone, desired).findings
 
 
-def _panel(phone: Phone, desired: Desired) -> list[Action]:
-    if desired.panel is None:
+def _panel(phone: Phone, desired: Desired, skip: AbstractSet[str]) -> list[Action]:
+    if desired.panel is None or SetPanel.path in skip:
         return []
     current = read_panel(phone)
     return [] if current == desired.panel else [SetPanel(desired.panel, current)]
@@ -306,23 +307,24 @@ def _panel(phone: Phone, desired: Desired) -> list[Action]:
 def reconcile_run(
     phone: Phone, desired: Desired, hold: frozenset[str] = frozenset()
 ) -> Outcome:
-    early = _apply_all(phone, _panel(phone, desired))
+    early = _panel(phone, desired, hold)
+    failed = _apply_all(phone, early)
+    skip = hold | {f.path for f in failed}
     actions, findings = diff(desired, observe(phone, desired))
-    differed = frozenset(a.path for a in actions)
+    applied = {a.path for a in early}
+    differed = frozenset(applied | {a.path for a in actions})
     held = [
         Finding(a.path, Reason.REVERTED, a.current, a.desired)
         for a in actions
         if a.path in hold
     ]
-    actions = [a for a in actions if a.path not in hold | {f.path for f in early}]
+    actions = [a for a in actions if a.path not in skip]
     if not actions:
-        return Outcome(held + early + findings, differed)
-    failed = list(early)
-    applied: set[str] = set()
+        return Outcome(held + failed + findings, differed, frozenset(applied - skip))
     for phase in Phase:
         todo = [a for a in actions if a.phase is phase]
         if phase is Phase.PANEL:
-            todo = [] if early else _panel(phone, desired)
+            todo = _panel(phone, desired, skip)
         applied |= {a.path for a in todo}
         failed += _apply_all(phone, todo)
         if todo and phase is Phase.APPS:
