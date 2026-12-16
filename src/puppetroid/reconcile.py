@@ -296,9 +296,17 @@ def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
     return reconcile_run(phone, desired).findings
 
 
+def _panel(phone: Phone, desired: Desired) -> list[Action]:
+    if desired.panel is None:
+        return []
+    current = read_panel(phone)
+    return [] if current == desired.panel else [SetPanel(desired.panel, current)]
+
+
 def reconcile_run(
     phone: Phone, desired: Desired, hold: frozenset[str] = frozenset()
 ) -> Outcome:
+    early = _apply_all(phone, _panel(phone, desired))
     actions, findings = diff(desired, observe(phone, desired))
     differed = frozenset(a.path for a in actions)
     held = [
@@ -306,13 +314,15 @@ def reconcile_run(
         for a in actions
         if a.path in hold
     ]
-    actions = [a for a in actions if a.path not in hold]
+    actions = [a for a in actions if a.path not in hold | {f.path for f in early}]
     if not actions:
-        return Outcome(held + findings, differed)
-    failed: list[Finding] = []
+        return Outcome(held + early + findings, differed)
+    failed = list(early)
     applied: set[str] = set()
     for phase in Phase:
         todo = [a for a in actions if a.phase is phase]
+        if phase is Phase.PANEL:
+            todo = [] if early else _panel(phone, desired)
         applied |= {a.path for a in todo}
         failed += _apply_all(phone, todo)
         if todo and phase is Phase.APPS:
