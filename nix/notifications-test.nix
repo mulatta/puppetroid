@@ -54,7 +54,7 @@ testers.runNixOSTest {
           keystoreFile = "/run/companion.keystore";
           keystorePasswordFile = "/run/companion.password";
         };
-        devices.phone = { };
+        devices.phone.dnd = "none";
         adapters.test = {
           device = "phone";
           requires = {
@@ -131,12 +131,31 @@ testers.runNixOSTest {
     events = "/var/lib/test-adapter/events.jsonl"
     listener = "puppetroid.companion/puppetroid.companion.Listener"
     allowed = f"{adb} shell settings get secure enabled_notification_listeners | grep -q {listener}"
+    silenced = f"[ \"$({adb} shell settings get global zen_mode)\" = 2 ]"
+    status = "/var/lib/puppetroid/phone/status.json"
 
     def received(text):
         return f"jq 'select(.text == \"{text}\")' {events} | jq -s length"
 
     def post(tag, text):
         machine.succeed(f"{adb} shell \"cmd notification post -t title {tag} '{text}'\"")
+
+    def intercepted(record):
+        return (
+            f"{adb} shell dumpsys notification | awk -v record='{record}' "
+            "'/NotificationRecord\\(/ { inside = $0 ~ record } "
+            "inside && /mIntercept=true/ { found = 1 } END { exit !found }'"
+        )
+
+    def interval_run_after(cursor):
+        return json.loads(
+            machine.wait_until_succeeds(
+                f"journalctl -u puppetroid --after-cursor='{cursor}' -o json"
+                " | awk '/phone: reconcile requested \\(interval\\)/ { asked = 1 } asked && /phone: run ended/ && !ended++'"
+                " | grep .",
+                timeout=60,
+            )
+        )
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -150,16 +169,24 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(allowed, timeout=120)
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
 
-    with subtest("a test adapter receives a Korean notification"):
+    with subtest("the run turns Do Not Disturb to total silence"):
+        machine.wait_until_succeeds(silenced, timeout=120)
+        machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=120)
+
+    with subtest("in total silence, a test adapter receives a Korean notification"):
         machine.succeed("systemctl start test-adapter.service")
         machine.wait_until_succeeds(f"jq -e 'select(.subscribed)' {events}", timeout=300)
         post("greet", "안녕하세요")
         machine.wait_until_succeeds(f"[ $({received('안녕하세요')}) -ge 1 ]", timeout=30)
+        machine.succeed(intercepted("pkg=com.android.shell .* tag=greet "))
+        machine.succeed(silenced)
 
-    with subtest("a Korean reply reaches the test app"):
+    with subtest("in total silence, a Korean reply reaches the test app"):
         machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
         machine.wait_until_succeeds(f"jq -e 'select(.reply.outcome == \"executed\")' {events}", timeout=60)
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q '답장 확인'", timeout=30)
+        machine.succeed(intercepted("pkg=${testPackage} "))
+        machine.succeed(silenced)
 
     with subtest("an adapter that restarts receives what it did not acknowledge"):
         post("keep", "keep-1")
@@ -175,6 +202,18 @@ testers.runNixOSTest {
         machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (interval)'")
         post("after", "after-1")
         machine.wait_until_succeeds(f"[ $({received('after-1')}) -ge 1 ]", timeout=60)
+
+    with subtest("the first scheduled run after Do Not Disturb is turned off on the phone restores it"):
+        last = json.loads(machine.succeed("journalctl -u puppetroid -n 1 -o json"))
+        before = interval_run_after(last["__CURSOR"])
+        machine.succeed(f"{adb} shell cmd notification set_dnd off")
+        machine.wait_until_succeeds(f"[ \"$({adb} shell settings get global zen_mode)\" = 0 ]", timeout=10)
+        machine.fail(f"journalctl -u puppetroid --after-cursor='{before['__CURSOR']}' -o cat | grep 'reconcile requested'")
+        restore = interval_run_after(before["__CURSOR"])
+        machine.succeed(silenced)
+        assert restore["MESSAGE"] == "phone: run ended with 0 finding(s)", restore["MESSAGE"]
+        post("silent", "silent-1")
+        machine.wait_until_succeeds(f"[ $({received('silent-1')}) -ge 1 ]", timeout=60)
 
     with subtest("100 notifications reach the adapter, 95% within 1 second"):
         machine.succeed(
