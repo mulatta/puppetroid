@@ -961,8 +961,8 @@ lease.
 A command that the owner stops waiting for may still run on the phone. Closing
 a request to [the uiautomator server](#the-uiautomator-server) does not stop
 its tap or swipe. So after a timeout, a lost connection, or a restart of the
-owner, nobody writes the device, whatever its state, until the owner has
-stopped the server:
+owner, nobody starts to write the device, whatever its state, until the owner
+has stopped the server:
 
 1. It ends the `adb shell` that runs the server. adbd then sends the server
    `SIGHUP`.
@@ -983,6 +983,13 @@ phone op that has no server from its own lease, and the return to `idleScreen`
 each do the stop first on an unconfirmed device. When a step fails, they write
 nothing. A reconcile run then records `COMMAND_FAILED`, and an op returns an
 error.
+
+A reconcile run that has passed the stop and read the config goes on when the
+phone disconnects and reconnects, without another stop. It still holds the
+turn, and no server has started since the last stop, so no tap or swipe can run
+beside it. The same holds for a return to `idleScreen`, which the owner then
+does again after a new stop. The device stays unconfirmed, so the next writer
+does the stop first.
 
 The lease may go on after an op that timed out. Its next op stops the old
 server and starts a new one.
