@@ -281,12 +281,16 @@ def apply(phone: Phone, action: Action) -> None:
 
 def _apply_all(phone: Phone, actions: list[Action]) -> list[Finding]:
     failed: list[Finding] = []
+    skip: set[str] = set()
     for action in actions:
-        if action.path in {f.path for f in failed}:
+        if action.path in skip:
             continue
         try:
             apply(phone, action)
         except (CommandFailed, ValueError, OSError) as e:
+            skip.add(action.path)
+            if isinstance(action, AddWifi):
+                skip.add(RemoveWifi.path)
             failed.append(
                 Finding(
                     action.path,
