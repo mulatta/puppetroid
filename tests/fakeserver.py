@@ -17,6 +17,8 @@ class FakeServer(Uiautomator):
         self.breaks: set[str] = set()
         self.held: str | None = None
         self.released = threading.Event()
+        self.booted = threading.Event()
+        self.booted.set()
 
     def hold(self, step: str) -> None:
         self.held = step
@@ -54,6 +56,9 @@ class FakeServer(Uiautomator):
 
     def stop(self) -> None:
         self._step("stop")
+
+    def boot(self) -> None:
+        self.booted.wait(5)
 
     def restore(self) -> None:
         self._step("home")

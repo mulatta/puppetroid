@@ -50,6 +50,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
             run=self.run_device,
             open_link=self.companion.open,
             server=FakeServer,
+            boot=lambda name: None,
         )
         self.owner.load()
         self.socket = root / "owner.sock"

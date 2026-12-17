@@ -67,6 +67,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
             run=self.run_device,
             server=lambda name: self.phone,
             home=lambda name: self.phone.restore(),
+            boot=lambda name: self.phone.boot(),
         )
         self.owner.load()
         self.socket = root / "owner.sock"
@@ -80,6 +81,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
 
     async def let_everything_end(self) -> None:
         self.phone.release()
+        self.phone.booted.set()
         self.reconciling.set()
 
     def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
@@ -283,16 +285,23 @@ class Reload(OnePhone):
         await self.owner.settle()
         self.assertEqual([desired.idle_screen for desired in ran], [None])
 
-    async def test_a_phone_that_left_the_config_is_stopped_when_it_is_back(self):
-        self.config.write_text('{"version": 1, "devices": {}}')
+    async def test_a_phone_that_boots_gets_the_config_of_the_end_of_its_boot(self):
+        ran: list[Desired] = []
+        self.owner.run = lambda name, desired, hold: ran.append(desired) or Outcome([])
+        self.config.write_text(json.dumps({"version": 1}))
         self.owner.load()
         self.owner.on_devices({})
+        self.phone.booted.clear()
         self.owner.on_devices(PLUGGED)
         self.config.write_text(config())
         self.owner.load()
         self.owner.request_all("reload")
+        await asyncio.sleep(0.05)
+        self.config.write_text(config(idleScreen=None))
+        self.owner.load()
+        self.phone.booted.set()
         await self.owner.settle()
-        self.assertEqual(self.phone.log, ["stop", "reconcile"])
+        self.assertEqual([desired.idle_screen for desired in ran], [None])
 
     async def test_a_drain_with_nothing_left_to_restore_stops_waiting(self):
         self.phone.plugged = False
@@ -449,7 +458,11 @@ class End(OnePhone):
         self.config.write_text(config(idleScreen=None))
         self.phone.plugged = False
         owner = Owner(
-            self.config, self.state, run=self.run_device, server=lambda name: self.phone
+            self.config,
+            self.state,
+            run=self.run_device,
+            server=lambda name: self.phone,
+            boot=lambda name: self.phone.boot(),
         )
         owner.load()
         lease = Lease("phone", "test", 5)
@@ -558,6 +571,34 @@ class Drain(OnePhone):
         await adapter.call("lease.close")
         await self.owner.settle()
         self.assertEqual(self.phone.log, ["home", "stop", "home", "reconcile"])
+
+    async def test_a_reconnect_during_the_restore_restores_again(self):
+        self.phone.hold("home")
+        adapter = await self.leased()
+        await adapter.call("lease.close")
+        await self.logged("home")
+        self.owner.on_devices({})
+        self.phone.release()
+        await self.until(lambda: "home ended" in self.phone.log)
+        self.owner.on_devices(PLUGGED)
+        await self.owner.settle()
+        self.assertEqual(
+            self.phone.log, ["home", "home ended", "stop", "home", "reconcile"]
+        )
+
+    async def test_status_says_that_a_phone_that_never_ran_is_gone(self):
+        self.owner.ran.clear()
+        (self.state / "phone" / "status.json").unlink()
+        adapter = await self.leased()
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        await adapter.call("lease.close")
+        await self.until((self.state / "phone" / "status.json").exists)
+        [finding] = self.status()["findings"]
+        self.assertEqual(finding["reason"], "DEVICE_GONE")
+        self.phone.plugged = True
+        self.owner.on_devices(PLUGGED)
+        await self.owner.settle()
 
     async def test_a_phone_without_a_serial_does_not_keep_the_turn(self):
         def home(name: str) -> None:
@@ -769,6 +810,7 @@ class OwnerStart(OnePhone):
             run=self.run_device,
             server=lambda name: self.phone,
             home=lambda name: self.phone.restore(),
+            boot=lambda name: self.phone.boot(),
         )
         owner.load()
         return owner
@@ -851,6 +893,7 @@ class OwnerStop(unittest.TestCase):
                 root / "state",
                 server=lambda name: phone,
                 home=lambda name: phone.restore(),
+                boot=lambda name: phone.boot(),
             )
             owner.load()
             await listen(owner, root / "owner.sock")

@@ -28,6 +28,7 @@ type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
 type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
+type Boot = Callable[[str], None]
 
 LIMIT = 3
 UNCOUNTED = frozenset({"panel"})
@@ -89,13 +90,17 @@ def run_device(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
     phone = connect(name)
     if isinstance(phone, Finding):
         return Outcome([phone], observed=False)
-    phone.wait_booted()
     return reconcile_run(phone, desired, hold)
 
 
 def panel_lit(name: str) -> bool:
     phone = connect(name)
     return not isinstance(phone, Finding) and read_panel(phone) == "on"
+
+
+def wait_booted(name: str) -> None:
+    with reached(name) as phone:
+        phone.wait_booted()
 
 
 def press_home(name: str) -> None:
@@ -125,6 +130,7 @@ class Owner:
         open_link: Opener = open_companion,
         server: OpenServer = Uiautomator,
         home: Home = press_home,
+        boot: Boot = wait_booted,
     ):
         self.config = config
         self.state = state
@@ -133,6 +139,7 @@ class Owner:
         self.open_link = open_link
         self.server = server
         self.home = home
+        self.boot = boot
         self.panel_failed: set[str] = set()
         self.reverts: dict[str, Reverts] = {}
         self.forced: set[str] = set()
@@ -209,10 +216,7 @@ class Owner:
             os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", ""): name
             for name in self.devices
         }
-        before = self.connected
         self.connected = {names[serial] for serial in (self.ready or ()) & names.keys()}
-        for name in before - self.connected:
-            self.turns[name].disconnected()
         return names
 
     def _end_unregistered(self) -> None:
@@ -382,22 +386,27 @@ class Owner:
 
     async def _drain(self, lease: Lease) -> None:
         name = lease.device
+        turn = self.turns[name]
         async with lease.ops:
             while lease.used or self._restores(name):
                 changed = self.changed
                 try:
                     await self._confirm_stop(name)
+                    connection = turn.connection
                     if self._restores(name):
                         await self._write(self.home, name)
-                    return
+                    if connection == turn.connection:
+                        return
                 except Stopping:
                     return
                 except PhoneGone as e:
                     if e.finding.reason is Reason.NO_SERIAL or name not in self.devices:
                         return
-                    if name in self.ran and self.ran[name].findings != [e.finding]:
+                    ran = self.ran.get(name)
+                    if ran is None or ran.findings != [e.finding]:
+                        config_hash = ran.config_hash if ran else self.config_hash
                         try:
-                            self._record(name, self.ran[name].config_hash, [e.finding])
+                            self._record(name, config_hash, [e.finding])
                         except OSError as failed:
                             log(f"{name}: status.json was not written: {failed}")
                 except (CommandFailed, ValueError, OSError) as e:
@@ -419,7 +428,10 @@ class Owner:
         first = self.ready is None
         new = ready - (self.ready or set())
         self.ready = ready
+        before = self.connected
         names = self._match_phones()
+        for name in before - self.connected:
+            self.turns[name].disconnected()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
@@ -463,6 +475,7 @@ class Owner:
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
         config_hash = self.config_hash
         try:
+            await self._write(self.boot, name)
             await self._confirm_stop(name)
             desired = self.devices.get(name)
             if desired is None:

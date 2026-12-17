@@ -69,7 +69,13 @@ class OwnerRuns(unittest.TestCase):
         return Outcome([Finding("settings.global.k", Reason.DIFFERS, "0", "1")])
 
     def owner(self) -> Owner:
-        owner = Owner(self.config, self.state, run=self.run_device, server=FakeServer)
+        owner = Owner(
+            self.config,
+            self.state,
+            run=self.run_device,
+            server=FakeServer,
+            boot=lambda name: None,
+        )
         owner.load()
         return owner
 
@@ -146,7 +152,13 @@ class OwnerRuns(unittest.TestCase):
             raise CommandFailed("phone: boom")
 
         async def go():
-            owner = Owner(self.config, self.state, run=broken, server=FakeServer)
+            owner = Owner(
+                self.config,
+                self.state,
+                run=broken,
+                server=FakeServer,
+                boot=lambda name: None,
+            )
             owner.load()
             owner.request_all("interval")
             await owner.settle()
@@ -200,6 +212,7 @@ class PanelChecks(unittest.TestCase):
                 run=self.run_device,
                 panel_lit=self.panel_lit,
                 server=FakeServer,
+                boot=lambda name: None,
             )
             owner.load()
             for _ in range(times):
@@ -268,7 +281,13 @@ class Holding(unittest.TestCase):
 
     def runs(self, *causes: str, reload: bool = False) -> dict:
         async def go():
-            owner = Owner(self.config, self.state, run=self.fighting, server=FakeServer)
+            owner = Owner(
+                self.config,
+                self.state,
+                run=self.fighting,
+                server=FakeServer,
+                boot=lambda name: None,
+            )
             owner.load()
             for cause in causes:
                 owner.request("phone", cause)
