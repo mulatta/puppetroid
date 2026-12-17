@@ -191,7 +191,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
-| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed. Networks that a person saved in Settings are left alone |
+| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed, unless adding a declared one fails in the same run. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
@@ -546,6 +546,8 @@ def apply(device: Device, action: Action) -> None: ...
 6. Compute `diff`. If there are no actions, record the result and stop.
 7. Apply the actions in order. Record a failed action as `COMMAND_FAILED`,
    whether the phone or the host made it fail, and go on to the next action.
+   After a failed `AddWifi`, skip every `RemoveWifi` of the run, so that the
+   phone keeps the network it has.
 8. Read the state again and compute `diff` again. Record what still differs.
 
 A phone that connects while its lease is open keeps its panel lit until the

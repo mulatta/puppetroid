@@ -16,12 +16,20 @@ from puppetroid.model import (
     diff,
 )
 from puppetroid.parse import parse_suggestions
-from puppetroid.reconcile import reconcile
+from puppetroid.reconcile import CommandFailed, reconcile
 
 SSID = "home net"
 PSK = "secret passphrase"
 HOME = WifiNetwork("wpa2", SSID, PSK)
 ENV = {"PUPPETROID_WIFI_HOME_SSID": SSID, "PUPPETROID_WIFI_HOME_PSK": PSK}
+
+
+class RefusingPhone(FakePhone):
+    def shell_stdin(self, *args: str) -> str:
+        if args[2] == "add-suggestion":
+            self.stdin_writes.append(args)
+            raise CommandFailed("refused")
+        return super().shell_stdin(*args)
 
 
 class ParseSuggestions(unittest.TestCase):
@@ -124,6 +132,18 @@ class Reconcile(unittest.TestCase):
         phone.stdin_writes.clear()
         self.assertEqual(reconcile(phone, desired), [])
         self.assertEqual(phone.stdin_writes, [])
+
+    def test_a_failed_add_keeps_the_old_suggestion(self):
+        phone = RefusingPhone(suggestions={"stray"})
+        findings = reconcile(phone, Desired(wifi={"home": HOME}))
+        self.assertEqual(phone.suggestions.keys(), {"stray"})
+        self.assertEqual(
+            phone.stdin_writes, [("cmd", "wifi", "add-suggestion", SSID, "wpa2", PSK)]
+        )
+        self.assertEqual(
+            [(f.path, f.reason) for f in findings],
+            [("wifi.home", Reason.COMMAND_FAILED), ("wifi", Reason.DIFFERS)],
+        )
 
     def test_findings_never_carry_the_passphrase(self):
         phone = FakePhone(stuck={SSID})

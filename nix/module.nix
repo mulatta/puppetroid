@@ -130,7 +130,7 @@ let
           The SSID and passphrase of label `<label>` come from
           `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK` in
           {option}`puppetroid.environmentFile`. Other networks that adb suggested
-          are removed.
+          are removed, unless adding one of these fails in the same run.
         '';
       };
       notifications = mkOption {
