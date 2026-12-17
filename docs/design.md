@@ -194,7 +194,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
-| `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
+| `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 
@@ -620,7 +620,9 @@ and does these things:
   that arrives during a run or a lease of the same device adds one run after
   it, however many arrive. A config that fails to parse
   on `SIGHUP` leaves the last one in use, and each `status.json` names the
-  error until a config parses. On `nixos-rebuild switch`, systemd sends `SIGHUP`
+  error until a config parses. A config that gives one serial two names fails
+  too, and a device that is renamed needs a restart of the owner, so one phone
+  never has two write turns. On `nixos-rebuild switch`, systemd sends `SIGHUP`
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
@@ -668,7 +670,7 @@ may come in another order than the requests. A malformed request gets
 | `notifications.subscribe` | None | `{}`, followed by events on the same connection |
 | `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
-| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, at least 0. Without it the request waits with no limit | `timeout`: the seconds until the lease ends, counted from this response. An error when the turn was not free within `wait` |
+| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit | `timeout`: the seconds until the lease ends, counted from this response. An error when the turn was not free within `wait` |
 | `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
 An event line has `event` and no `id`, so a client tells it from a response.
@@ -720,7 +722,9 @@ lease and restores `idleScreen`. A crashed adapter cannot keep the phone. A
 request that still waits when its connection closes never gets a lease.
 
 An op that needs a lease gets an error without one. After a timeout, the error
-says that the lease timed out. The ops of one lease run one at a time, in the
+says that the lease timed out. A config that no longer registers the adapter
+ends its lease and refuses its waiting request. A lower `leaseTimeout` applies
+to every lease that has not started yet. The ops of one lease run one at a time, in the
 order of their requests. An op that was running when the lease ended still gets
 its result.
 
@@ -983,7 +987,8 @@ the next writer tries the stop again.
 
 These failures have fixed exits:
 
-- **The owner restarts.** Leases end with their connections. A handoff, a
+- **The owner restarts.** An owner that stops starts no new write, and leaves
+  the phone to the first run of the next owner. Leases end with their connections. A handoff, a
   drain toward one, and `returning` are stored in the state directory with
   their deadlines, so the owner resumes them after a restart. An adapter then
   does not write while an operator works, and does not get a lease before the

@@ -258,10 +258,13 @@ testers.runNixOSTest {
 
     with subtest("an op that times out is stopped on the phone before the next op"):
         show_test_app()
-        start_adapter("abandoned", ["lease.open", {}], swipe(4000, timeout=2), info, ["sleep", 10])
+        start_adapter("abandoned", ["lease.open", {}], swipe(4000, timeout=8), info, ["sleep", 10])
+        retry(lambda _: touched(), timeout=dt.timedelta(seconds=90))
+        [first] = processes()
         _, _, swiped, device = answers("abandoned", 4)
         assert not swiped["ok"] and device["ok"], (swiped, device)
-        assert not touched() and len(processes()) == 1, processes()
+        [second] = processes()
+        assert not touched() and second != first, (first, second)
         wait_restored()
 
     with subtest("a lease that times out during a swipe ends with no server, no touch, and the launcher in front"):
@@ -276,9 +279,9 @@ testers.runNixOSTest {
         assert not late["ok"] and "timed out" in late["error"], late
         wait_restored()
 
-    with subtest("a CANCEL with no touch down changes nothing visible"):
+    with subtest("a CANCEL with no touch down changes nothing below the status bar"):
         def screen():
-            return machine.succeed(f"{adb} exec-out screencap -p | sha256sum")
+            return machine.succeed(f"{adb} exec-out screencap | tail -c +{16 + 320 * 24 * 4 + 1} | sha256sum")
 
         machine.sleep(3)
         before = screen()

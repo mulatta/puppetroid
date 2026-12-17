@@ -37,6 +37,7 @@ def _post(path: str, body: bytes, timeout: float) -> bytearray:
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(timeout)
         connection.connect(path)
+        connection.settimeout(max(deadline - time.monotonic(), 0))
         connection.sendall(head.encode() + body)
         while True:
             connection.settimeout(max(deadline - time.monotonic(), 0))
@@ -49,9 +50,9 @@ def _post(path: str, body: bytes, timeout: float) -> bytearray:
 
 def _pids(phone: Adb) -> list[str]:
     header, *rows = phone.shell("ps", "-A", "-o", "PID,ARGS").splitlines() or [""]
-    if header.split() != ["PID", "ARGS"]:
+    if header.split() != ["PID", "ARGS"] or not rows:
         raise CommandFailed(f"{phone.name}: ps printed no process list")
-    return [row.split()[0] for row in rows if MAIN in row]
+    return [row.split()[0] for row in rows if MAIN in row.split()]
 
 
 def _wait_gone(phone: Adb) -> list[str]:
@@ -103,9 +104,12 @@ class Uiautomator:
             answer = json.loads(_post(self._path(self.directory), body, timeout))
         except (OSError, ValueError) as e:
             raise CommandFailed(f"{self.name}: {method} got no answer: {e!r}") from e
-        if "result" not in answer:
-            raise MethodFailed(f"{self.name}: {method}: {answer.get('error')}")
-        return answer["result"]
+        match answer:
+            case {"id": 1, "result": result}:
+                return result
+            case {"id": 1, "error": dict(error)}:
+                raise MethodFailed(f"{self.name}: {method}: {error}")
+        raise CommandFailed(f"{self.name}: {method} got no JSON-RPC answer")
 
     def stop(self) -> None:
         if self.client is not None:

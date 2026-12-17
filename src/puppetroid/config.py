@@ -35,6 +35,7 @@ from .model import (
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 LEASE_TIMEOUT = 60
+DAY = 86400
 
 
 class ConfigError(Exception):
@@ -179,8 +180,10 @@ def _boolean(value: Any, where: str) -> bool:
 
 
 def _seconds(value: Any, where: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ConfigError(f"{where}: expected a positive integer")
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigError(f"{where}: expected an integer")
+    if not 1 <= value <= DAY:
+        raise ConfigError(f"{where}: expected 1 to {DAY} seconds")
     return value
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .companion import MAX_LINE, Companion, Message, encode
+from .config import DAY
 from .model import Finding, Reason
 from .reconcile import CommandFailed
 from .turn import Lease, LeaseError
@@ -42,8 +43,8 @@ def _seconds(args: dict[str, Any], name: str, least: int) -> int | None:
     if args.get(name) is None:
         return None
     value = _arg(args, name, int)
-    if value < least:
-        raise RequestError(f"{name} is less than {least}")
+    if not least <= value <= DAY:
+        raise RequestError(f"{name} is not between {least} and {DAY}")
     return value
 
 
@@ -182,7 +183,7 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
         raise RequestError("this connection already holds or awaits a lease")
     connection.lease = Lease(device, name, timeout)
     await owner.open_lease(connection.lease, wait)
-    return {"timeout": timeout}
+    return {"timeout": connection.lease.timeout}
 
 
 async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
@@ -238,9 +239,9 @@ async def _serve(
     finally:
         for task in connection.tasks:
             task.cancel()
+        if connection.lease is not None:
+            owner.end_lease(connection.lease, "the connection closed")
         writer.close()
-    if connection.lease is not None:
-        owner.end_lease(connection.lease, "the connection closed")
 
 
 async def listen(owner: "Owner", path: Path) -> asyncio.Server:

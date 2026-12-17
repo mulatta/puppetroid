@@ -34,7 +34,7 @@ class LeaseTimeout(unittest.TestCase):
         self.assertEqual(parse({}).lease_timeouts, {"p": 60})
 
     def test_only_a_positive_integer(self):
-        for value in (0, -1, 1.5, "60", True, None):
+        for value in (0, -1, 86401, 1.5, "60", True, None):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 parse({"leaseTimeout": value})
 

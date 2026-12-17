@@ -14,6 +14,7 @@ class FakeServer(Uiautomator):
         self.plugged = True
         self.fails: set[str] = set()
         self.answers_error: set[str] = set()
+        self.breaks: set[str] = set()
         self.held: str | None = None
         self.released = threading.Event()
 
@@ -43,6 +44,8 @@ class FakeServer(Uiautomator):
 
     def call(self, method: str, params: list[Any], timeout: float) -> Any:
         self.write(method)
+        if method in self.breaks:
+            raise RuntimeError(method)
         if method in self.fails:
             raise CommandFailed(f"{method} timed out")
         if method in self.answers_error:

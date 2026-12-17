@@ -61,6 +61,14 @@ module no_confirm {
       .then(operatorAttach("d1"))
       .expect(not(oneWriter))
 
+  run abandonedOpMeetsNextOpTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(opStart("a1"))
+      .expect(not(oneWriter))
+
   run abandonedOpMeetsRestoreTest =
     init
       .then(leaseOpen("a1"))

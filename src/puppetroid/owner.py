@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ import signal
 import socket
 import sys
 from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -35,7 +37,8 @@ RETRY = 1
 
 
 def log(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
+    with contextlib.suppress(OSError):
+        print(message, file=sys.stderr, flush=True)
 
 
 def parse_devices(payload: str) -> dict[str, str]:
@@ -143,11 +146,13 @@ class Owner:
         self.ready: set[str] | None = None
         self.tasks: set[asyncio.Task[None]] = set()
         self.ops: set[asyncio.Task[Any]] = set()
+        self.stopping = False
 
     def load(self) -> bool:
         try:
             data = self.config.read_bytes()
             config = parse_config(json.loads(data))
+            self._check_serials(config.devices.keys())
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
@@ -173,9 +178,39 @@ class Owner:
                 for adapter, spec in self.adapters.items()
                 if spec.device == name
             }
+        self._match_phones()
+        self._end_unregistered()
         self._sync_links()
         self._touch()
         return True
+
+    def _check_serials(self, names: AbstractSet[str]) -> None:
+        known: dict[str, str] = {}
+        for name in sorted(names | self.turns.keys()):
+            serial = os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}")
+            if serial and serial in known:
+                raise ConfigError(
+                    f"devices {known[serial]} and {name} are the same phone. "
+                    "To rename a device, restart the owner"
+                )
+            if serial:
+                known[serial] = name
+
+    def _match_phones(self) -> dict[str, str]:
+        names = {
+            os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", ""): name
+            for name in self.devices
+        }
+        self.connected = {names[serial] for serial in (self.ready or ()) & names.keys()}
+        return names
+
+    def _end_unregistered(self) -> None:
+        for name, turn in self.turns.items():
+            for lease in turn.leases():
+                adapter = self.adapters.get(lease.adapter)
+                if adapter is None or adapter.device != name:
+                    why = f"adapter {lease.adapter!r} is no longer registered"
+                    self.end_lease(lease, why)
 
     def _touch(self) -> None:
         self.changed.set()
@@ -223,9 +258,16 @@ class Owner:
         self.turns[name].ask(RECONCILE)
         self._advance(name)
 
+    def stop(self) -> None:
+        self.stopping = True
+
     def _advance(self, name: str) -> None:
+        if self.stopping:
+            return
         party = self.turns[name].grant()
         if isinstance(party, Lease):
+            longest = self.lease_timeouts.get(name, party.timeout)
+            party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
             asyncio.get_running_loop().call_later(
                 party.timeout, self.end_lease, party, "the lease timed out"
@@ -249,12 +291,14 @@ class Owner:
         self._advance(lease.device)
         try:
             async with asyncio.timeout(wait):
-                await lease.granted.wait()
+                await lease.settled.wait()
         except TimeoutError:
-            if not lease.granted.is_set():
-                why = f"the write turn was not free within {wait} s"
-                self.end_lease(lease, why)
-                raise LeaseError(why) from None
+            pass
+        finally:
+            if not lease.settled.is_set():
+                self.end_lease(lease, f"the write turn was not free within {wait} s")
+        if lease.ended:
+            raise LeaseError(lease.ended)
 
     def close_lease(self, lease: Lease) -> None:
         self.turns[lease.device].require(lease)
@@ -287,19 +331,24 @@ class Owner:
         server = self.servers[lease.device]
         async with lease.ops:
             turn.require(lease)
+            if self.stopping:
+                raise LeaseError("the owner is stopping")
             if not turn.serving:
                 await self._confirm_stop(lease.device)
+                turn.require(lease)
+                lease.used = True
                 turn.server_may_run()
                 await asyncio.to_thread(server.start)
                 turn.server_started()
                 turn.require(lease)
+            turn.server_may_run()
             try:
-                return await asyncio.to_thread(server.call, method, params, timeout)
+                result = await asyncio.to_thread(server.call, method, params, timeout)
             except MethodFailed:
+                turn.server_started()
                 raise
-            except CommandFailed:
-                turn.server_may_run()
-                raise
+            turn.server_started()
+            return result
 
     async def _confirm_stop(self, name: str) -> None:
         turn = self.turns[name]
@@ -311,7 +360,9 @@ class Owner:
     async def _drain(self, lease: Lease) -> None:
         name = lease.device
         async with lease.ops:
-            while True:
+            if not lease.used and not self.turns[name].owes_restore:
+                return
+            while not self.stopping:
                 changed = self.changed
                 try:
                     await self._confirm_stop(name)
@@ -322,7 +373,10 @@ class Owner:
                     if name not in self.devices:
                         return
                     if name in self.ran and self.ran[name].findings != [e.finding]:
-                        self._record(name, self.ran[name].config_hash, [e.finding])
+                        try:
+                            self._record(name, self.ran[name].config_hash, [e.finding])
+                        except OSError as failed:
+                            log(f"{name}: status.json was not written: {failed}")
                 except (CommandFailed, ValueError, OSError) as e:
                     log(f"{name}: the phone was not restored after the lease: {e}")
                     return
@@ -337,21 +391,18 @@ class Owner:
 
     def on_devices(self, states: dict[str, str]) -> None:
         ready = {serial for serial, state in states.items() if state == "device"}
-        names = {
-            os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", ""): name
-            for name in self.devices
-        }
-        new = ready if self.ready is None else ready - self.ready
-        self.connected = {names[serial] for serial in ready & names.keys()}
+        first = self.ready is None
+        new = ready - (self.ready or set())
+        self.ready = ready
+        names = self._match_phones()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
-        if self.ready is None:
+        if first:
             self.request_all("start")
         else:
             for serial in new & names.keys():
                 self.request(names[serial], "connected")
-        self.ready = ready
         self._sync_links()
         self._touch()
 
@@ -522,6 +573,7 @@ async def serve(config: Path, interval: int) -> int:
         done, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
+        owner.stop()
         reason = waits[done.pop()]
         notify("STOPPING=1")
         if reason != "stopped":

@@ -27,9 +27,10 @@ class Lease:
     device: str
     adapter: str
     timeout: int
-    granted: asyncio.Event = field(default_factory=asyncio.Event)
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
     ops: asyncio.Lock = field(default_factory=asyncio.Lock)
     ended: str | None = None
+    used: bool = False
 
 
 RECONCILE: Literal["reconcile"] = "reconcile"
@@ -55,7 +56,7 @@ class DeviceTurn:
         if isinstance(party, Lease):
             self.state = State.LEASED
             self.holder = party
-            party.granted.set()
+            party.settled.set()
         else:
             self.state = State.RECONCILING
         return party
@@ -70,6 +71,7 @@ class DeviceTurn:
         lease.ended = why
         if self.holder is not lease:
             self.waiting.remove(lease)
+            lease.settled.set()
             return False
         self.state = State.DRAINING
         self.owes_restore = restore
@@ -79,6 +81,10 @@ class DeviceTurn:
         self.state = State.IDLE
         self.holder = None
         self.owes_restore = False
+
+    def leases(self) -> list[Lease]:
+        held = [self.holder] if self.holder else []
+        return held + [party for party in self.waiting if isinstance(party, Lease)]
 
     @property
     def reconcile_pending(self) -> bool:

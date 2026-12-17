@@ -21,6 +21,7 @@ from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
 from puppetroid.socket import listen
+from puppetroid.turn import Lease
 
 SERIAL = "TESTSERIAL01"
 PLUGGED = {SERIAL: "device"}
@@ -141,6 +142,7 @@ class Open(OnePhone):
             {"timeout": True},
             {"wait": -1},
             {"wait": 0.5},
+            {"wait": 10**400},
         ):
             with self.subTest(args=args):
                 await self.error(adapter, "lease.open", **args)
@@ -168,6 +170,54 @@ class Open(OnePhone):
         await self.error(adapter, "lease.close")
         await self.error(adapter, "test.call", method="tap", timeout=5)
         self.assertNotIn("tap", self.phone.log)
+
+
+class Reload(OnePhone):
+    async def test_a_lease_that_waits_gets_at_most_the_new_longest_timeout(self):
+        holder = await self.leased()
+        waiting = await self.adapter()
+        opened = self.start(waiting, "lease.open")
+        await asyncio.sleep(0.05)
+        self.config.write_text(config(leaseTimeout=2))
+        self.owner.load()
+        await holder.call("lease.close")
+        self.assertEqual((await opened)["result"], {"timeout": 2})
+
+    async def test_an_adapter_that_left_the_config_loses_its_lease(self):
+        holder = await self.leased()
+        waiting = await self.adapter()
+        opened = self.start(waiting, "lease.open")
+        await asyncio.sleep(0.05)
+        without = json.loads(config())
+        del without["adapters"]
+        self.config.write_text(json.dumps(without))
+        self.owner.load()
+        self.assertIn("registered", (await asyncio.wait_for(opened, 5))["error"])
+        await self.error(holder, "test.call", method="tap", timeout=5)
+        await self.owner.settle()
+        self.assertEqual(self.phone.log, ["home"])
+
+    async def test_a_device_declared_again_while_plugged_in_is_connected(self):
+        self.config.write_text(json.dumps({"version": 1}))
+        self.owner.load()
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.config.write_text(config())
+        self.owner.load()
+        self.owner.request_all("reload")
+        adapter = await self.adapter()
+        await asyncio.wait_for(adapter.call("device.wait_ready"), 5)
+
+    async def test_one_phone_under_two_names_is_a_config_error(self):
+        self.enterContext(
+            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_RENAMED": SERIAL})
+        )
+        for devices in ({"renamed": {}}, {"phone": {}, "renamed": {}}):
+            with self.subTest(devices=list(devices)):
+                self.config.write_text(json.dumps({"version": 1, "devices": devices}))
+                self.assertFalse(self.owner.load())
+                self.assertEqual(list(self.owner.devices), ["phone"])
+                self.assertNotIn(SERIAL, self.owner.config_error or "")
 
 
 class Order(OnePhone):
@@ -288,6 +338,40 @@ class End(OnePhone):
         await self.owner.settle()
         self.assertEqual(self.phone.log, ["home", "reconcile"])
 
+    async def test_a_connection_that_breaks_its_handler_gets_no_lease(self):
+        holder = await self.leased()
+        waiting = await self.adapter()
+        self.start(waiting, "lease.open")
+        await asyncio.sleep(0.05)
+        waiting.writer.write(b"[" * 200000 + b"\n")
+        await asyncio.sleep(0.2)
+        await holder.call("lease.close")
+        self.owner.request_all("interval")
+        await asyncio.wait_for(self.owner.settle(), 5)
+        self.assertEqual(self.phone.log, ["home", "reconcile"])
+
+    async def test_a_log_that_cannot_be_written_holds_nothing(self):
+        broken = mock.Mock()
+        broken.write.side_effect = BrokenPipeError
+        with mock.patch("sys.stderr", broken):
+            adapter = await self.leased(timeout=1)
+            await self.logged("home")
+            await adapter.call("lease.open")
+            await adapter.call("lease.close")
+            await self.logged("home", "home")
+
+    async def test_a_lease_that_did_nothing_waits_for_no_phone(self):
+        self.config.write_text(config(idleScreen=None))
+        self.phone.plugged = False
+        owner = Owner(
+            self.config, self.state, run=self.run_device, server=lambda name: self.phone
+        )
+        owner.load()
+        lease = Lease("phone", "test", 5)
+        await owner.open_lease(lease, 0)
+        owner.close_lease(lease)
+        await asyncio.wait_for(owner.settle(), 1)
+
 
 class Drain(OnePhone):
     async def test_the_end_waits_for_a_running_op(self):
@@ -338,6 +422,31 @@ class Drain(OnePhone):
         self.assertFalse((await tap)["ok"])
         await self.owner.settle()
         self.assertEqual(self.phone.log, ["start", "start ended", "stop", "home"])
+
+    async def test_an_op_whose_lease_ends_before_the_server_starts_starts_none(self):
+        self.phone.fails = {"swipe"}
+        adapter = await self.leased()
+        await self.error(adapter, "test.call", method="swipe", timeout=5)
+        self.phone.hold("stop")
+        tap = self.start(adapter, "test.call", method="tap", timeout=5)
+        await self.logged("start", "swipe", "stop")
+        await adapter.call("lease.close")
+        self.phone.release()
+        self.assertFalse((await tap)["ok"])
+        await self.owner.settle()
+        self.assertEqual(self.phone.log[2:], ["stop", "stop ended", "home"])
+
+    async def test_a_status_that_cannot_be_written_does_not_skip_the_restore(self):
+        adapter = await self.leased()
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        with mock.patch.object(owner_module, "write_status", side_effect=OSError):
+            await adapter.call("lease.close")
+            await asyncio.sleep(0.05)
+        self.phone.plugged = True
+        self.owner.on_devices(PLUGGED)
+        await self.owner.settle()
+        self.assertEqual(self.phone.log, ["home", "reconcile"])
 
     async def test_an_unplugged_phone_is_restored_before_anyone_else_writes(self):
         adapter = await self.leased()
@@ -406,6 +515,15 @@ class Unconfirmed(OnePhone):
         self.phone.fails = {"swipe"}
         await self.error(adapter, "test.call", method="swipe", timeout=5)
         await adapter.call("test.call", method="tap", timeout=5)
+        self.assertEqual(self.phone.log, ["start", "swipe", "stop", "start", "tap"])
+
+    async def test_an_op_that_breaks_stops_the_server_before_the_next_op(self):
+        lease = Lease("phone", "test", 5)
+        await self.owner.open_lease(lease, 0)
+        self.phone.breaks = {"swipe"}
+        with self.assertRaises(RuntimeError):
+            await self.owner.call(lease, "swipe", [])
+        await self.owner.call(lease, "tap", [])
         self.assertEqual(self.phone.log, ["start", "swipe", "stop", "start", "tap"])
 
     async def test_an_error_answer_keeps_the_server(self):
@@ -499,6 +617,7 @@ class OwnerStop(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "config.json").write_text(config())
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
         phone = FakeServer("phone")
 
         async def serve() -> None:
@@ -512,6 +631,14 @@ class OwnerStop(unittest.TestCase):
             await listen(owner, root / "owner.sock")
             adapter = await Adapter.connect(root / "owner.sock", "test")
             await adapter.call("lease.open")
+            owner.stop()
+            response = await adapter.request(
+                "test.call", method="tap", params=[], timeout=5
+            )
+            self.assertFalse(response["ok"])
+            await adapter.call("lease.close")
+            owner.request_all("interval")
+            await owner.settle()
 
         asyncio.run(serve())
         self.assertEqual(phone.log, [])

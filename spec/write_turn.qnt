@@ -24,7 +24,7 @@ module write_turn {
     turn: Turn,
     connected: bool,
     awaited: Set[Adapter],
-    onPhone: Set[Adapter],
+    onPhone: int,
     unconfirmed: bool,
     restoreOp: bool,
     owesRestore: bool,
@@ -39,7 +39,7 @@ module write_turn {
     turn: Idle,
     connected: true,
     awaited: Set(),
-    onPhone: Set(),
+    onPhone: 0,
     unconfirmed: false,
     restoreOp: false,
     owesRestore: false,
@@ -55,7 +55,7 @@ module write_turn {
   }
 
   pure def writerCount(s: DeviceState): int =
-    s.onPhone.size()
+    s.onPhone
       + (if (s.restoreOp) 1 else 0)
       + (if (s.reconcileOp) 1 else 0)
       + (if (s.operatorAttached) 1 else 0)
@@ -88,12 +88,12 @@ module write_turn {
   pure def canOpStart(s: DeviceState, a: Adapter): bool =
     s.turn == Leased(a) and s.canWrite() and not(s.awaited.contains(a))
   pure def applyOpStart(s: DeviceState, a: Adapter): DeviceState =
-    { ...s, awaited: s.awaited.union(Set(a)), onPhone: s.onPhone.union(Set(a)) }
+    { ...s, awaited: s.awaited.union(Set(a)), onPhone: s.onPhone + 1 }
 
   pure def canOpEnd(s: DeviceState, a: Adapter): bool =
     s.awaited.contains(a) and s.connected
   pure def applyOpEnd(s: DeviceState, a: Adapter): DeviceState =
-    { ...s, awaited: s.awaited.exclude(Set(a)), onPhone: s.onPhone.exclude(Set(a)) }
+    { ...s, awaited: s.awaited.exclude(Set(a)), onPhone: if (s.onPhone > 0) s.onPhone - 1 else 0 }
 
   pure def canOpAbandon(s: DeviceState, a: Adapter): bool = s.awaited.contains(a)
   pure def applyOpAbandon(s: DeviceState, a: Adapter, confirm: bool): DeviceState =
@@ -101,7 +101,7 @@ module write_turn {
 
   pure def canStopServer(s: DeviceState): bool = s.unconfirmed and s.connected
   pure def applyStopServer(s: DeviceState): DeviceState =
-    { ...s, awaited: Set(), onPhone: Set(), unconfirmed: false }
+    { ...s, awaited: Set(), onPhone: 0, unconfirmed: false }
 
   pure def canLeaseClose(s: DeviceState): bool = match s.turn {
     | Leased(_) => true
@@ -229,12 +229,11 @@ module write_turn {
     }
   }
 
-  action phoneFinishes(a: Adapter): bool = {
-    val d = ADAPTER_DEVICE.get(a)
+  action phoneFinishes(d: Device): bool = {
     val s = devices.get(d)
     all {
-      s.onPhone.contains(a),
-      update(d, { ...s, onPhone: s.onPhone.exclude(Set(a)) }),
+      s.onPhone > 0,
+      update(d, { ...s, onPhone: s.onPhone - 1 }),
     }
   }
 
@@ -315,7 +314,7 @@ module write_turn {
       opStart(a),
       opEnd(a),
       opAbandon(a),
-      phoneFinishes(a),
+      phoneFinishes(d),
       stopServer(d),
       restoreStart(d),
       restoreEnd(d),
@@ -338,7 +337,7 @@ module write_turn {
     val s = devices.get(d)
     and {
       s.awaited.subseteq(s.turn.holder()),
-      s.onPhone.subseteq(s.turn.holder()) or s.unconfirmed,
+      s.onPhone > 0 implies (s.turn.holder() != Set() or s.unconfirmed),
       s.restoreOp implies s.turn.holder() != Set(),
       s.reconcileOp implies (s.turn == Reconciling or s.turn == Returning),
       s.operatorAttached implies s.turn == Handoff,
@@ -375,12 +374,12 @@ module write_turn {
     | _ => false
   })
   val reachedOperatorWrite: bool = DEVICES.exists(d => devices.get(d).operatorAttached)
-  val reachedAdapterWrite: bool = DEVICES.exists(d => devices.get(d).onPhone != Set())
+  val reachedAdapterWrite: bool = DEVICES.exists(d => devices.get(d).onPhone > 0)
   val reachedReturnRun: bool = DEVICES.exists(d =>
     devices.get(d).turn == Returning and devices.get(d).reconcileOp
   )
   val reachedAbandonedOp: bool = DEVICES.exists(d =>
-    devices.get(d).onPhone != Set() and devices.get(d).awaited == Set()
+    devices.get(d).onPhone > 0 and devices.get(d).awaited == Set()
   )
   val reachedRestore: bool = DEVICES.exists(d => devices.get(d).restoreOp)
   val reachedUnpluggedHandoff: bool = DEVICES.exists(d =>

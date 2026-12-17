@@ -201,7 +201,7 @@ let
 
   leaseModule = {
     options.leaseTimeout = mkOption {
-      type = types.ints.positive;
+      type = types.ints.between 1 86400;
       default = 60;
       description = ''
         The longest time in seconds that an adapter may hold the phone with

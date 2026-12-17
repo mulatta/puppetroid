@@ -62,6 +62,8 @@ elif args[1].startswith("ps "):
     if has("ps-silent"):
         sys.exit(0)
     print("  PID ARGS")
+    if has("ps-cut"):
+        sys.exit(0)
     print("    1 init second_stage")
     for pid in processes():
         print(f"{pid:>5}", open(path(f"processes/{pid}")).read())
@@ -101,6 +103,9 @@ else:
             answer["error"] = {"code": -32001, "message": "UiObjectNotFoundException"}
         body = json.dumps(answer, ensure_ascii=False).encode()
         head = b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(body)
+        odd = {"null": b"null", "empty": b"{}", "other": b'{"id": 7, "result": 1}'}
+        body = odd.get(request["method"], body)
+        head = b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(body)
         if request["method"] == "cut":
             body = body[:-5]
         if request["method"] == "trickle":
@@ -138,7 +143,13 @@ class OnePhone(unittest.TestCase):
 
     def clean(self) -> None:
         for entry in self.root.iterdir():
-            if entry.name in ("unplugged", "immortal", "orphans-stay", "ps-silent"):
+            if entry.name in (
+                "unplugged",
+                "immortal",
+                "orphans-stay",
+                "ps-silent",
+                "ps-cut",
+            ):
                 entry.unlink()
         self.server.stop()
 
@@ -210,7 +221,7 @@ class Call(OnePhone):
             self.server.call("missing", [], 5)
 
     def test_a_call_that_gets_no_whole_answer_is_lost(self):
-        for method in ("drop", "cut"):
+        for method in ("drop", "cut", "null", "empty", "other"):
             with (
                 self.subTest(method=method),
                 self.assertRaises(CommandFailed) as raised,
@@ -253,9 +264,10 @@ class Stop(OnePhone):
         self.assertIn(["kill"], self.log())
 
     def test_it_leaves_other_processes_alone(self):
-        (self.root / "processes" / str(os.getpid())).write_text("app_process / Other")
+        other = f"app_process / {MAIN}.Other"
+        (self.root / "processes" / str(os.getpid())).write_text(other)
         self.server.stop()
-        self.assertEqual(self.running(), ["app_process / Other"])
+        self.assertEqual(self.running(), [other])
         self.assertNotIn(["kill"], self.log())
 
     def test_twice_is_the_same_as_once(self):
@@ -273,9 +285,11 @@ class Stop(OnePhone):
         self.assertEqual(self.log(), [["kill"]])
 
     def test_a_process_list_that_cannot_be_read_is_not_confirmed(self):
-        self.phone("ps-silent")
-        with self.assertRaises(CommandFailed):
-            self.server.stop()
+        for state in ("ps-silent", "ps-cut"):
+            self.phone(state)
+            with self.subTest(state=state), self.assertRaises(CommandFailed):
+                self.server.stop()
+            (self.root / state).unlink()
         self.assertEqual(self.log(), [])
 
     def test_an_unplugged_phone_is_confirmed_once_it_is_back(self):
