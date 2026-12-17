@@ -1,0 +1,47 @@
+import unittest
+
+from puppetroid.config import Config, ConfigError, parse_config
+
+
+def parse(device: dict, requires: dict | None = None) -> Config:
+    return parse_config(
+        {
+            "version": 1,
+            "devices": {"p": device},
+            "adapters": {"a": {"device": "p", "requires": requires or {}}},
+        }
+    )
+
+
+class IdleScreen(unittest.TestCase):
+    def test_home_or_nothing(self):
+        self.assertEqual(parse({"idleScreen": "home"}).devices["p"].idle_screen, "home")
+        self.assertIsNone(parse({"idleScreen": None}).devices["p"].idle_screen)
+        self.assertIsNone(parse({}).devices["p"].idle_screen)
+
+    def test_another_screen_is_an_error(self):
+        with self.assertRaises(ConfigError):
+            parse({"idleScreen": "recents"})
+
+    def test_an_adapter_may_require_it(self):
+        config = parse({"idleScreen": "home"}, {"idleScreen": "home"})
+        self.assertEqual(config.adapters["a"].requires.idle_screen, "home")
+
+
+class LeaseTimeout(unittest.TestCase):
+    def test_seconds_with_a_default(self):
+        self.assertEqual(parse({"leaseTimeout": 5}).lease_timeouts, {"p": 5})
+        self.assertEqual(parse({}).lease_timeouts, {"p": 60})
+
+    def test_only_a_positive_integer(self):
+        for value in (0, -1, 1.5, "60", True, None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                parse({"leaseTimeout": value})
+
+    def test_an_adapter_cannot_require_it(self):
+        with self.assertRaises(ConfigError):
+            parse({"leaseTimeout": 5}, {"leaseTimeout": 5})
+
+
+if __name__ == "__main__":
+    unittest.main()

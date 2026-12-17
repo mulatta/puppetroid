@@ -187,10 +187,36 @@ let
           `null` leaves Do Not Disturb alone.
         '';
       };
+      idleScreen = mkOption {
+        type = types.nullOr (types.enum [ "home" ]);
+        default = null;
+        example = "home";
+        description = ''
+          The screen that the owner restores after each lease. `home` presses
+          the home key. `null` restores nothing.
+        '';
+      };
     };
   };
 
-  device = types.submoduleWith { modules = [ deviceModule ]; };
+  leaseModule = {
+    options.leaseTimeout = mkOption {
+      type = types.ints.positive;
+      default = 60;
+      description = ''
+        The longest time in seconds that an adapter may hold the phone with
+        one lease, and the time of a lease that asks for none. Reconcile
+        waits for the lease to end. An adapter's `requires` cannot set it.
+      '';
+    };
+  };
+
+  device = types.submoduleWith {
+    modules = [
+      deviceModule
+      leaseModule
+    ];
+  };
 
   deviceJson =
     d:
@@ -210,7 +236,8 @@ let
     }
     // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
     // lib.optionalAttrs (d.panel != null) { inherit (d) panel; }
-    // lib.optionalAttrs (d.dnd != null) { inherit (d) dnd; };
+    // lib.optionalAttrs (d.dnd != null) { inherit (d) dnd; }
+    // lib.optionalAttrs (d.idleScreen != null) { inherit (d) idleScreen; };
 
   requires =
     a:
@@ -240,7 +267,7 @@ let
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
     companion = if signsCompanion then signedCompanion else null;
-    devices = lib.mapAttrs (_: deviceJson) cfg.devices;
+    devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout; }) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
       inherit (a) device;
       requires = deviceJson (requires a);

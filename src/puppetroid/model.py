@@ -32,6 +32,8 @@ type PanelState = Literal["on", "off"]
 PANEL_STATES: tuple[PanelState, ...] = ("on", "off")
 type ZenState = Literal["off", "priority", "alarms", "none"]
 ZEN_STATES: tuple[ZenState, ...] = ("off", "priority", "alarms", "none")
+type IdleScreen = Literal["home"]
+IDLE_SCREENS: tuple[IdleScreen, ...] = ("home",)
 ZEN_MODE: SettingKey = ("global", "zen_mode")
 ZEN_MODE_ETAG: SettingKey = ("global", "zen_mode_config_etag")
 type WifiSecurity = Literal["open", "owe", "wpa2", "wpa3"]
@@ -85,6 +87,7 @@ class Desired:
     wifi: Mapping[str, WifiNetwork] = field(default_factory=dict)
     notifications: AbstractSet[Package] = frozenset()
     lock_on_unplug: bool = False
+    idle_screen: IdleScreen | None = None
 
 
 @dataclass(frozen=True)

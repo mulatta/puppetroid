@@ -10,6 +10,7 @@ from .model import (
     APP_OP_MODES,
     APP_TARGETS,
     COMPANION,
+    IDLE_SCREENS,
     NAMESPACES,
     PANEL_STATES,
     PERMISSION_TARGETS,
@@ -33,6 +34,7 @@ from .model import (
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
+LEASE_TIMEOUT = 60
 
 
 class ConfigError(Exception):
@@ -49,6 +51,7 @@ class Adapter:
 class Config:
     devices: dict[str, Desired]
     adapters: dict[str, Adapter]
+    lease_timeouts: dict[str, int]
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -175,6 +178,12 @@ def _boolean(value: Any, where: str) -> bool:
     return value
 
 
+def _seconds(value: Any, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ConfigError(f"{where}: expected a positive integer")
+    return value
+
+
 def _device(
     value: Any, where: str, environ: Mapping[str, str], companion: Apk | None
 ) -> Desired:
@@ -193,11 +202,13 @@ def _device(
             "wifi",
             "notifications",
             "lockOnUnplug",
+            "idleScreen",
         },
     )
     input_method = fields.get("inputMethod")
     panel = fields.get("panel")
     dnd = fields.get("dnd")
+    idle_screen = fields.get("idleScreen")
     apps = _apps(fields.get("apps", {}), f"{where}.apps")
     notifications = _notifications(
         fields.get("notifications", []), f"{where}.notifications"
@@ -223,6 +234,9 @@ def _device(
         wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
         notifications=notifications,
         lock_on_unplug=lock_on_unplug,
+        idle_screen=None
+        if idle_screen is None
+        else _choice(idle_screen, IDLE_SCREENS, f"{where}.idleScreen"),
     )
 
 
@@ -233,10 +247,16 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     companion = top.get("companion")
     apk = None if companion is None else _apk(COMPANION, companion, "companion")
     devices: dict[str, Desired] = {}
+    lease_timeouts: dict[str, int] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
-        devices[name] = _device(device, f"devices.{name}", environ, apk)
+        where = f"devices.{name}"
+        fields = dict(_object(device, where))
+        lease_timeouts[name] = _seconds(
+            fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
+        )
+        devices[name] = _device(fields, where, environ, apk)
     adapters: dict[str, Adapter] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
@@ -248,4 +268,4 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.get("requires", {}), f"{where}.requires", environ, apk
         )
         adapters[name] = Adapter(device, requires)
-    return Config(devices, adapters)
+    return Config(devices, adapters, lease_timeouts)
