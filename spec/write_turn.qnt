@@ -163,6 +163,9 @@ module write_turn {
   pure def applyHandoffEnd(s: DeviceState): DeviceState =
     { ...s, turn: Returning, operatorAttached: false, owesReconcile: true }
 
+  pure def applyUnplug(s: DeviceState, confirm: bool): DeviceState =
+    { ...s, connected: false, unconfirmed: confirm }
+
   pure def applyRestart(s: DeviceState, persistReturning: bool, confirm: bool): DeviceState = {
     val turn = match s.turn {
       | Handoff => Handoff
@@ -311,7 +314,7 @@ module write_turn {
 
   action unplug(d: Device): bool = all {
     devices.get(d).connected,
-    update(d, { ...devices.get(d), connected: false }),
+    update(d, applyUnplug(devices.get(d), CONFIRM_STOP)),
   }
 
   action plug(d: Device): bool = all {

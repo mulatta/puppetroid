@@ -549,9 +549,10 @@ def apply(device: Device, action: Action) -> None: ...
 
 A phone that connects while its lease is open keeps its panel lit until the
 lease ends, because setting the panel is a write like any other. Its
-`status.json` also keeps the result of the run before the lease. A lease that
-ends on an unplugged phone holds the turn until the phone is back. In that
-time the owner writes `DEVICE_GONE` to `status.json` without a run.
+`status.json` also keeps the result of the run before the lease. When a lease
+ends on an unplugged phone and the owner still has to stop the server or
+restore `idleScreen`, the turn is held until the phone is back. In that time
+the owner writes `DEVICE_GONE` to `status.json` without a run.
 
 When a read fails, other than the read of an app op, the run ends with
 `COMMAND_FAILED` for the device. The result also keeps the finding of each
@@ -973,7 +974,9 @@ stopped the server:
 4. It removes the forward.
 
 A device is unconfirmed from the owner's start, from each disconnect, and from
-each start of a server, until this stop succeeds. A reconcile run, a phone op that has no
+each start of a server, until this stop succeeds. A device that leaves the
+config counts as disconnected. A phone that reconnects during the stop or the
+start of a server is stopped again. A reconcile run, a phone op that has no
 server from its own lease, and the return to `idleScreen` each do the stop
 first on an unconfirmed device. When a step fails, they write nothing. A
 reconcile run then records `COMMAND_FAILED`, and an op returns an error.

@@ -209,7 +209,10 @@ class Owner:
             os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", ""): name
             for name in self.devices
         }
+        before = self.connected
         self.connected = {names[serial] for serial in (self.ready or ()) & names.keys()}
+        for name in before - self.connected:
+            self.turns[name].disconnected()
         return names
 
     def _end_unregistered(self) -> None:
@@ -339,7 +342,7 @@ class Owner:
         server = self.servers[lease.device]
         async with lease.ops:
             turn.require(lease)
-            if not turn.serving:
+            while not turn.serving:
                 await self._confirm_stop(lease.device)
                 turn.require(lease)
                 lease.used = True
@@ -371,7 +374,7 @@ class Owner:
 
     async def _confirm_stop(self, name: str) -> None:
         turn = self.turns[name]
-        if turn.unconfirmed:
+        while turn.unconfirmed:
             turn.server_may_run()
             connection = turn.connection
             await self._write(self.servers[name].stop)
@@ -416,10 +419,7 @@ class Owner:
         first = self.ready is None
         new = ready - (self.ready or set())
         self.ready = ready
-        before = self.connected
         names = self._match_phones()
-        for name in before - self.connected:
-            self.turns[name].disconnected()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")

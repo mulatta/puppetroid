@@ -182,12 +182,22 @@ module chosen {
       .then(restoreFail("d1"))
       .fail()
 
+  run replugWaitsForStopTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(unplug("d1"))
+      .then(leaseClose("d1"))
+      .then(plug("d1"))
+      .then(restoreStart("d1"))
+      .fail()
+
   run replugRestoresBeforeIdleTest =
     init
       .then(leaseOpen("a1"))
       .then(unplug("d1"))
       .then(leaseClose("d1"))
       .then(plug("d1"))
+      .then(stopServer("d1"))
       .then(restoreStart("d1"))
       .then(restoreEnd("d1"))
       .then(drainDone("d1"))

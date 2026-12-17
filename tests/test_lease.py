@@ -283,6 +283,17 @@ class Reload(OnePhone):
         await self.owner.settle()
         self.assertEqual([desired.idle_screen for desired in ran], [None])
 
+    async def test_a_phone_that_left_the_config_is_stopped_when_it_is_back(self):
+        self.config.write_text('{"version": 1, "devices": {}}')
+        self.owner.load()
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.config.write_text(config())
+        self.owner.load()
+        self.owner.request_all("reload")
+        await self.owner.settle()
+        self.assertEqual(self.phone.log, ["stop", "reconcile"])
+
     async def test_a_drain_with_nothing_left_to_restore_stops_waiting(self):
         self.phone.plugged = False
         self.owner.on_devices({})
@@ -666,6 +677,33 @@ class Unconfirmed(OnePhone):
         self.assertTrue((await tap)["ok"])
         await adapter.call("test.call", method="type", timeout=5)
         self.assertEqual(self.phone.log[3:], ["stop", "start", "type"])
+
+    async def test_a_reconnect_while_the_server_starts_starts_it_again(self):
+        self.phone.hold("start")
+        adapter = await self.leased()
+        tap = self.start(adapter, "test.call", method="tap", timeout=5)
+        await self.logged("start")
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.phone.release()
+        self.assertTrue((await tap)["ok"])
+        self.assertEqual(
+            self.phone.log, ["start", "start ended", "stop", "start", "tap"]
+        )
+
+    async def test_a_reconnect_during_the_stop_stops_again_before_the_next_write(self):
+        adapter = await self.leased()
+        await adapter.call("test.call", method="tap", timeout=5)
+        self.phone.hold("stop")
+        await adapter.call("lease.close")
+        await self.logged("start", "tap", "stop")
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.phone.release()
+        await self.owner.settle()
+        self.assertEqual(
+            self.phone.log[2:], ["stop", "stop ended", "stop", "home", "reconcile"]
+        )
 
     async def test_an_error_answer_keeps_the_server(self):
         adapter = await self.leased()
