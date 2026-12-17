@@ -12,7 +12,7 @@ from unittest import mock
 from fakephone import FakePhone
 
 from puppetroid.model import Desired, Finding, Reason
-from puppetroid.owner import LIMIT, DeviceTurn, Owner, parse_devices, read_frames
+from puppetroid.owner import LIMIT, Owner, parse_devices, read_frames
 from puppetroid.reconcile import CommandFailed, Outcome, reconcile_run
 
 SERIAL = "TESTSERIAL01"
@@ -46,17 +46,6 @@ class TrackDevices(unittest.TestCase):
         self.assertEqual(
             asyncio.run(collect()), [{"A1": "offline"}, {"A1": "device"}, {}]
         )
-
-
-class Turn(unittest.TestCase):
-    def test_requests_during_a_run_coalesce_into_one_more_run(self):
-        turn = DeviceTurn()
-        self.assertTrue(turn.request())
-        self.assertFalse(turn.request())
-        self.assertFalse(turn.request())
-        self.assertTrue(turn.finish())
-        self.assertFalse(turn.finish())
-        self.assertTrue(turn.request())
 
 
 class OwnerRuns(unittest.TestCase):
@@ -165,6 +154,19 @@ class OwnerRuns(unittest.TestCase):
 
         asyncio.run(go())
         self.assertEqual(self.status()["findings"][0]["reason"], "COMMAND_FAILED")
+
+    def test_a_run_whose_status_cannot_be_written_gives_the_turn_back(self):
+        self.state.write_text("not a directory")
+
+        async def go():
+            owner = self.owner()
+            for _ in range(2):
+                owner.request_all("interval")
+                with self.assertRaises(OSError):
+                    await owner.settle()
+
+        asyncio.run(go())
+        self.assertEqual(self.runs, ["phone", "phone"])
 
 
 class PanelChecks(unittest.TestCase):

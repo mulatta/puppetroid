@@ -5,12 +5,12 @@ import os
 import signal
 import socket
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 from .adb import connect
 from .companion import Companion, Opener, open_companion
@@ -18,6 +18,7 @@ from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
+from .turn import RECONCILE, DeviceTurn
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
@@ -47,31 +48,6 @@ async def read_frames(stream: asyncio.StreamReader) -> AsyncIterator[dict[str, s
         except asyncio.IncompleteReadError:
             return
         yield parse_devices(payload.decode())
-
-
-class Turn(StrEnum):
-    IDLE = "idle"
-    RECONCILING = "reconciling"
-
-
-@dataclass
-class DeviceTurn:
-    state: Turn = Turn.IDLE
-    again: bool = False
-
-    def request(self) -> bool:
-        if self.state is Turn.IDLE:
-            self.state = Turn.RECONCILING
-            return True
-        self.again = True
-        return False
-
-    def finish(self) -> bool:
-        if self.again:
-            self.again = False
-            return True
-        self.state = Turn.IDLE
-        return False
 
 
 @dataclass
@@ -163,6 +139,8 @@ class Owner:
         self.adapters = config.adapters
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
+        for name in self.devices:
+            self.turns.setdefault(name, DeviceTurn())
         self.reverts.clear()
         self.companions = {
             name: self.companions.get(name)
@@ -223,10 +201,23 @@ class Owner:
         log(f"{name}: reconcile requested ({cause})")
         if cause not in SCHEDULED:
             self.forced.add(name)
-        if self.turns.setdefault(name, DeviceTurn()).request():
-            task = asyncio.create_task(self._runs(name))
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+        self.turns[name].ask(RECONCILE)
+        self._advance(name)
+
+    def _advance(self, name: str) -> None:
+        if self.turns[name].grant() is not None:
+            self._hold(name, self._reconcile(name))
+
+    def _hold(self, name: str, work: Coroutine[Any, Any, None]) -> None:
+        def ended(task: asyncio.Task[None]) -> None:
+            self.tasks.discard(task)
+            if not task.cancelled():
+                self.turns[name].finish()
+                self._advance(name)
+
+        task = asyncio.create_task(work)
+        self.tasks.add(task)
+        task.add_done_callback(ended)
 
     def request_all(self, cause: str) -> None:
         for name in self.devices:
@@ -254,11 +245,10 @@ class Owner:
 
     async def check_panels(self) -> None:
         for name, desired in self.devices.items():
-            turn = self.turns.get(name)
             if (
                 desired.panel != "off"
                 or name in self.panel_failed
-                or (turn and turn.state is Turn.RECONCILING)
+                or self.turns[name].reconcile_pending
             ):
                 continue
             try:
@@ -268,21 +258,19 @@ class Owner:
             if lit:
                 self.request(name, "panel")
 
-    async def _runs(self, name: str) -> None:
-        while True:
-            desired = self.devices.get(name)
-            reverts = self.reverts.setdefault(name, Reverts())
-            hold = frozenset() if name in self.forced else reverts.held()
-            self.forced.discard(name)
-            if desired is not None:
-                config_hash = self.config_hash
-                findings = await asyncio.to_thread(self._run_once, name, desired, hold)
-                time = datetime.now(UTC).isoformat(timespec="seconds")
-                self.ran[name] = Ran(config_hash, time, findings)
-                self._write_status(name)
-                self._touch()
-            if not self.turns[name].finish():
-                return
+    async def _reconcile(self, name: str) -> None:
+        desired = self.devices.get(name)
+        if desired is None:
+            return
+        reverts = self.reverts.setdefault(name, Reverts())
+        hold = frozenset() if name in self.forced else reverts.held()
+        self.forced.discard(name)
+        config_hash = self.config_hash
+        findings = await asyncio.to_thread(self._run_once, name, desired, hold)
+        time = datetime.now(UTC).isoformat(timespec="seconds")
+        self.ran[name] = Ran(config_hash, time, findings)
+        self._write_status(name)
+        self._touch()
 
     def _run_once(
         self, name: str, desired: Desired, hold: frozenset[str]
