@@ -191,10 +191,12 @@ testers.runNixOSTest {
     with subtest("an adapter that restarts receives what it did not acknowledge"):
         post("keep", "keep-1")
         machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 1 ]", timeout=30)
+        first = machine.succeed(f"jq -c 'select(.text == \"keep-1\") | [.session, .seq]' {events}").strip()
         post("later", "later-1")
         machine.wait_until_succeeds(f"[ $({received('later-1')}) -ge 1 ]", timeout=30)
         machine.succeed("systemctl restart test-adapter.service")
-        machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 2 ]", timeout=60)
+        again = "map(select(.text == \"keep-1\") | [.session, .seq]) | map(select(. == $first)) | length == 2"
+        machine.wait_until_succeeds(f"jq -se --argjson first '{first}' '{again}' {events}", timeout=60)
 
     with subtest("a listener removed on the phone returns at the next scheduled run"):
         since = machine.succeed("date +%s").strip()
