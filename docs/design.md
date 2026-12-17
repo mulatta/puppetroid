@@ -909,12 +909,27 @@ or unplugged cable can leave a phone held forever.
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
 | `leased` | One adapter | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
-| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its adb timeout: `idle`, after `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
+| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
 
 A request that the state does not allow waits for `idle`, up to its own
 timeout, except `handoff.take`, which preempts a lease.
+
+A command that the owner stops waiting for may still run on the phone. Closing
+a request to [the uiautomator server](#the-uiautomator-server) does not stop
+its tap or swipe. So after a timeout, a lost connection, or a restart of the
+owner, nobody writes the device, whatever its state, until the owner has
+stopped the server:
+
+1. It ends the `adb shell` that runs the server. adbd then sends the server
+   `SIGHUP`.
+2. It waits until the phone lists no process of the server, and kills one that
+   stays. This also finds a server that an earlier owner started.
+3. It sends `input motionevent CANCEL 0 0`. A server that dies during a swipe
+   leaves the touch down, and the home key does not release it.
+
+The next phone op starts a new server.
 
 These failures have fixed exits:
 
@@ -927,7 +942,9 @@ These failures have fixed exits:
 - **The phone is unplugged.** The state stays, and its timeouts keep running.
   A lease or a handoff whose timeout passes while the phone is away ends as
   usual. The reconcile of `returning` waits for the phone and starts again
-  each time the phone reconnects, until one run ends.
+  each time the phone reconnects, until one run ends. A drain toward `idle`
+  waits for the phone too, so `idleScreen` is restored before anyone else gets
+  the turn. `handoff.take` ends that wait.
 - **An adapter dies.** Its connection closes and its lease ends. A handoff
   that it requested continues, and the adapter, once restarted, reads the
   state and waits.
@@ -936,16 +953,20 @@ The owner keeps one state machine per device, so these properties must hold
 for every order of events:
 
 - At most one party writes a device. A party writes while one of its commands
-  runs, not while it holds the turn, so a lease that ends waits in `draining`
-  for the commands that it started.
+  runs on the phone, not while it holds the turn, so a lease that ends waits in
+  `draining` for the commands that it started. Restoring `idleScreen` is a
+  write too.
 - After a handoff, no adapter gets a lease before one reconcile run ends.
 - Every state other than `idle` reaches `idle`, provided that each timeout
-  passes, each running adb command ends, and an unplugged phone comes back.
+  passes, each running adb command ends, the uiautomator server can be stopped,
+  and an unplugged phone comes back.
 
 `spec/write_turn.qnt` models the write turn in Quint, and the flake check
-`spec` checks these properties with TLC for two devices and two
-adapters. `spec/write_turn_test.qnt` shows the traces that break them when
-`draining` or the stored `returning` is left out.
+`spec` checks the first two properties with TLC for two devices and two
+adapters. It checks the third for one device and two adapters, because the
+check did not end within 10 minutes for two devices. `spec/write_turn_test.qnt`
+shows the traces that break the properties when `draining`, the stored
+`returning`, or the stop of the server is left out.
 
 ### Several phones
 
@@ -955,7 +976,8 @@ serial, the write turn, `status.json`, and the findings.
 
 - Reconcile runs per device, in parallel, and each adb command has a timeout,
   so a phone that stops responding does not hold up the others. A timeout
-  kills the adb client, which stops the command on the phone.
+  kills the adb client, which stops the command on the phone. A request to the
+  uiautomator server is not an adb command. See [The write turn](#the-write-turn).
 - Each handoff gets its own scrcpy port, which `handoff.take` returns and
   `view` forwards, so two handoffs on one host do not both want port 27183.
 - A connected phone whose serial matches no declared device is reported in
