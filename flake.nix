@@ -74,6 +74,7 @@
           imports = [ ./nix/module.nix ];
           puppetroid.package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid;
           puppetroid.companion.apk = lib.mkDefault packages.x86_64-linux.companion;
+          puppetroid.uiautomator.apk = lib.mkDefault packages.x86_64-linux.uiautomator;
         };
 
       checks = eachSystem (
@@ -104,6 +105,10 @@
           };
           uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator-test.nix {
             inherit (packages.${system}) companion-test uiautomator;
+          };
+          lease = (androidPkgsFor system).callPackage ./nix/lease-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test puppetroid;
           };
         }
       );
