@@ -9,6 +9,7 @@ import time
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from .model import Finding, Reason
 from .reconcile import USER, CommandFailed
@@ -20,6 +21,12 @@ PANEL_TIMEOUT = 20
 UNFORWARD_TIMEOUT = 5
 PANEL_JAR = "/data/local/tmp/puppetroid-panel.jar"
 SET_DISPLAY_POWER = 10
+
+
+class PhoneGone(CommandFailed):
+    def __init__(self, name: str, finding: Finding):
+        super().__init__(f"{name}: {finding.reason}")
+        self.finding = finding
 
 
 def _left(deadline: float) -> float:
@@ -73,6 +80,28 @@ class Adb:
 
     def reverse(self, remote: str, local: str) -> None:
         self._check("reverse", remote, local)
+
+    def push(self, local: str, remote: str) -> None:
+        self._check("push", local, remote)
+
+    def forward(self, path: str, remote: str) -> None:
+        self._check("forward", f"localfilesystem:{path}", remote)
+
+    def unforward(self, path: str) -> None:
+        self._run(
+            "forward",
+            "--remove",
+            f"localfilesystem:{path}",
+            timeout=UNFORWARD_TIMEOUT,
+        )
+
+    def spawn(self, command: str, output: IO[bytes]) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            ["adb", "-s", self.serial, "shell", command],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
 
     def set_panel(self, on: bool) -> None:
         jar = os.environ.get("PUPPETROID_SCRCPY_SERVER")
@@ -172,3 +201,17 @@ def connect(name: str) -> Adb | Finding:
         return Finding("", Reason.NO_SERIAL)
     adb = Adb(name, serial)
     return adb.problem() or adb
+
+
+@contextlib.contextmanager
+def reached(name: str) -> Generator[Adb]:
+    phone = connect(name)
+    if isinstance(phone, Finding):
+        raise PhoneGone(name, phone)
+    try:
+        yield phone
+    except (CommandFailed, ValueError, OSError) as e:
+        problem = phone.problem()
+        if problem is None:
+            raise
+        raise PhoneGone(name, problem) from e

@@ -1,0 +1,128 @@
+import contextlib
+import json
+import os
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from .adb import Adb, reached
+from .reconcile import CommandFailed
+
+MAIN = "puppetroid.uiautomator.Main"
+APK = "/data/local/tmp/puppetroid-uiautomator.apk"
+
+START_TIMEOUT = 60
+CALL_TIMEOUT = 60
+STOP_TIMEOUT = 5
+
+
+class MethodFailed(CommandFailed):
+    pass
+
+
+def _post(path: str, body: bytes, timeout: float) -> bytearray:
+    deadline = time.monotonic() + timeout
+    head = (
+        "POST /jsonrpc/0 HTTP/1.1\r\n"
+        "Host: phone\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "\r\n"
+    )
+    received = bytearray()
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(timeout)
+        connection.connect(path)
+        connection.sendall(head.encode() + body)
+        while True:
+            connection.settimeout(max(deadline - time.monotonic(), 0))
+            chunk = connection.recv(65536)
+            if not chunk:
+                break
+            received += chunk
+    return received.partition(b"\r\n\r\n")[2]
+
+
+def _pids(phone: Adb) -> list[str]:
+    header, *rows = phone.shell("ps", "-A", "-o", "PID,ARGS").splitlines() or [""]
+    if header.split() != ["PID", "ARGS"]:
+        raise CommandFailed(f"{phone.name}: ps printed no process list")
+    return [row.split()[0] for row in rows if MAIN in row]
+
+
+def _wait_gone(phone: Adb) -> list[str]:
+    deadline = time.monotonic() + STOP_TIMEOUT
+    while (pids := _pids(phone)) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return pids
+
+
+class Uiautomator:
+    def __init__(self, name: str):
+        self.name = name
+        self.client: subprocess.Popen[bytes] | None = None
+        self.directory: tempfile.TemporaryDirectory[str] | None = None
+
+    def _path(self, directory: tempfile.TemporaryDirectory[str]) -> str:
+        return f"{directory.name}/server.sock"
+
+    def start(self) -> None:
+        apk = os.environ.get("PUPPETROID_UIAUTOMATOR_APK")
+        if not apk:
+            raise CommandFailed("PUPPETROID_UIAUTOMATOR_APK is not set")
+        with reached(self.name) as phone:
+            phone.push(apk, APK)
+            self.directory = tempfile.TemporaryDirectory()
+            output = Path(self.directory.name) / "output"
+            name = f"puppetroid-{secrets.token_hex(16)}"
+            command = f"CLASSPATH={APK} exec app_process / {MAIN} {name}"
+            with output.open("wb") as f:
+                self.client = phone.spawn(command, f)
+            deadline = time.monotonic() + START_TIMEOUT
+            while "listening" not in (
+                printed := output.read_text(errors="replace").splitlines()
+            ):
+                if self.client.poll() is not None or time.monotonic() >= deadline:
+                    detail = "\n".join(printed).replace(phone.serial, self.name)
+                    raise CommandFailed(
+                        f"{self.name}: the uiautomator server did not start: {detail}"
+                    )
+                time.sleep(0.1)
+            phone.forward(self._path(self.directory), f"localabstract:{name}")
+
+    def call(self, method: str, params: list[Any], timeout: float) -> Any:
+        if self.directory is None:
+            raise CommandFailed(f"{self.name}: the uiautomator server does not run")
+        request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        body = json.dumps(request).encode()
+        try:
+            answer = json.loads(_post(self._path(self.directory), body, timeout))
+        except (OSError, ValueError) as e:
+            raise CommandFailed(f"{self.name}: {method} got no answer: {e!r}") from e
+        if "result" not in answer:
+            raise MethodFailed(f"{self.name}: {method}: {answer.get('error')}")
+        return answer["result"]
+
+    def stop(self) -> None:
+        if self.client is not None:
+            self.client.kill()
+            self.client.wait()
+            self.client = None
+        with reached(self.name) as phone:
+            phone.wait_booted()
+            if pids := _wait_gone(phone):
+                with contextlib.suppress(CommandFailed):
+                    phone.shell("kill", "-9", *pids)
+                if _wait_gone(phone):
+                    raise CommandFailed(
+                        f"{self.name}: the uiautomator server does not stop"
+                    )
+            phone.shell("input", "motionevent", "CANCEL", "0", "0")
+            if self.directory is not None:
+                phone.unforward(self._path(self.directory))
+                self.directory.cleanup()
+                self.directory = None
