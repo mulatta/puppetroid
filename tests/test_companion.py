@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakecompanion import Adapter, FakeCompanion, Phone
+from fakeserver import FakeServer
 
 from puppetroid import companion
 from puppetroid.model import COMPANION, Desired, Finding, Reason
@@ -44,7 +45,11 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         self.findings: list[Finding] = []
         self.companion = FakeCompanion()
         self.owner = Owner(
-            config, self.state, run=self.run_device, open_link=self.companion.open
+            config,
+            self.state,
+            run=self.run_device,
+            open_link=self.companion.open,
+            server=FakeServer,
         )
         self.owner.load()
         self.socket = root / "owner.sock"

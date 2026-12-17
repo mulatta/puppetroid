@@ -12,22 +12,26 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .adb import connect
+from .adb import PhoneGone, connect, reached
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
-from .turn import RECONCILE, DeviceTurn
+from .turn import RECONCILE, DeviceTurn, Lease, LeaseError
+from .uiautomator import CALL_TIMEOUT, MethodFailed, Uiautomator
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
+type OpenServer = Callable[[str], Uiautomator]
+type Home = Callable[[str], None]
 
 LIMIT = 3
 UNCOUNTED = frozenset({"panel"})
 SCHEDULED = frozenset({"interval", "panel"})
 
 PANEL_CHECK = 10
+RETRY = 1
 
 
 def log(message: str) -> None:
@@ -89,6 +93,12 @@ def panel_lit(name: str) -> bool:
     return not isinstance(phone, Finding) and read_panel(phone) == "on"
 
 
+def press_home(name: str) -> None:
+    with reached(name) as phone:
+        phone.wait_booted()
+        phone.shell("input", "keyevent", "KEYCODE_HOME")
+
+
 def write_status(directory: Path, status: dict[str, object]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     temporary = directory / ".status.json.tmp"
@@ -104,17 +114,22 @@ class Owner:
         run: Run = run_device,
         panel_lit: PanelCheck = panel_lit,
         open_link: Opener = open_companion,
+        server: OpenServer = Uiautomator,
+        home: Home = press_home,
     ):
         self.config = config
         self.state = state
         self.run = run
         self.panel_lit = panel_lit
         self.open_link = open_link
+        self.server = server
+        self.home = home
         self.panel_failed: set[str] = set()
         self.reverts: dict[str, Reverts] = {}
         self.forced: set[str] = set()
         self.devices: dict[str, Desired] = {}
         self.adapters: dict[str, Adapter] = {}
+        self.lease_timeouts: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
         self.connected: set[str] = set()
@@ -124,8 +139,10 @@ class Owner:
         self.config_hash = ""
         self.config_error: str | None = None
         self.turns: dict[str, DeviceTurn] = {}
+        self.servers: dict[str, Uiautomator] = {}
         self.ready: set[str] | None = None
         self.tasks: set[asyncio.Task[None]] = set()
+        self.ops: set[asyncio.Task[Any]] = set()
 
     def load(self) -> bool:
         try:
@@ -137,10 +154,12 @@ class Owner:
             return False
         self.devices = config.devices
         self.adapters = config.adapters
+        self.lease_timeouts = config.lease_timeouts
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
-        for name in self.devices:
-            self.turns.setdefault(name, DeviceTurn())
+        for name in self.devices.keys() - self.turns.keys():
+            self.turns[name] = DeviceTurn()
+            self.servers[name] = self.server(name)
         self.reverts.clear()
         self.companions = {
             name: self.companions.get(name)
@@ -205,7 +224,13 @@ class Owner:
         self._advance(name)
 
     def _advance(self, name: str) -> None:
-        if self.turns[name].grant() is not None:
+        party = self.turns[name].grant()
+        if isinstance(party, Lease):
+            log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
+            asyncio.get_running_loop().call_later(
+                party.timeout, self.end_lease, party, "the lease timed out"
+            )
+        elif party is not None:
             self._hold(name, self._reconcile(name))
 
     def _hold(self, name: str, work: Coroutine[Any, Any, None]) -> None:
@@ -218,6 +243,91 @@ class Owner:
         task = asyncio.create_task(work)
         self.tasks.add(task)
         task.add_done_callback(ended)
+
+    async def open_lease(self, lease: Lease, wait: int | None) -> None:
+        self.turns[lease.device].ask(lease)
+        self._advance(lease.device)
+        try:
+            async with asyncio.timeout(wait):
+                await lease.granted.wait()
+        except TimeoutError:
+            if not lease.granted.is_set():
+                why = f"the write turn was not free within {wait} s"
+                self.end_lease(lease, why)
+                raise LeaseError(why) from None
+
+    def close_lease(self, lease: Lease) -> None:
+        self.turns[lease.device].require(lease)
+        self.end_lease(lease, "the lease was closed")
+
+    def end_lease(self, lease: Lease, why: str) -> None:
+        name = lease.device
+        desired = self.devices.get(name)
+        restore = desired is not None and desired.idle_screen is not None
+        if self.turns[name].end(lease, why, restore):
+            log(f"{name}: lease of {lease.adapter} ended: {why}")
+            self._hold(name, self._drain(lease))
+
+    async def call(
+        self,
+        lease: Lease,
+        method: str,
+        params: list[Any],
+        timeout: float = CALL_TIMEOUT,
+    ) -> Any:
+        op = asyncio.create_task(self._op(lease, method, params, timeout))
+        self.ops.add(op)
+        op.add_done_callback(self.ops.discard)
+        return await asyncio.shield(op)
+
+    async def _op(
+        self, lease: Lease, method: str, params: list[Any], timeout: float
+    ) -> Any:
+        turn = self.turns[lease.device]
+        server = self.servers[lease.device]
+        async with lease.ops:
+            turn.require(lease)
+            if not turn.serving:
+                await self._confirm_stop(lease.device)
+                turn.server_may_run()
+                await asyncio.to_thread(server.start)
+                turn.server_started()
+                turn.require(lease)
+            try:
+                return await asyncio.to_thread(server.call, method, params, timeout)
+            except MethodFailed:
+                raise
+            except CommandFailed:
+                turn.server_may_run()
+                raise
+
+    async def _confirm_stop(self, name: str) -> None:
+        turn = self.turns[name]
+        if turn.unconfirmed:
+            turn.server_may_run()
+            await asyncio.to_thread(self.servers[name].stop)
+            turn.server_stopped()
+
+    async def _drain(self, lease: Lease) -> None:
+        name = lease.device
+        async with lease.ops:
+            while True:
+                changed = self.changed
+                try:
+                    await self._confirm_stop(name)
+                    if self.turns[name].owes_restore:
+                        await asyncio.to_thread(self.home, name)
+                    return
+                except PhoneGone:
+                    if name not in self.devices:
+                        return
+                except (CommandFailed, ValueError, OSError) as e:
+                    log(f"{name}: the phone was not restored after the lease: {e}")
+                    return
+                if name in self.connected:
+                    await asyncio.sleep(RETRY)
+                else:
+                    await changed.wait()
 
     def request_all(self, cause: str) -> None:
         for name in self.devices:
@@ -266,17 +376,20 @@ class Owner:
         hold = frozenset() if name in self.forced else reverts.held()
         self.forced.discard(name)
         config_hash = self.config_hash
-        findings = await asyncio.to_thread(self._run_once, name, desired, hold)
+        findings = await self._run_once(name, desired, hold)
         time = datetime.now(UTC).isoformat(timespec="seconds")
         self.ran[name] = Ran(config_hash, time, findings)
         self._write_status(name)
         self._touch()
 
-    def _run_once(
+    async def _run_once(
         self, name: str, desired: Desired, hold: frozenset[str]
     ) -> list[Finding]:
         try:
-            outcome = self.run(name, desired, hold)
+            await self._confirm_stop(name)
+            outcome = await asyncio.to_thread(self.run, name, desired, hold)
+        except PhoneGone as e:
+            outcome = Outcome([e.finding], observed=False)
         except (CommandFailed, ValueError, OSError) as e:
             failed = e.findings if isinstance(e, RunFailed) else []
             outcome = Outcome(
@@ -319,6 +432,7 @@ class Owner:
     async def settle(self) -> None:
         while self.tasks:
             await asyncio.gather(*self.tasks)
+            await asyncio.sleep(0)
 
 
 def notify(message: str) -> None:

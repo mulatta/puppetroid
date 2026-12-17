@@ -1,0 +1,56 @@
+import threading
+from typing import Any
+
+from puppetroid.adb import PhoneGone
+from puppetroid.model import Finding, Reason
+from puppetroid.reconcile import CommandFailed
+from puppetroid.uiautomator import MethodFailed, Uiautomator
+
+
+class FakeServer(Uiautomator):
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.log: list[str] = []
+        self.plugged = True
+        self.fails: set[str] = set()
+        self.answers_error: set[str] = set()
+        self.held: str | None = None
+        self.released = threading.Event()
+
+    def hold(self, step: str) -> None:
+        self.held = step
+        self.released.clear()
+
+    def release(self) -> None:
+        self.held = None
+        self.released.set()
+
+    def write(self, step: str) -> None:
+        if not self.plugged:
+            raise PhoneGone(self.name, Finding("", Reason.DEVICE_GONE))
+        self.log.append(step)
+        if self.held == step:
+            self.released.wait(5)
+            self.log.append(f"{step} ended")
+
+    def _step(self, step: str) -> None:
+        if step in self.fails:
+            raise CommandFailed(f"{step} failed")
+        self.write(step)
+
+    def start(self) -> None:
+        self._step("start")
+
+    def call(self, method: str, params: list[Any], timeout: float) -> Any:
+        self.write(method)
+        if method in self.fails:
+            raise CommandFailed(f"{method} timed out")
+        if method in self.answers_error:
+            raise MethodFailed("not found")
+        return params
+
+    def stop(self) -> None:
+        self._step("stop")
+
+    def restore(self) -> None:
+        self._step("home")

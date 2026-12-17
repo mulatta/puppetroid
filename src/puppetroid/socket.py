@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 from .companion import MAX_LINE, Companion, Message, encode
 from .model import Finding, Reason
+from .reconcile import CommandFailed
+from .turn import Lease, LeaseError
 
 if TYPE_CHECKING:
     from .owner import Owner
@@ -36,12 +38,22 @@ def _arg[T](args: dict[str, Any], name: str, kind: type[T]) -> T:
     return value
 
 
+def _seconds(args: dict[str, Any], name: str, least: int) -> int | None:
+    if args.get(name) is None:
+        return None
+    value = _arg(args, name, int)
+    if value < least:
+        raise RequestError(f"{name} is less than {least}")
+    return value
+
+
 class Connection:
     def __init__(self, owner: "Owner", writer: asyncio.StreamWriter):
         self.owner = owner
         self.writer = writer
         self.adapter: str | None = None
         self.subscribed = False
+        self.lease: Lease | None = None
         self.tasks: set[asyncio.Task[None]] = set()
 
     def send(self, message: Message) -> None:
@@ -62,7 +74,7 @@ class Connection:
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
             result = await op(self, args)
-        except RequestError as e:
+        except (RequestError, LeaseError, CommandFailed, OSError) as e:
             self.send({"id": id, "ok": False, "error": str(e)})
             return
         self.send({"id": id, "ok": True, "result": result})
@@ -73,6 +85,11 @@ class Connection:
         if self.adapter not in self.owner.adapters:
             raise RequestError(f"adapter {self.adapter!r} is no longer registered")
         return self.adapter
+
+    def held(self) -> Lease:
+        if self.lease is None:
+            raise LeaseError("this op needs lease.open first")
+        return self.lease
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
@@ -152,6 +169,27 @@ async def reply(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
+async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
+    name = connection.bound()
+    owner = connection.owner
+    device = owner.adapters[name].device
+    longest = owner.lease_timeouts[device]
+    timeout = _seconds(args, "timeout", 1) or longest
+    if timeout > longest:
+        raise RequestError(f"timeout is more than the device's {longest} s")
+    wait = _seconds(args, "wait", 0)
+    if connection.lease is not None and connection.lease.ended is None:
+        raise RequestError("this connection already holds or awaits a lease")
+    connection.lease = Lease(device, name, timeout)
+    await owner.open_lease(connection.lease, wait)
+    return {"timeout": timeout}
+
+
+async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.owner.close_lease(connection.held())
+    return {}
+
+
 type Op = Callable[[Connection, dict[str, Any]], Awaitable[Message]]
 
 OPS: dict[object, Op] = {
@@ -161,6 +199,8 @@ OPS: dict[object, Op] = {
     "notifications.subscribe": subscribe,
     "notifications.ack": ack,
     "notifications.reply": reply,
+    "lease.open": lease_open,
+    "lease.close": lease_close,
 }
 
 
@@ -199,6 +239,8 @@ async def _serve(
         for task in connection.tasks:
             task.cancel()
         writer.close()
+    if connection.lease is not None:
+        owner.end_lease(connection.lease, "the connection closed")
 
 
 async def listen(owner: "Owner", path: Path) -> asyncio.Server:

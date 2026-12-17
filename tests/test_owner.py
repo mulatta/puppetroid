@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from fakephone import FakePhone
+from fakeserver import FakeServer
 
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import LIMIT, Owner, parse_devices, read_frames
@@ -68,7 +69,7 @@ class OwnerRuns(unittest.TestCase):
         return Outcome([Finding("settings.global.k", Reason.DIFFERS, "0", "1")])
 
     def owner(self) -> Owner:
-        owner = Owner(self.config, self.state, run=self.run_device)
+        owner = Owner(self.config, self.state, run=self.run_device, server=FakeServer)
         owner.load()
         return owner
 
@@ -145,7 +146,7 @@ class OwnerRuns(unittest.TestCase):
             raise CommandFailed("phone: boom")
 
         async def go():
-            owner = Owner(self.config, self.state, run=broken)
+            owner = Owner(self.config, self.state, run=broken, server=FakeServer)
             owner.load()
             owner.request_all("interval")
             await owner.settle()
@@ -194,7 +195,11 @@ class PanelChecks(unittest.TestCase):
 
         async def go():
             owner = Owner(
-                self.config, self.state, run=self.run_device, panel_lit=self.panel_lit
+                self.config,
+                self.state,
+                run=self.run_device,
+                panel_lit=self.panel_lit,
+                server=FakeServer,
             )
             owner.load()
             for _ in range(times):
@@ -263,7 +268,7 @@ class Holding(unittest.TestCase):
 
     def runs(self, *causes: str, reload: bool = False) -> dict:
         async def go():
-            owner = Owner(self.config, self.state, run=self.fighting)
+            owner = Owner(self.config, self.state, run=self.fighting, server=FakeServer)
             owner.load()
             for cause in causes:
                 owner.request("phone", cause)
