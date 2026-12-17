@@ -193,7 +193,8 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
-| `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing |
+| `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
+| `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 
@@ -231,6 +232,7 @@ runs as the user `puppetroid`.
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
+| `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, and only when the machine declares an adapter, because only an adapter can open a lease |
 | `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
@@ -385,6 +387,7 @@ class Desired:
     dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: Mapping[str, WifiNetwork]
     lock_on_unplug: bool
+    idle_screen: Literal["home"] | None
 
 @dataclass(frozen=True)
 class Observed:
@@ -524,26 +527,30 @@ def apply(device: Device, action: Action) -> None: ...
 
 ## One reconcile run
 
-1. Check that the phone is connected and has finished booting. If the phone
+1. Wait for the device's [write turn](#the-write-turn). The run then keeps
+   the turn until it ends. An open lease holds the turn until the lease has
+   ended and the phone is restored.
+2. Check that the phone is connected and has finished booting. If the phone
    is missing or has not authorized the host, record that and stop. A phone
    that has just connected answers adb before its system services start, so
    the run waits for `sys.boot_completed`.
-2. If the device declares a panel, read the panel. If it differs, wait for
-   the device's write turn and set the panel. The run then keeps the turn
-   until it ends.
-3. Read the state. Reading needs no exclusive access.
-4. Compute `diff`. If there are no actions, record the result and stop.
-5. Wait for the device's write turn, unless the run took it in step 2. An
-   open lease holds the turn until the lease ends, and the lease timeout
-   bounds the wait in both steps.
-6. Apply the actions in order. Record a failed action as `COMMAND_FAILED`,
+3. If a uiautomator server may still run on the phone, stop it. The first run
+   after the owner starts always does this. If the stop cannot be confirmed,
+   record `COMMAND_FAILED` for the device and stop, because the run would
+   write while the server may write too.
+4. If the device declares a panel, read the panel. If it differs, set the
+   panel.
+5. Read the state.
+6. Compute `diff`. If there are no actions, record the result and stop.
+7. Apply the actions in order. Record a failed action as `COMMAND_FAILED`,
    whether the phone or the host made it fail, and go on to the next action.
-7. Read the state again and compute `diff` again. Record what still differs.
+8. Read the state again and compute `diff` again. Record what still differs.
 
-The owner has no leases yet, so nothing else writes the phone and a run
-never waits in step 2 or 5. Once leases exist, a phone that connects while
-its lease is open keeps its panel lit until the lease ends, because setting
-the panel is a write like any other.
+A phone that connects while its lease is open keeps its panel lit until the
+lease ends, because setting the panel is a write like any other. Its
+`status.json` also keeps the result of the run before the lease. A lease that
+ends on an unplugged phone holds the turn until the phone is back, so
+`status.json` does not say `DEVICE_GONE` in that time.
 
 When a read fails, other than the read of an app op, the run ends with
 `COMMAND_FAILED` for the device. The result also keeps the finding of each
@@ -609,8 +616,9 @@ and does these things:
   `interval` seconds. For each device with `panel = "off"`, it also reads
   the panel every 10 seconds and runs reconcile when the panel is on,
   because the phone turns the panel on again whenever it wakes. A device
-  whose last run left the panel on waits for the next scheduled run. A request that arrives during a run of the same device
-  adds one run after it, however many arrive. A config that fails to parse
+  whose last run left the panel on waits for the next scheduled run. A request
+  that arrives during a run or a lease of the same device adds one run after
+  it, however many arrive. A config that fails to parse
   on `SIGHUP` leaves the last one in use, and each `status.json` names the
   error until a config parses. On `nixos-rebuild switch`, systemd sends `SIGHUP`
   through `reloadTriggers`, and the owner reads the config again without a
@@ -640,11 +648,11 @@ check, because every adapter runs as the owner's user. A connection without
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout. See [The write turn](#the-write-turn) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen |
+| Phone ops | Operations on the phone inside a lease, such as input and screen reads. Their vocabulary follows phone-harness and is fixed with the first adapter that needs the screen. Until then the owner runs calls to [the uiautomator server](#the-uiautomator-server) inside a lease, and no op on the socket reaches them |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
@@ -660,6 +668,8 @@ may come in another order than the requests. A malformed request gets
 | `notifications.subscribe` | None | `{}`, followed by events on the same connection |
 | `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
+| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, at least 0. Without it the request waits with no limit | `timeout`: the seconds until the lease ends, counted from this response. An error when the turn was not free within `wait` |
+| `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
 An event line has `event` and no `id`, so a client tells it from a response.
 `notifications.subscribe` sends one event per notification:
@@ -704,9 +714,15 @@ The stream also tells an adapter when notifications of its packages were lost:
 [One reconcile run](#one-reconcile-run). The ops on notifications
 need `hello` with an adapter whose `requires.notifications` is not empty.
 
-A lease belongs to one connection. When the connection closes or the timeout
-passes, the owner ends the lease and restores `idleScreen`. A crashed adapter
-cannot keep the phone.
+A lease belongs to one connection, and a connection holds or awaits one lease
+at a time. When the connection closes or the timeout passes, the owner ends the
+lease and restores `idleScreen`. A crashed adapter cannot keep the phone. A
+request that still waits when its connection closes never gets a lease.
+
+An op that needs a lease gets an error without one. After a timeout, the error
+says that the lease timed out. The ops of one lease run one at a time, in the
+order of their requests. An op that was running when the lease ended still gets
+its result.
 
 ### The companion
 
@@ -854,8 +870,7 @@ test app, while the keyguard showed. A real phone is not checked yet.
 
 The package `uiautomator` is an APK that holds the device-side server of
 [uiautomator2](https://github.com/openatx/uiautomator2). It reads the elements
-on the screen, and taps and types, Korean included, over JSON-RPC. The phone
-ops are its first user, so the owner does not start it yet.
+on the screen, and taps and types, Korean included, over JSON-RPC.
 
 Upstream's entry point listens on TCP port 9008 of every network interface
 and asks for no credentials, and one of its methods runs shell commands. An
@@ -883,8 +898,22 @@ The package builds upstream's source unchanged and adds its own entry point,
 The APK is not installed. The shell user runs it from a file:
 
 ```
-CLASSPATH=/data/local/tmp/uiautomator.apk app_process / puppetroid.uiautomator.Main <name>
+CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetroid.uiautomator.Main <name>
 ```
+
+The server runs only inside a lease. The first phone op of a lease starts it,
+and the end of the lease always stops it:
+
+1. The owner pushes the APK and runs the command above through `adb shell` with
+   a new random name. It sends nothing before the server prints `listening`,
+   for at most 60 seconds.
+2. It forwards a unix socket in a new private directory to that name.
+3. Each call is one HTTP request on its own connection. A call has 60 seconds
+   for everything, however slowly the answer arrives. An answer that holds a
+   JSON-RPC error ends the call, and the server stays. No answer, or half of
+   one, means that the call may still run on the phone.
+
+[The write turn](#the-write-turn) describes the stop.
 
 Gradle builds the APK in the Nix sandbox from the dependencies that
 `nix/uiautomator-deps.json` pins. To move to another upstream release, run
@@ -908,13 +937,16 @@ or unplugged cable can leave a phone held forever.
 | --- | --- | --- | --- |
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | One adapter | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
-| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
+| `leased` | One adapter, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
+| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
 
 A request that the state does not allow waits for `idle`, up to its own
-timeout, except `handoff.take`, which preempts a lease.
+limit, except `handoff.take`, which preempts a lease. The turn goes to the
+parties in the order in which they asked. An adapter that leases again at once
+therefore waits behind a reconcile run that was requested during its first
+lease.
 
 A command that the owner stops waiting for may still run on the phone. Closing
 a request to [the uiautomator server](#the-uiautomator-server) does not stop
@@ -924,12 +956,30 @@ stopped the server:
 
 1. It ends the `adb shell` that runs the server. adbd then sends the server
    `SIGHUP`.
-2. It waits until the phone lists no process of the server, and kills one that
-   stays. This also finds a server that an earlier owner started.
+2. It waits until the phone lists no process of the server. After 5 seconds it
+   kills one that stays with `SIGKILL`, and waits 5 seconds more. This also
+   finds a server that an earlier owner started. The owner searches the output
+   of `ps -A -o PID,ARGS` on the host. A `pgrep -f` on the phone could find the
+   shell that runs it.
 3. It sends `input motionevent CANCEL 0 0`. A server that dies during a swipe
-   leaves the touch down, and the home key does not release it.
+   leaves the touch down, and the home key does not release it. Without a touch
+   down, the event changes nothing on the screen.
+4. It removes the forward.
 
-The next phone op starts a new server.
+A device is unconfirmed from the owner's start, and from each start of a
+server, until this stop succeeds. A reconcile run, a phone op that has no
+server from its own lease, and the return to `idleScreen` each do the stop
+first on an unconfirmed device. When a step fails, they write nothing. A
+reconcile run then records `COMMAND_FAILED`, and an op returns an error.
+
+The lease may go on after an op that timed out. Its next op stops the old
+server and starts a new one.
+
+The end of a lease waits for the op that runs on the phone, even when the
+connection that asked for it is closed. The op's own timeout bounds that wait.
+When the stop or the home key fails on a connected phone, the owner logs it and
+the turn goes to `idle`. The device stays unconfirmed if the stop failed, so
+the next writer tries the stop again.
 
 These failures have fixed exits:
 
@@ -944,7 +994,8 @@ These failures have fixed exits:
   usual. The reconcile of `returning` waits for the phone and starts again
   each time the phone reconnects, until one run ends. A drain toward `idle`
   waits for the phone too, so `idleScreen` is restored before anyone else gets
-  the turn. `handoff.take` ends that wait.
+  the turn. `handoff.take` ends that wait. So does a config without the device.
+  Nothing waits when the lease ran no op and the device has no `idleScreen`.
 - **An adapter dies.** Its connection closes and its lease ends. A handoff
   that it requested continues, and the adapter, once restarted, reads the
   state and waits.
@@ -1145,7 +1196,7 @@ Every command prints for people by default and prints JSON with `--json`.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid` with mode 0660 |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
@@ -1162,7 +1213,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Do Not Disturb | The `dnd` device option and resource | In the VM, a run sets the emulator to `none`. After a `set_dnd off` on the phone, the first scheduled run returns it to `none` and ends with no findings. In `none`, `dumpsys notification` shows `mIntercept=true` on the record of the shell notification that reaches the test adapter and on the record of the test app's notification that the adapter replies to, and the reply reaches the test app |
 | After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
 | 4a | The socket, `hello`, adapter registration, `device.wait_ready`, `health.report`, the companion, and the notification ops. [The contract plan](contract-plan.md) splits this step into changes | A test adapter gets a Korean notification from a test app and replies to it |
-| 4b | Leases and `idleScreen`, with the first adapter that needs the screen | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does |
+| 4b | Leases and `idleScreen`. The flake check `lease` runs them in a NixOS VM against an emulator, with a test op that only the check adds | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does. An owner that is killed during a swipe, and a lease that times out during one, leave no server and no touch on the phone |
 | 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
 | With the first adapter that needs the screen | The phone ops and their vocabulary | The adapter runs its app's main function through the owner |
 
@@ -1174,9 +1225,9 @@ Every command prints for people by default and prints JSON with `--json`.
 | What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later. The write turn model assumes that an operator writes only the device of its handoff |
 | The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
-| The lease timeout | Short enough that reconcile is not held off for long. No number has evidence behind it yet |
+| The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
-| adb command timeouts | 60 seconds for a command, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
+| adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |
