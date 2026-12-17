@@ -215,7 +215,8 @@ class Panel(unittest.TestCase):
         self.enterContext(mock.patch.object(adb_module, "PANEL_TIMEOUT", 4))
         started = time.monotonic()
         self.assert_only_the_panel_fails("linger")
-        self.assertLess(time.monotonic() - started, 6)
+        self.assertGreater(time.monotonic() - started, 5.5)
+        self.assertLess(time.monotonic() - started, 8)
         self.assertIn([10, 0], self.entries())
         self.assert_forward_removed()
 

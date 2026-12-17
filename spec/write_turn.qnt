@@ -139,8 +139,9 @@ module write_turn {
   pure def applyRestoreEnd(s: DeviceState): DeviceState =
     { ...s, restoreOp: false, owesRestore: false }
 
-  pure def canRestoreSkip(s: DeviceState): bool = s.owesRestore and not(s.restoreOp)
-  pure def applyRestoreSkip(s: DeviceState): DeviceState = { ...s, owesRestore: false }
+  pure def canRestoreFail(s: DeviceState): bool =
+    s.owesRestore and not(s.restoreOp) and s.connected
+  pure def applyRestoreFail(s: DeviceState): DeviceState = { ...s, owesRestore: false }
 
   pure def canDrainDone(s: DeviceState): bool = match s.turn {
     | Draining(_) => s.awaited == Set() and not(s.restoreOp) and not(s.owesRestore)
@@ -255,14 +256,19 @@ module write_turn {
     update(d, applyRestoreEnd(devices.get(d))),
   }
 
-  action restoreSkip(d: Device): bool = all {
-    canRestoreSkip(devices.get(d)),
-    update(d, applyRestoreSkip(devices.get(d))),
+  action restoreFail(d: Device): bool = all {
+    canRestoreFail(devices.get(d)),
+    update(d, applyRestoreFail(devices.get(d))),
   }
 
   action leaseClose(d: Device): bool = all {
     canLeaseClose(devices.get(d)),
     update(d, applyLeaseClose(devices.get(d), WAIT_FOR_OPS)),
+  }
+
+  action leaseCloseWithoutRestore(d: Device): bool = all {
+    canLeaseClose(devices.get(d)),
+    update(d, { ...applyLeaseClose(devices.get(d), WAIT_FOR_OPS), owesRestore: false }),
   }
 
   action handoffRequest(a: Adapter): bool = {
@@ -326,8 +332,9 @@ module write_turn {
       stopServer(d),
       restoreStart(d),
       restoreEnd(d),
-      restoreSkip(d),
+      restoreFail(d),
       leaseClose(d),
+      leaseCloseWithoutRestore(d),
       handoffRequest(a),
       handoffTake(d),
       drainDone(d),

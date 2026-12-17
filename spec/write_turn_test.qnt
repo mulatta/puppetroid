@@ -156,6 +156,14 @@ module chosen {
       .then(drainDone("d1"))
       .fail()
 
+  run unpluggedRestoreCannotFailTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(unplug("d1"))
+      .then(leaseClose("d1"))
+      .then(restoreFail("d1"))
+      .fail()
+
   run replugRestoresBeforeIdleTest =
     init
       .then(leaseOpen("a1"))

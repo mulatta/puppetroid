@@ -246,6 +246,30 @@ class Reload(OnePhone):
                 await self.owner.settle()
                 self.assertNotIn("home", self.phone.log)
 
+    async def test_a_run_follows_the_config_after_the_stop(self):
+        ran: list[Desired] = []
+        self.owner.run = lambda name, desired, hold: ran.append(desired) or Outcome([])
+        self.owner.turns["phone"].server_may_run()
+        self.phone.hold("stop")
+        self.owner.request_all("interval")
+        await self.logged("stop")
+        self.config.write_text(config(idleScreen=None))
+        self.owner.load()
+        self.phone.release()
+        await self.owner.settle()
+        self.assertEqual([desired.idle_screen for desired in ran], [None])
+
+    async def test_a_run_whose_device_left_the_config_writes_nothing(self):
+        self.owner.turns["phone"].server_may_run()
+        self.phone.hold("stop")
+        self.owner.request_all("interval")
+        await self.logged("stop")
+        self.config.write_text(json.dumps({"version": 1}))
+        self.owner.load()
+        self.phone.release()
+        await self.owner.settle()
+        self.assertNotIn("reconcile", self.phone.log)
+
 
 class Order(OnePhone):
     async def test_a_lease_waits_while_reconcile_runs(self):
@@ -599,6 +623,14 @@ class Unconfirmed(OnePhone):
             await self.owner.call(lease, "swipe", [])
         await self.owner.call(lease, "tap", [])
         self.assertEqual(self.phone.log, ["start", "swipe", "stop", "start", "tap"])
+
+    async def test_a_reconnect_between_ops_starts_a_new_server(self):
+        adapter = await self.leased()
+        await adapter.call("test.call", method="tap", timeout=5)
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        await adapter.call("test.call", method="type", timeout=5)
+        self.assertEqual(self.phone.log, ["start", "tap", "stop", "start", "type"])
 
     async def test_an_error_answer_keeps_the_server(self):
         adapter = await self.leased()

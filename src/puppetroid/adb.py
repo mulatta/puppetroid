@@ -155,8 +155,10 @@ class Adb:
                     f"{self.name}: the panel server did not exit"
                 ) from e
             finally:
-                server.kill()
-                server.wait()
+                if server.poll() is None:
+                    server.kill()
+                    server.wait()
+                    time.sleep(GRACE)
 
     @contextlib.contextmanager
     def _forwarded(self, path: str, remote: str, deadline: float) -> Generator[None]:

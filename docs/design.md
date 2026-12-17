@@ -989,8 +989,10 @@ the next writer tries the stop again.
 
 These failures have fixed exits:
 
-- **The owner restarts.** An owner that stops starts no new write, and leaves
-  the phone to the first run of the next owner. Leases end with their connections. A handoff, a
+- **The owner restarts.** An owner that stops starts no new run, op, or
+  return home, and leaves the phone to the first run of the next owner. A run
+  that already writes may finish. systemd starts the next owner only after it
+  ended every process of the last one. Leases end with their connections. A handoff, a
   drain toward one, and `returning` are stored in the state directory with
   their deadlines, so the owner resumes them after a restart. An adapter then
   does not write while an operator works, and does not get a lease before the

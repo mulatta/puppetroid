@@ -102,7 +102,6 @@ else:
             del answer["result"]
             answer["error"] = {"code": -32001, "message": "UiObjectNotFoundException"}
         body = json.dumps(answer, ensure_ascii=False).encode()
-        head = b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(body)
         odd = {"null": b"null", "empty": b"{}", "other": b'{"id": 7, "result": 1}'}
         body = odd.get(request["method"], body)
         head = b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(body)

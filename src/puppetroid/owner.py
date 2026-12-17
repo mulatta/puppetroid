@@ -415,7 +415,11 @@ class Owner:
         first = self.ready is None
         new = ready - (self.ready or set())
         self.ready = ready
+        before = self.connected
         names = self._match_phones()
+        for name in before - self.connected:
+            if self.turns[name].serving:
+                self.turns[name].server_may_run()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
@@ -443,18 +447,12 @@ class Owner:
                 self.request(name, "panel")
 
     async def _reconcile(self, name: str) -> None:
-        desired = self.devices.get(name)
-        if desired is None:
+        if name not in self.devices:
             return
-        reverts = self.reverts.setdefault(name, Reverts())
-        hold = frozenset() if name in self.forced else reverts.held()
-        self.forced.discard(name)
-        config_hash = self.config_hash
-        try:
-            findings = await self._run_once(name, desired, hold)
-        except Stopping:
-            return
-        self._record(name, config_hash, findings)
+        with contextlib.suppress(Stopping):
+            ran = await self._run_once(name)
+            if ran is not None:
+                self._record(name, *ran)
 
     def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
         now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -462,11 +460,17 @@ class Owner:
         self._write_status(name)
         self._touch()
 
-    async def _run_once(
-        self, name: str, desired: Desired, hold: frozenset[str]
-    ) -> list[Finding]:
+    async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
+        config_hash = self.config_hash
         try:
             await self._confirm_stop(name)
+            desired = self.devices.get(name)
+            if desired is None:
+                return None
+            config_hash = self.config_hash
+            reverts = self.reverts.setdefault(name, Reverts())
+            hold = frozenset() if name in self.forced else reverts.held()
+            self.forced.discard(name)
             outcome = await self._write(self.run, name, desired, hold)
         except PhoneGone as e:
             outcome = Outcome([e.finding], observed=False)
@@ -484,7 +488,7 @@ class Owner:
             self.panel_failed.add(name)
         else:
             self.panel_failed.discard(name)
-        return findings
+        return config_hash, findings
 
     def _write_status(self, name: str) -> None:
         ran = self.ran[name]
