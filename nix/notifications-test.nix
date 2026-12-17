@@ -191,6 +191,8 @@ testers.runNixOSTest {
     with subtest("an adapter that restarts receives what it did not acknowledge"):
         post("keep", "keep-1")
         machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 1 ]", timeout=30)
+        post("later", "later-1")
+        machine.wait_until_succeeds(f"[ $({received('later-1')}) -ge 1 ]", timeout=30)
         machine.succeed("systemctl restart test-adapter.service")
         machine.wait_until_succeeds(f"[ $({received('keep-1')}) -eq 2 ]", timeout=60)
 

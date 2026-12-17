@@ -2,12 +2,15 @@ import json
 import socket
 import sys
 import time
+from pathlib import Path
 
 log_path, test_package = sys.argv[1], sys.argv[2]
 connection = socket.socket(socket.AF_UNIX)
 connection.connect("/run/puppetroid/owner.sock")
 stream = connection.makefile("rwb")
 backlog = []
+restarted = Path(log_path).exists()
+holding = False
 counter = 0
 
 
@@ -38,7 +41,13 @@ record({"subscribed": time.time()})
 while True:
     event = backlog.pop(0) if backlog else json.loads(stream.readline())
     record(
-        {"received": time.time(), "package": event["package"], "text": event["text"]}
+        {
+            "received": time.time(),
+            "package": event["package"],
+            "text": event["text"],
+            "session": event["session"],
+            "seq": event["seq"],
+        }
     )
     if event["package"] == test_package:
         record(
@@ -52,5 +61,7 @@ while True:
                 )
             }
         )
-    if not str(event["text"]).startswith("keep"):
+    if event["text"] == "keep-1" and not restarted:
+        holding = True
+    if not holding:
         call("notifications.ack", session=event["session"], seq=event["seq"])
