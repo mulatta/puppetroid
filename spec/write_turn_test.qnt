@@ -202,4 +202,56 @@ module chosen {
       .then(restoreEnd("d1"))
       .then(drainDone("d1"))
       .expect(devices.get("d1").turn == Idle)
+
+  run replugDuringRestoreRestoresAgainTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .fail()
+
+  run replugDuringRestoreReachesIdleTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
+      .then(restoreEnd("d1"))
+      .then(stopServer("d1"))
+      .then(restoreStart("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .expect(devices.get("d1").turn == Idle)
+
+  run stopWaitsForRestoreTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
+      .then(stopServer("d1"))
+      .fail()
+
+  run stopWaitsForReconcileTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
+      .then(stopServer("d1"))
+      .fail()
+
+  run stopWaitsForOpTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
+      .then(stopServer("d1"))
+      .fail()
 }

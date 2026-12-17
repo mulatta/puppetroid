@@ -99,7 +99,8 @@ module write_turn {
   pure def applyOpAbandon(s: DeviceState, a: Adapter, confirm: bool): DeviceState =
     { ...s, awaited: s.awaited.exclude(Set(a)), unconfirmed: confirm }
 
-  pure def canStopServer(s: DeviceState): bool = s.unconfirmed and s.connected
+  pure def canStopServer(s: DeviceState): bool =
+    s.unconfirmed and s.connected and s.awaited == Set() and not(s.restoreOp) and not(s.reconcileOp)
   pure def applyStopServer(s: DeviceState): DeviceState =
     { ...s, awaited: Set(), onPhone: 0, unconfirmed: false }
 
@@ -137,7 +138,7 @@ module write_turn {
 
   pure def canRestoreEnd(s: DeviceState): bool = s.restoreOp
   pure def applyRestoreEnd(s: DeviceState): DeviceState =
-    { ...s, restoreOp: false, owesRestore: s.owesRestore and not(s.connected) }
+    { ...s, restoreOp: false, owesRestore: s.owesRestore and not(s.canWrite()) }
 
   pure def canRestoreFail(s: DeviceState): bool =
     s.owesRestore and not(s.restoreOp) and s.awaited == Set() and s.connected
@@ -260,7 +261,7 @@ module write_turn {
   }
 
   action restoreEndConnected(d: Device): bool = all {
-    devices.get(d).connected,
+    devices.get(d).canWrite(),
     restoreEnd(d),
   }
 
