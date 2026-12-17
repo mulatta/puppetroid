@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import threading
 import unittest
@@ -146,6 +147,45 @@ class OwnerRuns(unittest.TestCase):
         asyncio.run(go())
         self.assertEqual(self.runs, ["phone"])
         self.assertIn("configError", self.status())
+
+    def test_a_status_that_cannot_be_written_does_not_stop_the_next_device(self):
+        two = json.dumps({"version": 1, "devices": {"phone": {}, "tablet": {}}})
+        self.config.write_text(two)
+
+        async def go():
+            owner = self.owner()
+            owner.request_all("interval")
+            await owner.settle()
+            first, second = owner.devices
+            shutil.rmtree(self.state / first)
+            (self.state / first).write_text("not a directory")
+            status = self.state / second / "status.json"
+            self.config.write_text("{")
+            self.assertFalse(owner.load())
+            self.assertIn("configError", json.loads(status.read_text()))
+            self.config.write_text(two)
+            self.assertTrue(owner.load())
+            self.assertNotIn("configError", json.loads(status.read_text()))
+
+        asyncio.run(go())
+
+    def test_a_device_that_left_the_config_gets_no_status_after_a_bad_reload(self):
+        async def go():
+            owner = self.owner()
+            owner.request_all("interval")
+            await owner.settle()
+            self.config.write_text(json.dumps({"version": 1}))
+            owner.load()
+            (self.state / "phone" / "status.json").unlink()
+            self.config.write_text("{")
+            owner.load()
+
+        asyncio.run(go())
+        self.assertFalse((self.state / "phone" / "status.json").exists())
+
+    def test_the_first_load_writes_no_status(self):
+        self.owner()
+        self.assertFalse(self.state.exists())
 
     def test_a_failing_run_is_recorded_and_the_owner_goes_on(self):
         def broken(name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
