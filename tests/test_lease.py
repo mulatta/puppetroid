@@ -270,6 +270,29 @@ class Reload(OnePhone):
         await self.owner.settle()
         self.assertNotIn("reconcile", self.phone.log)
 
+    async def test_a_run_after_a_reboot_follows_the_config_of_its_time(self):
+        ran: list[Desired] = []
+        self.owner.run = lambda name, desired, hold: ran.append(desired) or Outcome([])
+        self.phone.hold("stop")
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        await self.logged("stop")
+        self.config.write_text(config(idleScreen=None))
+        self.owner.load()
+        self.phone.release()
+        await self.owner.settle()
+        self.assertEqual([desired.idle_screen for desired in ran], [None])
+
+    async def test_a_drain_with_nothing_left_to_restore_stops_waiting(self):
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        adapter = await self.leased()
+        await adapter.call("lease.close")
+        await asyncio.sleep(0.05)
+        self.config.write_text(config(idleScreen=None))
+        self.owner.load()
+        await asyncio.wait_for(self.owner.settle(), 1)
+
 
 class Order(OnePhone):
     async def test_a_lease_waits_while_reconcile_runs(self):
@@ -523,7 +546,7 @@ class Drain(OnePhone):
         adapter = await self.leased()
         await adapter.call("lease.close")
         await self.owner.settle()
-        self.assertEqual(self.phone.log, ["home", "home", "reconcile"])
+        self.assertEqual(self.phone.log, ["home", "stop", "home", "reconcile"])
 
     async def test_a_phone_without_a_serial_does_not_keep_the_turn(self):
         def home(name: str) -> None:
@@ -544,7 +567,7 @@ class Drain(OnePhone):
         self.phone.plugged = True
         self.owner.on_devices(PLUGGED)
         await self.owner.settle()
-        self.assertEqual(self.phone.log, ["home", "reconcile"])
+        self.assertEqual(self.phone.log, ["stop", "home", "reconcile"])
 
     async def test_an_unplugged_phone_is_restored_before_anyone_else_writes(self):
         adapter = await self.leased()
@@ -632,6 +655,18 @@ class Unconfirmed(OnePhone):
         await adapter.call("test.call", method="type", timeout=5)
         self.assertEqual(self.phone.log, ["start", "tap", "stop", "start", "type"])
 
+    async def test_a_reconnect_during_an_op_starts_a_new_server(self):
+        self.phone.hold("tap")
+        adapter = await self.leased()
+        tap = self.start(adapter, "test.call", method="tap", timeout=5)
+        await self.logged("start", "tap")
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.phone.release()
+        self.assertTrue((await tap)["ok"])
+        await adapter.call("test.call", method="type", timeout=5)
+        self.assertEqual(self.phone.log[3:], ["stop", "start", "type"])
+
     async def test_an_error_answer_keeps_the_server(self):
         adapter = await self.leased()
         self.phone.answers_error = {"tap"}
@@ -675,6 +710,17 @@ class Unconfirmed(OnePhone):
         self.phone.fails = set()
         await adapter.call("test.call", method="tap", timeout=5)
         self.assertEqual(self.phone.log, ["stop", "start", "tap"])
+
+
+class Status(OnePhone):
+    async def test_a_status_that_cannot_be_written_still_tells_who_waits(self):
+        self.owner.ran.clear()
+        adapter = await self.adapter()
+        ready = self.start(adapter, "device.wait_ready")
+        await asyncio.sleep(0.05)
+        with mock.patch.object(owner_module, "write_status", side_effect=OSError):
+            self.owner.request_all("interval")
+            self.assertTrue((await asyncio.wait_for(ready, 2))["ok"])
 
 
 class OwnerStart(OnePhone):

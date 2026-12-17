@@ -137,10 +137,10 @@ module write_turn {
 
   pure def canRestoreEnd(s: DeviceState): bool = s.restoreOp
   pure def applyRestoreEnd(s: DeviceState): DeviceState =
-    { ...s, restoreOp: false, owesRestore: false }
+    { ...s, restoreOp: false, owesRestore: s.owesRestore and not(s.connected) }
 
   pure def canRestoreFail(s: DeviceState): bool =
-    s.owesRestore and not(s.restoreOp) and s.connected
+    s.owesRestore and not(s.restoreOp) and s.awaited == Set() and s.connected
   pure def applyRestoreFail(s: DeviceState): DeviceState = { ...s, owesRestore: false }
 
   pure def canDrainDone(s: DeviceState): bool = match s.turn {
@@ -254,6 +254,11 @@ module write_turn {
   action restoreEnd(d: Device): bool = all {
     canRestoreEnd(devices.get(d)),
     update(d, applyRestoreEnd(devices.get(d))),
+  }
+
+  action restoreEndConnected(d: Device): bool = all {
+    devices.get(d).connected,
+    restoreEnd(d),
   }
 
   action restoreFail(d: Device): bool = all {
@@ -373,6 +378,7 @@ module write_turn {
       strongFair(stopServer(d), devices),
       strongFair(restoreStart(d), devices),
       strongFair(restoreEnd(d), devices),
+      strongFair(restoreEndConnected(d), devices),
       strongFair(drainDone(d), devices),
       strongFair(handoffEnd(d), devices),
       weakFair(plug(d), devices),

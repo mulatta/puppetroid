@@ -49,6 +49,7 @@ class DeviceTurn:
     holder: Lease | None = None
     waiting: deque[Party] = field(default_factory=deque)
     server: Server = Server.UNKNOWN
+    connection: int = 0
 
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
@@ -109,8 +110,14 @@ class DeviceTurn:
     def server_may_run(self) -> None:
         self.server = Server.UNKNOWN
 
-    def server_started(self) -> None:
-        self.server = Server.SERVING
+    def server_started(self, connection: int) -> None:
+        if connection == self.connection:
+            self.server = Server.SERVING
 
-    def server_stopped(self) -> None:
-        self.server = Server.STOPPED
+    def server_stopped(self, connection: int) -> None:
+        if connection == self.connection:
+            self.server = Server.STOPPED
+
+    def disconnected(self) -> None:
+        self.connection += 1
+        self.server = Server.UNKNOWN

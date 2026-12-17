@@ -344,16 +344,18 @@ class Owner:
                 turn.require(lease)
                 lease.used = True
                 turn.server_may_run()
+                connection = turn.connection
                 await self._write(server.start)
-                turn.server_started()
+                turn.server_started(connection)
                 turn.require(lease)
             turn.server_may_run()
+            connection = turn.connection
             try:
                 result = await self._write(server.call, method, params, timeout)
             except MethodFailed:
-                turn.server_started()
+                turn.server_started(connection)
                 raise
-            turn.server_started()
+            turn.server_started(connection)
             return result
 
     async def _write[**P, T](
@@ -371,15 +373,14 @@ class Owner:
         turn = self.turns[name]
         if turn.unconfirmed:
             turn.server_may_run()
+            connection = turn.connection
             await self._write(self.servers[name].stop)
-            turn.server_stopped()
+            turn.server_stopped(connection)
 
     async def _drain(self, lease: Lease) -> None:
         name = lease.device
         async with lease.ops:
-            if not lease.used and not self._restores(name):
-                return
-            while True:
+            while lease.used or self._restores(name):
                 changed = self.changed
                 try:
                     await self._confirm_stop(name)
@@ -418,8 +419,7 @@ class Owner:
         before = self.connected
         names = self._match_phones()
         for name in before - self.connected:
-            if self.turns[name].serving:
-                self.turns[name].server_may_run()
+            self.turns[name].disconnected()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
@@ -457,8 +457,8 @@ class Owner:
     def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
         now = datetime.now(UTC).isoformat(timespec="seconds")
         self.ran[name] = Ran(config_hash, now, findings)
-        self._write_status(name)
         self._touch()
+        self._write_status(name)
 
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
         config_hash = self.config_hash

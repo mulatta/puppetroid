@@ -156,6 +156,24 @@ module chosen {
       .then(drainDone("d1"))
       .fail()
 
+  run unplugDuringRestoreRestoresAgainTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(unplug("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .fail()
+
+  run restoreWaitsForOpTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreFail("d1"))
+      .fail()
+
   run unpluggedRestoreCannotFailTest =
     init
       .then(leaseOpen("a1"))

@@ -972,8 +972,8 @@ stopped the server:
    down, the event changes nothing on the screen.
 4. It removes the forward.
 
-A device is unconfirmed from the owner's start, and from each start of a
-server, until this stop succeeds. A reconcile run, a phone op that has no
+A device is unconfirmed from the owner's start, from each disconnect, and from
+each start of a server, until this stop succeeds. A reconcile run, a phone op that has no
 server from its own lease, and the return to `idleScreen` each do the stop
 first on an unconfirmed device. When a step fails, they write nothing. A
 reconcile run then records `COMMAND_FAILED`, and an op returns an error.
@@ -1019,7 +1019,8 @@ for every order of events:
 - After a handoff, no adapter gets a lease before one reconcile run ends.
 - Every state other than `idle` reaches `idle`, provided that each timeout
   passes, each running adb command ends, the uiautomator server can be stopped,
-  and an unplugged phone comes back.
+  and an unplugged phone comes back and stays long enough for one return to
+  `idleScreen`.
 
 `spec/write_turn.qnt` models the write turn in Quint, and the flake check
 `spec` checks the first two properties with TLC for two devices and two
