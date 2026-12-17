@@ -313,6 +313,38 @@ class Reload(OnePhone):
         self.owner.load()
         await asyncio.wait_for(self.owner.settle(), 1)
 
+    async def lease_ends_unplugged(self) -> dict[str, Any]:
+        adapter = await self.leased()
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        await adapter.call("lease.close")
+        await self.until(lambda: self.status()["findings"] != [])
+        return self.status()
+
+    async def phone_comes_back(self) -> None:
+        self.phone.plugged = True
+        self.owner.on_devices(PLUGGED)
+        await self.owner.settle()
+
+    async def test_a_bad_reload_is_in_the_status_while_a_drain_waits(self):
+        before = await self.lease_ends_unplugged()
+        self.config.write_text("{")
+        self.assertFalse(self.owner.load())
+        status = self.status()
+        self.assertIn(str(self.config), status.pop("configError", ""))
+        self.assertEqual(status, before)
+        await self.phone_comes_back()
+
+    async def test_a_good_reload_clears_the_error_while_a_drain_waits(self):
+        self.config.write_text("{")
+        self.assertFalse(self.owner.load())
+        before = await self.lease_ends_unplugged()
+        self.assertIn(str(self.config), before.pop("configError"))
+        self.config.write_text(config(leaseTimeout=7))
+        self.assertTrue(self.owner.load())
+        self.assertEqual(self.status(), before)
+        await self.phone_comes_back()
+
 
 class Order(OnePhone):
     async def test_a_lease_waits_while_reconcile_runs(self):

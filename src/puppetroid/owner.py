@@ -7,7 +7,7 @@ import signal
 import socket
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Generator
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -116,6 +116,14 @@ def write_status(directory: Path, status: dict[str, object]) -> None:
     temporary.replace(directory / "status.json")
 
 
+@contextlib.contextmanager
+def unwritten_status_logged(name: str) -> Generator[None]:
+    try:
+        yield
+    except OSError as e:
+        log(f"{name}: status.json was not written: {e}")
+
+
 class Stopping(LeaseError):
     pass
 
@@ -169,6 +177,7 @@ class Owner:
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
+            self._refresh_status()
             return False
         self.devices = config.devices
         self.adapters = config.adapters
@@ -195,7 +204,13 @@ class Owner:
         self._end_unregistered()
         self._sync_links()
         self._touch()
+        self._refresh_status()
         return True
+
+    def _refresh_status(self) -> None:
+        for name in self.devices:
+            with unwritten_status_logged(name):
+                self._status_changed(name)
 
     def _check_serials(self, names: AbstractSet[str]) -> None:
         known: dict[str, str] = {}
@@ -405,10 +420,8 @@ class Owner:
                     ran = self.ran.get(name)
                     if ran is None or ran.findings != [e.finding]:
                         config_hash = ran.config_hash if ran else self.config_hash
-                        try:
+                        with unwritten_status_logged(name):
                             self._record(name, config_hash, [e.finding])
-                        except OSError as failed:
-                            log(f"{name}: status.json was not written: {failed}")
                 except (CommandFailed, ValueError, OSError) as e:
                     if changed.is_set():
                         continue
