@@ -549,8 +549,8 @@ def apply(device: Device, action: Action) -> None: ...
 A phone that connects while its lease is open keeps its panel lit until the
 lease ends, because setting the panel is a write like any other. Its
 `status.json` also keeps the result of the run before the lease. A lease that
-ends on an unplugged phone holds the turn until the phone is back, so
-`status.json` does not say `DEVICE_GONE` in that time.
+ends on an unplugged phone holds the turn until the phone is back. In that
+time the owner writes `DEVICE_GONE` to `status.json` without a run.
 
 When a read fails, other than the read of an app op, the run ends with
 `COMMAND_FAILED` for the device. The result also keeps the finding of each

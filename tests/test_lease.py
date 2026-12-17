@@ -352,6 +352,19 @@ class Drain(OnePhone):
         await self.owner.settle()
         self.assertEqual(self.phone.log, ["start", "tap", "stop", "home", "reconcile"])
 
+    async def test_status_says_that_the_phone_is_gone_while_a_lease_ends(self):
+        adapter = await self.leased()
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        await adapter.call("lease.close")
+        await self.until(lambda: self.status()["findings"] != [])
+        [finding] = self.status()["findings"]
+        self.assertEqual((finding["path"], finding["reason"]), ("", "DEVICE_GONE"))
+        self.phone.plugged = True
+        self.owner.on_devices(PLUGGED)
+        await self.owner.settle()
+        self.assertEqual(self.status()["findings"], [])
+
     async def test_a_phone_that_goes_before_the_owner_hears_of_it_is_restored(self):
         adapter = await self.leased()
         self.phone.plugged = False

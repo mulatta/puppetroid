@@ -318,9 +318,11 @@ class Owner:
                     if self.turns[name].owes_restore:
                         await asyncio.to_thread(self.home, name)
                     return
-                except PhoneGone:
+                except PhoneGone as e:
                     if name not in self.devices:
                         return
+                    if name in self.ran and self.ran[name].findings != [e.finding]:
+                        self._record(name, self.ran[name].config_hash, [e.finding])
                 except (CommandFailed, ValueError, OSError) as e:
                     log(f"{name}: the phone was not restored after the lease: {e}")
                     return
@@ -377,6 +379,9 @@ class Owner:
         self.forced.discard(name)
         config_hash = self.config_hash
         findings = await self._run_once(name, desired, hold)
+        self._record(name, config_hash, findings)
+
+    def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
         time = datetime.now(UTC).isoformat(timespec="seconds")
         self.ran[name] = Ran(config_hash, time, findings)
         self._write_status(name)
