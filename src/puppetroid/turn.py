@@ -1,4 +1,6 @@
 import asyncio
+import math
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -31,7 +33,11 @@ class Lease:
     ops: asyncio.Lock = field(default_factory=asyncio.Lock)
     ended: str | None = None
     used: bool = False
+    expires: float = math.inf
+    timer: asyncio.TimerHandle | None = None
 
+
+TIMED_OUT = "the lease timed out"
 
 RECONCILE: Literal["reconcile"] = "reconcile"
 type Party = Lease | Literal["reconcile"]
@@ -42,7 +48,6 @@ class DeviceTurn:
     state: State = State.IDLE
     holder: Lease | None = None
     waiting: deque[Party] = field(default_factory=deque)
-    owes_restore: bool = False
     server: Server = Server.UNKNOWN
 
     def ask(self, party: Party) -> None:
@@ -64,23 +69,26 @@ class DeviceTurn:
     def require(self, lease: Lease) -> None:
         if self.state is not State.LEASED or self.holder is not lease:
             raise LeaseError(lease.ended or "this op needs lease.open first")
+        if time.monotonic() >= lease.expires:
+            raise LeaseError(TIMED_OUT)
 
-    def end(self, lease: Lease, why: str, restore: bool) -> bool:
+    def end(self, lease: Lease, why: str) -> bool:
         if lease.ended:
             return False
         lease.ended = why
+        if lease.timer is not None:
+            lease.timer.cancel()
+            lease.timer = None
         if self.holder is not lease:
             self.waiting.remove(lease)
             lease.settled.set()
             return False
         self.state = State.DRAINING
-        self.owes_restore = restore
         return True
 
     def finish(self) -> None:
         self.state = State.IDLE
         self.holder = None
-        self.owes_restore = False
 
     def leases(self) -> list[Lease]:
         held = [self.holder] if self.holder else []

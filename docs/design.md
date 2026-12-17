@@ -84,7 +84,8 @@ puppetroid does not do these things:
   secret and credential reaches puppetroid through an environment variable.
 - An adb command that the owner gives up on also stops on the phone. Checked
   on one Android 14 phone over USB. Killing the adb client stops the command
-  within 2 seconds. Unplugging the cable stops it within 1 second. Killing the
+  within 2 seconds, so the owner waits that long after a timeout before it
+  goes on. Unplugging the cable stops it within 1 second. Killing the
   adb server leaves it running until a new server connects, and it is gone
   before the first command over that connection.
 
@@ -622,7 +623,8 @@ and does these things:
   on `SIGHUP` leaves the last one in use, and each `status.json` names the
   error until a config parses. A config that gives one serial two names fails
   too, and a device that is renamed needs a restart of the owner, so one phone
-  never has two write turns. On `nixos-rebuild switch`, systemd sends `SIGHUP`
+  never has two write turns. A serial that is one of adb's selectors, such as
+  `model:`, fails as well. On `nixos-rebuild switch`, systemd sends `SIGHUP`
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.

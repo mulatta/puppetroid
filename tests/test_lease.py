@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import gc
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -17,11 +19,12 @@ from fakeserver import FakeServer
 
 from puppetroid import owner as owner_module
 from puppetroid import socket as socket_module
-from puppetroid.model import Desired
+from puppetroid.adb import PhoneGone
+from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Owner
-from puppetroid.reconcile import Outcome
+from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.socket import listen
-from puppetroid.turn import Lease
+from puppetroid.turn import Lease, LeaseError
 
 SERIAL = "TESTSERIAL01"
 PLUGGED = {SERIAL: "device"}
@@ -219,6 +222,30 @@ class Reload(OnePhone):
                 self.assertEqual(list(self.owner.devices), ["phone"])
                 self.assertNotIn(SERIAL, self.owner.config_error or "")
 
+    async def test_a_selector_that_is_no_serial_is_a_config_error(self):
+        self.enterContext(
+            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_OTHER": "model:Example"})
+        )
+        self.config.write_text(json.dumps({"version": 1, "devices": {"other": {}}}))
+        self.assertFalse(self.owner.load())
+
+    async def test_a_restore_follows_the_config_of_its_time(self):
+        for devices in ({}, {"phone": {"idleScreen": None}}):
+            with self.subTest(devices=devices):
+                self.config.write_text(config())
+                self.owner.load()
+                self.phone.log.clear()
+                adapter = await self.leased()
+                await adapter.call("test.call", method="tap", timeout=5)
+                self.phone.hold("stop")
+                await adapter.call("lease.close")
+                await self.logged("start", "tap", "stop")
+                self.config.write_text(json.dumps({"version": 1, "devices": devices}))
+                self.owner.load()
+                self.phone.release()
+                await self.owner.settle()
+                self.assertNotIn("home", self.phone.log)
+
 
 class Order(OnePhone):
     async def test_a_lease_waits_while_reconcile_runs(self):
@@ -372,6 +399,28 @@ class End(OnePhone):
         owner.close_lease(lease)
         await asyncio.wait_for(owner.settle(), 1)
 
+    async def test_an_op_past_the_timeout_is_not_sent_before_the_timer_runs(self):
+        lease = Lease("phone", "test", 1)
+        await self.owner.open_lease(lease, 0)
+        await self.owner.call(lease, "tap", [])
+        late = asyncio.create_task(self.owner.call(lease, "type", []))
+        await asyncio.sleep(0)
+        threading.Event().wait(1.1)
+        with self.assertRaisesRegex(LeaseError, "timed out"):
+            await late
+        await self.owner.settle()
+        self.assertNotIn("type", self.phone.log)
+
+    async def test_an_ended_lease_is_not_kept_until_its_timeout(self):
+        lease = Lease("phone", "test", 60)
+        await self.owner.open_lease(lease, 0)
+        self.owner.close_lease(lease)
+        await self.owner.settle()
+        kept = weakref.ref(lease)
+        del lease
+        gc.collect()
+        self.assertIsNone(kept())
+
 
 class Drain(OnePhone):
     async def test_the_end_waits_for_a_running_op(self):
@@ -435,6 +484,31 @@ class Drain(OnePhone):
         self.assertFalse((await tap)["ok"])
         await self.owner.settle()
         self.assertEqual(self.phone.log[2:], ["stop", "stop ended", "home"])
+
+    async def test_a_restore_that_a_reconnect_broke_is_tried_again(self):
+        def home(name: str) -> None:
+            self.phone.restore()
+            if self.phone.log.count("home") == 1:
+                self.loop.call_soon_threadsafe(self.owner.on_devices, {})
+                self.loop.call_soon_threadsafe(self.owner.on_devices, PLUGGED)
+                time.sleep(0.05)
+                raise CommandFailed("device offline")
+
+        self.loop = asyncio.get_running_loop()
+        self.owner.home = home
+        adapter = await self.leased()
+        await adapter.call("lease.close")
+        await self.owner.settle()
+        self.assertEqual(self.phone.log, ["home", "home", "reconcile"])
+
+    async def test_a_phone_without_a_serial_does_not_keep_the_turn(self):
+        def home(name: str) -> None:
+            raise PhoneGone(name, Finding("", Reason.NO_SERIAL))
+
+        self.owner.home = home
+        adapter = await self.leased()
+        await adapter.call("lease.close")
+        await asyncio.wait_for(self.owner.settle(), 1)
 
     async def test_a_status_that_cannot_be_written_does_not_skip_the_restore(self):
         adapter = await self.leased()
@@ -610,6 +684,41 @@ class OwnerStart(OnePhone):
         await owner.settle()
         self.assertEqual(self.phone.log, [])
         self.assertEqual(self.status()["findings"][0]["reason"], "DEVICE_GONE")
+
+
+class OwnerStopping(OnePhone):
+    async def test_an_op_that_waits_for_the_server_is_not_sent(self):
+        self.phone.hold("start")
+        adapter = await self.leased()
+        tap = self.start(adapter, "test.call", method="tap", timeout=5)
+        await self.logged("start")
+        self.owner.stop()
+        self.phone.release()
+        self.assertFalse((await tap)["ok"])
+        self.assertNotIn("tap", self.phone.log)
+
+    async def test_a_drain_that_waits_for_the_stop_presses_nothing(self):
+        adapter = await self.leased()
+        await adapter.call("test.call", method="tap", timeout=5)
+        self.phone.hold("stop")
+        await adapter.call("lease.close")
+        await self.logged("start", "tap", "stop")
+        self.owner.stop()
+        self.phone.release()
+        await self.owner.settle()
+        self.assertNotIn("home", self.phone.log)
+
+    async def test_a_run_that_waits_for_the_stop_does_not_start(self):
+        self.owner.turns["phone"].server_may_run()
+        self.phone.hold("stop")
+        self.owner.request_all("interval")
+        await self.logged("stop")
+        before = self.status()
+        self.owner.stop()
+        self.phone.release()
+        await self.owner.settle()
+        self.assertNotIn("reconcile", self.phone.log)
+        self.assertEqual(self.status(), before)
 
 
 class OwnerStop(unittest.TestCase):

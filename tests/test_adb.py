@@ -72,6 +72,7 @@ class AdbCommands(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(CommandFailed) as raised:
             self.adb.shell("slow")
+        self.assertGreater(time.monotonic() - started, 2.5)
         self.assertLess(time.monotonic() - started, 5)
         self.assertIn("timed out", str(raised.exception))
         self.assertNotIn(SERIAL, str(raised.exception))

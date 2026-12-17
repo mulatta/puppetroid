@@ -264,10 +264,11 @@ class Stop(OnePhone):
         self.assertIn(["kill"], self.log())
 
     def test_it_leaves_other_processes_alone(self):
-        other = f"app_process / {MAIN}.Other"
-        (self.root / "processes" / str(os.getpid())).write_text(other)
-        self.server.stop()
-        self.assertEqual(self.running(), [other])
+        for other in (f"app_process / {MAIN}.Other", f"logcat -s {MAIN}"):
+            with self.subTest(other=other):
+                (self.root / "processes" / str(os.getpid())).write_text(other)
+                self.server.stop()
+                self.assertEqual(self.running(), [other])
         self.assertNotIn(["kill"], self.log())
 
     def test_twice_is_the_same_as_once(self):

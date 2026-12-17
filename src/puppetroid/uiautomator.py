@@ -26,6 +26,12 @@ class MethodFailed(CommandFailed):
 
 def _post(path: str, body: bytes, timeout: float) -> bytearray:
     deadline = time.monotonic() + timeout
+
+    def left() -> float:
+        if (seconds := deadline - time.monotonic()) <= 0:
+            raise TimeoutError
+        return seconds
+
     head = (
         "POST /jsonrpc/0 HTTP/1.1\r\n"
         "Host: phone\r\n"
@@ -37,10 +43,10 @@ def _post(path: str, body: bytes, timeout: float) -> bytearray:
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(timeout)
         connection.connect(path)
-        connection.settimeout(max(deadline - time.monotonic(), 0))
+        connection.settimeout(left())
         connection.sendall(head.encode() + body)
         while True:
-            connection.settimeout(max(deadline - time.monotonic(), 0))
+            connection.settimeout(left())
             chunk = connection.recv(65536)
             if not chunk:
                 break
@@ -52,7 +58,7 @@ def _pids(phone: Adb) -> list[str]:
     header, *rows = phone.shell("ps", "-A", "-o", "PID,ARGS").splitlines() or [""]
     if header.split() != ["PID", "ARGS"] or not rows:
         raise CommandFailed(f"{phone.name}: ps printed no process list")
-    return [row.split()[0] for row in rows if MAIN in row.split()]
+    return [row.split()[0] for row in rows if row.split()[2:4] == ["/", MAIN]]
 
 
 def _wait_gone(phone: Adb) -> list[str]:

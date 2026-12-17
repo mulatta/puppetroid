@@ -28,7 +28,7 @@ class Order(unittest.TestCase):
         turn.ask(RECONCILE)
         turn.ask(RECONCILE)
         self.assertIsNone(turn.grant())
-        turn.end(first, "closed", restore=False)
+        turn.end(first, "closed")
         self.assertIsNone(turn.grant())
         turn.finish()
         self.assertEqual(turn.grant(), RECONCILE)
@@ -42,7 +42,7 @@ class Order(unittest.TestCase):
         turn.grant()
         turn.ask(RECONCILE)
         turn.ask(second)
-        turn.end(first, "closed", restore=False)
+        turn.end(first, "closed")
         turn.finish()
         self.assertEqual(turn.grant(), RECONCILE)
         turn.finish()
@@ -64,11 +64,10 @@ class Order(unittest.TestCase):
         turn.ask(RECONCILE)
         turn.grant()
         turn.ask(gone)
-        self.assertFalse(turn.end(gone, "the connection closed", restore=True))
+        self.assertFalse(turn.end(gone, "the connection closed"))
         turn.finish()
         self.assertIsNone(turn.grant())
         self.assertEqual(turn.state, State.IDLE)
-        self.assertFalse(turn.owes_restore)
 
 
 class Leases(unittest.TestCase):
@@ -83,7 +82,7 @@ class Leases(unittest.TestCase):
         turn.ask(second)
         with self.assertRaises(LeaseError):
             turn.require(second)
-        turn.end(first, "the lease timed out", restore=False)
+        turn.end(first, "the lease timed out")
         with self.assertRaisesRegex(LeaseError, "timed out"):
             turn.require(first)
 
@@ -92,14 +91,12 @@ class Leases(unittest.TestCase):
         first = lease()
         turn.ask(first)
         turn.grant()
-        self.assertTrue(turn.end(first, "the lease timed out", restore=True))
+        self.assertTrue(turn.end(first, "the lease timed out"))
         self.assertEqual(turn.state, State.DRAINING)
-        self.assertTrue(turn.owes_restore)
-        self.assertFalse(turn.end(first, "the connection closed", restore=True))
+        self.assertFalse(turn.end(first, "the connection closed"))
         self.assertEqual(first.ended, "the lease timed out")
         turn.finish()
         self.assertEqual(turn.state, State.IDLE)
-        self.assertFalse(turn.owes_restore)
 
 
 class Server(unittest.TestCase):

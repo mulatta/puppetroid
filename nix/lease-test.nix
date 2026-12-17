@@ -281,7 +281,9 @@ testers.runNixOSTest {
 
     with subtest("a CANCEL with no touch down changes nothing below the status bar"):
         def screen():
-            return machine.succeed(f"{adb} exec-out screencap | tail -c +{16 + 320 * 24 * 4 + 1} | sha256sum")
+            machine.succeed(f"{adb} exec-out screencap > /tmp/screen")
+            assert int(machine.succeed("stat -c %s /tmp/screen")) == 16 + 320 * 480 * 4
+            return machine.succeed(f"tail -c +{16 + 320 * 24 * 4 + 1} /tmp/screen | sha256sum")
 
         machine.sleep(3)
         before = screen()

@@ -6,6 +6,7 @@ import os
 import signal
 import socket
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
@@ -20,7 +21,7 @@ from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
-from .turn import RECONCILE, DeviceTurn, Lease, LeaseError
+from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
 from .uiautomator import CALL_TIMEOUT, MethodFailed, Uiautomator
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
@@ -34,6 +35,7 @@ SCHEDULED = frozenset({"interval", "panel"})
 
 PANEL_CHECK = 10
 RETRY = 1
+SELECTORS = ("model:", "product:", "device:", "usb:")
 
 
 def log(message: str) -> None:
@@ -107,6 +109,10 @@ def write_status(directory: Path, status: dict[str, object]) -> None:
     temporary = directory / ".status.json.tmp"
     temporary.write_text(json.dumps(status, indent=2) + "\n")
     temporary.replace(directory / "status.json")
+
+
+class Stopping(LeaseError):
+    pass
 
 
 class Owner:
@@ -188,6 +194,8 @@ class Owner:
         known: dict[str, str] = {}
         for name in sorted(names | self.turns.keys()):
             serial = os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}")
+            if serial and serial.startswith(SELECTORS):
+                raise ConfigError(f"devices.{name}: adb's selectors are no serial")
             if serial and serial in known:
                 raise ConfigError(
                     f"devices {known[serial]} and {name} are the same phone. "
@@ -269,8 +277,9 @@ class Owner:
             longest = self.lease_timeouts.get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
-            asyncio.get_running_loop().call_later(
-                party.timeout, self.end_lease, party, "the lease timed out"
+            party.expires = time.monotonic() + party.timeout
+            party.timer = asyncio.get_running_loop().call_later(
+                party.timeout, self.end_lease, party, TIMED_OUT
             )
         elif party is not None:
             self._hold(name, self._reconcile(name))
@@ -290,8 +299,9 @@ class Owner:
         self.turns[lease.device].ask(lease)
         self._advance(lease.device)
         try:
-            async with asyncio.timeout(wait):
-                await lease.settled.wait()
+            if wait != 0:
+                async with asyncio.timeout(wait):
+                    await lease.settled.wait()
         except TimeoutError:
             pass
         finally:
@@ -306,9 +316,7 @@ class Owner:
 
     def end_lease(self, lease: Lease, why: str) -> None:
         name = lease.device
-        desired = self.devices.get(name)
-        restore = desired is not None and desired.idle_screen is not None
-        if self.turns[name].end(lease, why, restore):
+        if self.turns[name].end(lease, why):
             log(f"{name}: lease of {lease.adapter} ended: {why}")
             self._hold(name, self._drain(lease))
 
@@ -331,46 +339,57 @@ class Owner:
         server = self.servers[lease.device]
         async with lease.ops:
             turn.require(lease)
-            if self.stopping:
-                raise LeaseError("the owner is stopping")
             if not turn.serving:
                 await self._confirm_stop(lease.device)
                 turn.require(lease)
                 lease.used = True
                 turn.server_may_run()
-                await asyncio.to_thread(server.start)
+                await self._write(server.start)
                 turn.server_started()
                 turn.require(lease)
             turn.server_may_run()
             try:
-                result = await asyncio.to_thread(server.call, method, params, timeout)
+                result = await self._write(server.call, method, params, timeout)
             except MethodFailed:
                 turn.server_started()
                 raise
             turn.server_started()
             return result
 
+    async def _write[**P, T](
+        self, work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        if self.stopping:
+            raise Stopping("the owner is stopping")
+        return await asyncio.to_thread(work, *args, **kwargs)
+
+    def _restores(self, name: str) -> bool:
+        desired = self.devices.get(name)
+        return desired is not None and desired.idle_screen is not None
+
     async def _confirm_stop(self, name: str) -> None:
         turn = self.turns[name]
         if turn.unconfirmed:
             turn.server_may_run()
-            await asyncio.to_thread(self.servers[name].stop)
+            await self._write(self.servers[name].stop)
             turn.server_stopped()
 
     async def _drain(self, lease: Lease) -> None:
         name = lease.device
         async with lease.ops:
-            if not lease.used and not self.turns[name].owes_restore:
+            if not lease.used and not self._restores(name):
                 return
-            while not self.stopping:
+            while True:
                 changed = self.changed
                 try:
                     await self._confirm_stop(name)
-                    if self.turns[name].owes_restore:
-                        await asyncio.to_thread(self.home, name)
+                    if self._restores(name):
+                        await self._write(self.home, name)
+                    return
+                except Stopping:
                     return
                 except PhoneGone as e:
-                    if name not in self.devices:
+                    if e.finding.reason is Reason.NO_SERIAL or name not in self.devices:
                         return
                     if name in self.ran and self.ran[name].findings != [e.finding]:
                         try:
@@ -378,6 +397,8 @@ class Owner:
                         except OSError as failed:
                             log(f"{name}: status.json was not written: {failed}")
                 except (CommandFailed, ValueError, OSError) as e:
+                    if changed.is_set():
+                        continue
                     log(f"{name}: the phone was not restored after the lease: {e}")
                     return
                 if name in self.connected:
@@ -429,12 +450,15 @@ class Owner:
         hold = frozenset() if name in self.forced else reverts.held()
         self.forced.discard(name)
         config_hash = self.config_hash
-        findings = await self._run_once(name, desired, hold)
+        try:
+            findings = await self._run_once(name, desired, hold)
+        except Stopping:
+            return
         self._record(name, config_hash, findings)
 
     def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
-        time = datetime.now(UTC).isoformat(timespec="seconds")
-        self.ran[name] = Ran(config_hash, time, findings)
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        self.ran[name] = Ran(config_hash, now, findings)
         self._write_status(name)
         self._touch()
 
@@ -443,7 +467,7 @@ class Owner:
     ) -> list[Finding]:
         try:
             await self._confirm_stop(name)
-            outcome = await asyncio.to_thread(self.run, name, desired, hold)
+            outcome = await self._write(self.run, name, desired, hold)
         except PhoneGone as e:
             outcome = Outcome([e.finding], observed=False)
         except (CommandFailed, ValueError, OSError) as e:

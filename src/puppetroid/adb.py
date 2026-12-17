@@ -19,6 +19,8 @@ INSTALL_TIMEOUT = 300
 # scrcpy's own client gives this server 10 s to answer.
 PANEL_TIMEOUT = 20
 UNFORWARD_TIMEOUT = 5
+# adbd stops a command within 2 s after its client dies.
+GRACE = 2
 PANEL_JAR = "/data/local/tmp/puppetroid-panel.jar"
 SET_DISPLAY_POWER = 10
 
@@ -51,6 +53,7 @@ class Adb:
                 timeout=TIMEOUT if timeout is None else timeout,
             )
         except subprocess.TimeoutExpired as e:
+            time.sleep(GRACE)
             raise CommandFailed(f"{self.name}: adb {args[0]} timed out") from e
 
     def _check(
