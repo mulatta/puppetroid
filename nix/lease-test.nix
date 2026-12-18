@@ -42,7 +42,18 @@ let
         }
 
 
+    async def test_shell(connection, args):
+        from .adb import reached
+
+        def run():
+            with reached(connection.held().device) as device:
+                return device.shell("sh", "-c", args["script"] + "\ntrue")
+
+        return {"lines": (await asyncio.to_thread(run)).splitlines()}
+
+
     OPS["test.call"] = test_call
+    OPS["test.shell"] = test_shell
   '';
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
@@ -171,7 +182,18 @@ testers.runNixOSTest {
 
     def adapter(*steps):
         output = machine.succeed(f"runuser -u test-adapter -- lease-adapter {shlex.quote(json.dumps(steps))}")
-        return [json.loads(line) for line in output.splitlines()]
+        batch = [json.loads(line) for line in output.splitlines()]
+        unexpected = [answer for answer in batch if answer["op"] == "unexpected"]
+        if unexpected:
+            host, phone = machine.succeed(f"date +%s; {adb} shell date +%s").split()
+            since = batch[0]["time"] + int(phone) - int(host) - 2
+            logcat = f"{adb} logcat -d -v threadtime -T {since:.3f}"
+            print(machine.succeed(f"{logcat} -b main,system,events,crash"))
+            print(machine.succeed(f"{logcat} -s PuppetroidTestApp"))
+        for answer in batch:
+            print(json.dumps(answer, ensure_ascii=False))
+        assert not unexpected, unexpected
+        return batch
 
     def start_adapter(name, *steps):
         machine.succeed(f"systemd-run --unit={name} -p User=test-adapter -p StandardOutput=file:/run/{name}.jsonl lease-adapter {shlex.quote(json.dumps(steps))}")
@@ -215,19 +237,16 @@ testers.runNixOSTest {
     with subtest("an op works in a lease, and the end of the lease stops the server and goes home"):
         show_test_app()
         field = {"mask": 0x10, "childOrSibling": [], "childOrSiblingSelector": [], "className": "android.widget.EditText"}
-        _, opened, device, typed, read, closed, late = adapter(
-            ["lease.open", {}],
-            info,
-            ["test.call", {"method": "setText", "params": [field, "안녕하세요"]}],
-            ["test.call", {"method": "getText", "params": [field]}],
-            ["lease.close", {}],
+        _, _, device, _, _, _, late = adapter(
+            ["lease.open", {}, {"timeout": 60}],
+            [*info, {}],
+            ["test.call", {"method": "setText", "params": [field, "안녕하세요"]}, {"value": True}],
+            ["test.call", {"method": "getText", "params": [field]}, {"value": "안녕하세요"}],
+            ["lease.close", {}, {}],
             info,
         )
-        assert opened["result"] == {"timeout": 60}, opened
         assert device["result"]["value"]["sdkInt"] == 34, device
-        assert typed["result"]["value"] is True, typed
-        assert read["result"]["value"] == "안녕하세요", read
-        assert closed["result"] == {} and not late["ok"], (closed, late)
+        assert not late["ok"], late
         wait_restored()
         assert machine.succeed(f"{adb} forward --list").strip() == ""
 
@@ -239,18 +258,18 @@ testers.runNixOSTest {
     pick = {"text": "고르기"}
     edit = {"class": "android.widget.EditText"}
     done = {"outcome": "done"}
+    met = {"met": True}
 
     def present(selector, timeout=20):
         return ["screen.wait", {"selector": selector, "until": "present", "timeout": timeout}]
 
     def in_app(*steps):
-        _, opened, started, *answers = adapter(
-            ["lease.open", {}],
-            ["app.start", {"package": "${testPackage}"}],
-            present(send),
+        _, _, _, *answers = adapter(
+            ["lease.open", {}, {}],
+            ["app.start", {"package": "${testPackage}"}, done],
+            [*present(send), met],
             *steps,
         )
-        assert opened["ok"] and started["result"] == done and answers[0]["result"]["met"], (opened, started, answers[0])
         return answers
 
     def by_id(read, name):
@@ -261,10 +280,10 @@ testers.runNixOSTest {
         korean = "안녕하세요, 값 입력"
         appeared, read, typed, read_back, tapped, echoed = in_app(
             ["screen.read", {}],
-            ["input.text", {"selector": text_field, "text": korean}],
+            ["input.text", {"selector": text_field, "text": korean}, done],
             ["screen.read", {}],
-            ["input.tap", {"selector": send}],
-            present({**shown, "text": korean}),
+            ["input.tap", {"selector": send}, done],
+            [*present({**shown, "text": korean}), met],
         )
         [button] = appeared["result"]["nodes"]
         assert (button["class"], button["text"], button["clickable"]) == ("android.widget.Button", "보내기", True), button
@@ -272,9 +291,8 @@ testers.runNixOSTest {
         assert 0 <= left < right <= 320 and 0 <= top < bottom <= 480, button
         assert by_id(read, "field")["text"] == "" and by_id(read, "shown")["text"] == "", read
         assert "끝" not in [node["text"] for node in read["result"]["nodes"]], read
-        assert typed["result"] == done and tapped["result"] == done, (typed, tapped)
         assert by_id(read_back, "field")["text"] == korean, read_back
-        assert echoed["result"]["met"] and [node["text"] for node in echoed["result"]["nodes"]] == [korean], echoed
+        assert [node["text"] for node in echoed["result"]["nodes"]] == [korean], echoed
         machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp | grep -q 'typed: {korean}$'")
         wait_restored()
 
@@ -282,12 +300,12 @@ testers.runNixOSTest {
         _, ambiguous, untouched, in_second, second, long_first, first, typed_within, typed_index, typed_any, missing, absent, read = in_app(
             ["input.tap", {"selector": pick}],
             present(picked, timeout=0),
-            ["input.tap", {"selector": {**pick, "within": {"desc": "둘째 줄"}}}],
-            present({**picked, "text": "second"}),
-            ["input.tap", {"selector": {**pick, "index": 0}, "long": True}],
-            present({**picked, "text": "first long"}),
-            ["input.text", {"selector": {**edit, "within": {"res_id": f"{ids}/second"}}, "text": "둘째"}],
-            ["input.text", {"selector": {**edit, "index": 1}, "text": "첫째"}],
+            ["input.tap", {"selector": {**pick, "within": {"desc": "둘째 줄"}}}, done],
+            [*present({**picked, "text": "second"}), met],
+            ["input.tap", {"selector": {**pick, "index": 0}, "long": True}, done],
+            [*present({**picked, "text": "first long"}), met],
+            ["input.text", {"selector": {**edit, "within": {"res_id": f"{ids}/second"}}, "text": "둘째"}, done],
+            ["input.text", {"selector": {**edit, "index": 1}, "text": "첫째"}, done],
             ["input.text", {"selector": edit, "text": "아무 데나"}],
             ["input.tap", {"selector": {"text": "없는 글"}}],
             ["app.start", {"package": "puppetroid.absent"}],
@@ -298,9 +316,6 @@ testers.runNixOSTest {
         assert [node["text"] for node in refused["nodes"]] == ["고르기", "고르기"], ambiguous
         assert refused["nodes"][0]["bounds"] != refused["nodes"][1]["bounds"], ambiguous
         assert [node["text"] for node in untouched["result"]["nodes"]] == [""], untouched
-        assert in_second["result"] == done and second["result"]["met"], (in_second, second)
-        assert long_first["result"] == done and first["result"]["met"], (long_first, first)
-        assert typed_within["result"] == done and typed_index["result"] == done, (typed_within, typed_index)
         assert (typed_any["result"]["reason"], len(typed_any["result"]["nodes"])) == ("ambiguous", 3), typed_any
         assert missing["result"] == {"outcome": "failed", "reason": "no_match"}, missing
         assert absent["result"] == {"outcome": "failed", "reason": "no_launcher"}, absent
@@ -312,17 +327,15 @@ testers.runNixOSTest {
         end = {"text": "끝"}
         appeared, hidden, swiped, revealed, back, left, closed, late = in_app(
             present(end, timeout=2),
-            ["input.swipe", {"from": {"x": 160, "y": 400}, "to": {"x": 160, "y": 150}, "ms": 300}],
-            present(end),
-            ["input.key", {"key": "back"}],
-            ["screen.wait", {"selector": {"package": "${testPackage}"}, "until": "absent", "timeout": 20}],
-            ["lease.close", {}],
+            ["input.swipe", {"from": {"x": 160, "y": 400}, "to": {"x": 160, "y": 150}, "ms": 300}, done],
+            [*present(end), met],
+            ["input.key", {"key": "back"}, done],
+            ["screen.wait", {"selector": {"package": "${testPackage}"}, "until": "absent", "timeout": 20}, met],
+            ["lease.close", {}, {}],
             ["screen.read", {}],
         )
         assert hidden["result"] == {"met": False, "nodes": []} and hidden["time"] - appeared["time"] >= 2, (appeared, hidden)
-        assert swiped["result"] == done and revealed["result"]["met"], (swiped, revealed)
-        assert back["result"] == done and left["result"] == {"met": True}, (back, left)
-        assert closed["ok"] and not late["ok"], (closed, late)
+        assert not late["ok"], late
         wait_restored()
 
     with subtest("without a lease every phone op is refused and nothing starts on the phone"):
