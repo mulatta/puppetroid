@@ -146,6 +146,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import hashlib
     import json
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
@@ -167,6 +168,39 @@ testers.runNixOSTest {
             "'/NotificationRecord\\(/ { inside = $0 ~ record } "
             "inside && /mIntercept=true/ { found = 1 } END { exit !found }'"
         )
+
+    def jpeg(size):
+        data = bytearray((i * 7 + (i >> 8) * 13) & 0xFF for i in range(size))
+        data[:3] = b"\xff\xd8\xff"
+        return hashlib.sha256(bytes(data)).hexdigest()
+
+    def post_pictures(names):
+        return float(machine.succeed(
+            "date +%s.%N; "
+            f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Picture --es pictures {names} >&2"
+        ))
+
+    def picture(size):
+        found = f"map(select(.event == \"posted\" and .messages[1].media.size == {size})) | first"
+        return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
+
+    def read_back(size):
+        machine.wait_until_succeeds(f"jq -e 'select(.media.size == {size})' {events}", timeout=60)
+        lines = [json.loads(line) for line in machine.succeed(f"cat {events}").splitlines()]
+        read = next(n for n, line in enumerate(lines) if line.get("media", {}).get("size") == size)
+        gone = max(
+            n for n, line in enumerate(lines[:read])
+            if line.get("event") == "removed" and line["key"] == lines[read]["media"]["key"]
+        )
+        assert lines[gone]["reason"] == "app", lines[gone]
+        return lines[gone]["received"], lines[read]["media"]
+
+    def delivery(label, started, heard, gone, read):
+        print(
+            f"{label}: post to event {heard - started:.3f} s, event to removal {gone - heard:.3f} s, "
+            f"removal to bytes {read - gone:.3f} s, total {read - started:.3f} s"
+        )
+        return read - started
 
     def interval_run_after(cursor):
         return json.loads(
@@ -241,6 +275,39 @@ testers.runNixOSTest {
         removed = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.event == \"removed\")) | first' {events}", timeout=60))
         del removed["received"]
         assert removed == {"event": "removed", "session": chat["session"], "key": chat["key"], "reason": "app"}, removed
+
+    with subtest("a picture reaches the adapter after the test app removed its notification"):
+        pictures = "content://puppetroid.testapp.pictures"
+        started = post_pictures("4096,missing")
+        posted = picture(4096)
+        text, whole, missing = [message["media"] for message in posted["messages"]]
+        assert text is None, posted
+        assert whole == {
+            "state": "ready",
+            "id": whole["id"],
+            "uri": f"{pictures}/4096",
+            "mime": "image/jpeg",
+            "size": 4096,
+            "sha256": jpeg(4096),
+        }, whole
+        assert missing == {
+            "state": "failed",
+            "uri": f"{pictures}/missing",
+            "mime": "image/",
+            "reason": "unreadable",
+            "detail": "FileNotFoundException",
+        }, missing
+        gone, read = read_back(4096)
+        assert read["sha256"] == jpeg(4096), read
+        delivery("4 KiB", started, posted["received"], gone, read["read"])
+
+    with subtest("1 MiB reaches the adapter within 5 seconds of its post"):
+        started = post_pictures(1 << 20)
+        heard = picture(1 << 20)["received"]
+        gone, read = read_back(1 << 20)
+        assert read["sha256"] == jpeg(1 << 20), read
+        total = delivery("1 MiB", started, heard, gone, read["read"])
+        assert total <= 5, f"{total:.3f} s is above 5 seconds"
 
     with subtest("an adapter that restarts receives what it did not acknowledge"):
         post("keep", "keep-1")
