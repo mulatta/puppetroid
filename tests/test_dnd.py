@@ -55,6 +55,7 @@ class ParseConfig(unittest.TestCase):
                     "adapters": {
                         "a": {
                             "device": "p",
+                            "user": "a",
                             "requires": {"settings": {"global": {"zen_mode": "2"}}},
                         }
                     },

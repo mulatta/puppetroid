@@ -76,6 +76,7 @@ testers.runNixOSTest {
         devices.phone.settings.global.puppetroid_test = "declared";
         adapters.test = {
           device = "phone";
+          user = "test-adapter";
           requires = {
             idleScreen = "home";
             apps.${testPackage} = {
@@ -85,6 +86,12 @@ testers.runNixOSTest {
           };
         };
       };
+
+      users.users.test-adapter = {
+        isSystemUser = true;
+        group = "test-adapter";
+      };
+      users.groups.test-adapter = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];

@@ -8,7 +8,7 @@ def parse(device: dict, requires: dict | None = None) -> Config:
         {
             "version": 1,
             "devices": {"p": device},
-            "adapters": {"a": {"device": "p", "requires": requires or {}}},
+            "adapters": {"a": {"device": "p", "user": "a", "requires": requires or {}}},
         }
     )
 

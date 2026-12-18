@@ -45,6 +45,7 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Adapter:
     device: str
+    user: str
     requires: Desired
 
 
@@ -263,12 +264,13 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     adapters: dict[str, Adapter] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
-        fields = _fields(adapter, where, {"device", "requires"})
+        fields = _fields(adapter, where, {"device", "user", "requires"})
         device = _string(fields.get("device"), f"{where}.device")
         if device not in devices:
             raise ConfigError(f"{where}.device: {device!r} is not declared")
+        user = _string(fields.get("user"), f"{where}.user")
         requires = _device(
             fields.get("requires", {}), f"{where}.requires", environ, apk
         )
-        adapters[name] = Adapter(device, requires)
+        adapters[name] = Adapter(device, user, requires)
     return Config(devices, adapters, lease_timeouts)

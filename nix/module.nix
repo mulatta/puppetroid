@@ -269,7 +269,7 @@ let
     companion = if signsCompanion then signedCompanion else null;
     devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout; }) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
-      inherit (a) device;
+      inherit (a) device user;
       requires = deviceJson (requires a);
     }) cfg.adapters;
   };
@@ -359,6 +359,14 @@ in
               type = types.str;
               description = "The device that the adapter may use. This machine must declare it.";
             };
+            user = mkOption {
+              type = types.str;
+              example = "messenger";
+              description = ''
+                The unix user that the adapter's service runs as. It is not
+                `puppetroid`, and two adapters do not share one.
+              '';
+            };
             requires = mkOption {
               type = types.deferredModule;
               default = { };
@@ -403,6 +411,14 @@ in
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
     }) cfg.adapters
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = a.user != "puppetroid";
+      message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as puppetroid.";
+    }) cfg.adapters
+    ++ lib.mapAttrsToList (user: names: {
+      assertion = lib.length names == 1;
+      message = "puppetroid.adapters: ${lib.concatStringsSep " and " names} share the user ${user}, and each adapter runs as a user of its own.";
+    }) (lib.groupBy (name: cfg.adapters.${name}.user) (lib.attrNames cfg.adapters))
     ++
       lib.mapAttrsToList
         (option: d: {

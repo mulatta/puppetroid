@@ -25,8 +25,12 @@ CONFIG = {
     "version": 1,
     "devices": {"phone": {"notifications": [MSG, SMS]}},
     "adapters": {
-        "messenger": {"device": "phone", "requires": {"notifications": [MSG]}},
-        "sms": {"device": "phone", "requires": {"notifications": [SMS]}},
+        "messenger": {
+            "device": "phone",
+            "user": "messenger",
+            "requires": {"notifications": [MSG]},
+        },
+        "sms": {"device": "phone", "user": "sms", "requires": {"notifications": [SMS]}},
     },
 }
 

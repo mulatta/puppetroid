@@ -66,20 +66,32 @@ class ParseAdapters(unittest.TestCase):
             "adapters": adapters,
         }
 
-    def test_an_adapter_names_its_device_and_requires(self):
+    def test_an_adapter_names_its_device_its_user_and_requires(self):
         adapters = parse_config(
             self.config(
-                {"messenger": {"device": "phone", "requires": {"notifications": [APP]}}}
+                {
+                    "messenger": {
+                        "device": "phone",
+                        "user": "messenger",
+                        "requires": {"notifications": [APP]},
+                    }
+                }
             )
         ).adapters
         self.assertEqual(adapters["messenger"].device, "phone")
+        self.assertEqual(adapters["messenger"].user, "messenger")
         self.assertEqual(adapters["messenger"].requires.notifications, {APP})
 
     def test_rejects_an_adapter_of_an_undeclared_device(self):
         with self.assertRaises(ConfigError):
             parse_config(
-                self.config({"messenger": {"device": "other", "requires": {}}})
+                self.config({"messenger": {"device": "other", "user": "messenger"}})
             )
+
+    def test_rejects_an_adapter_without_a_user(self):
+        for adapter in ({"device": "phone"}, {"device": "phone", "user": 1000}):
+            with self.subTest(adapter=adapter), self.assertRaises(ConfigError):
+                parse_config(self.config({"messenger": adapter}))
 
     def test_no_adapters_is_none(self):
         config = {"version": 1, "devices": {}}
