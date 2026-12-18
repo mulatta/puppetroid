@@ -355,6 +355,76 @@ class Reply(OwnerSocket):
         current.cancel()
 
 
+class Act(OwnerSocket):
+    async def act(self, messenger: Adapter, session: str = "s1") -> asyncio.Task:
+        return asyncio.create_task(
+            messenger.call("notifications.act", session=session, key="k", action=1)
+        )
+
+    async def test_an_action_runs_without_a_text(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        act = await self.act(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        self.assertEqual(
+            sent, {"type": "act", "id": sent["id"], "key": "k", "action": 1}
+        )
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        self.assertEqual(await act, {"outcome": "executed"})
+
+    async def test_an_action_with_an_input_is_refused(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        act = await self.act(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(
+            type="result", id=sent["id"], outcome="failed", reason="action takes a text"
+        )
+        self.assertEqual(
+            await act,
+            {
+                "outcome": "failed",
+                "reason": "rejected",
+                "detail": "action takes a text",
+            },
+        )
+
+    async def test_a_link_that_breaks_after_act_gives_unknown(self):
+        messenger = await self.adapter()
+        phone = await self.up()
+        act = await self.act(messenger)
+        self.assertIsNotNone(await phone.receive())
+        phone.close()
+        self.assertEqual(await act, {"outcome": "unknown"})
+
+    async def test_an_act_on_an_old_session_fails_without_sending(self):
+        messenger = await self.adapter()
+        self.assertEqual(
+            await (await self.act(messenger)),
+            {"outcome": "failed", "reason": "not_connected"},
+        )
+        phone = await self.up("s2")
+        self.assertEqual(
+            await (await self.act(messenger)),
+            {"outcome": "failed", "reason": "session_ended"},
+        )
+        current = await self.act(messenger, "s2")
+        sent = await phone.receive()
+        assert sent is not None
+        self.assertEqual(sent["type"], "act")
+        current.cancel()
+
+    async def test_an_action_that_is_not_an_index_is_an_error(self):
+        messenger = await self.adapter()
+        await self.up()
+        response = await messenger.request(
+            "notifications.act", session="s1", key="k", action="Read"
+        )
+        self.assertFalse(response["ok"])
+
+
 class Dropped(OwnerSocket):
     async def asyncSetUp(self):
         await super().asyncSetUp()

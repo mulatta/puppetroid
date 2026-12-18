@@ -170,6 +170,13 @@ async def reply(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
+async def act(connection: Connection, args: dict[str, Any]) -> Message:
+    _, companion = connection.companion()
+    return await companion.act(
+        _arg(args, "session", str), _arg(args, "key", str), _arg(args, "action", int)
+    )
+
+
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     name = connection.bound()
     owner = connection.owner
@@ -200,6 +207,7 @@ OPS: dict[object, Op] = {
     "notifications.subscribe": subscribe,
     "notifications.ack": ack,
     "notifications.reply": reply,
+    "notifications.act": act,
     "lease.open": lease_open,
     "lease.close": lease_close,
 }

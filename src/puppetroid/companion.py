@@ -291,15 +291,21 @@ class Companion:
         self._advance(session)
 
     async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
+        return await self._run(
+            session, {"type": "reply", "key": key, "action": action, "text": text}
+        )
+
+    async def act(self, session: str, key: str, action: int) -> Outcome:
+        return await self._run(session, {"type": "act", "key": key, "action": action})
+
+    async def _run(self, session: str, request: Message) -> Outcome:
         link = self.link
         if not isinstance(link, Up):
             return {"outcome": "failed", "reason": "not_connected"}
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
         id = secrets.token_hex(8)
-        line = encode(
-            {"type": "reply", "id": id, "key": key, "action": action, "text": text}
-        )
+        line = encode(request | {"id": id})
         future = asyncio.get_running_loop().create_future()
         link.replies[id] = future
         link.writer.write(line)
