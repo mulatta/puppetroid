@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="puppetroid.testapp"
-    android:versionCode="3"
-    android:versionName="0.3.0">
+    android:versionCode="4"
+    android:versionName="0.4.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <application android:label="puppetroid test app" android:allowBackup="false">
@@ -14,6 +14,13 @@
     <receiver android:name=".Cancel" android:exported="true" />
     <receiver android:name=".Announce" android:exported="true" />
     <receiver android:name=".Reach" android:exported="true" />
+    <receiver android:name=".Picture" android:exported="true" />
+    <receiver android:name=".Seen" android:exported="false" />
+    <provider
+        android:name=".Pictures"
+        android:authorities="puppetroid.testapp.pictures"
+        android:exported="false"
+        android:grantUriPermissions="true" />
     <activity android:name=".Type" android:exported="true" android:windowSoftInputMode="stateAlwaysHidden">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
