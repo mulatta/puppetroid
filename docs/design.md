@@ -97,7 +97,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | A Python module that speaks the socket protocol and has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket). Not built yet |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol and has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -252,7 +252,7 @@ language, state directory, and the API it opens to consumers.
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that the adapter's service runs as. The module adds it to the group `puppetroid-adapters`. It is not `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
+| `user` | The unix user that the adapter's service runs as. The host declares it as a fixed user, because the owner looks it up by name. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
 | `requires` | Device state in the shape of the device options. The module system merges it into the declaration of `device`. When two adapters require different values for one item, Nix evaluation fails |
 
 The adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
@@ -680,14 +680,22 @@ The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
 user, the `user` of each registered adapter, and, for handoff ops only, the
 users in `operators`. The first request of an adapter is `hello` with its
 registered name and the protocol version that it speaks. The owner refuses a
-name whose `user` is not the peer's, and a version that it does not know. The
-connection can then act on that adapter's device only. A connection without
-`hello` is the CLI, and only root and the owner's user may open one.
+name whose `user` is not the peer's, a `hello` without a version, and a
+version that it does not know. Root and the owner's user are not an adapter's
+user, so they cannot say `hello` either. The connection can then act on that
+adapter's device only. A connection without `hello` is the CLI, and only root
+and the owner's user may open one.
 
-An adapter cannot go around the owner. The adb server's socket lies in a
-directory that only the owner's user can open, and the udev rule gives the
-phone to the group `puppetroid`, which no adapter joins. The owner serves
-adapters while they run as its own user today, so this check is not built yet.
+The owner turns each `user` into a uid when it reads the config. A user that
+the host lacks, one that is root or the owner's own, and one that two adapters
+share are config errors. It checks the peer again on every request and every
+event, so an adapter whose `user` changed at a reload loses its open
+connections' ops at once.
+
+An adapter cannot go around the owner. The adb server's socket and the
+companion's socket lie in directories that only the owner's user can open, and
+the udev rule gives the phone to the group `puppetroid`, which no adapter
+joins.
 
 | Op | What it does |
 | --- | --- |
@@ -1404,7 +1412,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | --- | --- |
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
-| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else |
+| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. The runtime directory has mode 0751, so a member of the group can pass through it and cannot list it |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order

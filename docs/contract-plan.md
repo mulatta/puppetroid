@@ -108,22 +108,23 @@ Files: `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, a new
 Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
 `src/puppetroid/adapter.py`, `nix/module.nix`, `nix/package.nix`, `flake.nix`.
 
-- [ ] Add the adapter option `user` and the group `puppetroid-adapters`, and give
+- [x] Add the adapter option `user` and the group `puppetroid-adapters`, and give
       `owner.sock` to that group.
-- [ ] Accept a peer only when it is root, the owner's user, or the `user` of the
+- [x] Accept a peer only when it is root, the owner's user, or the `user` of the
       adapter that its `hello` names.
-- [ ] Take `protocol` in `hello`, refuse an unknown one, and return the owner's.
-- [ ] Unit: a `hello` under another adapter's name is refused. A peer that is no
+- [x] Take `protocol` in `hello`, refuse an unknown one, and return the owner's.
+- [x] Unit: a `hello` under another adapter's name is refused. A peer that is no
       adapter's user is refused before `hello`.
-- [ ] Live, in the VM: the test adapter runs as its own user and cannot open the
+- [x] Live, in the VM: the test adapter runs as its own user and cannot open the
       adb server's socket.
-- [ ] Move the test adapter's client code into a module that imports nothing
+- [x] Move the test adapter's client code into a module that imports nothing
       outside the standard library, and export it as
       `packages.puppetroid-adapter`.
-- [ ] Unit: the module refuses an owner whose `protocol` it does not know.
-- [ ] Live: the checks of C2 and C3 pass with a test adapter that is built
-      outside the source tree and imports the package.
-- [ ] Performance: none.
+- [x] Unit: the module refuses an owner whose `protocol` it does not know.
+- [x] Live: the checks of C2 pass with a test adapter that is built outside
+      the source tree and imports the package.
+- [ ] Live: the checks of C3 pass with it too.
+- [x] Performance: none.
 
 ## C5: notification fields, removal, and actions without a text
 
