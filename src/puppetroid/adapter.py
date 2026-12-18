@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import contextlib
+import hashlib
 import itertools
 import json
 from pathlib import Path
@@ -18,6 +20,10 @@ class Refused(Exception):
 
 
 class UnknownProtocol(Exception):
+    pass
+
+
+class Mismatch(Exception):
     pass
 
 
@@ -86,6 +92,29 @@ class Connection:
         if not response["ok"]:
             raise Refused(response["error"])
         return response["result"]
+
+    async def media(self, session: str, seq: int, media: Message) -> bytes:
+        data = bytearray()
+        last = False
+        while not last:
+            piece = await self.call(
+                "notifications.media",
+                session=session,
+                seq=seq,
+                media=media["id"],
+                offset=len(data),
+            )
+            data += base64.b64decode(piece["data"])
+            last = piece["last"]
+        if (
+            len(data) != media["size"]
+            or hashlib.sha256(data).hexdigest() != media["sha256"]
+        ):
+            raise Mismatch(
+                f"media {media['id']!r} is not the {media['size']} bytes "
+                "that its entry describes"
+            )
+        return bytes(data)
 
     async def event(self) -> Message:
         event = await self._events.get()

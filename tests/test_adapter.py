@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import json
 import tempfile
 import unittest
@@ -10,6 +12,7 @@ from puppetroid.adapter import (
     MAX_LINE,
     MAX_REQUEST,
     Connection,
+    Mismatch,
     Refused,
     UnknownProtocol,
     connect,
@@ -286,3 +289,53 @@ class Events(Owner):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Media(Owner):
+    DATA = bytes(range(250)) * 4
+
+    def entry(self, data: bytes) -> dict[str, Any]:
+        return {
+            "state": "ready",
+            "id": "m1",
+            "uri": "content://com.example.messenger.files/pictures/7",
+            "mime": "image/jpeg",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    async def serving(self, data: bytes, piece: int) -> tuple[Connection, list[Any]]:
+        asked: list[Any] = []
+
+        async def owner(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            while received := await reader.readline():
+                request = json.loads(received)
+                asked.append((request["op"], request["args"]))
+                offset = request["args"]["offset"]
+                cut = data[offset : offset + piece]
+                result = {
+                    "data": base64.b64encode(cut).decode(),
+                    "last": offset + len(cut) == len(data),
+                }
+                writer.write(line({"id": request["id"], "ok": True, "result": result}))
+
+        return await self.connected(owner), asked
+
+    async def test_it_reads_every_piece_from_where_the_last_one_ended(self):
+        connection, asked = await self.serving(self.DATA, 400)
+        self.assertEqual(
+            await connection.media("s1", 12, self.entry(self.DATA)), self.DATA
+        )
+        at = {"session": "s1", "seq": 12, "media": "m1"}
+        self.assertEqual(
+            asked,
+            [("notifications.media", at | {"offset": n}) for n in (0, 400, 800)],
+        )
+
+    async def test_bytes_that_do_not_match_the_entry_are_an_error(self):
+        for wrong in (self.DATA[:-1], self.DATA[:-1] + b"\x00"):
+            connection, _ = await self.serving(wrong, 400)
+            with self.subTest(size=len(wrong)), self.assertRaises(Mismatch):
+                await connection.media("s1", 12, self.entry(self.DATA))
