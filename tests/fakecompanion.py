@@ -33,13 +33,17 @@ class Phone:
         self.writer.write(data)
 
     def hello(
-        self, session: str = "s1", token: str | None = None, dropped: int = 0
+        self,
+        session: str = "s1",
+        token: str | None = None,
+        dropped: int = 0,
+        version: int = 2,
     ) -> None:
         self.send(
             type="hello",
             token=self.token if token is None else token,
             session=session,
-            version=1,
+            version=version,
             dropped=dropped,
         )
 

@@ -37,7 +37,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         config = root / "config.json"
         config.write_text(json.dumps(CONFIG))
         self.state = root / "state"
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(
             mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
         )
@@ -90,6 +90,12 @@ class Link(OwnerSocket):
         first.hello(token="wrong")
         second = await self.companion.phone()
         self.assertNotEqual(first.token, second.token)
+
+    async def test_a_companion_without_removed_and_act_is_refused(self):
+        phone = await self.companion.phone()
+        phone.hello(version=1)
+        self.assertTrue(await phone.closed())
+        self.assertIn("unsupported version 1", self.log.getvalue())
 
     async def test_an_unknown_message_closes_the_link(self):
         phone = await self.up()

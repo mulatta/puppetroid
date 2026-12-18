@@ -15,7 +15,7 @@ from .reconcile import CommandFailed
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 ADDRESS = "localabstract:puppetroid"
-VERSION = 1
+VERSION = 2
 MAX_LINE = 262144
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30

@@ -50,7 +50,7 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 1)
+                .put("version", 2)
                 .put("dropped", dropped));
         for (JSONObject posted : held) {
             opened.send(posted);
