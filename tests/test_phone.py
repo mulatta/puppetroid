@@ -1,0 +1,453 @@
+import os
+import shlex
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fakescreen import DUMP, FIELD, NOTES, PACKAGE, TITLE, Screen, element, hierarchy
+
+from puppetroid import adb, phone
+from puppetroid.adb import PhoneGone
+from puppetroid.phone import (
+    Done,
+    Failed,
+    Failure,
+    Key,
+    Point,
+    Step,
+    Unknown,
+    Until,
+    Waited,
+    find,
+    parse_screen,
+    server_selector,
+)
+from puppetroid.reconcile import CommandFailed
+from puppetroid.uiautomator import Unanswered
+
+DELETE = Step(text="지우기")
+SECOND_ROW = Step(desc="둘째 줄")
+ROW = Step(res_id=f"{PACKAGE}:id/row")
+
+
+def texts(nodes: list[phone.Node]) -> list[str]:
+    return [node.text for node in nodes]
+
+
+class ParseScreen(unittest.TestCase):
+    def test_nodes_come_in_document_order_under_their_parents(self):
+        screen = parse_screen(NOTES)
+        self.assertEqual(
+            texts(screen),
+            ["", "장보기", "", "우유", "지우기", "", "두부", "지우기", ""],
+        )
+        self.assertEqual(
+            [node.parent for node in screen], [None, 0, 0, 2, 2, 0, 5, 5, 0]
+        )
+
+    def test_a_node_has_what_the_phone_reports(self):
+        button = parse_screen(NOTES)[4]
+        self.assertEqual(button.class_name, "android.widget.Button")
+        self.assertEqual(button.package, PACKAGE)
+        self.assertEqual(button.bounds, (240, 56, 320, 104))
+        self.assertTrue(button.clickable and button.enabled)
+        self.assertFalse(button.long_clickable or button.checked or button.selected)
+        row = parse_screen(NOTES)[2]
+        self.assertEqual(row.res_id, f"{PACKAGE}:id/row")
+        self.assertEqual(row.desc, "첫째 줄")
+
+    def test_a_dump_that_is_no_hierarchy_fails(self):
+        for dump in (None, "", "<hierarchy>", hierarchy('<node bounds="[0,0]"/>')):
+            with self.subTest(dump=dump), self.assertRaises(CommandFailed):
+                parse_screen(dump)
+
+
+class Find(unittest.TestCase):
+    def setUp(self):
+        self.screen = parse_screen(NOTES)
+
+    def test_every_given_attribute_must_equal(self):
+        self.assertEqual(texts(find(self.screen, (Step(text="두부"),))), ["두부"])
+        both = Step(text="지우기", class_name="android.widget.Button")
+        self.assertEqual(len(find(self.screen, (both,))), 2)
+        neither = Step(text="지우기", class_name="android.widget.TextView")
+        self.assertEqual(find(self.screen, (neither,)), [])
+        self.assertEqual(find(self.screen, (Step(text="지우"),)), [])
+        self.assertEqual(len(find(self.screen, (Step(package=PACKAGE),))), 9)
+
+    def test_within_keeps_the_nodes_under_a_match(self):
+        found = find(self.screen, (SECOND_ROW, DELETE))
+        self.assertEqual([node.bounds for node in found], [(240, 104, 320, 152)])
+        self.assertEqual(find(self.screen, (SECOND_ROW, SECOND_ROW)), [])
+        self.assertEqual(
+            texts(find(self.screen, (SECOND_ROW, Step()))), ["두부", "지우기"]
+        )
+        self.assertEqual(len(find(self.screen, (ROW, DELETE))), 2)
+
+    def test_index_takes_one_match_in_document_order(self):
+        second = find(self.screen, (Step(text="지우기", index=1),))
+        self.assertEqual([node.bounds for node in second], [(240, 104, 320, 152)])
+        self.assertEqual(find(self.screen, (Step(text="지우기", index=2),)), [])
+        in_first_row = find(self.screen, (Step(res_id=ROW.res_id, index=0), Step()))
+        self.assertEqual(texts(in_first_row), ["우유", "지우기"])
+
+
+class ServerSelector(unittest.TestCase):
+    def test_each_attribute_has_the_server_field_and_its_mask_bit(self):
+        step = Step(
+            text="우유",
+            desc="첫째 줄",
+            res_id="org.example.notes:id/row",
+            class_name="android.widget.TextView",
+            package=PACKAGE,
+        )
+        self.assertEqual(
+            server_selector((step,)),
+            {
+                "mask": 0x01 | 0x40 | 0x200000 | 0x10 | 0x080000 | 0x01000000,
+                "text": "우유",
+                "description": "첫째 줄",
+                "resourceId": "org.example.notes:id/row",
+                "className": "android.widget.TextView",
+                "packageName": PACKAGE,
+                "instance": 0,
+                "childOrSibling": [],
+                "childOrSiblingSelector": [],
+            },
+        )
+
+    def test_index_is_the_instance_of_its_own_step(self):
+        selector = (Step(res_id="a", index=1), Step(desc="b"), Step(text="c", index=2))
+        self.assertEqual(
+            server_selector(selector),
+            {
+                "mask": 0x200000 | 0x01000000,
+                "resourceId": "a",
+                "instance": 1,
+                "childOrSibling": ["child", "child"],
+                "childOrSiblingSelector": [
+                    {
+                        "mask": 0x40,
+                        "description": "b",
+                        "childOrSibling": [],
+                        "childOrSiblingSelector": [],
+                    },
+                    {
+                        "mask": 0x01 | 0x01000000,
+                        "text": "c",
+                        "instance": 2,
+                        "childOrSibling": [],
+                        "childOrSiblingSelector": [],
+                    },
+                ],
+            },
+        )
+
+
+class Tap(unittest.TestCase):
+    def test_a_selector_is_resolved_and_tapped_at_its_centre(self):
+        screen = Screen(NOTES)
+        self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Done())
+        self.assertEqual(
+            screen.calls,
+            [(DUMP, [False, phone.MAX_DEPTH, True]), ("click", [280, 128, 100])],
+        )
+
+    def test_two_matches_without_an_index_tap_nothing(self):
+        screen = Screen(NOTES)
+        outcome = phone.tap(screen.call, (DELETE,), False)
+        assert isinstance(outcome, Failed)
+        self.assertEqual(outcome.reason, Failure.AMBIGUOUS)
+        self.assertEqual(
+            [node.bounds for node in outcome.nodes],
+            [(240, 56, 320, 104), (240, 104, 320, 152)],
+        )
+        self.assertEqual(screen.writes(), [])
+
+    def test_no_match_taps_nothing(self):
+        screen = Screen(NOTES)
+        outcome = phone.tap(screen.call, (Step(text="없는 것"),), False)
+        self.assertEqual(outcome, Failed(Failure.NO_MATCH))
+        self.assertEqual(screen.writes(), [])
+
+    def test_an_index_picks_among_several(self):
+        screen = Screen(NOTES)
+        phone.tap(screen.call, (Step(text="지우기", index=0),), False)
+        self.assertEqual(screen.writes(), [("click", [280, 80, 100])])
+
+    def test_a_point_is_tapped_without_reading_the_screen(self):
+        screen = Screen(NOTES)
+        self.assertEqual(phone.tap(screen.call, Point(5, 7), True), Done())
+        self.assertEqual(screen.calls, [("click", [5, 7, 1000])])
+
+    def test_a_tap_that_the_phone_does_not_take_failed(self):
+        screen = Screen(NOTES)
+        screen.answers["click"] = False
+        self.assertEqual(
+            phone.tap(screen.call, Point(5, 7), False), Failed(Failure.REJECTED)
+        )
+
+    def test_an_error_answer_failed_with_its_text(self):
+        screen = Screen(NOTES)
+        screen.errors["click"] = "SecurityException"
+        outcome = phone.tap(screen.call, Point(5, 7), False)
+        assert isinstance(outcome, Failed)
+        self.assertEqual(outcome.reason, Failure.ERROR)
+        self.assertIn("SecurityException", outcome.detail or "")
+
+    def test_a_tap_that_gets_no_answer_is_unknown(self):
+        screen = Screen(NOTES)
+        screen.unanswered = {"click"}
+        self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Unknown())
+
+    def test_a_read_that_gets_no_answer_is_no_unknown_tap(self):
+        screen = Screen(NOTES)
+        screen.unanswered = {DUMP}
+        with self.assertRaises(Unanswered):
+            phone.tap(screen.call, (SECOND_ROW, DELETE), False)
+        self.assertEqual(screen.writes(), [])
+
+
+class SetText(unittest.TestCase):
+    field = (Step(class_name="android.widget.EditText"),)
+
+    def test_the_server_sets_the_text_of_the_resolved_node(self):
+        screen = Screen(NOTES)
+        self.assertEqual(phone.set_text(screen.call, self.field, "달걀 한 판"), Done())
+        self.assertEqual(
+            screen.writes(), [("setText", [server_selector(self.field), "달걀 한 판"])]
+        )
+
+    def test_an_ambiguous_selector_types_nothing(self):
+        screen = Screen(NOTES)
+        outcome = phone.set_text(screen.call, (ROW,), "달걀")
+        assert isinstance(outcome, Failed)
+        self.assertEqual(outcome.reason, Failure.AMBIGUOUS)
+        self.assertEqual(len(outcome.nodes), 2)
+        self.assertEqual(screen.writes(), [])
+
+    def test_a_node_that_left_before_the_server_looked_is_no_match(self):
+        screen = Screen(NOTES)
+        screen.errors["setText"] = "{'data': 'UiObjectNotFoundException'}"
+        self.assertEqual(
+            phone.set_text(screen.call, self.field, "달걀"), Failed(Failure.NO_MATCH)
+        )
+
+    def test_a_field_that_takes_no_text_failed(self):
+        screen = Screen(NOTES)
+        screen.answers["setText"] = False
+        self.assertEqual(
+            phone.set_text(screen.call, self.field, "달걀"), Failed(Failure.REJECTED)
+        )
+
+    def test_no_answer_is_unknown(self):
+        screen = Screen(NOTES)
+        screen.unanswered = {"setText"}
+        self.assertEqual(phone.set_text(screen.call, self.field, "달걀"), Unknown())
+
+
+class Others(unittest.TestCase):
+    def test_each_key_is_pressed_by_its_code(self):
+        for key, code in ((Key.BACK, 4), (Key.HOME, 3), (Key.ENTER, 66)):
+            screen = Screen(NOTES)
+            self.assertEqual(phone.press_key(screen.call, key), Done())
+            self.assertEqual(screen.calls, [("pressKeyCode", [code])])
+
+    def test_a_swipe_takes_one_step_for_each_five_milliseconds(self):
+        for ms, steps in ((300, 60), (0, 1), (7, 1), (8, 2)):
+            screen = Screen(NOTES)
+            outcome = phone.swipe(screen.call, Point(160, 400), Point(160, 100), ms)
+            self.assertEqual(outcome, Done())
+            self.assertEqual(screen.calls, [("swipe", [160, 400, 160, 100, steps])])
+
+    def test_a_swipe_that_gets_no_answer_is_unknown(self):
+        screen = Screen(NOTES)
+        screen.unanswered = {"swipe"}
+        self.assertEqual(
+            phone.swipe(screen.call, Point(1, 2), Point(3, 4), 50), Unknown()
+        )
+
+
+class Read(unittest.TestCase):
+    def test_the_short_form_has_the_nodes_with_a_text_a_description_or_an_id(self):
+        nodes = phone.read(Screen(NOTES).call, None, False)
+        self.assertEqual(len(nodes), 8)
+        self.assertNotIn("android.widget.FrameLayout", [n.class_name for n in nodes])
+
+    def test_all_has_every_node(self):
+        self.assertEqual(len(phone.read(Screen(NOTES).call, None, True)), 9)
+
+    def test_within_has_the_nodes_under_each_match(self):
+        nodes = phone.read(Screen(NOTES).call, (ROW,), False)
+        self.assertEqual(texts(nodes), ["우유", "지우기", "두부", "지우기"])
+        self.assertEqual(
+            phone.read(Screen(NOTES).call, (Step(text="없는 것"),), True), []
+        )
+
+
+class Wait(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(phone, "POLL", 0.01))
+        self.empty = hierarchy(element("FrameLayout", FIELD))
+        self.title = (Step(text="장보기"),)
+
+    def test_present_returns_the_matches_at_once(self):
+        screen = Screen(NOTES)
+        waited = phone.wait(screen.call, self.title, Until.PRESENT, 5)
+        self.assertEqual(waited, Waited(True, find(parse_screen(NOTES), self.title)))
+        self.assertEqual(len(screen.calls), 1)
+
+    def test_present_reads_again_until_a_node_matches(self):
+        screen = Screen(
+            self.empty, self.empty, hierarchy(element("FrameLayout", TITLE))
+        )
+        waited = phone.wait(screen.call, self.title, Until.PRESENT, 5)
+        self.assertTrue(waited.met)
+        self.assertEqual(texts(waited.nodes or []), ["장보기"])
+        self.assertEqual(len(screen.calls), 3)
+
+    def test_present_gives_up_at_the_timeout(self):
+        screen = Screen(self.empty)
+        self.assertEqual(
+            phone.wait(screen.call, self.title, Until.PRESENT, 0), Waited(False, [])
+        )
+        self.assertEqual(len(screen.calls), 1)
+        with mock.patch.object(phone, "POLL", 0.4):
+            waited = phone.wait(screen.call, self.title, Until.PRESENT, 1)
+        self.assertEqual(waited, Waited(False, []))
+        self.assertGreater(len(screen.calls), 2)
+
+    def test_absent_returns_when_no_node_matches(self):
+        screen = Screen(NOTES, NOTES, self.empty)
+        self.assertEqual(
+            phone.wait(screen.call, self.title, Until.ABSENT, 5), Waited(True, None)
+        )
+        self.assertEqual(len(screen.calls), 3)
+        self.assertEqual(
+            phone.wait(Screen(NOTES).call, self.title, Until.ABSENT, 0),
+            Waited(False, None),
+        )
+
+
+FAKE_ADB = """\
+import os
+import shlex
+import sys
+import time
+log = os.environ["FAKE_ADB_LOG"]
+args = sys.argv[3:]
+if args[0] == "get-state":
+    if os.path.exists(log) and "org.example.unplugs/" in open(log).read():
+        sys.exit("error: device not found")
+    print("device")
+    sys.exit(0)
+command = shlex.split(args[1])
+with open(log, "a") as f:
+    f.write(args[1] + "\\n")
+if command[0] == "cmd":
+    if command[-1] == "org.example.nothing":
+        print("No activity found")
+    else:
+        print("priority=0 preferredOrder=0 match=0x108000 isDefault=false")
+        print(command[-1] + "/.Main")
+    sys.exit(0)
+package = command[-1].split("/")[0]
+if package == "org.example.slow":
+    time.sleep(30)
+if package == "org.example.unplugs":
+    sys.exit("error: closed")
+if package == "org.example.denied":
+    sys.exit("java.lang.SecurityException: Permission Denial")
+print("Starting: Intent { cmp=" + command[-1] + " }")
+if package == "org.example.broken":
+    print("Error: Activity class {" + command[-1] + "} does not exist.")
+else:
+    print("Status: ok")
+    print("LaunchState: COLD")
+    print("Complete")
+"""
+
+
+class StartApp(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        adb = root / "adb"
+        adb.write_text(f"#!{sys.executable}\n{FAKE_ADB}")
+        adb.chmod(adb.stat().st_mode | stat.S_IXUSR)
+        self.log = root / "log"
+        environment = {
+            "PATH": f"{root}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_ADB_LOG": str(self.log),
+            "PUPPETROID_SERIAL_PHONE": "TESTSERIAL01",
+        }
+        self.enterContext(mock.patch.dict(os.environ, environment))
+
+    def commands(self) -> list[list[str]]:
+        return [shlex.split(line) for line in self.log.read_text().splitlines()]
+
+    def test_the_launcher_activity_is_resolved_and_started_in_a_cleared_task(self):
+        self.assertEqual(phone.start_app("phone", PACKAGE), Done())
+        launcher = ["-c", "android.intent.category.LAUNCHER"]
+        self.assertEqual(
+            self.commands(),
+            [
+                [
+                    "cmd",
+                    "package",
+                    "resolve-activity",
+                    "--brief",
+                    "--user",
+                    "0",
+                    *launcher,
+                    PACKAGE,
+                ],
+                [
+                    "am",
+                    "start",
+                    "-W",
+                    "--user",
+                    "0",
+                    "-a",
+                    "android.intent.action.MAIN",
+                    *launcher,
+                    "--activity-clear-task",
+                    "-n",
+                    f"{PACKAGE}/.Main",
+                ],
+            ],
+        )
+
+    def test_a_package_without_a_launcher_activity_starts_nothing(self):
+        self.assertEqual(
+            phone.start_app("phone", "org.example.nothing"),
+            Failed(Failure.NO_LAUNCHER),
+        )
+        self.assertEqual(len(self.commands()), 1)
+
+    def test_a_start_that_android_refuses_failed_with_its_text(self):
+        for package, text in (
+            ("org.example.broken", "does not exist"),
+            ("org.example.denied", "Permission Denial"),
+        ):
+            with self.subTest(package=package):
+                outcome = phone.start_app("phone", package)
+                assert isinstance(outcome, Failed)
+                self.assertEqual(outcome.reason, Failure.ERROR)
+                self.assertIn(text, outcome.detail or "")
+
+    def test_a_start_that_does_not_end_is_unknown(self):
+        self.enterContext(mock.patch.object(adb, "TIMEOUT", 1.5))
+        self.enterContext(mock.patch.object(adb, "GRACE", 0.1))
+        self.assertEqual(phone.start_app("phone", "org.example.slow"), Unknown())
+
+    def test_a_phone_that_leaves_during_the_start_is_unknown(self):
+        self.assertEqual(phone.start_app("phone", "org.example.unplugs"), Unknown())
+
+    def test_a_phone_that_is_gone_gets_no_command(self):
+        self.enterContext(mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": ""}))
+        with self.assertRaises(PhoneGone):
+            phone.start_app("phone", PACKAGE)
+        self.assertFalse(self.log.exists())

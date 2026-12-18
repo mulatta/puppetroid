@@ -1,0 +1,322 @@
+import re
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import IntEnum, StrEnum
+from typing import Any, NamedTuple
+
+from .adb import TimedOut, reached
+from .reconcile import USER, CommandFailed
+from .uiautomator import CALL_TIMEOUT, MethodFailed, Unanswered
+
+type Call = Callable[[str, list[Any], float], Any]
+type Bounds = tuple[int, int, int, int]
+
+
+class Attribute(NamedTuple):
+    field: str
+    name: str
+    server: str
+    mask: int
+
+
+ATTRIBUTES = (
+    Attribute("text", "text", "text", 0x01),
+    Attribute("desc", "desc", "description", 0x40),
+    Attribute("res_id", "res_id", "resourceId", 0x200000),
+    Attribute("class", "class_name", "className", 0x10),
+    Attribute("package", "package", "packageName", 0x080000),
+)
+INSTANCE = 0x01000000
+
+MAX_DEPTH = 1000
+TAP_MS = 100
+LONG_TAP_MS = 1000
+STEP_MS = 5
+POLL = 0.5
+
+
+@dataclass(frozen=True)
+class Step:
+    text: str | None = None
+    desc: str | None = None
+    res_id: str | None = None
+    class_name: str | None = None
+    package: str | None = None
+    index: int | None = None
+
+
+type Selector = tuple[Step, ...]
+
+
+@dataclass(frozen=True)
+class Node:
+    text: str
+    desc: str
+    res_id: str
+    class_name: str
+    package: str
+    bounds: Bounds
+    clickable: bool
+    long_clickable: bool
+    enabled: bool
+    checked: bool
+    selected: bool
+    parent: int | None
+
+
+@dataclass(frozen=True)
+class Point:
+    x: int
+    y: int
+
+
+class Key(IntEnum):
+    HOME = 3
+    BACK = 4
+    ENTER = 66
+
+
+class Until(StrEnum):
+    PRESENT = "present"
+    ABSENT = "absent"
+
+
+class Failure(StrEnum):
+    NO_MATCH = "no_match"
+    AMBIGUOUS = "ambiguous"
+    NO_LAUNCHER = "no_launcher"
+    REJECTED = "rejected"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class Done:
+    pass
+
+
+@dataclass(frozen=True)
+class Failed:
+    reason: Failure
+    nodes: tuple[Node, ...] = ()
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class Unknown:
+    pass
+
+
+type Outcome = Done | Failed | Unknown
+type Launch = Callable[[str, str], Outcome]
+
+
+@dataclass(frozen=True)
+class Waited:
+    met: bool
+    nodes: list[Node] | None
+
+
+def _node(element: ET.Element, parent: int | None) -> Node:
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", element.attrib["bounds"]))
+    return Node(
+        text=element.get("text", ""),
+        desc=element.get("content-desc", ""),
+        res_id=element.get("resource-id", ""),
+        class_name=element.get("class", ""),
+        package=element.get("package", ""),
+        bounds=(left, top, right, bottom),
+        clickable=element.attrib["clickable"] == "true",
+        long_clickable=element.attrib["long-clickable"] == "true",
+        enabled=element.attrib["enabled"] == "true",
+        checked=element.attrib["checked"] == "true",
+        selected=element.attrib["selected"] == "true",
+        parent=parent,
+    )
+
+
+def parse_screen(dump: object) -> list[Node]:
+    try:
+        if not isinstance(dump, str):
+            raise TypeError("it is no string")
+        root = ET.fromstring(dump)
+        parents = {child: parent for parent in root.iter() for child in parent}
+        places: dict[ET.Element, int] = {}
+        screen: list[Node] = []
+        for element in root.iter("node"):
+            places[element] = len(screen)
+            screen.append(_node(element, places.get(parents[element])))
+    except (ET.ParseError, KeyError, TypeError, ValueError) as e:
+        raise CommandFailed(f"the server's dump is no hierarchy: {e!r}") from e
+    return screen
+
+
+def read_screen(call: Call) -> list[Node]:
+    return parse_screen(
+        call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
+    )
+
+
+def _wanted(step: Step) -> list[tuple[Attribute, str]]:
+    return [
+        (attribute, value)
+        for attribute in ATTRIBUTES
+        if (value := getattr(step, attribute.name)) is not None
+    ]
+
+
+def find(screen: Sequence[Node], selector: Selector) -> list[Node]:
+    inside = [True] * len(screen)
+    found: list[int] = []
+    for step in selector:
+        wanted = _wanted(step)
+        found = [
+            place
+            for place, node in enumerate(screen)
+            if inside[place]
+            and all(getattr(node, a.name) == value for a, value in wanted)
+        ]
+        if step.index is not None:
+            found = found[step.index : step.index + 1]
+        chosen = set(found)
+        inside = []
+        for node in screen:
+            under = node.parent is not None and (
+                node.parent in chosen or inside[node.parent]
+            )
+            inside.append(under)
+    return [screen[place] for place in found]
+
+
+def _server_step(step: Step, instance: int | None) -> dict[str, Any]:
+    wanted = _wanted(step)
+    selector: dict[str, Any] = {
+        "mask": sum(attribute.mask for attribute, _ in wanted),
+        **{attribute.server: value for attribute, value in wanted},
+        "childOrSibling": [],
+        "childOrSiblingSelector": [],
+    }
+    if instance is not None:
+        selector["mask"] |= INSTANCE
+        selector["instance"] = instance
+    return selector
+
+
+def server_selector(selector: Selector) -> dict[str, Any]:
+    *containers, node = selector
+    first, *rest = [
+        *(_server_step(step, step.index) for step in containers),
+        _server_step(node, node.index or 0),
+    ]
+    return {
+        **first,
+        "childOrSibling": ["child"] * len(rest),
+        "childOrSiblingSelector": rest,
+    }
+
+
+def _resolve(call: Call, selector: Selector) -> Node | Failed:
+    found = find(read_screen(call), selector)
+    if not found:
+        return Failed(Failure.NO_MATCH)
+    if len(found) > 1:
+        return Failed(Failure.AMBIGUOUS, nodes=tuple(found))
+    return found[0]
+
+
+def _write(call: Call, method: str, *params: Any) -> Outcome:
+    try:
+        ran = call(method, list(params), CALL_TIMEOUT)
+    except MethodFailed as e:
+        if "UiObjectNotFoundException" in str(e):
+            return Failed(Failure.NO_MATCH)
+        return Failed(Failure.ERROR, detail=str(e))
+    except Unanswered:
+        return Unknown()
+    return Done() if ran is True else Failed(Failure.REJECTED)
+
+
+def start_app(name: str, package: str) -> Outcome:
+    launcher = ("-c", "android.intent.category.LAUNCHER")
+    with reached(name) as phone:
+        resolved = phone.shell(
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "--user",
+            USER,
+            *launcher,
+            package,
+        ).split()
+        if not resolved or not resolved[-1].startswith(f"{package}/"):
+            return Failed(Failure.NO_LAUNCHER)
+        try:
+            started = phone.shell(
+                "am",
+                "start",
+                "-W",
+                "--user",
+                USER,
+                "-a",
+                "android.intent.action.MAIN",
+                *launcher,
+                "--activity-clear-task",
+                "-n",
+                resolved[-1],
+            )
+        except TimedOut:
+            return Unknown()
+        except CommandFailed as e:
+            if phone.problem() is not None:
+                return Unknown()
+            return Failed(Failure.ERROR, detail=str(e))
+    if "Status: ok" in started.splitlines():
+        return Done()
+    return Failed(Failure.ERROR, detail=started.strip())
+
+
+def read(call: Call, within: Selector | None, every: bool) -> list[Node]:
+    screen = read_screen(call)
+    nodes = screen if within is None else find(screen, (*within, Step()))
+    if every:
+        return nodes
+    return [node for node in nodes if node.text or node.desc or node.res_id]
+
+
+def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited:
+    deadline = time.monotonic() + timeout
+    while True:
+        nodes = find(read_screen(call), selector)
+        met = bool(nodes) if until is Until.PRESENT else not nodes
+        left = deadline - time.monotonic()
+        if met or left <= 0:
+            return Waited(met, nodes if until is Until.PRESENT else None)
+        time.sleep(min(POLL, left))
+
+
+def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:
+    if not isinstance(target, Point):
+        node = _resolve(call, target)
+        if isinstance(node, Failed):
+            return node
+        left, top, right, bottom = node.bounds
+        target = Point((left + right) // 2, (top + bottom) // 2)
+    return _write(call, "click", target.x, target.y, LONG_TAP_MS if long else TAP_MS)
+
+
+def set_text(call: Call, selector: Selector, text: str) -> Outcome:
+    node = _resolve(call, selector)
+    if isinstance(node, Failed):
+        return node
+    return _write(call, "setText", server_selector(selector), text)
+
+
+def press_key(call: Call, key: Key) -> Outcome:
+    return _write(call, "pressKeyCode", int(key))
+
+
+def swipe(call: Call, start: Point, end: Point, ms: int) -> Outcome:
+    steps = max(1, round(ms / STEP_MS))
+    return _write(call, "swipe", start.x, start.y, end.x, end.y, steps)
