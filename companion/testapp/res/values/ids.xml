@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <add-resource type="id" name="field" />
+  <item type="id" name="field" />
+  <add-resource type="id" name="send" />
+  <item type="id" name="send" />
+  <add-resource type="id" name="shown" />
+  <item type="id" name="shown" />
+  <add-resource type="id" name="first" />
+  <item type="id" name="first" />
+  <add-resource type="id" name="second" />
+  <item type="id" name="second" />
+  <add-resource type="id" name="picked" />
+  <item type="id" name="picked" />
+</resources>

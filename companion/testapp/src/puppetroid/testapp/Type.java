@@ -5,15 +5,66 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 public final class Type extends Activity implements TextWatcher {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        EditText field = new EditText(this);
+        EditText field = identified(new EditText(this), "field");
         field.addTextChangedListener(this);
-        setContentView(field);
+        TextView shown = identified(new TextView(this), "shown");
+        Button send = identified(new Button(this), "send");
+        send.setText("보내기");
+        send.setOnClickListener(view -> shown.setText(field.getText()));
+        TextView picked = identified(new TextView(this), "picked");
+        View gap = new View(this);
+        TextView end = new TextView(this);
+        end.setText("끝");
+
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(field);
+        column.addView(send);
+        column.addView(shown);
+        column.addView(row("first", "첫째 줄", picked));
+        column.addView(row("second", "둘째 줄", picked));
+        column.addView(picked);
+        column.addView(gap);
+        column.addView(end);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(column);
+        setContentView(scroll);
+        scroll.post(() -> {
+            gap.getLayoutParams().height = Math.max(0, scroll.getHeight() - gap.getTop());
+            gap.requestLayout();
+        });
+    }
+
+    private LinearLayout row(String name, String description, TextView picked) {
+        Button pick = new Button(this);
+        pick.setText("고르기");
+        pick.setOnClickListener(view -> picked.setText(name));
+        pick.setOnLongClickListener(view -> {
+            picked.setText(name + " long");
+            return true;
+        });
+        LinearLayout row = identified(new LinearLayout(this), name);
+        row.setContentDescription(description);
+        row.addView(pick);
+        row.addView(new EditText(this), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return row;
+    }
+
+    private <T extends View> T identified(T view, String name) {
+        view.setId(getResources().getIdentifier(name, "id", getPackageName()));
+        return view;
     }
 
     @Override
