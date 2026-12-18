@@ -72,6 +72,9 @@ puppetroid does not do these things:
 
 ## Assumptions
 
+The trust boundary and the things outside it are in
+[boundary.md](boundary.md).
+
 - Each managed phone is a dedicated device, not a personal phone.
 - Each phone is connected to the host over USB, and USB debugging is
   authorized for the host.
