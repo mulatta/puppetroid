@@ -709,13 +709,16 @@ joins.
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops). The owner does not serve them yet |
+| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
 may come in another order than the requests. A malformed request gets
-`"ok": false` with `"id": null`, and the connection stays open.
+`"ok": false` with `"id": null`, and the connection stays open. A result that
+would make a response line longer than 524288 bytes becomes an error, because
+a client reads no longer line. A `screen.read` of a screen with long texts can
+be that large, and reading `within` a selector makes it smaller.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -818,8 +821,13 @@ its result.
 
 A phone op reads or changes the screen. Each one needs a lease, because
 [the uiautomator server](#the-uiautomator-server) runs only inside one. The
-owner turns each op into calls to that server. An adapter never sees those
-calls, so the server can change without a new protocol version.
+owner turns each op into calls to that server, except `app.start`, which goes
+over adb. An adapter never sees those calls, so the server can change without
+a new protocol version.
+
+The screen of a phone op is the window in front. The status bar, a keyboard,
+and a window of another app are not part of it. A node that is scrolled out of
+view is not part of it either.
 
 A selector names a node on the screen. It is a JSON object with at least one
 of these fields:
@@ -830,42 +838,97 @@ of these fields:
 | `within` | A selector. The node must lie under a node that it matches |
 | `index` | Which match to take, in document order, from 0 |
 
+A value is a string that is not empty. A field that the table lacks is an
+error, because a misspelt field would otherwise widen the match. An `index`
+inside `within` takes one of several containers.
+
+`input.tap` and `input.text` write to the one node that their selector names.
 A selector that matches no node fails the op with the reason `no_match`. A
 selector that matches several nodes and has no `index` fails it with
-`ambiguous`, and the error lists the matches. Nothing is tapped or typed in
-either case.
+`ambiguous`, and the result lists the matches as `nodes`. Nothing is tapped or
+typed in either case.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `app.start` | `package` | `outcome`. Brings the app's launcher activity to the front |
-| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`. Without `all`, only the nodes that have a text, a description, or a resource ID |
-| `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: seconds | `met`: a boolean. `nodes`: the matches, when `until` is `present` |
-| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press | `outcome` |
+| `app.start` | `package` | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
+| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
+| `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease | `met`: a boolean. `nodes`: the matches, when `until` is `present` |
+| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press | `outcome`. With a selector, the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text` | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter` | `outcome` |
-| `input.swipe` | `from` and `to`, each a point. `ms`: the duration | `outcome` |
+| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000 | `outcome` |
 
 A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checked", "selected"}`.
-`bounds` is `[left, top, right, bottom]` in pixels.
+`bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
+node that is visible. `res_id`, `text`, and `desc` are empty strings when the
+node has none.
 
 `screen.read` returns the short form by default because a whole tree is large.
 One screen of a messenger held about 100 nodes, and its full dump was over
 80000 bytes, while about 30 of its nodes had a text, a description, or a
 resource ID.
 
-`screen.wait` replaces a fixed sleep after a write. The server watches the
-screen on the phone and answers once, so no event stream crosses the socket.
+`screen.wait` replaces a fixed sleep after a write. The owner reads the screen
+every half second until the condition holds and answers once, so no event
+stream crosses the socket. A `timeout` of 0 reads the screen once.
 
 A write has one of three outcomes, the same three as a reply:
 
 | Outcome | Meaning |
 | --- | --- |
-| `done` | The server ran the action. It does not say that the app did what the adapter wanted |
+| `done` | The phone took the action. It does not say that the app did what the adapter wanted |
 | `failed` | The action did not run. `reason` says why |
-| `unknown` | No answer came in time. The action may still run on the phone |
+| `unknown` | The request for the write left and no answer came in time, or the phone left before one came. The action may still run on the phone |
+
+| Reason | Meaning |
+| --- | --- |
+| `no_match` | The selector matched no node |
+| `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
+| `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
+| `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
+| `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
+
+An op has no outcome and answers with an error when nothing that writes was
+sent: the connection holds no lease, an argument has the wrong shape, the
+server did not start, or the read of the screen before a write got no answer.
+A read that gets no answer is an error too. After that error, and after
+`unknown`, the next op of the lease stops the server and starts a new one, as
+[The write turn](#the-write-turn) describes.
 
 The owner never repeats an op. An adapter must not repeat a write whose
 outcome is `unknown` before it has read the screen again.
+
+The owner decides itself which nodes a selector matches. For every op that
+takes a selector it asks the server for one dump of the window in front and
+matches the selector against that dump. A read, a wait, and a write therefore
+agree on what a selector means, and `ambiguous` lists the nodes of the dump
+that refused the write. The calls that follow were chosen for what their
+answer says:
+
+- A tap is a touch at the centre of the resolved node, sent right after the
+  dump. The server's own click by selector answers whether an accessibility
+  event followed within half a second, not whether the touch was injected, so
+  its answer cannot tell `done` from `failed`.
+- A key goes by its key code, because the server's named keys answer the same
+  way as its click.
+- A text goes with the selector in the server's own form, because only the
+  server can set the text of a field. The owner always names which match it
+  means. The server then searches the visible nodes of the window in front in
+  document order, the same nodes in the same order as its dump, and finds the
+  node that the owner resolved.
+- A wait does not use the server's wait. That one searches every window for
+  some selectors and only the window in front for others.
+- An app starts over adb, not through the server. The owner asks the package
+  manager for the launcher activity of the package and starts that activity
+  by name with `am start -W`, in a cleared task, so the app shows its first
+  screen whatever it showed before. Three things were seen on the emulator of
+  the `lease` check. The server's own method to start an app fails when the
+  shell runs the server, because Android refuses a start that names the
+  package `android` from the uid of the shell. `am start` cannot resolve a
+  launcher activity from the package alone. And `am start` exits with 0 when
+  it starts nothing, so the owner reads `Status: ok` in its output. The op
+  still waits for the server like every phone op, so a lease whose server does
+  not start runs no op at all.
 
 The ops leave these things out on purpose: a shell command, a call to the
 server by its own method names, and the clipboard. `screen.capture` already
@@ -1096,7 +1159,8 @@ and the end of the lease always stops it:
 3. Each call is one HTTP request on its own connection. A call has 60 seconds
    for everything, however slowly the answer arrives. An answer that holds a
    JSON-RPC error ends the call, and the server stays. No answer, or half of
-   one, means that the call may still run on the phone.
+   one, means that the call may still run on the phone. A call that cannot
+   connect to the forwarded socket was not sent.
 
 [The write turn](#the-write-turn) describes the stop.
 
@@ -1451,6 +1515,8 @@ Every command prints for people by default and prints JSON with `--json`.
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
+| The numbers of the phone ops | A long press holds for 1 second, a wait reads the screen every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
+| The package of a node | A selector can match on `package`, and a node in a result does not say its package. An adapter that reads a dialog of another app in front cannot tell. Add the field when an adapter needs it |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |

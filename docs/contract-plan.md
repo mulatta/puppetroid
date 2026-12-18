@@ -85,23 +85,36 @@ before listeners get it.
 ## C3: phone ops
 
 Files: `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, a new
-`src/puppetroid/phone.py`, `companion/testapp/`, `nix/lease-test.nix`.
+`src/puppetroid/phone.py`, `src/puppetroid/uiautomator.py`,
+`src/puppetroid/adb.py`, `companion/testapp/`, `nix/lease-test.nix`.
 
-- [ ] Turn a selector into the server's selector, and resolve it before a
-      write, so `no_match` and `ambiguous` come back before anything is tapped.
-- [ ] Serve `app.start`, `screen.read`, `screen.wait`, `input.tap`,
+- [x] Resolve a selector before a write, so `no_match` and `ambiguous` come
+      back before anything is tapped. The owner resolves it from one dump of
+      the screen, and turns it into the server's selector only for
+      `input.text`. See [Phone ops](design.md#phone-ops).
+- [x] Serve `app.start`, `screen.read`, `screen.wait`, `input.tap`,
       `input.text`, `input.key`, and `input.swipe` on `owner.sock`, each inside
       a lease.
-- [ ] Give a write the outcome `unknown` when the server does not answer in
-      time, and leave the stop of the server to the end of the lease.
-- [ ] Unit: a selector with no field is refused. Two matches without `index`
+- [x] Give a write the outcome `unknown` when the server does not answer in
+      time. The next op of the lease, or the end of the lease, stops that
+      server.
+- [x] Unit: a selector with no field is refused. Two matches without `index`
       give `ambiguous` with both nodes and no call that writes. A server that
       does not answer gives `unknown`.
-- [ ] Live, in the VM with the emulator: a test adapter starts the test app,
+- [x] Live, in the VM with the emulator: a test adapter starts the test app,
       types Korean text with `input.text`, taps a button by its resource ID,
       and `screen.wait` returns when the app shows the text.
-- [ ] Performance: the time of `screen.read` on the test app, 20 times. No
+- [x] Performance: the time of `screen.read` on the test app, 20 times. No
       baseline exists. Record the median, and fail above 2 seconds.
+
+The flake check `lease` holds the live item and the performance item, and
+prints the median. Its test adapter starts the test app `companion-test` with
+`app.start` in each lease, because the end of a lease returns to the home
+screen. Beside the live item the check covers a wait that times out, a tap
+that `within` or `index` narrows to one of two buttons with the same text, a
+long press, a text into one of three fields, a swipe that scrolls a line into
+view, the back key, an `app.start` of a package that the phone lacks, and
+every op without a lease.
 
 ## C4: adapter users, protocol version, and the adapter package
 
@@ -123,7 +136,7 @@ Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
 - [x] Unit: the module refuses an owner whose `protocol` it does not know.
 - [x] Live: the checks of C2 pass with a test adapter that is built outside
       the source tree and imports the package.
-- [ ] Live: the checks of C3 pass with it too.
+- [x] Live: the checks of C3 pass with it too.
 - [x] Performance: none.
 
 ## C5: notification fields, removal, and actions without a text
