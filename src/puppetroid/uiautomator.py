@@ -24,6 +24,14 @@ class MethodFailed(CommandFailed):
     pass
 
 
+class Unanswered(CommandFailed):
+    pass
+
+
+class Unreached(OSError):
+    pass
+
+
 def _post(path: str, body: bytes, timeout: float) -> bytearray:
     deadline = time.monotonic() + timeout
 
@@ -42,7 +50,10 @@ def _post(path: str, body: bytes, timeout: float) -> bytearray:
     received = bytearray()
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(timeout)
-        connection.connect(path)
+        try:
+            connection.connect(path)
+        except OSError as e:
+            raise Unreached(str(e)) from e
         connection.settimeout(left())
         connection.sendall(head.encode() + body)
         while True:
@@ -108,14 +119,16 @@ class Uiautomator:
         body = json.dumps(request).encode()
         try:
             answer = json.loads(_post(self._path(self.directory), body, timeout))
+        except Unreached as e:
+            raise CommandFailed(f"{self.name}: {method} was not sent: {e}") from e
         except (OSError, ValueError) as e:
-            raise CommandFailed(f"{self.name}: {method} got no answer: {e!r}") from e
+            raise Unanswered(f"{self.name}: {method} got no answer: {e!r}") from e
         match answer:
             case {"id": 1, "result": result}:
                 return result
             case {"id": 1, "error": dict(error)}:
                 raise MethodFailed(f"{self.name}: {method}: {error}")
-        raise CommandFailed(f"{self.name}: {method} got no JSON-RPC answer")
+        raise Unanswered(f"{self.name}: {method} got no JSON-RPC answer")
 
     def stop(self) -> None:
         if self.client is not None:

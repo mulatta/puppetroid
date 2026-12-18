@@ -11,7 +11,7 @@ from unittest import mock
 from puppetroid import uiautomator
 from puppetroid.adb import PhoneGone
 from puppetroid.reconcile import CommandFailed
-from puppetroid.uiautomator import MAIN, MethodFailed, Uiautomator
+from puppetroid.uiautomator import MAIN, MethodFailed, Uiautomator, Unanswered
 
 SERIAL = "TESTSERIAL01"
 
@@ -219,27 +219,28 @@ class Call(OnePhone):
         with self.assertRaisesRegex(MethodFailed, "UiObjectNotFoundException"):
             self.server.call("missing", [], 5)
 
-    def test_a_call_that_gets_no_whole_answer_is_lost(self):
+    def test_a_call_that_gets_no_whole_answer_is_unanswered(self):
         for method in ("drop", "cut", "null", "empty", "other"):
-            with (
-                self.subTest(method=method),
-                self.assertRaises(CommandFailed) as raised,
-            ):
+            with self.subTest(method=method), self.assertRaises(Unanswered):
                 self.server.call(method, [], 5)
-            self.assertNotIsInstance(raised.exception, MethodFailed)
+
+    def test_a_call_that_cannot_connect_did_not_leave(self):
+        assert self.server.client is not None
+        self.server.client.kill()
+        self.server.client.wait()
+        with self.assertRaises(CommandFailed) as raised:
+            self.server.call("echo", [], 5)
+        self.assertNotIsInstance(raised.exception, Unanswered)
+        self.assertEqual(self.log().count(["request", "echo"]), 0)
 
     def test_the_timeout_covers_the_whole_call(self):
         for method in ("hang", "trickle"):
             self.server.stop()
             self.server.start()
             started = time.monotonic()
-            with (
-                self.subTest(method=method),
-                self.assertRaises(CommandFailed) as raised,
-            ):
+            with self.subTest(method=method), self.assertRaises(Unanswered):
                 self.server.call(method, [], 0.5)
             self.assertLess(time.monotonic() - started, 3)
-            self.assertNotIsInstance(raised.exception, MethodFailed)
 
 
 class Stop(OnePhone):
