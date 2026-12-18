@@ -1,9 +1,12 @@
+import base64
+import hashlib
 import json
 import secrets
 import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 RECEIVER = "puppetroid.companion/.TokenReceiver"
 TEST_APP = "puppetroid.testapp"
@@ -12,7 +15,10 @@ TEXT = "안녕하세요, 답장해 주세요"
 REPLY = "네, 잘 받았어요 👍"
 LATE_REPLY = "지워진 뒤의 답장"
 SHORTCUT = "friend-7"
+PICTURES = "content://puppetroid.testapp.pictures"
 MAX_LINE = 262144
+PIECE = 180000
+READ_TIMEOUT = 10
 
 
 def adb(*args: str) -> str:
@@ -25,10 +31,39 @@ def shell(command: str) -> str:
     return adb("shell", command)
 
 
+def jpeg(size: int) -> bytes:
+    data = bytearray((i * 7 + (i >> 8) * 13) & 0xFF for i in range(size))
+    data[:3] = b"\xff\xd8\xff"
+    return bytes(data)
+
+
+def ready(id: str, name: int) -> dict:
+    return {
+        "state": "ready",
+        "id": id,
+        "uri": f"{PICTURES}/{name}",
+        "mime": "image/",
+        "size": name,
+        "sha256": hashlib.sha256(jpeg(name)).hexdigest(),
+    }
+
+
+def failed(name: str | int, reason: str, detail: str | None = None) -> dict:
+    described = {
+        "state": "failed",
+        "uri": f"{PICTURES}/{name}",
+        "mime": "image/",
+        "reason": reason,
+    }
+    return described if detail is None else described | {"detail": detail}
+
+
 class Peer:
     def __init__(self, conn: socket.socket) -> None:
         self.conn = conn
         self.buffer = b""
+        self.arriving: dict[str, list[bytes]] = {}
+        self.streams: dict[str, bytes] = {}
 
     def read(self, timeout: float = 30) -> dict | None:
         deadline = time.monotonic() + timeout
@@ -46,7 +81,18 @@ class Peer:
             self.buffer += chunk
         line, _, self.buffer = self.buffer.partition(b"\n")
         assert len(line) < MAX_LINE, len(line)
-        return json.loads(line)
+        message = json.loads(line)
+        if message["type"] != "piece":
+            return message
+        assert message["stream"] not in self.streams, message["stream"]
+        pieces = self.arriving.setdefault(message["stream"], [])
+        pieces.append(base64.b64decode(message["data"], validate=True))
+        assert len(pieces[-1]) <= PIECE, len(pieces[-1])
+        if message.get("last"):
+            data = b"".join(self.arriving.pop(message["stream"]))
+            assert hashlib.sha256(data).hexdigest() == message["sha256"], message
+            self.streams[message["stream"]] = data
+        return self.read(deadline - time.monotonic())
 
     def until(self, match, timeout: float = 30) -> dict:
         deadline = time.monotonic() + timeout
@@ -114,6 +160,28 @@ def is_test_post(message: dict) -> bool:
 
 def is_chat(message: dict) -> bool:
     return is_test_post(message) and message["shortcut_id"] == SHORTCUT
+
+
+def is_picture(message: dict) -> bool:
+    if not is_test_post(message):
+        return False
+    return [entry["text"] for entry in message["messages"]][:1] == ["사진 보낼게요"]
+
+
+def picture_after(seq: int) -> Callable[[dict], bool]:
+    return lambda message: is_picture(message) and message["seq"] > seq
+
+
+def post_pictures(*names: str | int) -> None:
+    pictures = ",".join(map(str, names))
+    shell(
+        f"am broadcast --include-stopped-packages -n {TEST_APP}/.Picture"
+        f" --es pictures {pictures}"
+    )
+
+
+def pictures(posted: dict) -> list[dict]:
+    return [message["media"] for message in posted["messages"][1:]]
 
 
 def test_app_log() -> list[str]:
@@ -260,6 +328,67 @@ def main(address: str) -> None:
     large = peer.until(is_chat)
     kept = [m["extras"]["id"] for m in large["messages"]]
     assert (large["truncated"], kept) == (1, [102, 103]), (large["truncated"], kept)
+
+    print("a picture of a message arrives in pieces ahead of its posted line")
+    post_pictures(300000, PIECE, "missing")
+    picture = peer.until(is_picture)
+    assert picture["messages"][0]["media"] is None, picture
+    whole, one_piece, missing = pictures(picture)
+    assert whole == ready(whole["id"], 300000), whole
+    assert one_piece == ready(one_piece["id"], PIECE), one_piece
+    assert peer.streams[whole["id"]] == jpeg(300000)
+    assert peer.streams[one_piece["id"]] == jpeg(PIECE)
+
+    print("a URI that the companion cannot read says why on its entry")
+    assert missing == failed("missing", "unreadable", "FileNotFoundException"), missing
+
+    print("a file that the host did not acknowledge is sent whole again")
+    peer, _ = host.connect()
+    again = peer.until(is_picture)
+    assert (again["seq"], pictures(again)) == (picture["seq"], pictures(picture)), again
+    assert peer.streams[whole["id"]] == jpeg(300000)
+
+    print("a file of an acknowledged notification is not sent again")
+    peer.write({"type": "ack", "seq": picture["seq"]})
+    peer.run("m1", type="act", key="0|none", action=0)
+    peer, _ = host.connect()
+    peer.drain(5)
+    assert not peer.streams and not peer.arriving, peer.streams.keys()
+
+    print("a file over the limit of the host is not read")
+    peer.write({"type": "limits", "file": 1000, "total": 3000})
+    peer.run("m2", type="act", key="0|none", action=0)
+    post_pictures(1001, 1000)
+    limited = peer.until(is_picture)
+    over, under = pictures(limited)
+    assert over == failed(1001, "too_large"), over
+    assert under == ready(under["id"], 1000), under
+    assert peer.streams == {under["id"]: jpeg(1000)}, peer.streams.keys()
+
+    print("past the total of the host the oldest file goes")
+    post_pictures(999, 998, 997)
+    crowded = peer.until(is_picture)
+    kept = pictures(crowded)
+    assert kept == [ready(m["id"], n) for m, n in zip(kept, (999, 998, 997))], kept
+    peer, _ = host.connect()
+    resent = peer.until(lambda m: is_picture(m) and m["seq"] == limited["seq"])
+    assert pictures(resent) == [over, failed(1000, "dropped")], resent
+    peer.until(lambda m: is_picture(m) and m["seq"] == crowded["seq"])
+    assert peer.streams == {m["id"]: jpeg(m["size"]) for m in kept}, peer.streams.keys()
+
+    print("a provider that does not answer costs the notification its media only")
+    started = time.monotonic()
+    post_pictures(996, "slow", 995)
+    slow = peer.until(is_picture, timeout=READ_TIMEOUT + 30)
+    took = time.monotonic() - started
+    read, hung, late = pictures(slow)
+    assert read == ready(read["id"], 996), read
+    assert hung == failed("slow", "unreadable", "timeout"), hung
+    assert late == failed(995, "unreadable", "timeout"), late
+    assert READ_TIMEOUT <= took < READ_TIMEOUT + 15, took
+    post_pictures(994)
+    after = peer.until(picture_after(slow["seq"]))
+    assert pictures(after) == [ready(pictures(after)[0]["id"], 994)], after
 
 
 main(sys.argv[1])
