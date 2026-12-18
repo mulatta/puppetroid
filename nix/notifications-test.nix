@@ -188,6 +188,23 @@ testers.runNixOSTest {
         machine.succeed(intercepted("pkg=${testPackage} "))
         machine.succeed(silenced)
 
+    with subtest("two messages with the same text differ by the IDs in their extras"):
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Chat")
+        chat = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.shortcut_id == \"friend-7\")) | first' {events}", timeout=60))
+        same = [(m["extras"]["id"], m["sender_key"]) for m in chat["messages"] if m["text"] == "네"]
+        assert same == [(101, "person-7"), (102, "person-7")], chat
+        assert (chat["shortcut_label"], chat["truncated"]) == ("친구", 0), chat
+
+    with subtest("notifications.act runs the action that takes no text"):
+        machine.wait_until_succeeds(f"jq -e 'select(.act.outcome == \"executed\")' {events}", timeout=60)
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'marked as read'", timeout=30)
+
+    with subtest("a notification that the test app cancels arrives as removed"):
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Cancel")
+        removed = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.event == \"removed\")) | first' {events}", timeout=60))
+        del removed["received"]
+        assert removed == {"event": "removed", "session": chat["session"], "key": chat["key"], "reason": "app"}, removed
+
     with subtest("an adapter that restarts receives what it did not acknowledge"):
         post("keep", "keep-1")
         machine.wait_until_succeeds(f"[ $({received('keep-1')}) -ge 1 ]", timeout=30)

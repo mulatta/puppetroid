@@ -40,27 +40,23 @@ call("notifications.subscribe")
 record({"subscribed": time.time()})
 while True:
     event = backlog.pop(0) if backlog else json.loads(stream.readline())
-    record(
-        {
-            "received": time.time(),
-            "package": event["package"],
-            "text": event["text"],
-            "session": event["session"],
-            "seq": event["seq"],
-        }
-    )
+    record({"received": time.time()} | event)
+    if event["event"] != "posted":
+        continue
     if event["package"] == test_package:
-        record(
-            {
-                "reply": call(
+        target = {"session": event["session"], "key": event["key"]}
+        for action in event["actions"]:
+            if action["inputs"]:
+                result = call(
                     "notifications.reply",
-                    session=event["session"],
-                    key=event["key"],
-                    action=0,
+                    **target,
+                    action=action["index"],
                     text="답장 확인",
                 )
-            }
-        )
+                record({"reply": result})
+            else:
+                result = call("notifications.act", **target, action=action["index"])
+                record({"act": result})
     if event["text"] == "keep-1" and not restarted:
         holding = True
     if not holding:
