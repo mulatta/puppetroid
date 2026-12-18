@@ -36,6 +36,7 @@ DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 LEASE_TIMEOUT = 60
 DAY = 86400
+MEBIBYTE = 1 << 20
 
 
 class ConfigError(Exception):
@@ -50,10 +51,18 @@ class Adapter:
 
 
 @dataclass(frozen=True)
+class MediaLimits:
+    file: int = 16 * MEBIBYTE
+    total: int = 64 * MEBIBYTE
+    age: int = DAY
+
+
+@dataclass(frozen=True)
 class Config:
     devices: dict[str, Desired]
     adapters: dict[str, Adapter]
     lease_timeouts: dict[str, int]
+    media: dict[str, MediaLimits]
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -188,6 +197,25 @@ def _seconds(value: Any, where: str) -> int:
     return value
 
 
+def _bytes(value: Any, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ConfigError(f"{where}: expected a number of bytes")
+    return value
+
+
+def _media(value: Any, where: str) -> MediaLimits:
+    fields = _fields(value, where, {"maxFileBytes", "maxTotalBytes", "maxAge"})
+    default = MediaLimits()
+    limits = MediaLimits(
+        _bytes(fields.get("maxFileBytes", default.file), f"{where}.maxFileBytes"),
+        _bytes(fields.get("maxTotalBytes", default.total), f"{where}.maxTotalBytes"),
+        _seconds(fields.get("maxAge", default.age), f"{where}.maxAge"),
+    )
+    if limits.file > limits.total:
+        raise ConfigError(f"{where}: maxFileBytes is more than maxTotalBytes")
+    return limits
+
+
 def _device(
     value: Any, where: str, environ: Mapping[str, str], companion: Apk | None
 ) -> Desired:
@@ -252,6 +280,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     apk = None if companion is None else _apk(COMPANION, companion, "companion")
     devices: dict[str, Desired] = {}
     lease_timeouts: dict[str, int] = {}
+    media: dict[str, MediaLimits] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
@@ -260,6 +289,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         lease_timeouts[name] = _seconds(
             fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
         )
+        media[name] = _media(fields.pop("media", {}), f"{where}.media")
         devices[name] = _device(fields, where, environ, apk)
     adapters: dict[str, Adapter] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
@@ -273,4 +303,4 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.get("requires", {}), f"{where}.requires", environ, apk
         )
         adapters[name] = Adapter(device, user, requires)
-    return Config(devices, adapters, lease_timeouts)
+    return Config(devices, adapters, lease_timeouts, media)

@@ -211,10 +211,42 @@ let
     };
   };
 
+  mediaModule = {
+    options.media = {
+      maxFileBytes = mkOption {
+        type = types.ints.unsigned;
+        default = 16 * 1024 * 1024;
+        description = ''
+          The largest file in bytes that the companion reads from a
+          notification's message. A larger one is not read, and its message
+          says `too_large`. An adapter's `requires` cannot set it.
+        '';
+      };
+      maxTotalBytes = mkOption {
+        type = types.ints.unsigned;
+        default = 64 * 1024 * 1024;
+        description = ''
+          The bytes of such files that the companion keeps on the phone, and
+          that the owner keeps in memory, until adapters acknowledge their
+          notifications. Past it the oldest file goes first.
+        '';
+      };
+      maxAge = mkOption {
+        type = types.ints.between 1 86400;
+        default = 86400;
+        description = ''
+          The seconds that the owner keeps a file that no adapter has
+          acknowledged.
+        '';
+      };
+    };
+  };
+
   device = types.submoduleWith {
     modules = [
       deviceModule
       leaseModule
+      mediaModule
     ];
   };
 
@@ -269,7 +301,7 @@ let
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
     companion = if signsCompanion then signedCompanion else null;
-    devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout; }) cfg.devices;
+    devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout media; }) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
       inherit (a) device user;
       requires = deviceJson (requires a);
@@ -411,6 +443,10 @@ in
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
     }) (lib.attrNames cfg.devices)
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.media.maxFileBytes <= d.media.maxTotalBytes;
+      message = "puppetroid.devices.${name}.media: maxFileBytes is at most maxTotalBytes.";
+    }) cfg.devices
     ++ lib.mapAttrsToList (name: a: {
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
