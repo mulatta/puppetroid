@@ -67,6 +67,31 @@ public final class Listener extends NotificationListenerService {
         queue(notification, ranking);
     }
 
+    @Override
+    public void onNotificationRemoved(StatusBarNotification notification, RankingMap ranking, int reason) {
+        try {
+            Store.INSTANCE.removed(notification.getPackageName(), notification.getKey(), cause(reason));
+        } catch (JSONException e) {
+            Log.w(Link.TAG, "cannot encode the removal of " + notification.getKey() + ": " + e);
+        }
+    }
+
+    private static String cause(int reason) {
+        switch (reason) {
+            case REASON_APP_CANCEL:
+            case REASON_APP_CANCEL_ALL:
+                return "app";
+            case REASON_CLICK:
+            case REASON_CANCEL:
+            case REASON_CANCEL_ALL:
+            case REASON_LISTENER_CANCEL:
+            case REASON_LISTENER_CANCEL_ALL:
+                return "user";
+            default:
+                return "other";
+        }
+    }
+
     private void queue(StatusBarNotification notification, RankingMap ranking) {
         try {
             Store.INSTANCE.post(

@@ -75,6 +75,16 @@ final class Store {
         }
     }
 
+    synchronized void removed(String packageName, String key, String reason) throws JSONException {
+        if (link != null && link.isUp()) {
+            link.send(new JSONObject()
+                    .put("type", "removed")
+                    .put("package", packageName)
+                    .put("key", key)
+                    .put("reason", reason));
+        }
+    }
+
     synchronized void ack(long upTo) {
         while (!held.isEmpty() && held.peekFirst().optLong("seq") <= upTo) {
             held.removeFirst();
