@@ -3,6 +3,7 @@ from typing import Any
 
 from puppetroid.adb import PhoneGone
 from puppetroid.model import Finding, Reason
+from puppetroid.phone import Done, Outcome
 from puppetroid.reconcile import CommandFailed
 from puppetroid.uiautomator import MethodFailed, Uiautomator, Unanswered
 
@@ -14,6 +15,9 @@ class FakeServer(Uiautomator):
         self.plugged = True
         self.fails: set[str] = set()
         self.answers_error: set[str] = set()
+        self.answers: dict[str, Any] = {}
+        self.calls: list[tuple[str, list[Any]]] = []
+        self.launches: Outcome = Done()
         self.breaks: set[str] = set()
         self.held: str | None = None
         self.released = threading.Event()
@@ -46,16 +50,22 @@ class FakeServer(Uiautomator):
 
     def call(self, method: str, params: list[Any], timeout: float) -> Any:
         self.write(method)
+        self.calls.append((method, params))
         if method in self.breaks:
             raise RuntimeError(method)
         if method in self.fails:
             raise Unanswered(f"{method} timed out")
         if method in self.answers_error:
             raise MethodFailed("not found")
-        return params
+        return self.answers.get(method, params)
 
     def stop(self) -> None:
         self._step("stop")
+
+    def launch(self, package: str) -> Outcome:
+        self.write("am start")
+        self.calls.append(("am start", [package]))
+        return self.launches
 
     def boot(self) -> None:
         self.booted.wait(5)

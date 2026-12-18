@@ -81,6 +81,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
             run=self.run_device,
             server=lambda name: self.phone,
             home=lambda name: self.phone.restore(),
+            launch=lambda name, package: self.phone.launch(package),
             boot=lambda name: self.phone.boot(),
             uid_of=self.users.uid_of,
         )

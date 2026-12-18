@@ -7,18 +7,36 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import phone
 from .companion import MAX_LINE, Companion, Message, encode
 from .config import DAY
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer
+from .phone import (
+    ATTRIBUTES,
+    Done,
+    Failed,
+    Failure,
+    Key,
+    Node,
+    Outcome,
+    Point,
+    Selector,
+    Step,
+    Unknown,
+    Until,
+)
 from .reconcile import CommandFailed
 from .turn import Lease, LeaseError
+from .uiautomator import Uiautomator
 
 if TYPE_CHECKING:
     from .owner import Owner
 
 
 PROTOCOL = 1
+MAX_RESPONSE = 2 * MAX_LINE
+MAX_SWIPE_MS = 10000
 
 
 class RequestError(Exception):
@@ -49,6 +67,96 @@ def _seconds(args: dict[str, Any], name: str, least: int) -> int | None:
     if not least <= value <= DAY:
         raise RequestError(f"{name} is not between {least} and {DAY}")
     return value
+
+
+def _flag(args: dict[str, Any], name: str) -> bool:
+    value = args.get(name, False)
+    if not isinstance(value, bool):
+        raise RequestError(f"{name} is not a boolean")
+    return value
+
+
+def _named(args: dict[str, Any], name: str) -> str:
+    value = _arg(args, name, str)
+    if not value:
+        raise RequestError(f"{name} is empty")
+    return value
+
+
+def _whole(args: dict[str, Any], name: str, most: int) -> int:
+    value = _arg(args, name, int)
+    if not 0 <= value <= most:
+        raise RequestError(f"{name} is not between 0 and {most}")
+    return value
+
+
+def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
+    value = args.get(name)
+    if not isinstance(value, str) or value not in choices:
+        raise RequestError(f"{name} is not one of {', '.join(choices)}")
+    return choices[value]
+
+
+def _point(value: object, name: str) -> Point:
+    if not isinstance(value, dict):
+        raise RequestError(f"{name} is not a point")
+    return Point(_arg(value, "x", int), _arg(value, "y", int))
+
+
+def _selector(value: object, name: str) -> Selector:
+    fields = {attribute.field: attribute.name for attribute in ATTRIBUTES}
+    steps: list[Step] = []
+    while value is not None:
+        if not isinstance(value, dict):
+            raise RequestError(f"{name} is not a selector")
+        given = {field: v for field, v in value.items() if v is not None}
+        unknown = given.keys() - fields.keys() - {"within", "index"}
+        if unknown:
+            raise RequestError(f"{name} has no field {min(unknown)!r}")
+        if not given:
+            raise RequestError(f"{name} names no field")
+        wanted: dict[str, Any] = {
+            fields[field]: _named(given, field) for field in given.keys() & fields
+        }
+        if "index" in given:
+            wanted["index"] = _arg(given, "index", int)
+            if wanted["index"] < 0:
+                raise RequestError("index is below 0")
+        steps.append(Step(**wanted))
+        value = given.get("within")
+    if not steps:
+        raise RequestError(f"{name} is not a selector")
+    return tuple(reversed(steps))
+
+
+def _node(node: Node) -> Message:
+    return {
+        "class": node.class_name,
+        "res_id": node.res_id,
+        "text": node.text,
+        "desc": node.desc,
+        "bounds": list(node.bounds),
+        "clickable": node.clickable,
+        "long_clickable": node.long_clickable,
+        "enabled": node.enabled,
+        "checked": node.checked,
+        "selected": node.selected,
+    }
+
+
+def _outcome(outcome: Outcome) -> Message:
+    match outcome:
+        case Done():
+            return {"outcome": "done"}
+        case Unknown():
+            return {"outcome": "unknown"}
+        case Failed(reason, nodes, detail):
+            message: Message = {"outcome": "failed", "reason": reason}
+            if reason is Failure.AMBIGUOUS:
+                message["nodes"] = [_node(node) for node in nodes]
+            if detail is not None:
+                message["detail"] = detail
+            return message
 
 
 class Connection:
@@ -84,7 +192,11 @@ class Connection:
         except (RequestError, LeaseError, CommandFailed, OSError) as e:
             self.send({"id": id, "ok": False, "error": str(e)})
             return
-        self.send({"id": id, "ok": True, "result": result})
+        response = encode({"id": id, "ok": True, "result": result})
+        if len(response) > MAX_RESPONSE:
+            error = f"the result is over the {MAX_RESPONSE} bytes of a line"
+            response = encode({"id": id, "ok": False, "error": error})
+        self.writer.write(response)
 
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
@@ -102,6 +214,9 @@ class Connection:
         if self.lease is None:
             raise LeaseError("this op needs lease.open first")
         return self.lease
+
+    async def op[T](self, work: Callable[[Uiautomator], T]) -> T:
+        return await self.owner.op(self.held(), work)
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
@@ -219,6 +334,73 @@ async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
     return {}
 
 
+async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
+    package = _named(args, "package")
+    device = connection.held().device
+    launch = connection.owner.launch
+    return _outcome(await connection.op(lambda server: launch(device, package)))
+
+
+async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
+    within = args.get("within")
+    scope = None if within is None else _selector(within, "within")
+    every = _flag(args, "all")
+    nodes = await connection.op(lambda server: phone.read(server.call, scope, every))
+    return {"nodes": [_node(node) for node in nodes]}
+
+
+async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
+    selector = _selector(args.get("selector"), "selector")
+    until = _choice(args, "until", {until.value: until for until in Until})
+    timeout = _whole(args, "timeout", connection.held().timeout)
+    waited = await connection.op(
+        lambda server: phone.wait(server.call, selector, until, timeout)
+    )
+    if waited.nodes is None:
+        return {"met": waited.met}
+    return {"met": waited.met, "nodes": [_node(node) for node in waited.nodes]}
+
+
+async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
+    by_selector = args.get("selector") is not None
+    by_point = args.get("x") is not None or args.get("y") is not None
+    if by_selector == by_point:
+        raise RequestError("a tap takes either a selector or x and y")
+    target = (
+        _selector(args["selector"], "selector")
+        if by_selector
+        else _point(args, "a tap")
+    )
+    long = _flag(args, "long")
+    return _outcome(
+        await connection.op(lambda server: phone.tap(server.call, target, long))
+    )
+
+
+async def input_text(connection: Connection, args: dict[str, Any]) -> Message:
+    selector = _selector(args.get("selector"), "selector")
+    text = _arg(args, "text", str)
+    return _outcome(
+        await connection.op(lambda server: phone.set_text(server.call, selector, text))
+    )
+
+
+async def input_key(connection: Connection, args: dict[str, Any]) -> Message:
+    key = _choice(args, "key", {key.name.lower(): key for key in Key})
+    return _outcome(
+        await connection.op(lambda server: phone.press_key(server.call, key))
+    )
+
+
+async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
+    start = _point(args.get("from"), "from")
+    end = _point(args.get("to"), "to")
+    ms = _whole(args, "ms", MAX_SWIPE_MS)
+    return _outcome(
+        await connection.op(lambda server: phone.swipe(server.call, start, end, ms))
+    )
+
+
 type Op = Callable[[Connection, dict[str, Any]], Awaitable[Message]]
 
 OPS: dict[object, Op] = {
@@ -231,6 +413,13 @@ OPS: dict[object, Op] = {
     "notifications.act": act,
     "lease.open": lease_open,
     "lease.close": lease_close,
+    "app.start": app_start,
+    "screen.read": screen_read,
+    "screen.wait": screen_wait,
+    "input.tap": input_tap,
+    "input.text": input_text,
+    "input.key": input_key,
+    "input.swipe": input_swipe,
 }
 
 

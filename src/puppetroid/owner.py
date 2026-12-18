@@ -21,7 +21,7 @@ from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
 from .peer import Lookup, Peers, resolve, uid_of
-from .phone import Unknown
+from .phone import Launch, Unknown, start_app
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
 from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
@@ -141,6 +141,7 @@ class Owner:
         open_link: Opener = open_companion,
         server: OpenServer = Uiautomator,
         home: Home = press_home,
+        launch: Launch = start_app,
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
     ):
@@ -151,6 +152,7 @@ class Owner:
         self.open_link = open_link
         self.server = server
         self.home = home
+        self.launch = launch
         self.boot = boot
         self.uid_of = uid_of
         self.peers = Peers(os.getuid(), {})

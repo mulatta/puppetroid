@@ -1,0 +1,317 @@
+from typing import Any
+
+from fakescreen import DUMP, NOTES, PACKAGE, element, hierarchy
+from test_lease import OnePhone
+
+from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
+
+DELETE = {"text": "지우기"}
+SECOND_ROW = {"desc": "둘째 줄"}
+FIELD = {"class": "android.widget.EditText"}
+OPS: dict[str, dict[str, Any]] = {
+    "app.start": {"package": PACKAGE},
+    "screen.read": {},
+    "screen.wait": {"selector": DELETE, "until": "present", "timeout": 0},
+    "input.tap": {"x": 1, "y": 2},
+    "input.text": {"selector": FIELD, "text": "달걀"},
+    "input.key": {"key": "back"},
+    "input.swipe": {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50},
+}
+
+
+class Ops(OnePhone):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.phone.answers = {
+            DUMP: NOTES,
+            "click": True,
+            "setText": True,
+            "pressKeyCode": True,
+            "swipe": True,
+        }
+
+    def writes(self) -> list[tuple[str, list[Any]]]:
+        return [call for call in self.phone.calls if call[0] != DUMP]
+
+
+class Refused(Ops):
+    async def test_every_op_needs_a_lease(self):
+        adapter = await self.adapter()
+        for op, args in OPS.items():
+            with self.subTest(op=op):
+                self.assertIn("lease.open", await self.error(adapter, op, **args))
+        await adapter.call("lease.open")
+        await adapter.call("lease.close")
+        for op, args in OPS.items():
+            with self.subTest(op=op, after="close"):
+                await self.error(adapter, op, **args)
+        await self.owner.settle()
+        self.assertEqual(self.phone.calls, [])
+
+    async def test_a_selector_without_a_field_is_refused(self):
+        adapter = await self.leased()
+        for selector in (
+            {},
+            {"within": None},
+            {"text": "지우기", "within": {}},
+            {"label": "지우기"},
+            {"text": ""},
+            {"text": 5},
+            {"index": -1},
+            {"index": True},
+            {"index": 0.5},
+            {"within": "둘째 줄"},
+            "지우기",
+            None,
+        ):
+            with self.subTest(selector=selector):
+                await self.error(adapter, "input.tap", selector=selector)
+                await self.error(adapter, "input.text", selector=selector, text="달걀")
+                await self.error(
+                    adapter,
+                    "screen.wait",
+                    selector=selector,
+                    until="present",
+                    timeout=0,
+                )
+        await self.error(adapter, "screen.read", within={})
+        self.assertEqual(self.phone.calls, [])
+
+    async def test_arguments_of_another_shape_are_refused(self):
+        adapter = await self.leased(timeout=5)
+        for op, args in (
+            ("app.start", {}),
+            ("app.start", {"package": ""}),
+            ("screen.read", {"all": "yes"}),
+            ("screen.wait", {"selector": DELETE, "until": "gone", "timeout": 1}),
+            ("screen.wait", {"selector": DELETE, "until": "present"}),
+            ("screen.wait", {"selector": DELETE, "until": "present", "timeout": -1}),
+            ("screen.wait", {"selector": DELETE, "until": "present", "timeout": 6}),
+            ("screen.wait", {"selector": DELETE, "timeout": 1}),
+            ("input.tap", {}),
+            ("input.tap", {"x": 1}),
+            ("input.tap", {"x": 1.5, "y": 2}),
+            ("input.tap", {"selector": DELETE, "x": 1, "y": 2}),
+            ("input.tap", {"x": 1, "y": 2, "long": 1}),
+            ("input.text", {"selector": FIELD}),
+            ("input.text", {"selector": FIELD, "text": 5}),
+            ("input.key", {"key": "power"}),
+            ("input.key", {}),
+            ("input.swipe", {"from": [1, 2], "to": {"x": 3, "y": 4}, "ms": 50}),
+            ("input.swipe", {"from": {"x": 1, "y": 2}, "ms": 50}),
+            ("input.swipe", {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}}),
+            (
+                "input.swipe",
+                {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 10001},
+            ),
+        ):
+            with self.subTest(op=op, args=args):
+                await self.error(adapter, op, **args)
+        self.assertEqual(self.phone.calls, [])
+
+
+class Writes(Ops):
+    async def test_two_matches_without_an_index_are_listed_and_nothing_is_tapped(self):
+        adapter = await self.leased()
+        result = await adapter.call("input.tap", selector=DELETE)
+        self.assertEqual(result["outcome"], "failed")
+        self.assertEqual(result["reason"], "ambiguous")
+        self.assertEqual(
+            result["nodes"],
+            [
+                {
+                    "class": "android.widget.Button",
+                    "res_id": "",
+                    "text": "지우기",
+                    "desc": "",
+                    "bounds": [240, top, 320, top + 48],
+                    "clickable": True,
+                    "long_clickable": False,
+                    "enabled": True,
+                    "checked": False,
+                    "selected": False,
+                }
+                for top in (56, 104)
+            ],
+        )
+        self.assertEqual(self.writes(), [])
+
+    async def test_no_match_says_so_and_nothing_is_typed(self):
+        adapter = await self.leased()
+        result = await adapter.call(
+            "input.text", selector={"text": "없는 것"}, text="달걀"
+        )
+        self.assertEqual(result, {"outcome": "failed", "reason": "no_match"})
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_tap_names_its_node_by_within_or_by_index(self):
+        adapter = await self.leased()
+        for selector, centre in (
+            ({**DELETE, "within": SECOND_ROW}, [280, 128]),
+            ({**DELETE, "index": 0}, [280, 80]),
+            (
+                {**DELETE, "within": {"res_id": f"{PACKAGE}:id/row", "index": 1}},
+                [280, 128],
+            ),
+        ):
+            with self.subTest(selector=selector):
+                self.phone.calls.clear()
+                result = await adapter.call("input.tap", selector=selector)
+                self.assertEqual(result, {"outcome": "done"})
+                self.assertEqual(self.writes(), [("click", [*centre, 100])])
+
+    async def test_a_tap_takes_a_point_and_may_be_long(self):
+        adapter = await self.leased()
+        self.assertEqual(
+            await adapter.call("input.tap", x=30, y=40, long=True), {"outcome": "done"}
+        )
+        self.assertEqual(self.phone.calls, [("click", [30, 40, 1000])])
+
+    async def test_a_server_that_does_not_answer_gives_unknown(self):
+        adapter = await self.leased()
+        self.phone.fails = {"click"}
+        result = await adapter.call("input.tap", selector={**DELETE, "index": 1})
+        self.assertEqual(result, {"outcome": "unknown"})
+        self.phone.fails = set()
+        self.assertEqual(
+            await adapter.call("input.key", key="home"), {"outcome": "done"}
+        )
+        self.assertEqual(
+            self.phone.log,
+            ["start", DUMP, "click", "stop", "start", "pressKeyCode"],
+        )
+
+    async def test_an_app_start_that_does_not_end_gives_unknown(self):
+        adapter = await self.leased()
+        self.phone.launches = Unknown()
+        self.assertEqual(
+            await adapter.call("app.start", package=PACKAGE), {"outcome": "unknown"}
+        )
+
+    async def test_a_read_that_gets_no_answer_before_a_write_is_an_error(self):
+        adapter = await self.leased()
+        self.phone.fails = {DUMP}
+        await self.error(adapter, "input.tap", selector=DELETE)
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_write_that_the_phone_refuses_failed(self):
+        adapter = await self.leased()
+        self.phone.answers["click"] = False
+        self.assertEqual(
+            await adapter.call("input.tap", x=1, y=2),
+            {"outcome": "failed", "reason": "rejected"},
+        )
+        self.phone.launches = Failed(Failure.NO_LAUNCHER)
+        self.assertEqual(
+            await adapter.call("app.start", package=PACKAGE),
+            {"outcome": "failed", "reason": "no_launcher"},
+        )
+        self.phone.answers_error = {"swipe"}
+        result = await adapter.call(
+            "input.swipe",
+            **{"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50},
+        )
+        self.assertEqual(result["outcome"], "failed")
+        self.assertEqual(result["reason"], "error")
+        self.assertIn("not found", result["detail"])
+
+    async def test_text_goes_to_the_server_with_its_selector(self):
+        adapter = await self.leased()
+        result = await adapter.call("input.text", selector=FIELD, text="달걀 한 판")
+        self.assertEqual(result, {"outcome": "done"})
+        selector = server_selector((Step(class_name=FIELD["class"]),))
+        self.assertEqual(self.writes(), [("setText", [selector, "달걀 한 판"])])
+
+    async def test_each_write_reaches_the_server(self):
+        adapter = await self.leased()
+        for op, args, call in (
+            ("app.start", {"package": PACKAGE}, ("am start", [PACKAGE])),
+            ("input.key", {"key": "back"}, ("pressKeyCode", [4])),
+            ("input.key", {"key": "home"}, ("pressKeyCode", [3])),
+            ("input.key", {"key": "enter"}, ("pressKeyCode", [66])),
+            (
+                "input.swipe",
+                {"from": {"x": 160, "y": 400}, "to": {"x": 160, "y": 100}, "ms": 300},
+                ("swipe", [160, 400, 160, 100, 60]),
+            ),
+            ("input.text", {"selector": FIELD, "text": ""}, None),
+        ):
+            with self.subTest(op=op, args=args):
+                self.phone.calls.clear()
+                self.assertEqual(await adapter.call(op, **args), {"outcome": "done"})
+                if call is not None:
+                    self.assertEqual(self.phone.calls, [call])
+
+
+class Reads(Ops):
+    async def test_a_read_returns_the_nodes_that_say_something(self):
+        adapter = await self.leased()
+        nodes = (await adapter.call("screen.read"))["nodes"]
+        self.assertEqual(
+            [node["text"] for node in nodes],
+            ["장보기", "", "우유", "지우기", "", "두부", "지우기", ""],
+        )
+        self.assertEqual(
+            nodes[0],
+            {
+                "class": "android.widget.TextView",
+                "res_id": f"{PACKAGE}:id/title",
+                "text": "장보기",
+                "desc": "",
+                "bounds": [0, 24, 320, 56],
+                "clickable": False,
+                "long_clickable": False,
+                "enabled": True,
+                "checked": False,
+                "selected": False,
+            },
+        )
+        every = (await adapter.call("screen.read", all=True))["nodes"]
+        self.assertEqual(len(every), 9)
+
+    async def test_a_read_within_a_selector_returns_what_lies_under_it(self):
+        adapter = await self.leased()
+        nodes = (await adapter.call("screen.read", within=SECOND_ROW))["nodes"]
+        self.assertEqual([node["text"] for node in nodes], ["두부", "지우기"])
+        none = await adapter.call("screen.read", within={"text": "없는 것"})
+        self.assertEqual(none, {"nodes": []})
+
+    async def test_a_wait_tells_whether_its_condition_was_met(self):
+        adapter = await self.leased(timeout=5)
+        present = await adapter.call(
+            "screen.wait", selector=SECOND_ROW, until="present", timeout=5
+        )
+        self.assertTrue(present["met"])
+        self.assertEqual([node["desc"] for node in present["nodes"]], ["둘째 줄"])
+        missing = {"text": "없는 것"}
+        self.assertEqual(
+            await adapter.call(
+                "screen.wait", selector=missing, until="present", timeout=0
+            ),
+            {"met": False, "nodes": []},
+        )
+        self.assertEqual(
+            await adapter.call(
+                "screen.wait", selector=missing, until="absent", timeout=0
+            ),
+            {"met": True},
+        )
+        self.assertEqual(
+            await adapter.call(
+                "screen.wait", selector=DELETE, until="absent", timeout=0
+            ),
+            {"met": False},
+        )
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_screen_that_fits_no_line_is_an_error_and_the_connection_stays(
+        self,
+    ):
+        adapter = await self.leased()
+        long = "가" * 3000
+        self.phone.answers[DUMP] = hierarchy(
+            *(element("TextView", text=long) for _ in range(100))
+        )
+        self.assertIn("524288", await self.error(adapter, "screen.read"))
+        self.phone.answers[DUMP] = NOTES
+        self.assertEqual(len((await adapter.call("screen.read"))["nodes"]), 8)
