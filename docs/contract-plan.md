@@ -1,11 +1,11 @@
-# Plan: the companion and the notification contract
+# Plan: the contract
 
-At the end, an adapter receives the notifications of one phone through
-`owner.sock` and replies to them, without root and without the screen. This is
-step 4a of [the build order](design.md#build-order). Read
-[the companion](design.md#the-companion) and [the contract](design.md#the-socket)
-first. No adapter is part of this plan. A test adapter and a test app stand in
-for them.
+At the end, an adapter in another repository receives the notifications of one
+phone through `owner.sock`, replies to them, and reads and changes the screen
+inside a lease, without root. C1 and C2 are step 4a of
+[the build order](design.md#build-order), and C3 to C6 are steps 6 to 9. Read
+[the contract](design.md#the-contract) first. No adapter is part of this plan.
+A test adapter and a test app stand in for them.
 
 ## Order
 
@@ -13,6 +13,13 @@ for them.
 | --- | --- | --- |
 | C1 | Companion app and test app | |
 | C2 | Owner: companion link and notification ops | C1 |
+| C3 | Owner: phone ops | Step 4b |
+| C4 | Adapter users, protocol version, and the adapter package | C3 |
+| C5 | Notification fields, removal, and actions without a text | C2 |
+| C6 | Files and shares | C3, C5 |
+
+C5 does not wait for C3. An adapter that only answers notifications needs C4
+without its phone op checks, and C5.
 
 ## C1: companion app and test app
 
@@ -75,3 +82,83 @@ of the time from post to adapter is Android's own: the notification service
 holds a notification about 200 ms for its assistant, `android.ext.services`,
 before listeners get it.
 
+## C3: phone ops
+
+Files: `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, a new
+`src/puppetroid/phone.py`, `companion/testapp/`, `nix/lease-test.nix`.
+
+- [ ] Turn a selector into the server's selector, and resolve it before a
+      write, so `no_match` and `ambiguous` come back before anything is tapped.
+- [ ] Serve `app.start`, `screen.read`, `screen.wait`, `input.tap`,
+      `input.text`, `input.key`, and `input.swipe` on `owner.sock`, each inside
+      a lease.
+- [ ] Give a write the outcome `unknown` when the server does not answer in
+      time, and leave the stop of the server to the end of the lease.
+- [ ] Unit: a selector with no field is refused. Two matches without `index`
+      give `ambiguous` with both nodes and no call that writes. A server that
+      does not answer gives `unknown`.
+- [ ] Live, in the VM with the emulator: a test adapter starts the test app,
+      types Korean text with `input.text`, taps a button by its resource ID,
+      and `screen.wait` returns when the app shows the text.
+- [ ] Performance: the time of `screen.read` on the test app, 20 times. No
+      baseline exists. Record the median, and fail above 2 seconds.
+
+## C4: adapter users, protocol version, and the adapter package
+
+Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
+`src/puppetroid/adapter.py`, `nix/module.nix`, `nix/package.nix`, `flake.nix`.
+
+- [ ] Add the adapter option `user` and the group `puppetroid-adapters`, and give
+      `owner.sock` to that group.
+- [ ] Accept a peer only when it is root, the owner's user, or the `user` of the
+      adapter that its `hello` names.
+- [ ] Take `protocol` in `hello`, refuse an unknown one, and return the owner's.
+- [ ] Unit: a `hello` under another adapter's name is refused. A peer that is no
+      adapter's user is refused before `hello`.
+- [ ] Live, in the VM: the test adapter runs as its own user and cannot open the
+      adb server's socket.
+- [ ] Move the test adapter's client code into a module that imports nothing
+      outside the standard library, and export it as
+      `packages.puppetroid-adapter`.
+- [ ] Unit: the module refuses an owner whose `protocol` it does not know.
+- [ ] Live: the checks of C2 and C3 pass with a test adapter that is built
+      outside the source tree and imports the package.
+- [ ] Performance: none.
+
+## C5: notification fields, removal, and actions without a text
+
+Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
+`nix/notifications-test.nix`.
+
+- [ ] Send each message's own extras and the key of its sender, the ID of the
+      conversation shortcut, and the number of messages removed for size.
+- [ ] Send `removed` when a notification goes away, with its reason.
+- [ ] Run an action that takes no text, and serve it as `notifications.act`.
+- [ ] Give the test app a notification that lists several messages with an ID
+      each, an action without a text, and a way to cancel its notification.
+- [ ] Unit: a `removed` for a key that no adapter reads reaches no adapter.
+      `notifications.act` on an action with an input is refused.
+- [ ] Live, in the VM: the test adapter tells two messages with the same text
+      apart by their IDs, runs the action without a text, and gets `removed`
+      when the test app cancels.
+- [ ] Performance: the check of C2 still passes with the larger events.
+
+## C6: files and shares
+
+Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
+`src/puppetroid/owner.py`, `nix/lease-test.nix`.
+
+- [ ] Receive a file in pieces over the link and keep it in the companion's
+      storage until the lease ends.
+- [ ] Offer the file through a content provider of the companion that is not
+      exported and grants read access per share.
+- [ ] Add a screen to the companion that sends the share and closes, and start
+      it from the owner with `am start`.
+- [ ] Serve `files.put` and `share.send` inside a lease.
+- [ ] Give the test app a conversation shortcut and a share target that shows
+      the bytes it received.
+- [ ] Unit: a piece after `last` is refused. A share without a lease is refused.
+- [ ] Live, in the VM: the test adapter puts a file of 1 MiB and shares it, and
+      the test app shows the same bytes. After the lease the file is gone.
+- [ ] Performance: the time to put 1 MiB. No baseline exists. Record it, and
+      fail above 10 seconds.
