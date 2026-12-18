@@ -13,6 +13,10 @@ def line(message: dict[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False).encode() + b"\n"
 
 
+def key(package: str, seq: int) -> str:
+    return f"0|{package}|{seq}|null|10001"
+
+
 class Phone:
     def __init__(
         self, token: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -47,7 +51,7 @@ class Phone:
             type="posted",
             seq=seq,
             package=package,
-            key=f"0|{package}|{seq}|null|10001",
+            key=key(package, seq),
             tag=None,
             post_time=1000 + seq,
             title="title",
@@ -59,6 +63,9 @@ class Phone:
             actions=[{"index": 0, "title": "Reply", "inputs": ["reply"]}],
         )
         return seq
+
+    def remove(self, package: str, seq: int, reason: str = "app") -> None:
+        self.send(type="removed", package=package, key=key(package, seq), reason=reason)
 
     async def receive(self) -> dict[str, Any] | None:
         data = await asyncio.wait_for(self.reader.readline(), WAIT)

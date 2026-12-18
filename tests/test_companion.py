@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakecompanion import Adapter, FakeCompanion, Phone
+from fakecompanion import Adapter, FakeCompanion, Phone, key
 from fakeserver import FakeServer
 
 from puppetroid import companion
@@ -93,7 +93,7 @@ class Link(OwnerSocket):
 
     async def test_an_unknown_message_closes_the_link(self):
         phone = await self.up()
-        phone.send(type="removed", key="k")
+        phone.send(type="edited", key="k")
         self.assertTrue(await phone.closed())
 
     async def test_a_line_above_the_limit_closes_the_link(self):
@@ -204,6 +204,67 @@ class Subscribe(OwnerSocket):
         phone.post(MSG, seq=seq)
         later = phone.post(MSG, seq=seq + 1)
         self.assertEqual((await messenger.event())["seq"], later)
+
+
+class Removed(OwnerSocket):
+    async def test_a_removed_notification_reaches_its_readers(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.post(MSG)
+        phone.remove(MSG, seq, "user")
+        self.assertEqual((await messenger.event())["seq"], seq)
+        self.assertEqual(
+            await messenger.event(),
+            {
+                "event": "removed",
+                "session": "s1",
+                "key": key(MSG, seq),
+                "reason": "user",
+            },
+        )
+
+    async def test_a_removed_of_a_package_that_an_adapter_does_not_read_passes_it_by(
+        self,
+    ):
+        messenger = await self.subscribed()
+        sms = await self.subscribed("sms")
+        phone = await self.up()
+        phone.remove(UNREAD, 1)
+        phone.remove(SMS, 2)
+        seq = phone.post(MSG)
+        self.assertEqual((await messenger.event())["seq"], seq)
+        self.assertEqual((await sms.event())["key"], key(SMS, 2))
+        self.assertEqual((messenger.pending(), sms.pending()), (0, 0))
+
+    async def test_a_removed_is_not_kept_for_a_later_subscription(self):
+        messenger = await self.adapter()
+        sms = await self.subscribed("sms")
+        phone = await self.up()
+        seq = phone.post(MSG)
+        phone.remove(MSG, seq)
+        later = phone.post(MSG)
+        phone.post(SMS)
+        await sms.event()
+        await messenger.call("notifications.subscribe")
+        self.assertEqual(
+            [(await messenger.event())["seq"] for _ in range(2)], [seq, later]
+        )
+        self.assertEqual(messenger.pending(), 0)
+
+    async def test_a_removed_notification_still_waits_for_its_ack(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.post(MSG)
+        phone.remove(MSG, seq)
+        await messenger.event()
+        await messenger.event()
+        await messenger.call("notifications.ack", session="s1", seq=seq)
+        self.assertEqual(await phone.receive(), {"type": "ack", "seq": seq})
+
+    async def test_a_removed_with_an_unknown_reason_closes_the_link(self):
+        phone = await self.up()
+        phone.remove(MSG, 1, "swiped")
+        self.assertTrue(await phone.closed())
 
 
 class Reply(OwnerSocket):

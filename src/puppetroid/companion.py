@@ -22,6 +22,7 @@ REPLY_TIMEOUT = 30
 RETRY = 5
 LIMIT = 500
 OUTCOMES = ("executed", "failed")
+REMOVAL_REASONS = ("app", "user", "other")
 UNKNOWN = {"outcome": "unknown"}
 
 type Opener = Callable[[str, str], Awaitable[socket.socket]]
@@ -91,10 +92,8 @@ class Feed:
     missed: dict[str, dict[tuple[Where, str], int]] = field(default_factory=dict)
     changed: Callable[[], None] = lambda: None
 
-    def _readers(self, event: Message) -> set[str]:
-        return {
-            a for a, packages in self.readers.items() if event["package"] in packages
-        }
+    def _readers(self, package: str) -> set[str]:
+        return {a for a, packages in self.readers.items() if package in packages}
 
     def _acked(self, adapter: str, session: str, seq: int) -> bool:
         return self.acked.get(adapter, {}).get(session, -1) >= seq
@@ -111,18 +110,25 @@ class Feed:
                 missed = self.missed.setdefault(adapter, {})
                 missed[where, session] = missed.get((where, session), 0) + count
 
+    def tell(self, package: str, event: Message) -> None:
+        for adapter in self._readers(package):
+            self._send(adapter, event)
+
     def post(self, event: Message) -> None:
         session, seq = event["session"], event["seq"]
         if (session, seq) in self.held or seq <= self.through.get(session, -1):
             return
         self.held[session, seq] = event
-        for adapter in self._readers(event):
-            self._send(adapter, event)
+        self.tell(event["package"], event)
         while len(self.held) > LIMIT:
             (old, n), oldest = next(iter(self.held.items()))
             del self.held[old, n]
             self.through[old] = n
-            lost = {a for a in self._readers(oldest) if not self._acked(a, old, n)}
+            lost = {
+                a
+                for a in self._readers(oldest["package"])
+                if not self._acked(a, old, n)
+            }
             if lost:
                 self.dropped["owner"] += 1
                 self._lose(lost, "owner", old, 1)
@@ -145,7 +151,8 @@ class Feed:
         through = self.through.get(session, -1)
         for seq in sorted(seq for s, seq in self.held if s == session):
             event = self.held[session, seq]
-            if not all(self._acked(a, session, seq) for a in self._readers(event)):
+            readers = self._readers(event["package"])
+            if not all(self._acked(a, session, seq) for a in readers):
                 break
             del self.held[session, seq]
             through = seq
@@ -159,7 +166,7 @@ class Feed:
         for (where, session), count in self.missed.pop(adapter, {}).items():
             queue.put_nowait(dropped(where, session, count))
         for (session, seq), event in self.held.items():
-            if adapter in self._readers(event) and not self._acked(
+            if adapter in self._readers(event["package"]) and not self._acked(
                 adapter, session, seq
             ):
                 queue.put_nowait(event)
@@ -245,6 +252,19 @@ class Companion:
                 event = {k: v for k, v in message.items() if k != "type"}
                 self.feed.post({"event": "posted", "session": up.session} | event)
                 self._advance(up.session)
+            case "removed":
+                reason = _field(message, "reason", str)
+                if reason not in REMOVAL_REASONS:
+                    raise LinkError(f"removed: unknown reason {reason!r}")
+                self.feed.tell(
+                    _field(message, "package", str),
+                    {
+                        "event": "removed",
+                        "session": up.session,
+                        "key": _field(message, "key", str),
+                        "reason": reason,
+                    },
+                )
             case "result":
                 outcome = _field(message, "outcome", str)
                 if outcome not in OUTCOMES:
