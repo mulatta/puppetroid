@@ -18,7 +18,7 @@ from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 ADDRESS = "localabstract:puppetroid"
-VERSION = 2
+VERSION = 3
 MAX_LINE = 262144
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30

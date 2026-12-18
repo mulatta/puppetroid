@@ -103,11 +103,11 @@ class Link(OwnerSocket):
         second = await self.companion.phone()
         self.assertNotEqual(first.token, second.token)
 
-    async def test_a_companion_without_removed_and_act_is_refused(self):
+    async def test_a_companion_that_sends_no_media_is_refused(self):
         phone = await self.companion.phone()
-        phone.hello(version=1)
+        phone.hello(version=2)
         self.assertTrue(await phone.closed())
-        self.assertIn("unsupported version 1", self.log.getvalue())
+        self.assertIn("unsupported version 2", self.log.getvalue())
 
     async def test_an_unknown_message_closes_the_link(self):
         phone = await self.up()

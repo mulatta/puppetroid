@@ -66,7 +66,7 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 2)
+                .put("version", 3)
                 .put("dropped", dropped));
         for (Held entry : held) {
             send(opened, entry);

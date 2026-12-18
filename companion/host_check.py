@@ -102,7 +102,7 @@ class Host:
         assert hello is not None
         assert hello["type"] == "hello", hello
         assert hello["token"] == token, hello
-        assert hello["version"] == 2, hello
+        assert hello["version"] == 3, hello
         assert isinstance(hello["session"], str) and hello["session"], hello
         assert hello["dropped"] == 0, hello
         return peer, hello
