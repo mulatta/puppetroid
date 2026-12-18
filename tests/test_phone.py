@@ -7,7 +7,17 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakescreen import DUMP, FIELD, NOTES, PACKAGE, TITLE, Screen, element, hierarchy
+from fakescreen import (
+    DUMP,
+    FIELD,
+    IDLE,
+    NOTES,
+    PACKAGE,
+    TITLE,
+    Screen,
+    element,
+    hierarchy,
+)
 
 from puppetroid import adb, phone
 from puppetroid.adb import PhoneGone
@@ -153,8 +163,21 @@ class Tap(unittest.TestCase):
         self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Done())
         self.assertEqual(
             screen.calls,
-            [(DUMP, [False, phone.MAX_DEPTH, True]), ("click", [280, 128, 100])],
+            [
+                (IDLE, [phone.SETTLE_MS]),
+                (DUMP, [False, phone.MAX_DEPTH, True]),
+                ("click", [280, 128, 100]),
+            ],
         )
+
+    def test_a_node_in_a_window_that_still_moves_is_tapped_where_it_comes_to_rest(
+        self,
+    ):
+        moving = element("Button", text="보내기", bounds="[38,169][282,206]")
+        resting = element("Button", text="보내기", bounds="[0,127][320,175]")
+        screen = Screen(hierarchy(moving), hierarchy(resting))
+        self.assertEqual(phone.tap(screen.call, (Step(text="보내기"),), False), Done())
+        self.assertEqual(screen.writes(), [("click", [160, 151, 100])])
 
     def test_two_matches_without_an_index_tap_nothing(self):
         screen = Screen(NOTES)
@@ -204,11 +227,12 @@ class Tap(unittest.TestCase):
         self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Unknown())
 
     def test_a_read_that_gets_no_answer_is_no_unknown_tap(self):
-        screen = Screen(NOTES)
-        screen.unanswered = {DUMP}
-        with self.assertRaises(Unanswered):
-            phone.tap(screen.call, (SECOND_ROW, DELETE), False)
-        self.assertEqual(screen.writes(), [])
+        for method in (IDLE, DUMP):
+            screen = Screen(NOTES)
+            screen.unanswered = {method}
+            with self.subTest(method=method), self.assertRaises(Unanswered):
+                phone.tap(screen.call, (SECOND_ROW, DELETE), False)
+            self.assertEqual(screen.writes(), [])
 
 
 class SetText(unittest.TestCase):

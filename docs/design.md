@@ -853,7 +853,7 @@ typed in either case.
 | `app.start` | `package` | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease | `met`: a boolean. `nodes`: the matches, when `until` is `present` |
-| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press | `outcome`. With a selector, the touch goes to the centre of the node. A long press holds for 1 second |
+| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text` | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter` | `outcome` |
 | `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000 | `outcome` |
@@ -862,6 +862,14 @@ A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clic
 `bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
 node that is visible. `res_id`, `text`, and `desc` are empty strings when the
 node has none.
+
+While a window opens or closes, `bounds` is not where the node comes to rest.
+Android animates the window and reports each node where one frame of that
+animation drew it. `app.start` answers `done` before the animation ends. On
+the emulator of the `lease` check, the animation took about 0.4 seconds, and a
+read during it gave `[38, 169, 282, 206]` for a button that rests at
+`[0, 127, 320, 175]`. A touch at a point that an adapter computes from such
+bounds can miss the node. A tap by selector waits for the animation.
 
 `screen.read` returns the short form by default because a whole tree is large.
 One screen of a messenger held about 100 nodes, and its full dump was over
@@ -890,7 +898,8 @@ A write has one of three outcomes, the same three as a reply:
 
 An op has no outcome and answers with an error when nothing that writes was
 sent: the connection holds no lease, an argument has the wrong shape, the
-server did not start, or the read of the screen before a write got no answer.
+server did not start, or the wait or the read of the screen before a write got
+no answer.
 A read that gets no answer is an error too. After that error, and after
 `unknown`, the next op of the lease stops the server and starts a new one, as
 [The write turn](#the-write-turn) describes.
@@ -909,6 +918,19 @@ answer says:
   dump. The server's own click by selector answers whether an accessibility
   event followed within half a second, not whether the touch was injected, so
   its answer cannot tell `done` from `failed`.
+- Before the dump of a tap by selector, the owner calls the server's
+  `waitForIdle` with a limit of 2 seconds. The call returns when no
+  accessibility event has come for half a second. Without it, a tap right
+  after `app.start` missed its node in most runs of the `lease` check on a
+  busy builder. The dump had the bounds of one frame of the opening
+  animation. Android injects a touch only after the window animations have
+  ended, so the touch went to a place that the node had left. Android's
+  `AccessibilityWindowsPopulator` refreshes the bounds of a moving window
+  every 0.45 seconds at the latest, and its source gives the reason: a client
+  that waits half a second for idle must not get stale bounds. A tap on a
+  screen that was already at rest waits for nothing. A screen that sends
+  events all the time never comes to rest, and its tap goes out after the
+  2 seconds.
 - A key goes by its key code, because the server's named keys answer the same
   way as its click.
 - A text goes with the selector in the server's own form, because only the

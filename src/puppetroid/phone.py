@@ -34,6 +34,7 @@ MAX_DEPTH = 1000
 TAP_MS = 100
 LONG_TAP_MS = 1000
 STEP_MS = 5
+SETTLE_MS = 2000
 POLL = 0.5
 
 
@@ -298,6 +299,7 @@ def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited
 
 def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:
     if not isinstance(target, Point):
+        call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
         node = _resolve(call, target)
         if isinstance(node, Failed):
             return node

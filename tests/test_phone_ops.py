@@ -1,6 +1,6 @@
 from typing import Any
 
-from fakescreen import DUMP, NOTES, PACKAGE, element, hierarchy
+from fakescreen import DUMP, IDLE, NOTES, PACKAGE, element, hierarchy
 from test_lease import OnePhone
 
 from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
@@ -31,7 +31,7 @@ class Ops(OnePhone):
         }
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        return [call for call in self.phone.calls if call[0] != DUMP]
+        return [call for call in self.phone.calls if call[0] not in (DUMP, IDLE)]
 
 
 class Refused(Ops):
@@ -178,7 +178,7 @@ class Writes(Ops):
         )
         self.assertEqual(
             self.phone.log,
-            ["start", DUMP, "click", "stop", "start", "pressKeyCode"],
+            ["start", IDLE, DUMP, "click", "stop", "start", "pressKeyCode"],
         )
 
     async def test_an_app_start_that_does_not_end_gives_unknown(self):

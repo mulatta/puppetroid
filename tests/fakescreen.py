@@ -68,6 +68,7 @@ NOTES = hierarchy(
     )
 )
 DUMP = "dumpWindowHierarchy"
+IDLE = "waitForIdle"
 
 
 class Screen:
@@ -86,7 +87,10 @@ class Screen:
             raise MethodFailed(f"{method}: {self.errors[method]}")
         if method == DUMP:
             return self.dumps.pop(0) if len(self.dumps) > 1 else self.dumps[0]
+        if method == IDLE:
+            del self.dumps[:-1]
+            return None
         return self.answers.get(method, True)
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        return [call for call in self.calls if call[0] != DUMP]
+        return [call for call in self.calls if call[0] not in (DUMP, IDLE)]
