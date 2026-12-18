@@ -4,7 +4,7 @@ from typing import Any
 from puppetroid.adb import PhoneGone
 from puppetroid.model import Finding, Reason
 from puppetroid.reconcile import CommandFailed
-from puppetroid.uiautomator import MethodFailed, Uiautomator
+from puppetroid.uiautomator import MethodFailed, Uiautomator, Unanswered
 
 
 class FakeServer(Uiautomator):
@@ -49,7 +49,7 @@ class FakeServer(Uiautomator):
         if method in self.breaks:
             raise RuntimeError(method)
         if method in self.fails:
-            raise CommandFailed(f"{method} timed out")
+            raise Unanswered(f"{method} timed out")
         if method in self.answers_error:
             raise MethodFailed("not found")
         return params

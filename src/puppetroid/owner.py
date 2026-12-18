@@ -21,10 +21,11 @@ from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
 from .peer import Lookup, Peers, resolve, uid_of
+from .phone import Unknown
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
 from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
-from .uiautomator import CALL_TIMEOUT, MethodFailed, Uiautomator
+from .uiautomator import MethodFailed, Uiautomator
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
 type PanelCheck = Callable[[str], bool]
@@ -349,21 +350,13 @@ class Owner:
             log(f"{name}: lease of {lease.adapter} ended: {why}")
             self._hold(name, self._drain(lease))
 
-    async def call(
-        self,
-        lease: Lease,
-        method: str,
-        params: list[Any],
-        timeout: float = CALL_TIMEOUT,
-    ) -> Any:
-        op = asyncio.create_task(self._op(lease, method, params, timeout))
+    async def op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
+        op = asyncio.create_task(self._op(lease, work))
         self.ops.add(op)
         op.add_done_callback(self.ops.discard)
         return await asyncio.shield(op)
 
-    async def _op(
-        self, lease: Lease, method: str, params: list[Any], timeout: float
-    ) -> Any:
+    async def _op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
         turn = self.turns[lease.device]
         server = self.servers[lease.device]
         async with lease.ops:
@@ -380,11 +373,12 @@ class Owner:
             turn.server_may_run()
             connection = turn.connection
             try:
-                result = await self._write(server.call, method, params, timeout)
+                result = await self._write(work, server)
             except MethodFailed:
                 turn.server_started(connection)
                 raise
-            turn.server_started(connection)
+            if not isinstance(result, Unknown):
+                turn.server_started(connection)
             return result
 
     async def _write[**P, T](

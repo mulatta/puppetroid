@@ -18,13 +18,16 @@ from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
 
 from puppetroid import owner as owner_module
+from puppetroid import phone
 from puppetroid import socket as socket_module
 from puppetroid.adb import PhoneGone
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Owner
+from puppetroid.phone import Point, Unknown
 from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.socket import listen
 from puppetroid.turn import Lease, LeaseError
+from puppetroid.uiautomator import Uiautomator
 
 SERIAL = "TESTSERIAL01"
 PLUGGED = {SERIAL: "device"}
@@ -40,9 +43,16 @@ def config(**device: Any) -> str:
     )
 
 
+def calls(*methods: str) -> Callable[[Uiautomator], list[Any]]:
+    return lambda server: [server.call(method, [], 5) for method in methods]
+
+
 async def call(connection: socket_module.Connection, args: dict[str, Any]) -> Any:
-    return await connection.owner.call(
-        connection.held(), args["method"], args.get("params", []), args["timeout"]
+    return await connection.owner.op(
+        connection.held(),
+        lambda server: server.call(
+            args["method"], args.get("params", []), args["timeout"]
+        ),
     )
 
 
@@ -511,8 +521,8 @@ class End(OnePhone):
     async def test_an_op_past_the_timeout_is_not_sent_before_the_timer_runs(self):
         lease = Lease("phone", "test", 1)
         await self.owner.open_lease(lease, 0)
-        await self.owner.call(lease, "tap", [])
-        late = asyncio.create_task(self.owner.call(lease, "type", []))
+        await self.owner.op(lease, calls("tap"))
+        late = asyncio.create_task(self.owner.op(lease, calls("type")))
         await asyncio.sleep(0)
         threading.Event().wait(1.1)
         with self.assertRaisesRegex(LeaseError, "timed out"):
@@ -720,6 +730,33 @@ class Drain(OnePhone):
         self.assertIn("home failed", self.stderr.getvalue())
 
 
+class SeveralCalls(OnePhone):
+    async def test_the_calls_of_one_op_run_before_the_next_op(self):
+        lease = Lease("phone", "test", 5)
+        await self.owner.open_lease(lease, 0)
+        self.phone.hold("read")
+        first = asyncio.create_task(self.owner.op(lease, calls("read", "tap")))
+        await self.logged("start", "read")
+        second = asyncio.create_task(self.owner.op(lease, calls("type")))
+        await self.stays("start", "read")
+        self.phone.release()
+        await asyncio.gather(first, second)
+        self.assertEqual(self.phone.log, ["start", "read", "read ended", "tap", "type"])
+
+    async def test_a_write_with_an_unknown_outcome_stops_the_server_before_the_next_op(
+        self,
+    ):
+        lease = Lease("phone", "test", 5)
+        await self.owner.open_lease(lease, 0)
+        self.phone.fails = {"click"}
+        outcome = await self.owner.op(
+            lease, lambda server: phone.tap(server.call, Point(1, 2), False)
+        )
+        self.assertEqual(outcome, Unknown())
+        await self.owner.op(lease, calls("tap"))
+        self.assertEqual(self.phone.log, ["start", "click", "stop", "start", "tap"])
+
+
 class Unconfirmed(OnePhone):
     async def test_an_abandoned_op_stops_the_server_before_the_next_op(self):
         adapter = await self.leased()
@@ -733,8 +770,8 @@ class Unconfirmed(OnePhone):
         await self.owner.open_lease(lease, 0)
         self.phone.breaks = {"swipe"}
         with self.assertRaises(RuntimeError):
-            await self.owner.call(lease, "swipe", [])
-        await self.owner.call(lease, "tap", [])
+            await self.owner.op(lease, calls("swipe"))
+        await self.owner.op(lease, calls("tap"))
         self.assertEqual(self.phone.log, ["start", "swipe", "stop", "start", "tap"])
 
     async def test_a_reconnect_between_ops_starts_a_new_server(self):

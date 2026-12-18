@@ -33,8 +33,11 @@ let
 
     async def test_call(connection, args):
         return {
-            "value": await connection.owner.call(
-                connection.held(), args["method"], args["params"], args.get("timeout", 60)
+            "value": await connection.owner.op(
+                connection.held(),
+                lambda server: server.call(
+                    args["method"], args["params"], args.get("timeout", 60)
+                ),
             )
         }
 
