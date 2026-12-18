@@ -34,7 +34,7 @@ def record(entry):
         log.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-call("hello", adapter="test")
+call("hello", adapter="test", protocol=1)
 call("device.wait_ready")
 call("notifications.subscribe")
 record({"subscribed": time.time()})

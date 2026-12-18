@@ -111,7 +111,7 @@ class Adapter:
     async def connect(cls, path: Path, name: str | None = None) -> "Adapter":
         adapter = cls(*await asyncio.open_unix_connection(path, limit=2 * MAX_LINE))
         if name is not None:
-            await adapter.call("hello", adapter=name)
+            await adapter.call("hello", adapter=name, protocol=1)
         return adapter
 
     async def _read(self, reader: asyncio.StreamReader) -> None:

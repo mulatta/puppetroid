@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from .owner import Owner
 
 
+PROTOCOL = 1
+
+
 class RequestError(Exception):
     pass
 
@@ -115,11 +118,16 @@ async def hello(connection: Connection, args: dict[str, Any]) -> Message:
     if connection.adapter is not None:
         raise RequestError("hello was already said")
     name = _arg(args, "adapter", str)
+    protocol = _arg(args, "protocol", int)
+    if protocol != PROTOCOL:
+        raise RequestError(
+            f"protocol {protocol} is not known, the owner speaks {PROTOCOL}"
+        )
     adapter = connection.owner.adapters.get(name)
     if adapter is None:
         raise RequestError(f"no adapter {name!r} is registered")
     connection.adapter = name
-    return {"device": adapter.device}
+    return {"device": adapter.device, "protocol": PROTOCOL}
 
 
 async def wait_ready(connection: Connection, args: dict[str, Any]) -> Message:

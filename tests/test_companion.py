@@ -506,11 +506,23 @@ class Adapters(OwnerSocket):
     async def test_hello_names_a_registered_adapter(self):
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
-        response = await adapter.request("hello", adapter="stranger")
+        response = await adapter.request("hello", adapter="stranger", protocol=1)
         self.assertFalse(response["ok"])
         self.assertEqual(
-            await adapter.call("hello", adapter="sms"), {"device": "phone"}
+            await adapter.call("hello", adapter="sms", protocol=1),
+            {"device": "phone", "protocol": 1},
         )
+
+    async def test_hello_names_a_protocol_that_the_owner_speaks(self):
+        adapter = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(adapter.close)
+        for args in ({}, {"protocol": 2}, {"protocol": "1"}, {"protocol": True}):
+            with self.subTest(args=args):
+                response = await adapter.request("hello", adapter="sms", **args)
+                self.assertFalse(response["ok"])
+        response = await adapter.request("notifications.subscribe")
+        self.assertIn("hello", response["error"])
+        await adapter.call("hello", adapter="sms", protocol=1)
 
     async def test_notification_ops_need_hello(self):
         adapter = await Adapter.connect(self.socket)
