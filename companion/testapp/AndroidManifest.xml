@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="puppetroid.testapp"
-    android:versionCode="1"
-    android:versionName="0.1.0">
+    android:versionCode="2"
+    android:versionName="0.2.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <application android:label="puppetroid test app" android:allowBackup="false">
     <receiver android:name=".Post" android:exported="true" />
     <receiver android:name=".Intrude" android:exported="true" />
     <receiver android:name=".Reply" android:exported="false" />
+    <receiver android:name=".Chat" android:exported="true" />
+    <receiver android:name=".Read" android:exported="false" />
+    <receiver android:name=".Cancel" android:exported="true" />
     <receiver android:name=".Announce" android:exported="true" />
     <receiver android:name=".Reach" android:exported="true" />
-    <activity android:name=".Type" android:exported="true" />
+    <activity android:name=".Type" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
   </application>
 </manifest>
