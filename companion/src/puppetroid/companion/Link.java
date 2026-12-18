@@ -146,6 +146,8 @@ final class Link {
                         message.getString("key"),
                         message.getInt("action"),
                         message.getString("text")));
+            } else if (type.equals("act")) {
+                send(store.act(message.getString("id"), message.getString("key"), message.getInt("action")));
             } else {
                 throw new JSONException("unknown message type " + type);
             }

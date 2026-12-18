@@ -92,15 +92,52 @@ final class Store {
     }
 
     JSONObject reply(String id, String key, int index, String text) throws JSONException {
+        return result(id, key, index, action -> {
+            List<RemoteInput> free = new ArrayList<>();
+            for (RemoteInput input : remoteInputs(action)) {
+                if (input.getAllowFreeFormInput()) {
+                    free.add(input);
+                }
+            }
+            if (free.isEmpty()) {
+                return "action takes no text";
+            }
+            Bundle results = new Bundle();
+            for (RemoteInput input : free) {
+                results.putCharSequence(input.getResultKey(), text);
+            }
+            Intent intent = new Intent();
+            RemoteInput.addResultsToIntent(free.toArray(new RemoteInput[0]), intent, results);
+            RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT);
+            action.actionIntent.send(context, 0, intent);
+            return null;
+        });
+    }
+
+    JSONObject act(String id, String key, int index) throws JSONException {
+        return result(id, key, index, action -> {
+            if (remoteInputs(action).length > 0) {
+                return "action takes a text";
+            }
+            action.actionIntent.send();
+            return null;
+        });
+    }
+
+    private interface Attempt {
+        String run(Notification.Action action) throws PendingIntent.CanceledException;
+    }
+
+    private JSONObject result(String id, String key, int index, Attempt attempt) throws JSONException {
         JSONObject result = new JSONObject().put("type", "result").put("id", id);
-        String reason = send(key, index, text);
+        String reason = failure(key, index, attempt);
         if (reason == null) {
             return result.put("outcome", "executed");
         }
         return result.put("outcome", "failed").put("reason", reason);
     }
 
-    private String send(String key, int index, String text) {
+    private String failure(String key, int index, Attempt attempt) {
         Notification.Action[] list;
         synchronized (this) {
             list = actions.get(key);
@@ -111,30 +148,15 @@ final class Store {
         if (index < 0 || index >= list.length) {
             return "no action " + index;
         }
-        Notification.Action action = list[index];
-        List<RemoteInput> inputs = new ArrayList<>();
-        if (action.getRemoteInputs() != null) {
-            for (RemoteInput input : action.getRemoteInputs()) {
-                if (input.getAllowFreeFormInput()) {
-                    inputs.add(input);
-                }
-            }
-        }
-        if (inputs.isEmpty()) {
-            return "action takes no text";
-        }
-        Bundle results = new Bundle();
-        for (RemoteInput input : inputs) {
-            results.putCharSequence(input.getResultKey(), text);
-        }
-        Intent intent = new Intent();
-        RemoteInput.addResultsToIntent(inputs.toArray(new RemoteInput[0]), intent, results);
-        RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT);
         try {
-            action.actionIntent.send(context, 0, intent);
+            return attempt.run(list[index]);
         } catch (PendingIntent.CanceledException e) {
             return "action canceled";
         }
-        return null;
+    }
+
+    private static RemoteInput[] remoteInputs(Notification.Action action) {
+        RemoteInput[] inputs = action.getRemoteInputs();
+        return inputs == null ? new RemoteInput[0] : inputs;
     }
 }
