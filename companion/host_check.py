@@ -10,6 +10,8 @@ TEST_APP = "puppetroid.testapp"
 TITLE = "퍼펫로이드 시험"
 TEXT = "안녕하세요, 답장해 주세요"
 REPLY = "네, 잘 받았어요 👍"
+LATE_REPLY = "지워진 뒤의 답장"
+SHORTCUT = "friend-7"
 MAX_LINE = 262144
 
 
@@ -62,6 +64,10 @@ class Peer:
     def write(self, message: dict) -> None:
         self.conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
 
+    def run(self, id: str, **request: object) -> dict:
+        self.write({"id": id} | request)
+        return self.until(lambda m: m["type"] == "result" and m["id"] == id)
+
     def close(self) -> None:
         self.conn.close()
 
@@ -106,8 +112,19 @@ def is_test_post(message: dict) -> bool:
     return message["type"] == "posted" and message["package"] == TEST_APP
 
 
+def is_chat(message: dict) -> bool:
+    return is_test_post(message) and message["shortcut_id"] == SHORTCUT
+
+
 def test_app_log() -> list[str]:
     return adb("logcat", "-d", "-v", "raw", "-s", "PuppetroidTestApp:I").splitlines()
+
+
+def wait_for_log(line: str) -> None:
+    deadline = time.monotonic() + 30
+    while line not in test_app_log():
+        assert time.monotonic() < deadline, test_app_log()
+        time.sleep(1)
 
 
 def main(address: str) -> None:
@@ -143,10 +160,7 @@ def main(address: str) -> None:
     )
     result = peer.until(lambda m: m["type"] == "result")
     assert result == {"type": "result", "id": "r1", "outcome": "executed"}, result
-    deadline = time.monotonic() + 30
-    while f"reply: {REPLY}" not in test_app_log():
-        assert time.monotonic() < deadline, test_app_log()
-        time.sleep(1)
+    wait_for_log(f"reply: {REPLY}")
 
     print("a reply to an unknown key fails")
     peer.write({"type": "reply", "id": "r2", "key": "0|none", "action": 0, "text": "x"})
@@ -189,6 +203,63 @@ def main(address: str) -> None:
     for line in adb("logcat", "-d").splitlines():
         if "DUMP" in line or "Permission Denial" in line:
             print(line)
+
+    print("each message has its own extras and the key of its sender")
+    shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat")
+    chat = peer.until(is_chat)
+    assert [
+        (m["text"], m["extras"], m["sender"], m["sender_key"]) for m in chat["messages"]
+    ] == [
+        ("네", {"id": 101}, "친구", "person-7"),
+        ("네", {"id": 102}, "친구", "person-7"),
+        ("알겠어요", {"id": 103}, "친구", "person-7"),
+    ], chat
+    assert chat["shortcut_label"] == "친구", chat
+    assert chat["truncated"] == 0, chat
+    assert chat["actions"] == [
+        {"index": 0, "title": "답장", "inputs": ["reply"]},
+        {"index": 1, "title": "읽음", "inputs": []},
+    ], chat
+    key = chat["key"]
+
+    print("act runs an action without a text, and reply refuses it")
+    result = peer.run("a1", type="act", key=key, action=1)
+    assert result == {"type": "result", "id": "a1", "outcome": "executed"}, result
+    wait_for_log("marked as read")
+    result = peer.run("a2", type="reply", key=key, action=1, text="x")
+    assert (result["outcome"], result["reason"]) == (
+        "failed",
+        "action takes no text",
+    ), result
+
+    print("act refuses an action that takes a text")
+    result = peer.run("a3", type="act", key=key, action=0)
+    assert (result["outcome"], result["reason"]) == (
+        "failed",
+        "action takes a text",
+    ), result
+    assert test_app_log().count("marked as read") == 1, test_app_log()
+
+    print("a notification that the app cancels arrives as removed")
+    shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Cancel")
+    removed = peer.until(lambda m: m["type"] == "removed" and m["key"] == key)
+    assert removed == {
+        "type": "removed",
+        "package": TEST_APP,
+        "key": key,
+        "reason": "app",
+    }, removed
+
+    print("the reply action of a removed notification still runs")
+    result = peer.run("a4", type="reply", key=key, action=0, text=LATE_REPLY)
+    assert result["outcome"] == "executed", result
+    wait_for_log(f"reply: {LATE_REPLY}")
+
+    print("messages that do not fit the line leave from the front and are counted")
+    shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat --ei pad 30")
+    large = peer.until(is_chat)
+    kept = [m["extras"]["id"] for m in large["messages"]]
+    assert (large["truncated"], kept) == (1, [102, 103]), (large["truncated"], kept)
 
 
 main(sys.argv[1])
