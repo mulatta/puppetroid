@@ -83,6 +83,7 @@ public final class Listener extends NotificationListenerService {
             throws JSONException {
         Notification n = notification.getNotification();
         Bundle extras = n.extras;
+        ShortcutInfo shortcut = shortcut(notification.getKey(), ranking);
         JSONObject posted = new JSONObject()
                 .put("type", "posted")
                 .put("package", notification.getPackageName())
@@ -92,13 +93,17 @@ public final class Listener extends NotificationListenerService {
                 .put("title", nullable(extras.getCharSequence(Notification.EXTRA_TITLE)))
                 .put("text", nullable(extras.getCharSequence(Notification.EXTRA_TEXT)))
                 .put("messages", messages(extras))
+                .put("truncated", 0)
                 .put("is_group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
-                .put("shortcut_label", nullable(shortcutLabel(notification.getKey(), ranking)))
+                .put("shortcut_id", shortcut == null ? JSONObject.NULL : shortcut.getId())
+                .put("shortcut_label", shortcut == null ? JSONObject.NULL : nullable(shortcut.getShortLabel()))
                 .put("extras", plain(extras))
                 .put("actions", actions(n.actions));
         JSONArray messages = posted.getJSONArray("messages");
+        int truncated = 0;
         while (size(posted) > MAX_POSTED && messages.length() > 0) {
             messages.remove(0);
+            posted.put("truncated", ++truncated);
         }
         if (size(posted) > MAX_POSTED) {
             posted.put("extras", new JSONObject());
@@ -115,18 +120,19 @@ public final class Listener extends NotificationListenerService {
             messages.put(new JSONObject()
                     .put("text", nullable(message.getText()))
                     .put("time", message.getTimestamp())
-                    .put("sender", sender == null ? JSONObject.NULL : nullable(sender.getName())));
+                    .put("sender", sender == null ? JSONObject.NULL : nullable(sender.getName()))
+                    .put("sender_key", sender == null ? JSONObject.NULL : nullable(sender.getKey()))
+                    .put("extras", plain(message.getExtras())));
         }
         return messages;
     }
 
-    private static CharSequence shortcutLabel(String key, RankingMap ranking) {
+    private static ShortcutInfo shortcut(String key, RankingMap ranking) {
         Ranking entry = new Ranking();
         if (ranking == null || !ranking.getRanking(key, entry)) {
             return null;
         }
-        ShortcutInfo shortcut = entry.getConversationShortcutInfo();
-        return shortcut == null ? null : shortcut.getShortLabel();
+        return entry.getConversationShortcutInfo();
     }
 
     private static JSONObject plain(Bundle extras) throws JSONException {
