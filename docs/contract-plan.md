@@ -3,7 +3,8 @@
 At the end, an adapter in another repository receives the notifications of one
 phone through `owner.sock`, replies to them, and reads and changes the screen
 inside a lease, without root. C1 and C2 are step 4a of
-[the build order](design.md#build-order), and C3 to C6 are steps 6 to 9. Read
+[the build order](design.md#build-order), C3 to C6 are steps 6 to 9, and C5b
+is step 8b. Read
 [the contract](design.md#the-contract) first. No adapter is part of this plan.
 A test adapter and a test app stand in for them.
 
@@ -16,10 +17,13 @@ A test adapter and a test app stand in for them.
 | C3 | Owner: phone ops | Step 4b |
 | C4 | Adapter users, protocol version, and the adapter package | C3 |
 | C5 | Notification fields, removal, and actions without a text | C2 |
-| C6 | Files and shares | C3, C5 |
+| C5b | Media of a message | C5 |
+| C6 | Files and shares | C3, C5b |
 
 C5 does not wait for C3. An adapter that only answers notifications needs C4
-without its phone op checks, and C5.
+without its phone op checks, C5, and C5b for the pictures. Receiving a file
+comes before sending one: C5b moves bytes from the phone to the host, and C6
+sends them the other way in the same pieces.
 
 ## C1: companion app and test app
 
@@ -157,13 +161,57 @@ Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
       when the test app cancels.
 - [x] Performance: the check of C2 still passes with the larger events.
 
+## C5b: media of a message
+
+Files: `companion/`, a new `src/puppetroid/stream.py`,
+`src/puppetroid/companion.py`, `src/puppetroid/owner.py`,
+`src/puppetroid/socket.py`, `src/puppetroid/adapter.py`,
+`src/puppetroid/config.py`, `nix/module.nix`, `nix/notifications-test.nix`.
+
+- [x] Add the device options `media.maxFileBytes`, `media.maxTotalBytes`, and
+      `media.maxAge`.
+- [x] Define the `piece` message of the link, and join its pieces in the owner.
+- [x] Read each message's content URI in the companion when the notification
+      arrives, keep the file until the owner's `ack`, and send it ahead of the
+      `posted` line.
+- [x] Keep the bytes in the owner with the notification, within the limits, and
+      say on the entry whether they are there.
+- [x] Serve `notifications.media`, and read it from `puppetroid.adapter`.
+- [x] Raise the link version to 3 and the companion's `versionCode` to 4. The
+      socket protocol stays at 1, because an adapter written for it reads the
+      new events unchanged.
+- [x] Give the test app a content provider, a notification whose messages name
+      its URIs, and an action that removes that notification.
+- [x] Unit: an entry names its file or the reason for none. Pieces join into
+      the bytes that were sent, and a wrong hash is `lost`. A link that breaks
+      midway keeps nothing, and the file arrives whole on the next link. A file
+      over the limit is `too_large`, the oldest past the total is `dropped`,
+      and an old one is `expired`. `notifications.media` returns pieces that
+      fit a line, and refuses another adapter's file and a file after its
+      `ack`.
+- [x] Live, on the emulator with the check's own host: the pieces precede the
+      `posted` line, a file comes again after a link without an `ack`, and a
+      provider that does not answer costs the notification its media only.
+- [x] Live, in the VM: the test adapter runs the action that makes the test
+      app remove the notification, and reads back the provider's bytes after
+      the `removed` event. A message without a URI has a null `media`, and a
+      URI with no file behind it says `unreadable`.
+- [x] Performance: the time of 1 MiB from the post to the last byte at the
+      adapter. No baseline exists. Record it, and fail above 5 seconds, the
+      time after which the owner opens a new link.
+
+The flake check `notifications` holds the VM items and prints the time, with
+the time of a file of 4096 bytes beside it. The flake check `companion` holds
+the emulator item.
+
 ## C6: files and shares
 
-Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
-`src/puppetroid/owner.py`, `nix/lease-test.nix`.
+Files: `companion/`, `src/puppetroid/stream.py`, `src/puppetroid/companion.py`,
+`src/puppetroid/socket.py`, `src/puppetroid/owner.py`, `nix/lease-test.nix`.
 
-- [ ] Receive a file in pieces over the link and keep it in the companion's
-      storage until the lease ends.
+- [ ] Send a file to the phone as the `piece` messages of C5b, join them in the
+      companion, and keep the file in the companion's storage until the lease
+      ends.
 - [ ] Offer the file through a content provider of the companion that is not
       exported and grants read access per share.
 - [ ] Add a screen to the companion that sends the share and closes, and start

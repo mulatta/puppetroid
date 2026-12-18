@@ -53,8 +53,8 @@ puppetroid does these things:
   each, together with the health that adapters report.
 - Run the operations that adapters request on a phone, one writer at a time,
   and return the screen to its idle state after each lease.
-- Pass the notifications of chosen apps to adapters, and run a notification's
-  reply action for them.
+- Pass the notifications of chosen apps to adapters, with the files that their
+  messages carry, and run a notification's reply action for them.
 - Hand a file to an app through a share to one of its conversations.
 - Lock a phone when it loses USB power, if its declaration asks for that.
 - Hand a phone over to an operator and back, and let the operator see and
@@ -81,7 +81,7 @@ are all that an adapter repository needs from this one.
 | Part | Defined in |
 | --- | --- |
 | The socket protocol and its ops | [The socket](#the-socket) |
-| Notification events and replies | [The socket](#the-socket), [The companion](#the-companion) |
+| Notification events and replies | [The socket](#the-socket), [Media of a message](#media-of-a-message), [The companion](#the-companion) |
 | Phone ops | [Phone ops](#phone-ops) |
 | The registration of an adapter | [Adapter options](#adapter-options) |
 
@@ -230,6 +230,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
+| `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 
 Setting values are strings because adb's `settings` stores every value as a
@@ -704,6 +705,7 @@ joins.
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
+| `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout. See [The write turn](#the-write-turn) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
@@ -729,6 +731,7 @@ be that large, and reading `within` a selector makes it smaller.
 | `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 | `notifications.act` | `session`, `key`, `action`: the `index` of an action whose `inputs` is empty | The same result as `notifications.reply` |
+| `notifications.media` | `session` and `seq` of the event. `media`: the `id` in the entry's `media`. `offset`: the byte to start at, from 0 to the file's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the file. An error when the owner holds no such file for the adapter |
 | `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit | `timeout`: the seconds until the lease ends, counted from this response. An error when the turn was not free within `wait` |
 | `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
@@ -770,7 +773,8 @@ when its conversation opens on the screen, so an adapter that opened the
 conversation itself must not read that as a deleted message.
 
 Every field after `session` is the companion's `posted` message without its
-`type`. The stream starts with the notifications of the adapter's packages that
+`type`, except that the owner settles the `media` of each entry of `messages`.
+See [Media of a message](#media-of-a-message). The stream starts with the notifications of the adapter's packages that
 it has not acknowledged, in the order they arrived, and continues with new ones.
 One connection holds one subscription, and closing the connection ends it. An
 event line can be longer than 262144 bytes by the two fields that the owner
@@ -956,6 +960,126 @@ The ops leave these things out on purpose: a shell command, a call to the
 server by its own method names, and the clipboard. `screen.capture` already
 covers a picture of the screen.
 
+### Media of a message
+
+A messenger was seen to put a picture into its notification as a content URI
+on the `MessagingStyle` message, with the MIME type `image/` and nothing after
+the slash. The message's text was a fixed phrase, so the picture itself has to
+reach the adapter. An emoticon came with a URI of the same provider. Three
+facts shape how the file reaches the adapter:
+
+- Android lets only a notification listener read such a URI. `adb shell
+  content read` was refused on the phone, and
+  [the trust boundary](boundary.md) allows no second path, so the owner never
+  reads the phone's storage through adb in place of the companion.
+- The access ends with the notification. `NotificationManagerService` of
+  Android 14 grants a listener the URIs of a notification before it tells the
+  listener of the post, and destroys the grant right after it told the
+  listeners of the removal. Read from the source, not checked on a phone.
+- The messenger removes its notification as soon as a reply or a mark-read
+  goes out.
+
+So the companion reads the file when the notification arrives, and sends the
+bytes to the owner ahead of the `posted` line. The owner holds the bytes
+before any adapter hears of the notification, and so before an adapter can
+make the app remove it. The bytes are never part of the `posted` event, which
+stays small.
+
+Each entry of `messages` has a `media` field. It is null when the message
+carries no URI, and otherwise one of these two objects:
+
+```json
+{"state": "ready", "id": "m7", "uri": "content://…", "mime": "image/jpeg", "size": 48213, "sha256": "…"}
+```
+
+```json
+{"state": "failed", "uri": "content://…", "mime": "image/", "reason": "unreadable", "detail": "SecurityException"}
+```
+
+| Field | Content |
+| --- | --- |
+| `state` | `ready` when the owner holds the bytes, and `failed` when it does not |
+| `id` | The name of the file within its session, which `notifications.media` takes |
+| `uri` | The URI as the notification gave it, or null when it is longer than 1024 characters |
+| `mime` | The MIME type as the notification gave it, or null. The owner completes a type that has no subtype, which is null or ends in `/` or `/*`, from the first bytes of a ready file when they are those of a JPEG, a PNG, a GIF, or a WebP of the same main type. Every other type passes as given. The owner uses the bytes because it holds them, and a resolver would only repeat what the app says |
+| `size`, `sha256` | The number of bytes and their SHA-256 in hex, as the companion read them. The owner keeps a file only when the bytes that arrived match both |
+| `reason` | Why there are no bytes. See the next table |
+| `detail` | With `unreadable`, the companion's text: the class of the exception such as `SecurityException` or `FileNotFoundException`, `timeout`, or `not a content URI` |
+
+| `reason` | Who decided | What happened |
+| --- | --- | --- |
+| `unreadable` | The companion | The resolver refused the URI, the read broke, or the URI has another scheme than `content`. Also when the files of one notification were not all read within 10 seconds, for each file that was not |
+| `too_large` | The companion, or the owner | The file is larger than `media.maxFileBytes`. The companion stops reading at the limit and sends nothing |
+| `dropped` | The companion, or the owner | The file was read, and it was the oldest when the kept files passed `media.maxTotalBytes` |
+| `lost` | The owner | The bytes did not arrive whole. A piece was missing, or the size or the hash differed |
+| `expired` | The owner | The owner kept the file for longer than `media.maxAge` |
+
+A file that fails never drops its event or holds it back for longer than the
+10 seconds, and no reason is worth another try. An entry is true at the time
+its event is sent. When the owner drops a file of a notification that it still
+holds, it changes the entry, so an adapter that subscribes later reads
+`failed`. It sends no event for that. An adapter that already has the event
+learns of it when `notifications.media` is refused.
+
+An adapter reads a ready file with `notifications.media`, in the table of
+[The socket](#the-socket). The op keeps nothing between two calls, so an
+adapter may ask for a piece again. A response with 180000 bytes is a line of
+about 240000 bytes. `Connection.media` of `puppetroid.adapter` reads every
+piece and raises `Mismatch` unless the size and the hash match the entry.
+
+The owner serves an adapter the files of its own packages only, and only until
+that adapter acknowledges the notification. `notifications.ack` says that the
+adapter stored what it needs, so an adapter reads a file before it
+acknowledges its event.
+
+The bytes are kept in two places:
+
+| Where | How | Until |
+| --- | --- | --- |
+| The phone | A file in the companion's cache directory | The owner's `ack` covers the notification, the notification is dropped as the oldest of 500, or the file is dropped as the oldest past `media.maxTotalBytes`. A companion that starts deletes what an earlier process left |
+| The owner | In memory, with the notification. Never on disk | Every adapter that reads the package acknowledged the notification, the notification is dropped as the oldest of 500, the file is the oldest past `media.maxTotalBytes`, or `media.maxAge` passed |
+
+An adapter that connects later gets the event with its file for as long as
+both rows hold. The total counts the files of one device. The companion
+applies it to the files of its session, and the owner to those of every
+session of the device that it still holds. The companion keeps its copy until
+the `ack`, so a link that breaks midway, or an owner that restarts, gets the
+file whole again with its notification. The owner throws away the pieces of a
+link that broke.
+
+The owner tells the companion the device's `media.maxFileBytes` and
+`media.maxTotalBytes` with `limits`, after each `hello` and after a reload that
+changes them. Until its first `limits` a companion uses the defaults.
+
+On one host and one Android 14 phone, 10 MiB in base64 crossed a unix socket
+in about 0.2 seconds and USB in about 0.4 seconds. The encoding is not the
+limit, so the design has no binary framing and no compression. In the flake
+check `notifications`, 1 MiB took 0.33 to 0.34 seconds in three runs, from the
+post on the emulator to the last byte at the test adapter. A file of 4096
+bytes took 0.27 to 0.28 seconds on the same path in two of those runs, so the
+megabyte costs about 0.06 seconds. The rest is what every notification costs
+there, most of it the time that Android holds a notification for its
+assistant. The check fails above 5 seconds, the time after which the owner
+opens a new link, so a transfer that only ends on a second link fails it.
+
+These things are not covered:
+
+- A notification that its app removes right after posting it never reaches a
+  listener, so no file of it is read. Android holds a notification for its
+  assistant before listeners get it, and a removal in that time ends it there.
+  On the Android 14 emulator none of ten such notifications arrived.
+- The same messenger gave no URI for a message with several pictures and for
+  a video, only a phrase, and downloaded nothing. Their entries have a null
+  `media`.
+- An app that lists every unread message in one notification names the same
+  picture again in each later notification of the chat. The companion reads it
+  again under a new `id`. An adapter that keeps the `sha256` need not read it
+  again.
+- The companion reads the files of every app's notifications, as it sends
+  their texts, and the owner drops those of a package that no adapter reads.
+- A picture on the notification itself, such as the one of a big picture
+  style, is a bitmap and not a URI. The companion does not send it.
+
 ### Files and shares
 
 Some apps take a file only through Android's share, and a share to one
@@ -965,7 +1089,7 @@ open the conversation. Neither is built yet.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `files.put` | `file`: a name that the adapter picks. `data`: base64. `last`: a boolean | `{}`. Each call appends to the file, and `last` closes it. A line is at most 262144 bytes, so a file takes one call for about every 190000 bytes |
+| `files.put` | `file`: a name that the adapter picks. `data`: base64. `last`: a boolean | `{}`. Each call appends to the file, and `last` closes it. A call carries at most 180000 bytes, and the owner passes it on as one `piece` of [the companion's link](#the-companion), the same message that carries [the media of a message](#media-of-a-message) the other way |
 | `share.send` | `package`. `shortcut`: a `shortcut_id` from a notification of that package. `files`: a list of `{"file", "mime"}` | `outcome` |
 
 1. The companion keeps each file in its own storage and offers it through its
@@ -1014,12 +1138,14 @@ newline. A peer closes the link on a longer line:
 | --- | --- | --- |
 | Phone to host | `hello` | `token`, `session`, `version`, `dropped` |
 | Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `is_group`, `shortcut_label`, `extras`, `actions` |
+| Phone to host | `piece` | `stream`, `data`, and on the last one `last` and `sha256`. See below |
 | Phone to host | `result` | `id`, `outcome` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
 | Host to phone | `act` | `id`, `key`, `action` |
-| Host to phone | `file`, `share` | See [Files and shares](#files-and-shares). Not built yet |
+| Host to phone | `limits` | `file`, `total`: the device's `media.maxFileBytes` and `media.maxTotalBytes` |
+| Host to phone | `piece`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
   string. An adapter can then follow a format change of its app without a new
@@ -1041,6 +1167,33 @@ newline. A peer closes the link on a longer line:
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+
+Bytes cross the link as a stream of `piece` messages, because a line is too
+short for a file:
+
+| Field | Content |
+| --- | --- |
+| `stream` | The name of the stream, which the sender picks and uses once on a link |
+| `data` | At most 180000 bytes in base64 |
+| `last` | True on the final piece, which may carry no bytes. A stream without bytes is one final piece |
+| `sha256` | On the final piece, the SHA-256 of all the bytes of the stream, in hex |
+
+- The pieces of a stream arrive in order. Other messages, and the pieces of
+  another stream, may come between them.
+- A stream means nothing alone. A later message names it and says what the
+  bytes are. For [the media of a message](#media-of-a-message) that is the
+  `posted` line, whose entry names the stream in `media.id`. The companion
+  sends the pieces of a notification's files ahead of that line.
+- The receiver joins the pieces and compares the hash. It stops keeping a
+  stream that passes its limit for one file, and gives up the oldest stream
+  that no message has named yet when those streams pass its total. Neither
+  closes the link. The message that names the stream reports it, as `lost`,
+  `too_large`, or `dropped`.
+- A piece that is malformed, and a piece for a stream after its final one,
+  close the link.
+- Streams that no message named when the link ends are thrown away.
+
+`files.put` will send the same pieces from the host to the phone.
 
 A notification moves from the phone to the host at these times:
 
@@ -1067,7 +1220,7 @@ device declares `notifications`:
 2. It sends a new random token through the shell's standard input, so the token
    is not in the host's process list:
    `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
-3. The first line must be `hello` with that token and `version` 2 within 15
+3. The first line must be `hello` with that token and `version` 3 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
@@ -1518,7 +1671,8 @@ Every command prints for people by default and prints JSON with `--json`.
 | 6 | [The phone ops](#phone-ops) on the socket. [The contract plan](contract-plan.md) lists the changes | In the VM, a test adapter starts the test app, types Korean text into it with `input.text`, taps a button by its resource ID, and `screen.wait` returns when the app shows the text. An ambiguous selector taps nothing |
 | 7 | The adapter's `user`, the check of the peer against it, the protocol version in `hello`, and the package `puppetroid-adapter` | A test adapter outside this source tree runs as its own user, imports the package, and passes the checks of 4a and 6. It cannot open the adb server's socket, and a `hello` under another adapter's name is refused |
 | 8 | The planned fields of `posted`, the `removed` event, and `notifications.act` | A test adapter tells two messages with the same text apart by their IDs, runs an action without a text, and gets `removed` when the test app cancels its notification |
-| 9 | [Files and shares](#files-and-shares) | A test adapter puts a file of 1 MiB, shares it to a conversation of the test app, and the app shows the same bytes |
+| 8b | [The media of a message](#media-of-a-message), the `piece` and `limits` messages of the link, and `notifications.media` | A test adapter reads the same bytes that the test app's provider serves, after the test app removed the notification, and 1 MiB arrives within 5 seconds |
+| 9 | [Files and shares](#files-and-shares), with the `piece` message of step 8b in the other direction | A test adapter puts a file of 1 MiB, shares it to a conversation of the test app, and the app shows the same bytes |
 
 ## Open decisions
 
@@ -1529,7 +1683,9 @@ Every command prints for people by default and prints JSON with `--json`.
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
 | Opening an app at a link | `app.start` opens the launcher screen only. An op that opens a link of an app's own scheme would skip taps. No adapter needs it yet |
-| Pictures in a notification | A notification can carry a picture as a content URI that a listener may read. The companion would send its bytes the way `files.put` receives them. Not checked on a phone |
+| Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |
+| Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |
+| One file in several notifications | An app that lists every unread message posts the same picture again with each new message, and each copy counts toward `media.maxTotalBytes` until its notification is acknowledged. Keeping one copy per URI needs a count of the notifications that name it. Add it if adapters lose files to the total |
 | A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
 | What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later. The write turn model assumes that an operator writes only the device of its handoff |
 | The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
