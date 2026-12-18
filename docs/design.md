@@ -695,7 +695,7 @@ adapters while they run as its own user today, so this check is not built yet.
 | `notifications.subscribe` | Streams the notifications of the packages in the adapter's `requires.notifications`, starting with those that no adapter acknowledged |
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
-| `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease. The owner does not serve it yet |
+| `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout. See [The write turn](#the-write-turn) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
@@ -725,29 +725,36 @@ An event line has `event` and no `id`, so a client tells it from a response.
 `notifications.subscribe` sends one event per notification:
 
 ```json
-{"event": "posted", "session": "…", "seq": 12, "package": "com.example.messenger", "key": "…", "tag": null, "post_time": 0, "title": "…", "text": "…", "messages": [], "is_group": false, "shortcut_label": null, "extras": {}, "actions": []}
+{"event": "posted", "session": "…", "seq": 12, "package": "com.example.messenger", "key": "…", "tag": null, "post_time": 0, "title": "…", "text": "…", "messages": [], "is_group": false, "shortcut_label": null, "shortcut_id": null, "truncated": 0, "extras": {}, "actions": []}
 ```
 
-Four more fields are planned and not built. A messenger was seen to need each
-of them:
+A messenger was seen to need four of these fields:
 
 | Field | Content | Why |
 | --- | --- | --- |
 | `extras` in each entry of `messages` | The entry's own extras, under the same rule as the notification's | An app that lists every unread message in one notification puts each message's ID there. Without it an adapter cannot tell a repeated message from a new one |
 | `sender_key` in each entry of `messages` | The key of the sender's `Person`, or null | A display name can change, so it cannot carry a permission |
 | `shortcut_id` | The ID of the notification's conversation shortcut, or null | [A share](#files-and-shares) names its conversation by this ID |
-| `truncated` | The number of entries that the companion removed from the front of `messages` to keep the line under its limit | Today the oldest entries go without a trace |
+| `truncated` | The number of entries that the companion removed from the front of `messages` to keep the line under its limit | Otherwise the oldest entries go without a trace |
 
-A `removed` event is planned as well:
+`shortcut_id` and `shortcut_label` come from the conversation shortcut that
+Android ranks the notification with. An app that names a shortcut and does not
+publish it gives null for both.
+
+The stream also tells an adapter when a notification of its packages goes
+away:
 
 ```json
 {"event": "removed", "session": "…", "key": "…", "reason": "app"}
 ```
 
 `reason` is `app` when the app took the notification away, `user` when a person
-or a listener dismissed it, and `other` for the rest. An adapter learns from it
-that a reply through that `key` no longer works, and that an app handled a
-reply whose outcome was only `executed`. An app also removes a notification
+or a listener dismissed it, and `other` for the rest. A `removed` event has no
+`seq` and is not kept. An adapter gets it only through a subscription that is
+open when it happens, and a removal while the link is down is lost. The
+companion keeps the notification's actions after the removal, so a reply
+through its `key` still runs. An adapter learns from the event
+that an app handled a reply whose outcome was only `executed`. An app also removes a notification
 when its conversation opens on the screen, so an adapter that opened the
 conversation itself must not read that as a deleted message.
 
@@ -915,10 +922,10 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `hello` | `token`, `session`, `version`, `dropped` |
 | Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `is_group`, `shortcut_label`, `extras`, `actions` |
 | Phone to host | `result` | `id`, `outcome` |
-| Phone to host | `removed` | `key`, `reason`. Not built yet |
+| Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
-| Host to phone | `act` | `id`, `key`, `action`. Not built yet |
+| Host to phone | `act` | `id`, `key`, `action` |
 | Host to phone | `file`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
@@ -967,8 +974,11 @@ device declares `notifications`:
 2. It sends a new random token through the shell's standard input, so the token
    is not in the host's process list:
    `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
-3. The first line must be `hello` with that token and `version` 1 within 15
-   seconds. The token is good for that one connection.
+3. The first line must be `hello` with that token and `version` 2 within 15
+   seconds. The token is good for that one connection. A companion of
+   another version fails here, and the owner logs the version. Where the
+   owner holds the APK, the next reconcile run installs the companion that
+   matches.
 
 A wrong token, a message of an unknown type, a line that is not a JSON object,
 and a line longer than 262144 bytes before its newline each close the link.

@@ -130,18 +130,18 @@ Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
 Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
 `nix/notifications-test.nix`.
 
-- [ ] Send each message's own extras and the key of its sender, the ID of the
+- [x] Send each message's own extras and the key of its sender, the ID of the
       conversation shortcut, and the number of messages removed for size.
-- [ ] Send `removed` when a notification goes away, with its reason.
-- [ ] Run an action that takes no text, and serve it as `notifications.act`.
-- [ ] Give the test app a notification that lists several messages with an ID
+- [x] Send `removed` when a notification goes away, with its reason.
+- [x] Run an action that takes no text, and serve it as `notifications.act`.
+- [x] Give the test app a notification that lists several messages with an ID
       each, an action without a text, and a way to cancel its notification.
-- [ ] Unit: a `removed` for a key that no adapter reads reaches no adapter.
+- [x] Unit: a `removed` for a key that no adapter reads reaches no adapter.
       `notifications.act` on an action with an input is refused.
-- [ ] Live, in the VM: the test adapter tells two messages with the same text
+- [x] Live, in the VM: the test adapter tells two messages with the same text
       apart by their IDs, runs the action without a text, and gets `removed`
       when the test app cancels.
-- [ ] Performance: the check of C2 still passes with the larger events.
+- [x] Performance: the check of C2 still passes with the larger events.
 
 ## C6: files and shares
 
