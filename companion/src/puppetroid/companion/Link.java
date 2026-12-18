@@ -20,14 +20,18 @@ import org.json.JSONObject;
 final class Link {
     static final String TAG = "puppetroid";
     static final int MAX_LINE = 262144;
-    private static final byte[] END = new byte[0];
+    private static final Outgoing END = out -> {};
 
     enum State { CONNECTING, UP, IDLE }
+
+    private interface Outgoing {
+        void write(OutputStream out) throws IOException;
+    }
 
     final String token;
     private final Store store;
     private final String address;
-    private final LinkedBlockingQueue<byte[]> outbox = new LinkedBlockingQueue<>();
+    private final LinkedBlockingQueue<Outgoing> outbox = new LinkedBlockingQueue<>();
     private volatile State state = State.CONNECTING;
     private Closeable socket;
 
@@ -55,7 +59,11 @@ final class Link {
             Log.w(TAG, "dropping a line of " + line.length + " bytes");
             return;
         }
-        outbox.add(line);
+        outbox.add(out -> out.write(line));
+    }
+
+    void send(Media media) {
+        outbox.add(media::write);
     }
 
     void close() {
@@ -123,8 +131,8 @@ final class Link {
 
     private void write(OutputStream out) {
         try {
-            for (byte[] line = outbox.take(); line != END; line = outbox.take()) {
-                out.write(line);
+            for (Outgoing next = outbox.take(); next != END; next = outbox.take()) {
+                next.write(out);
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
@@ -148,6 +156,8 @@ final class Link {
                         message.getString("text")));
             } else if (type.equals("act")) {
                 send(store.act(message.getString("id"), message.getString("key"), message.getInt("action")));
+            } else if (type.equals("limits")) {
+                store.limits(message.getLong("file"), message.getLong("total"));
             } else {
                 throw new JSONException("unknown message type " + type);
             }

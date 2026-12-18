@@ -6,8 +6,10 @@ import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import java.io.File;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +22,7 @@ final class Store {
     static final Store INSTANCE = new Store();
 
     final String session = UUID.randomUUID().toString();
-    private final ArrayDeque<JSONObject> held = new ArrayDeque<>();
+    private final ArrayDeque<Held> held = new ArrayDeque<>();
     private final Map<String, Notification.Action[]> actions =
             new LinkedHashMap<String, Notification.Action[]>() {
                 @Override
@@ -30,8 +32,22 @@ final class Store {
             };
     private long seq;
     private long dropped;
+    private long mediaSeq;
+    private long maxFile = 16 << 20;
+    private long maxTotal = 64 << 20;
+    private File directory;
     private Link link;
     private volatile Context context;
+
+    private static final class Held {
+        final JSONObject posted;
+        final List<Media> media;
+
+        Held(JSONObject posted, List<Media> media) {
+            this.posted = posted;
+            this.media = media;
+        }
+    }
 
     synchronized void connect(Context context, String token, String address) {
         this.context = context;
@@ -52,27 +68,85 @@ final class Store {
                 .put("session", session)
                 .put("version", 2)
                 .put("dropped", dropped));
-        for (JSONObject posted : held) {
-            opened.send(posted);
+        for (Held entry : held) {
+            send(opened, entry);
         }
         opened.up();
         return true;
     }
 
-    synchronized void post(Context context, String key, Notification.Action[] list, JSONObject posted)
+    synchronized void post(
+            Context context, String key, Notification.Action[] list, JSONObject posted, List<Media> media)
             throws JSONException {
         this.context = context;
         posted.put("seq", ++seq);
-        held.addLast(posted);
+        Held entry = new Held(posted, media);
+        held.addLast(entry);
         if (held.size() > LIMIT) {
-            held.removeFirst();
+            release(held.removeFirst());
             dropped++;
         }
+        fit();
         actions.remove(key);
         actions.put(key, list == null ? new Notification.Action[0] : list);
         if (link != null && link.isUp()) {
-            link.send(posted);
+            send(link, entry);
         }
+    }
+
+    private static void send(Link link, Held entry) {
+        for (Media media : entry.media) {
+            link.send(media);
+        }
+        link.send(entry.posted);
+    }
+
+    private static void release(Held entry) {
+        for (Media media : entry.media) {
+            media.file.delete();
+        }
+    }
+
+    private void fit() throws JSONException {
+        long stored = 0;
+        for (Held entry : held) {
+            for (Media media : entry.media) {
+                stored += media.size;
+            }
+        }
+        for (Held entry : held) {
+            for (Iterator<Media> oldest = entry.media.iterator(); stored > maxTotal && oldest.hasNext(); ) {
+                Media media = oldest.next();
+                stored -= media.size;
+                media.drop();
+                oldest.remove();
+            }
+        }
+    }
+
+    synchronized void limits(long file, long total) throws JSONException {
+        maxFile = file;
+        maxTotal = total;
+        fit();
+    }
+
+    synchronized long maxFile() {
+        return maxFile;
+    }
+
+    synchronized String nextMedia() {
+        return "m" + ++mediaSeq;
+    }
+
+    synchronized File file(Context context, String id) {
+        if (directory == null) {
+            directory = new File(context.getCacheDir(), "media");
+            directory.mkdirs();
+            for (File stale : directory.listFiles()) {
+                stale.delete();
+            }
+        }
+        return new File(directory, id);
     }
 
     synchronized void removed(String packageName, String key, String reason) throws JSONException {
@@ -86,8 +160,8 @@ final class Store {
     }
 
     synchronized void ack(long upTo) {
-        while (!held.isEmpty() && held.peekFirst().optLong("seq") <= upTo) {
-            held.removeFirst();
+        while (!held.isEmpty() && held.peekFirst().posted.optLong("seq") <= upTo) {
+            release(held.removeFirst());
         }
     }
 

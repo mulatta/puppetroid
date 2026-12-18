@@ -10,11 +10,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ShortcutInfo;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -22,6 +29,8 @@ import org.json.JSONObject;
 public final class Listener extends NotificationListenerService {
     private static final int MAX_STRING = 1024;
     private static final int MAX_POSTED = Link.MAX_LINE - 64;
+    private static final ExecutorService COLLECTOR =
+            Executors.newSingleThreadExecutor(work -> new Thread(work, "collector"));
 
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override
@@ -58,22 +67,24 @@ public final class Listener extends NotificationListenerService {
         }
         RankingMap ranking = getCurrentRanking();
         for (StatusBarNotification notification : shown) {
-            queue(notification, ranking);
+            COLLECTOR.execute(() -> queue(notification, ranking));
         }
     }
 
     @Override
     public void onNotificationPosted(StatusBarNotification notification, RankingMap ranking) {
-        queue(notification, ranking);
+        COLLECTOR.execute(() -> queue(notification, ranking));
     }
 
     @Override
     public void onNotificationRemoved(StatusBarNotification notification, RankingMap ranking, int reason) {
-        try {
-            Store.INSTANCE.removed(notification.getPackageName(), notification.getKey(), cause(reason));
-        } catch (JSONException e) {
-            Log.w(Link.TAG, "cannot encode the removal of " + notification.getKey() + ": " + e);
-        }
+        COLLECTOR.execute(() -> {
+            try {
+                Store.INSTANCE.removed(notification.getPackageName(), notification.getKey(), cause(reason));
+            } catch (JSONException e) {
+                Log.w(Link.TAG, "cannot encode the removal of " + notification.getKey() + ": " + e);
+            }
+        });
     }
 
     private static String cause(int reason) {
@@ -93,18 +104,23 @@ public final class Listener extends NotificationListenerService {
     }
 
     private void queue(StatusBarNotification notification, RankingMap ranking) {
+        List<Media> media = new ArrayList<>();
         try {
             Store.INSTANCE.post(
                     getApplicationContext(),
                     notification.getKey(),
                     notification.getNotification().actions,
-                    posted(notification, ranking));
+                    posted(notification, ranking, media),
+                    media);
         } catch (JSONException e) {
             Log.w(Link.TAG, "cannot encode " + notification.getKey() + ": " + e);
+            for (Media kept : media) {
+                kept.file.delete();
+            }
         }
     }
 
-    private static JSONObject posted(StatusBarNotification notification, RankingMap ranking)
+    private JSONObject posted(StatusBarNotification notification, RankingMap ranking, List<Media> media)
             throws JSONException {
         Notification n = notification.getNotification();
         Bundle extras = n.extras;
@@ -117,7 +133,7 @@ public final class Listener extends NotificationListenerService {
                 .put("post_time", notification.getPostTime())
                 .put("title", nullable(extras.getCharSequence(Notification.EXTRA_TITLE)))
                 .put("text", nullable(extras.getCharSequence(Notification.EXTRA_TEXT)))
-                .put("messages", messages(extras))
+                .put("messages", messages(extras, media))
                 .put("truncated", 0)
                 .put("is_group", extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
                 .put("shortcut_id", shortcut == null ? JSONObject.NULL : shortcut.getId())
@@ -127,7 +143,14 @@ public final class Listener extends NotificationListenerService {
         JSONArray messages = posted.getJSONArray("messages");
         int truncated = 0;
         while (size(posted) > MAX_POSTED && messages.length() > 0) {
-            messages.remove(0);
+            Object removed = ((JSONObject) messages.remove(0)).get("media");
+            for (Iterator<Media> kept = media.iterator(); kept.hasNext(); ) {
+                Media next = kept.next();
+                if (next.description == removed) {
+                    next.file.delete();
+                    kept.remove();
+                }
+            }
             posted.put("truncated", ++truncated);
         }
         if (size(posted) > MAX_POSTED) {
@@ -136,18 +159,30 @@ public final class Listener extends NotificationListenerService {
         return posted;
     }
 
-    private static JSONArray messages(Bundle extras) throws JSONException {
+    private JSONArray messages(Bundle extras, List<Media> media) throws JSONException {
         JSONArray messages = new JSONArray();
+        long deadline = SystemClock.elapsedRealtime() + Media.READ_TIMEOUT_MS;
         for (Notification.MessagingStyle.Message message :
                 Notification.MessagingStyle.Message.getMessagesFromBundleArray(
                         extras.getParcelableArray(Notification.EXTRA_MESSAGES))) {
             Person sender = message.getSenderPerson();
+            Uri data = message.getDataUri();
             messages.put(new JSONObject()
                     .put("text", nullable(message.getText()))
                     .put("time", message.getTimestamp())
                     .put("sender", sender == null ? JSONObject.NULL : nullable(sender.getName()))
                     .put("sender_key", sender == null ? JSONObject.NULL : nullable(sender.getKey()))
-                    .put("extras", plain(message.getExtras())));
+                    .put("extras", plain(message.getExtras()))
+                    .put(
+                            "media",
+                            data == null
+                                    ? JSONObject.NULL
+                                    : Media.read(
+                                            getApplicationContext(),
+                                            data,
+                                            message.getDataMimeType(),
+                                            deadline,
+                                            media)));
         }
         return messages;
     }
