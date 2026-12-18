@@ -6,6 +6,7 @@
   writers,
   module,
   companion-test,
+  puppetroid-adapter,
 }:
 let
   testPackage = "puppetroid.testapp";
@@ -24,7 +25,7 @@ let
     HOME=$TMPDIR adb keygen $out/adbkey
   '';
 
-  testAdapter = writers.writePython3Bin "test-adapter" { flakeIgnore = [ "E501" ]; } (
+  testAdapter = writers.writePython3Bin "test-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./test-adapter.py
   );
 in

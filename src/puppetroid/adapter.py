@@ -1,0 +1,113 @@
+import asyncio
+import contextlib
+import itertools
+import json
+from pathlib import Path
+from typing import Any
+
+PROTOCOL = 1
+SOCKET = Path("/run/puppetroid/owner.sock")
+MAX_REQUEST = 262144
+MAX_LINE = 524288
+
+type Message = dict[str, Any]
+
+
+class Refused(Exception):
+    pass
+
+
+class UnknownProtocol(Exception):
+    pass
+
+
+class Connection:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self.device: str | None = None
+        self._writer = writer
+        self._ids = itertools.count(1)
+        self._responses: dict[int, asyncio.Future[Message]] = {}
+        self._events: asyncio.Queue[Message | None] = asyncio.Queue()
+        self._ended: str | None = None
+        self._reading = asyncio.create_task(self._read(reader))
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        why = "the owner closed the connection"
+        try:
+            while line := await reader.readline():
+                message = json.loads(line)
+                if not isinstance(message, dict):
+                    why = "the owner sent a line that is no JSON object"
+                    break
+                if "event" in message:
+                    self._events.put_nowait(message)
+                    continue
+                waiting = self._responses.get(message.get("id"))
+                if waiting is not None and not waiting.done():
+                    waiting.set_result(message)
+        except asyncio.CancelledError:
+            why = "the connection was closed"
+            raise
+        except (ValueError, OSError) as e:
+            why = f"the connection to the owner broke: {e}"
+        finally:
+            self._ended = why
+            for waiting in self._responses.values():
+                if not waiting.done():
+                    waiting.set_exception(ConnectionError(why))
+            self._events.put_nowait(None)
+
+    async def hello(self, adapter: str) -> None:
+        result = await self.call("hello", adapter=adapter, protocol=PROTOCOL)
+        if result.get("protocol") != PROTOCOL:
+            raise UnknownProtocol(
+                f"the owner speaks protocol {result.get('protocol')!r}, "
+                f"and this module speaks {PROTOCOL}"
+            )
+        self.device = result["device"]
+
+    async def call(self, op: str, **args: Any) -> Any:
+        id = next(self._ids)
+        request = {"id": id, "op": op, "args": args}
+        line = json.dumps(request, ensure_ascii=False).encode()
+        if len(line) > MAX_REQUEST:
+            raise ValueError(
+                f"a request of {len(line)} bytes is over "
+                f"the {MAX_REQUEST} that the owner reads"
+            )
+        if self._ended is not None:
+            raise ConnectionError(self._ended)
+        waiting = self._responses[id] = asyncio.get_running_loop().create_future()
+        try:
+            self._writer.write(line + b"\n")
+            response = await waiting
+        finally:
+            del self._responses[id]
+        if not response["ok"]:
+            raise Refused(response["error"])
+        return response["result"]
+
+    async def event(self) -> Message:
+        event = await self._events.get()
+        if event is None:
+            self._events.put_nowait(None)
+            raise ConnectionError(self._ended)
+        return event
+
+    async def close(self) -> None:
+        self._reading.cancel()
+        await asyncio.wait([self._reading])
+        self._writer.close()
+        with contextlib.suppress(OSError):
+            await self._writer.wait_closed()
+
+
+async def connect(adapter: str, path: str | Path = SOCKET) -> Connection:
+    reader, writer = await asyncio.open_unix_connection(path, limit=MAX_LINE)
+    connection = Connection(reader, writer)
+    try:
+        await connection.hello(adapter)
+    except BaseException:
+        await connection.close()
+        raise
+    return connection

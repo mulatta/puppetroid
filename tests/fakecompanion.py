@@ -1,9 +1,12 @@
 import asyncio
-import itertools
+import contextlib
 import json
 import socket
 from pathlib import Path
 from typing import Any
+
+from puppetroid import adapter
+from puppetroid.adapter import Connection, Refused
 
 WAIT = 2
 MAX_LINE = 262144
@@ -102,34 +105,27 @@ class FakeCompanion:
 class Adapter:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.writer = writer
-        self.ids = itertools.count(1)
-        self.responses: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self.connection = Connection(reader, writer)
         self.events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        self.reading = asyncio.create_task(self._read(reader))
+        self.collecting = asyncio.create_task(self._collect())
 
     @classmethod
     async def connect(cls, path: Path, name: str | None = None) -> "Adapter":
-        adapter = cls(*await asyncio.open_unix_connection(path, limit=2 * MAX_LINE))
+        opened = cls(*await asyncio.open_unix_connection(path, limit=adapter.MAX_LINE))
         if name is not None:
-            await adapter.call("hello", adapter=name, protocol=1)
-        return adapter
+            await asyncio.wait_for(opened.connection.hello(name), WAIT)
+        return opened
 
-    async def _read(self, reader: asyncio.StreamReader) -> None:
-        while data := await reader.readline():
-            message = json.loads(data)
-            if "event" in message:
-                self.events.put_nowait(message)
-            else:
-                self.responses.pop(message["id"]).set_result(message)
+    async def _collect(self) -> None:
+        with contextlib.suppress(ConnectionError):
+            while True:
+                self.events.put_nowait(await self.connection.event())
 
     async def request(self, op: str, **args: Any) -> dict[str, Any]:
-        id = next(self.ids)
-        future = asyncio.get_running_loop().create_future()
-        self.responses[id] = future
-        self.writer.write(
-            json.dumps({"id": id, "op": op, "args": args}).encode() + b"\n"
-        )
-        return await future
+        try:
+            return {"ok": True, "result": await self.connection.call(op, **args)}
+        except Refused as e:
+            return {"ok": False, "error": str(e)}
 
     async def call(self, op: str, **args: Any) -> Any:
         response = await asyncio.wait_for(self.request(op, **args), WAIT)
@@ -144,5 +140,5 @@ class Adapter:
         return self.events.qsize()
 
     async def close(self) -> None:
-        self.writer.close()
-        self.reading.cancel()
+        self.collecting.cancel()
+        await self.connection.close()

@@ -535,20 +535,26 @@ class Adapters(OwnerSocket):
         self.assertFalse((await adapter.request("screen.dance"))["ok"])
 
     async def test_text_that_is_not_unicode_is_an_error(self):
-        messenger = await self.adapter()
         await self.up()
-        response = await asyncio.wait_for(
-            messenger.request(
-                "notifications.reply",
-                session="s1",
-                key="k",
-                action=0,
-                text="\ud800",
-            ),
-            1,
+        reader, writer = await asyncio.open_unix_connection(self.socket)
+        self.addCleanup(writer.close)
+        reply = {"session": "s1", "key": "k", "action": 0, "text": "\ud800"}
+        for id, (op, args) in enumerate(
+            (
+                ("hello", {"adapter": "messenger", "protocol": 1}),
+                ("notifications.reply", reply),
+                ("screen.dance", {}),
+            )
+        ):
+            writer.write(json.dumps({"id": id, "op": op, "args": args}).encode())
+            writer.write(b"\n")
+        responses = [
+            json.loads(await asyncio.wait_for(reader.readline(), 1)) for _ in range(3)
+        ]
+        self.assertEqual(
+            {response["id"]: response["ok"] for response in responses},
+            {0: True, 1: False, 2: False},
         )
-        self.assertFalse(response["ok"])
-        self.assertFalse((await messenger.request("screen.dance"))["ok"])
 
     async def test_wait_ready_returns_once_its_requires_have_no_finding(self):
         self.findings = [Finding(f"apps.{COMPANION}", Reason.NOT_INSTALLABLE)]

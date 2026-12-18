@@ -1,32 +1,13 @@
+import asyncio
 import json
-import socket
 import sys
 import time
 from pathlib import Path
 
+from puppetroid.adapter import connect
+
 log_path, test_package = sys.argv[1], sys.argv[2]
-connection = socket.socket(socket.AF_UNIX)
-connection.connect("/run/puppetroid/owner.sock")
-stream = connection.makefile("rwb")
-backlog = []
 restarted = Path(log_path).exists()
-holding = False
-counter = 0
-
-
-def call(op, **args):
-    global counter
-    counter += 1
-    stream.write(json.dumps({"id": counter, "op": op, "args": args}).encode() + b"\n")
-    stream.flush()
-    while True:
-        message = json.loads(stream.readline())
-        if "event" in message:
-            backlog.append(message)
-        elif message["id"] == counter:
-            if not message["ok"]:
-                raise SystemExit(message["error"])
-            return message["result"]
 
 
 def record(entry):
@@ -34,30 +15,39 @@ def record(entry):
         log.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-call("hello", adapter="test", protocol=1)
-call("device.wait_ready")
-call("notifications.subscribe")
-record({"subscribed": time.time()})
-while True:
-    event = backlog.pop(0) if backlog else json.loads(stream.readline())
-    record({"received": time.time()} | event)
-    if event["event"] != "posted":
-        continue
-    if event["package"] == test_package:
-        target = {"session": event["session"], "key": event["key"]}
-        for action in event["actions"]:
-            if action["inputs"]:
-                result = call(
-                    "notifications.reply",
-                    **target,
-                    action=action["index"],
-                    text="답장 확인",
-                )
-                record({"reply": result})
-            else:
-                result = call("notifications.act", **target, action=action["index"])
-                record({"act": result})
-    if event["text"] == "keep-1" and not restarted:
-        holding = True
-    if not holding:
-        call("notifications.ack", session=event["session"], seq=event["seq"])
+async def main():
+    connection = await connect("test")
+    await connection.call("device.wait_ready")
+    await connection.call("notifications.subscribe")
+    record({"subscribed": time.time()})
+    holding = False
+    while True:
+        event = await connection.event()
+        record({"received": time.time()} | event)
+        if event["event"] != "posted":
+            continue
+        if event["package"] == test_package:
+            target = {"session": event["session"], "key": event["key"]}
+            for action in event["actions"]:
+                if action["inputs"]:
+                    result = await connection.call(
+                        "notifications.reply",
+                        **target,
+                        action=action["index"],
+                        text="답장 확인",
+                    )
+                    record({"reply": result})
+                else:
+                    result = await connection.call(
+                        "notifications.act", **target, action=action["index"]
+                    )
+                    record({"act": result})
+        if event["text"] == "keep-1" and not restarted:
+            holding = True
+        if not holding:
+            await connection.call(
+                "notifications.ack", session=event["session"], seq=event["seq"]
+            )
+
+
+asyncio.run(main())

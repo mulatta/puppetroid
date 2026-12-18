@@ -8,6 +8,7 @@
   writeText,
   module,
   companion-test,
+  puppetroid-adapter,
   puppetroid,
 }:
 let
@@ -41,7 +42,7 @@ let
     OPS["test.call"] = test_call
   '';
 
-  leaseAdapter = writers.writePython3Bin "lease-adapter" { flakeIgnore = [ "E501" ]; } (
+  leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./lease-adapter.py
   );
 in

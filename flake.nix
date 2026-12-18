@@ -45,6 +45,7 @@
         rec {
           puppetroid = pkgsFor.${system}.callPackage ./nix/package.nix { };
           default = puppetroid;
+          puppetroid-adapter = pkgsFor.${system}.callPackage ./nix/adapter.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/quint.nix { };
         }
         // lib.optionalAttrs (lib.elem system apkSystems) {
@@ -82,6 +83,7 @@
         {
           devshell-default = devShells.${system}.default;
           puppetroid = packages.${system}.puppetroid;
+          puppetroid-adapter = packages.${system}.puppetroid-adapter;
           formatting = formatter.${system}.check self;
           spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
             inherit (packages.${system}) quint;
@@ -97,18 +99,18 @@
           };
           notifications = (androidPkgsFor system).callPackage ./nix/notifications-test.nix {
             module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
           };
           lock = (androidPkgsFor system).callPackage ./nix/lock-test.nix {
             module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
           };
           uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator-test.nix {
             inherit (packages.${system}) companion-test uiautomator;
           };
           lease = (androidPkgsFor system).callPackage ./nix/lease-test.nix {
             module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid;
+            inherit (packages.${system}) companion-test puppetroid puppetroid-adapter;
           };
         }
       );
