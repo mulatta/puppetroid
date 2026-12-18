@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -22,7 +23,10 @@ public final class Type extends Activity implements TextWatcher {
         TextView shown = identified(new TextView(this), "shown");
         Button send = identified(new Button(this), "send");
         send.setText("보내기");
-        send.setOnClickListener(view -> shown.setText(field.getText()));
+        send.setOnClickListener(view -> {
+            Log.i("PuppetroidTestApp", "sent: " + field.getText());
+            shown.setText(field.getText());
+        });
         TextView picked = identified(new TextView(this), "picked");
         View gap = new View(this);
         TextView end = new TextView(this);
@@ -65,6 +69,21 @@ public final class Type extends Activity implements TextWatcher {
     private <T extends View> T identified(T view, String name) {
         view.setId(getResources().getIdentifier(name, "id", getPackageName()));
         return view;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() != MotionEvent.ACTION_MOVE) {
+            String action = MotionEvent.actionToString(event.getActionMasked());
+            Log.i("PuppetroidTestApp", "touch: " + action + " " + event.getRawX() + "," + event.getRawY());
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        Log.i("PuppetroidTestApp", "window focus: " + focused);
     }
 
     @Override
