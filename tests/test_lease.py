@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from fakecompanion import Adapter
+from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
 
 from puppetroid import owner as owner_module
@@ -58,6 +58,10 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
         )
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
         self.enterContext(mock.patch.object(owner_module, "RETRY", 0.01))
+        self.users = Users("test")
+        self.enterContext(
+            mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
+        )
         self.phone = FakeServer("phone")
         self.reconciling = threading.Event()
         self.reconciling.set()
@@ -68,6 +72,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
             server=lambda name: self.phone,
             home=lambda name: self.phone.restore(),
             boot=lambda name: self.phone.boot(),
+            uid_of=self.users.uid_of,
         )
         self.owner.load()
         self.socket = root / "owner.sock"
@@ -495,6 +500,7 @@ class End(OnePhone):
             run=self.run_device,
             server=lambda name: self.phone,
             boot=lambda name: self.phone.boot(),
+            uid_of=self.users.uid_of,
         )
         owner.load()
         lease = Lease("phone", "test", 5)
@@ -843,6 +849,7 @@ class OwnerStart(OnePhone):
             server=lambda name: self.phone,
             home=lambda name: self.phone.restore(),
             boot=lambda name: self.phone.boot(),
+            uid_of=self.users.uid_of,
         )
         owner.load()
         return owner
@@ -917,6 +924,8 @@ class OwnerStop(unittest.TestCase):
         (root / "config.json").write_text(config())
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
+        users = Users("test")
+        self.enterContext(mock.patch.object(socket_module, "peer_uid", users.peer_uid))
         phone = FakeServer("phone")
 
         async def serve() -> None:
@@ -926,6 +935,7 @@ class OwnerStop(unittest.TestCase):
                 server=lambda name: phone,
                 home=lambda name: phone.restore(),
                 boot=lambda name: phone.boot(),
+                uid_of=users.uid_of,
             )
             owner.load()
             await listen(owner, root / "owner.sock")

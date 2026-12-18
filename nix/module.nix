@@ -254,6 +254,8 @@ let
     )
   );
 
+  adaptersGroup = "puppetroid-adapters";
+
   signsCompanion = cfg.companion.keystoreFile != null;
   signedCompanion = "/var/lib/puppetroid/companion.apk";
 
@@ -363,8 +365,10 @@ in
               type = types.str;
               example = "messenger";
               description = ''
-                The unix user that the adapter's service runs as. It is not
-                `puppetroid`, and two adapters do not share one.
+                The unix user that the adapter's service runs as. The module
+                adds it to the group `puppetroid-adapters`, whose members may
+                open the owner's socket. It is not `root` or `puppetroid`, and
+                two adapters do not share one.
               '';
             };
             requires = mkOption {
@@ -412,8 +416,12 @@ in
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
     }) cfg.adapters
     ++ lib.mapAttrsToList (name: a: {
-      assertion = a.user != "puppetroid";
-      message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as puppetroid.";
+      assertion =
+        !lib.elem a.user [
+          "root"
+          "puppetroid"
+        ];
+      message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as ${a.user}.";
     }) cfg.adapters
     ++ lib.mapAttrsToList (user: names: {
       assertion = lib.length names == 1;
@@ -445,6 +453,7 @@ in
       home = "/var/lib/puppetroid";
     };
     users.groups.puppetroid = { };
+    users.groups.${adaptersGroup}.members = lib.mapAttrsToList (_: a: a.user) cfg.adapters;
 
     services.udev.extraRules = ''
       SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_DEBUG_APPLIANCE}=="android", GROUP="puppetroid", MODE="0660"
@@ -474,13 +483,16 @@ in
           "serve"
           "--interval"
           (toString cfg.interval)
+          "--adapters-group"
+          adaptersGroup
         ];
         ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
         User = "puppetroid";
         Group = "puppetroid";
+        SupplementaryGroups = [ adaptersGroup ];
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         RuntimeDirectory = "puppetroid";
-        RuntimeDirectoryMode = "0750";
+        RuntimeDirectoryMode = "0751";
         StateDirectory = "puppetroid";
         StateDirectoryMode = "0700";
         Restart = "on-failure";

@@ -167,11 +167,11 @@ testers.runNixOSTest {
         assert "${testPackage}" in front(), front()
 
     def adapter(*steps):
-        output = machine.succeed(f"lease-adapter {shlex.quote(json.dumps(steps))}")
+        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter {shlex.quote(json.dumps(steps))}")
         return [json.loads(line) for line in output.splitlines()]
 
     def start_adapter(name, *steps):
-        machine.succeed(f"systemd-run --unit={name} -p StandardOutput=file:/run/{name}.jsonl lease-adapter {shlex.quote(json.dumps(steps))}")
+        machine.succeed(f"systemd-run --unit={name} -p User=test-adapter -p StandardOutput=file:/run/{name}.jsonl lease-adapter {shlex.quote(json.dumps(steps))}")
 
     def answers(name, count):
         machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {count} ]", timeout=90)

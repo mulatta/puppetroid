@@ -141,7 +141,9 @@ def _apply(args: argparse.Namespace) -> int:
 
 
 def _serve(args: argparse.Namespace) -> int:
-    return asyncio.run(serve(_config_path(args.config), args.interval))
+    return asyncio.run(
+        serve(_config_path(args.config), args.interval, args.adapters_group)
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -164,6 +166,9 @@ def _parser() -> argparse.ArgumentParser:
     serve_parser = commands.add_parser("serve")
     serve_parser.add_argument("--config")
     serve_parser.add_argument("--interval", type=int, default=300)
+    serve_parser.add_argument(
+        "--adapters-group", help="the group whose members may open owner.sock"
+    )
     serve_parser.set_defaults(run=_serve, direct=True)
     return parser
 

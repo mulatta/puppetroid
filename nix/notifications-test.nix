@@ -28,6 +28,18 @@ let
   testAdapter = writers.writePython3Bin "test-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./test-adapter.py
   );
+
+  opens = writers.writePython3Bin "opens" { } ''
+    import socket
+    import sys
+
+    try:
+        socket.socket(socket.AF_UNIX).connect(sys.argv[1])
+    except PermissionError:
+        print("denied")
+    else:
+        print("opened")
+  '';
 in
 testers.runNixOSTest {
   name = "puppetroid-notifications";
@@ -86,8 +98,8 @@ testers.runNixOSTest {
         after = [ "puppetroid.service" ];
         requires = [ "puppetroid.service" ];
         serviceConfig = {
-          User = "puppetroid";
-          Group = "puppetroid";
+          User = "test-adapter";
+          Group = "test-adapter";
           StateDirectory = "test-adapter";
           ExecStart = "${testAdapter}/bin/test-adapter /var/lib/test-adapter/events.jsonl ${testPackage}";
         };
@@ -101,6 +113,7 @@ testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.android-tools
         pkgs.jq
+        opens
       ];
 
       systemd.services.emulator = {
@@ -188,6 +201,22 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"[ $({received('안녕하세요')}) -ge 1 ]", timeout=30)
         machine.succeed(intercepted("pkg=com.android.shell .* tag=greet "))
         machine.succeed(silenced)
+
+    with subtest("the test adapter runs as its own user and reaches the phone through the owner alone"):
+        def opens(user, path):
+            return machine.succeed(f"runuser -u {user} -- opens {path}").strip()
+
+        pid = machine.succeed("systemctl show -p MainPID --value test-adapter").strip()
+        assert machine.succeed(f"stat -c %U /proc/{pid}").strip() == "test-adapter"
+        groups = machine.succeed("id -nG test-adapter").split()
+        assert "puppetroid-adapters" in groups and "puppetroid" not in groups, groups
+        machine.succeed("stat -c '%U:%G %a' /run/puppetroid/owner.sock | grep -x 'puppetroid:puppetroid-adapters 660'")
+        modes = machine.succeed("stat -c %a /run/puppetroid/adb /run/puppetroid/companion").split()
+        assert modes == ["700", "700"], modes
+        assert opens("root", "/run/puppetroid/adb/adb.sock") == "opened"
+        assert opens("test-adapter", "/run/puppetroid/adb/adb.sock") == "denied"
+        assert opens("test-adapter", "/run/puppetroid/owner.sock") == "opened"
+        assert opens("nobody", "/run/puppetroid/owner.sock") == "denied"
 
     with subtest("in total silence, a Korean reply reaches the test app"):
         machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import socket
 import struct
 import sys
@@ -11,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from .companion import MAX_LINE, Companion, Message, encode
 from .config import DAY
 from .model import Finding, Reason
+from .peer import AdapterUser, Cli, Peer
 from .reconcile import CommandFailed
 from .turn import Lease, LeaseError
 
@@ -52,9 +52,10 @@ def _seconds(args: dict[str, Any], name: str, least: int) -> int | None:
 
 
 class Connection:
-    def __init__(self, owner: "Owner", writer: asyncio.StreamWriter):
+    def __init__(self, owner: "Owner", writer: asyncio.StreamWriter, uid: int):
         self.owner = owner
         self.writer = writer
+        self.uid = uid
         self.adapter: str | None = None
         self.subscribed = False
         self.lease: Lease | None = None
@@ -74,6 +75,8 @@ class Connection:
             op = OPS.get(request.get("op"))
             if op is None:
                 raise RequestError(f"unknown op {request.get('op')!r}")
+            if op is not hello and self.peer() != Cli():
+                self.bound()
             args = request.get("args", {})
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
@@ -83,11 +86,16 @@ class Connection:
             return
         self.send({"id": id, "ok": True, "result": result})
 
+    def peer(self) -> Peer | None:
+        return self.owner.peers.identify(self.uid)
+
     def bound(self) -> str:
         if self.adapter is None:
             raise RequestError("this op needs hello first")
-        if self.adapter not in self.owner.adapters:
-            raise RequestError(f"adapter {self.adapter!r} is no longer registered")
+        if self.peer() != AdapterUser(self.adapter):
+            raise RequestError(
+                f"adapter {self.adapter!r} is no longer registered to this user"
+            )
         return self.adapter
 
     def held(self) -> Lease:
@@ -108,7 +116,10 @@ class Connection:
     ) -> None:
         try:
             while True:
-                self.send(await queue.get())
+                message = await queue.get()
+                if self.peer() != AdapterUser(name):
+                    return
+                self.send(message)
                 await self.writer.drain()
         finally:
             companion.feed.unsubscribe(name, queue)
@@ -126,6 +137,8 @@ async def hello(connection: Connection, args: dict[str, Any]) -> Message:
     adapter = connection.owner.adapters.get(name)
     if adapter is None:
         raise RequestError(f"no adapter {name!r} is registered")
+    if connection.peer() != AdapterUser(name):
+        raise RequestError(f"adapter {name!r} is registered to another user")
     connection.adapter = name
     return {"device": adapter.device, "protocol": PROTOCOL}
 
@@ -224,10 +237,10 @@ OPS: dict[object, Op] = {
 async def _serve(
     owner: "Owner", reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
-    if peer_uid(writer.get_extra_info("socket")) not in (0, os.getuid()):
+    connection = Connection(owner, writer, peer_uid(writer.get_extra_info("socket")))
+    if connection.peer() is None:
         writer.close()
         return
-    connection = Connection(owner, writer)
     try:
         while line := await reader.readline():
             try:

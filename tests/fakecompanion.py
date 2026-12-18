@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -100,6 +101,22 @@ class FakeCompanion:
 
     async def phone(self) -> Phone:
         return await asyncio.wait_for(self.phones.get(), WAIT)
+
+
+class Users:
+    def __init__(self, *names: str):
+        self.uids = {name: os.getuid() + n for n, name in enumerate(names, 1)}
+        self.stranger = os.getuid() + len(names) + 1
+        self.peer = self.uids[names[0]]
+
+    def uid_of(self, user: str) -> int:
+        return self.uids[user]
+
+    def peer_uid(self, sock: socket.socket) -> int:
+        return self.peer
+
+    def connect_as(self, user: str) -> None:
+        self.peer = self.uids[user]
 
 
 class Adapter:

@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
+import grp
 import io
 import json
 import os
 import shutil
+import stat
 import tempfile
 import threading
 import unittest
@@ -13,8 +15,9 @@ from unittest import mock
 from fakephone import FakePhone
 from fakeserver import FakeServer
 
+from puppetroid.config import ConfigError
 from puppetroid.model import Desired, Finding, Reason
-from puppetroid.owner import LIMIT, Owner, parse_devices, read_frames
+from puppetroid.owner import LIMIT, Owner, admit, parse_devices, read_frames
 from puppetroid.reconcile import CommandFailed, Outcome, reconcile_run
 
 SERIAL = "TESTSERIAL01"
@@ -25,6 +28,24 @@ CONFIG = {"version": 1, "devices": {"phone": {"settings": {"global": {"k": "1"}}
 def frame(payload: str) -> bytes:
     data = payload.encode()
     return f"{len(data):04x}".encode() + data
+
+
+class Admit(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.socket = root / "owner.sock"
+        self.socket.touch(mode=0o755)
+
+    def test_the_group_and_nobody_else_may_open_the_socket(self):
+        admit(self.socket, grp.getgrgid(os.getgid()).gr_name)
+        status = self.socket.stat()
+        self.assertEqual(stat.S_IMODE(status.st_mode), 0o660)
+        self.assertEqual(status.st_gid, os.getgid())
+
+    def test_a_group_that_the_host_does_not_have_is_a_config_error(self):
+        with self.assertRaises(ConfigError):
+            admit(self.socket, "puppetroid-test-no-such-group")
+        self.assertEqual(stat.S_IMODE(self.socket.stat().st_mode), 0o755)
 
 
 class TrackDevices(unittest.TestCase):

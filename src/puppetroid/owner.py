@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import signal
 import socket
 import sys
@@ -19,6 +20,7 @@ from .adb import PhoneGone, connect, reached
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
+from .peer import Lookup, Peers, resolve, uid_of
 from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
 from .socket import listen
 from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
@@ -139,6 +141,7 @@ class Owner:
         server: OpenServer = Uiautomator,
         home: Home = press_home,
         boot: Boot = wait_booted,
+        uid_of: Lookup = uid_of,
     ):
         self.config = config
         self.state = state
@@ -148,6 +151,8 @@ class Owner:
         self.server = server
         self.home = home
         self.boot = boot
+        self.uid_of = uid_of
+        self.peers = Peers(os.getuid(), {})
         self.panel_failed: set[str] = set()
         self.reverts: dict[str, Reverts] = {}
         self.forced: set[str] = set()
@@ -174,6 +179,7 @@ class Owner:
             data = self.config.read_bytes()
             config = parse_config(json.loads(data))
             self._check_serials(config.devices.keys())
+            peers = resolve(config.adapters, os.getuid(), self.uid_of)
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
@@ -181,6 +187,7 @@ class Owner:
             return False
         self.devices = config.devices
         self.adapters = config.adapters
+        self.peers = peers
         self.lease_timeouts = config.lease_timeouts
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
@@ -565,12 +572,22 @@ async def _wait_for(path: Path, server: asyncio.subprocess.Process) -> None:
     raise RuntimeError(f"adb server did not open {path}")
 
 
-async def serve(config: Path, interval: int) -> int:
+def admit(path: Path, group: str) -> None:
+    try:
+        shutil.chown(path, group=group)
+    except LookupError:
+        raise ConfigError(f"this host has no group {group!r}") from None
+    path.chmod(0o660)
+
+
+async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     runtime = Path(os.environ["RUNTIME_DIRECTORY"])
     owner = Owner(config, Path(os.environ["STATE_DIRECTORY"]))
     if not owner.load():
         return 1
     adapters = await listen(owner, runtime / "owner.sock")
+    if adapters_group is not None:
+        admit(runtime / "owner.sock", adapters_group)
     adb_dir = runtime / "adb"
     adb_dir.mkdir(mode=0o700, exist_ok=True)
     adb_socket = adb_dir / "adb.sock"

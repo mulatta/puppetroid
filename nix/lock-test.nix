@@ -108,8 +108,8 @@ testers.runNixOSTest {
         after = [ "puppetroid.service" ];
         requires = [ "puppetroid.service" ];
         serviceConfig = {
-          User = "puppetroid";
-          Group = "puppetroid";
+          User = "test-adapter";
+          Group = "test-adapter";
           StateDirectory = "test-adapter";
           ExecStart = "${testAdapter}/bin/test-adapter /var/lib/test-adapter/events.jsonl ${testPackage}";
         };

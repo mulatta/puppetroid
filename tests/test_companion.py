@@ -8,10 +8,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakecompanion import Adapter, FakeCompanion, Phone, key
+from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
 from fakeserver import FakeServer
 
 from puppetroid import companion
+from puppetroid import socket as socket_module
 from puppetroid.model import COMPANION, Desired, Finding, Reason
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -38,9 +39,13 @@ CONFIG = {
 class OwnerSocket(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        config = root / "config.json"
-        config.write_text(json.dumps(CONFIG))
+        self.config = root / "config.json"
+        self.config.write_text(json.dumps(CONFIG))
         self.state = root / "state"
+        self.users = Users("messenger", "sms")
+        self.enterContext(
+            mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
+        )
         self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(
             mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
@@ -49,12 +54,13 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         self.findings: list[Finding] = []
         self.companion = FakeCompanion()
         self.owner = Owner(
-            config,
+            self.config,
             self.state,
             run=self.run_device,
             open_link=self.companion.open,
             server=FakeServer,
             boot=lambda name: None,
+            uid_of=self.users.uid_of,
         )
         self.owner.load()
         self.socket = root / "owner.sock"
@@ -73,6 +79,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         return phone
 
     async def adapter(self, name: str = "messenger") -> Adapter:
+        self.users.connect_as(name)
         adapter = await Adapter.connect(self.socket, name)
         self.addAsyncCleanup(adapter.close)
         return adapter
@@ -506,8 +513,100 @@ class Dropped(OwnerSocket):
         self.assertEqual(status["dropped"], {"owner": 1, "phone": 2})
 
 
+async def free(connection: socket_module.Connection, args: dict) -> dict:
+    return {}
+
+
+class Peers(OwnerSocket):
+    async def test_a_peer_that_is_no_adapters_user_is_refused_before_hello(self):
+        self.users.peer = self.users.stranger
+        stranger = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(stranger.close)
+        with self.assertRaises(ConnectionError):
+            await asyncio.wait_for(
+                stranger.request("hello", adapter="sms", protocol=1), 1
+            )
+
+    async def test_hello_under_another_adapters_name_is_refused(self):
+        self.users.connect_as("sms")
+        adapter = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(adapter.close)
+        response = await adapter.request("hello", adapter="messenger", protocol=1)
+        self.assertFalse(response["ok"])
+        response = await adapter.request("notifications.subscribe")
+        self.assertIn("hello", response["error"])
+        await adapter.call("hello", adapter="sms", protocol=1)
+        await adapter.call("notifications.subscribe")
+
+    async def test_root_and_the_owner_are_no_adapter(self):
+        for uid in (0, os.getuid()):
+            with self.subTest(uid=uid):
+                self.users.peer = uid
+                cli = await Adapter.connect(self.socket)
+                self.addAsyncCleanup(cli.close)
+                response = await cli.request("hello", adapter="sms", protocol=1)
+                self.assertFalse(response["ok"])
+
+    async def test_only_the_cli_gets_an_op_without_hello(self):
+        self.enterContext(mock.patch.dict(socket_module.OPS, {"test.free": free}))
+        adapter = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(adapter.close)
+        response = await adapter.request("test.free")
+        self.assertIn("hello", response["error"])
+        await adapter.call("hello", adapter="messenger", protocol=1)
+        self.assertEqual(await adapter.call("test.free"), {})
+        self.users.peer = os.getuid()
+        cli = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(cli.close)
+        self.assertEqual(await cli.call("test.free"), {})
+
+    def registered_to(self, user: str) -> None:
+        moved = json.loads(json.dumps(CONFIG))
+        moved["adapters"]["messenger"]["user"] = user
+        self.config.write_text(json.dumps(moved))
+
+    async def test_an_adapter_registered_to_another_user_loses_its_connection(self):
+        messenger = await self.adapter()
+        self.users.uids["other"] = self.users.stranger
+        self.registered_to("other")
+        self.assertTrue(self.owner.load())
+        response = await messenger.request("notifications.subscribe")
+        self.assertIn("registered", response["error"])
+
+    async def test_an_adapter_registered_to_another_user_loses_its_stream(self):
+        phone = await self.up()
+        messenger = await self.subscribed()
+        self.users.uids["other"] = self.users.stranger
+        self.registered_to("other")
+        self.assertTrue(self.owner.load())
+        phone.post(MSG, "for the new user")
+        await asyncio.sleep(0.2)
+        self.assertEqual(messenger.pending(), 0)
+        self.users.connect_as("other")
+        moved = await Adapter.connect(self.socket, "messenger")
+        self.addAsyncCleanup(moved.close)
+        await moved.call("notifications.subscribe")
+        self.assertEqual((await moved.event())["text"], "for the new user")
+
+    async def test_the_former_user_of_an_adapter_is_refused_before_hello(self):
+        self.users.uids["other"] = self.users.stranger
+        self.registered_to("other")
+        self.assertTrue(self.owner.load())
+        late = await Adapter.connect(self.socket)
+        self.addAsyncCleanup(late.close)
+        with self.assertRaises(ConnectionError):
+            await late.request("hello", adapter="messenger", protocol=1)
+
+    async def test_a_user_that_the_host_does_not_have_keeps_the_last_config(self):
+        self.registered_to("ghost")
+        self.assertFalse(self.owner.load())
+        self.assertIn("'ghost'", self.owner.config_error or "")
+        await self.adapter()
+
+
 class Adapters(OwnerSocket):
     async def test_hello_names_a_registered_adapter(self):
+        self.users.connect_as("sms")
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
         response = await adapter.request("hello", adapter="stranger", protocol=1)
@@ -518,6 +617,7 @@ class Adapters(OwnerSocket):
         )
 
     async def test_hello_names_a_protocol_that_the_owner_speaks(self):
+        self.users.connect_as("sms")
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
         for args in ({}, {"protocol": 2}, {"protocol": "1"}, {"protocol": True}):
