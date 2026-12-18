@@ -7,11 +7,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import Any, Literal
 
 from .adb import connect
+from .config import MediaLimits
 from .model import COMPANION, Finding
 from .reconcile import CommandFailed
+from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 ADDRESS = "localabstract:puppetroid"
@@ -24,6 +27,12 @@ LIMIT = 500
 OUTCOMES = ("executed", "failed")
 REMOVAL_REASONS = ("app", "user", "other")
 UNKNOWN = {"outcome": "unknown"}
+IMAGES = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
 
 type Opener = Callable[[str, str], Awaitable[socket.socket]]
 type Message = dict[str, Any]
@@ -50,6 +59,7 @@ class Up:
     session: str
     writer: asyncio.StreamWriter
     replies: dict[str, asyncio.Future[Outcome]] = field(default_factory=dict)
+    streams: dict[str, Stream] = field(default_factory=dict)
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -79,10 +89,45 @@ def _field[T](message: Message, name: str, kind: type[T]) -> T:
     return value
 
 
+def image_type(data: bytes) -> str | None:
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((kind for start, kind in IMAGES if data.startswith(start)), None)
+
+
+def completed(mime: str | None, data: bytes) -> str | None:
+    if mime is not None and not mime.endswith(("/", "/*")):
+        return mime
+    found = image_type(data)
+    if found is None or not found.startswith((mime or "").removesuffix("*")):
+        return mime
+    return found
+
+
+def refuse(media: Message, reason: str) -> None:
+    given = {name: media.get(name) for name in ("uri", "mime")}
+    media.clear()
+    media.update({"state": "failed"} | given | {"reason": reason})
+
+
+@dataclass(frozen=True)
+class Kept:
+    media: Message
+    data: bytes
+    since: float
+
+
+@dataclass(frozen=True)
+class Held:
+    event: Message
+    media: dict[str, Kept]
+
+
 @dataclass
 class Feed:
     readers: Mapping[str, AbstractSet[str]] = field(default_factory=dict)
-    held: dict[tuple[str, int], Message] = field(default_factory=dict)
+    limits: MediaLimits = field(default_factory=MediaLimits)
+    held: dict[tuple[str, int], Held] = field(default_factory=dict)
     acked: dict[str, dict[str, int]] = field(default_factory=dict)
     through: dict[str, int] = field(default_factory=dict)
     told: dict[str, int] = field(default_factory=dict)
@@ -114,11 +159,31 @@ class Feed:
         for adapter in self._readers(package):
             self._send(adapter, event)
 
-    def post(self, event: Message) -> None:
+    def fit(self) -> None:
+        now = monotonic()
+        kept = [
+            (held.media, name)
+            for held in self.held.values()
+            for name in list(held.media)
+        ]
+        over = sum(len(of[name].data) for of, name in kept) - self.limits.total
+        for of, name in kept:
+            if now - of[name].since > self.limits.age:
+                reason = "expired"
+            elif over > 0:
+                reason = "dropped"
+            else:
+                continue
+            gone = of.pop(name)
+            over -= len(gone.data)
+            refuse(gone.media, reason)
+
+    def post(self, event: Message, media: dict[str, Kept]) -> None:
         session, seq = event["session"], event["seq"]
         if (session, seq) in self.held or seq <= self.through.get(session, -1):
             return
-        self.held[session, seq] = event
+        self.held[session, seq] = Held(event, media)
+        self.fit()
         self.tell(event["package"], event)
         while len(self.held) > LIMIT:
             (old, n), oldest = next(iter(self.held.items()))
@@ -126,7 +191,7 @@ class Feed:
             self.through[old] = n
             lost = {
                 a
-                for a in self._readers(oldest["package"])
+                for a in self._readers(oldest.event["package"])
                 if not self._acked(a, old, n)
             }
             if lost:
@@ -150,8 +215,7 @@ class Feed:
     def advance(self, session: str) -> int | None:
         through = self.through.get(session, -1)
         for seq in sorted(seq for s, seq in self.held if s == session):
-            event = self.held[session, seq]
-            readers = self._readers(event["package"])
+            readers = self._readers(self.held[session, seq].event["package"])
             if not all(self._acked(a, session, seq) for a in readers):
                 break
             del self.held[session, seq]
@@ -165,11 +229,12 @@ class Feed:
         queue: asyncio.Queue[Message] = asyncio.Queue()
         for (where, session), count in self.missed.pop(adapter, {}).items():
             queue.put_nowait(dropped(where, session, count))
-        for (session, seq), event in self.held.items():
-            if adapter in self._readers(event["package"]) and not self._acked(
+        self.fit()
+        for (session, seq), held in self.held.items():
+            if adapter in self._readers(held.event["package"]) and not self._acked(
                 adapter, session, seq
             ):
-                queue.put_nowait(event)
+                queue.put_nowait(held.event)
         self.queues.setdefault(adapter, set()).add(queue)
         return queue
 
@@ -198,7 +263,14 @@ class Companion:
         while True:
             try:
                 await self._connect(open)
-            except (LinkError, CommandFailed, OSError, TimeoutError, ValueError) as e:
+            except (
+                LinkError,
+                StreamError,
+                CommandFailed,
+                OSError,
+                TimeoutError,
+                ValueError,
+            ) as e:
                 reason = str(e) or type(e).__name__
                 if reason != self.failure:
                     self.log(f"{self.name}: companion link closed: {reason}")
@@ -227,6 +299,7 @@ class Companion:
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
             self.feed.hello(up.session, total)
+            up.send(self._limits())
             if up.session in self.feed.through:
                 up.send({"type": "ack", "seq": self.feed.through[up.session]})
             while (message := await read_message(reader)) is not None:
@@ -250,8 +323,14 @@ class Companion:
                 _field(message, "package", str)
                 _field(message, "key", str)
                 event = {k: v for k, v in message.items() if k != "type"}
-                self.feed.post({"event": "posted", "session": up.session} | event)
+                self.feed.post(
+                    {"event": "posted", "session": up.session} | event,
+                    self._claim(up, message),
+                )
                 self._advance(up.session)
+            case "piece":
+                limits = self.feed.limits
+                receive(up.streams, message, limits.file, limits.total)
             case "removed":
                 reason = _field(message, "reason", str)
                 if reason not in REMOVAL_REASONS:
@@ -279,6 +358,40 @@ class Companion:
                     future.set_result(result)
             case other:
                 raise LinkError(f"unknown message type {other!r}")
+
+    def _claim(self, up: Up, posted: Message) -> dict[str, Kept]:
+        kept: dict[str, Kept] = {}
+        messages = posted.get("messages")
+        for entry in messages if isinstance(messages, list) else ():
+            media = entry.get("media") if isinstance(entry, dict) else None
+            if not isinstance(media, dict) or media.get("state") != "ready":
+                continue
+            name, mime = media.get("id"), media.get("mime")
+            if not isinstance(name, str) or not isinstance(mime, str | None):
+                raise LinkError("posted: the id or the mime of a medium is no string")
+            match up.streams.pop(name, None):
+                case Whole(data, digest) if (
+                    media.get("size") == len(data) and media.get("sha256") == digest
+                ):
+                    media["mime"] = completed(mime, data)
+                    kept[name] = Kept(media, data, monotonic())
+                case Refused(reason):
+                    refuse(media, reason)
+                case _:
+                    refuse(media, "lost")
+        return kept
+
+    def _limits(self) -> Message:
+        limits = self.feed.limits
+        return {"type": "limits", "file": limits.file, "total": limits.total}
+
+    def limit(self, limits: MediaLimits) -> None:
+        if limits == self.feed.limits:
+            return
+        self.feed.limits = limits
+        self.feed.fit()
+        if isinstance(self.link, Up):
+            self.link.send(self._limits())
 
     def _advance(self, session: str) -> None:
         through = self.feed.advance(session)

@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import socket
@@ -8,9 +10,11 @@ from typing import Any
 
 from puppetroid import adapter
 from puppetroid.adapter import Connection, Refused
+from puppetroid.stream import PIECE
 
 WAIT = 2
 MAX_LINE = 262144
+URI = "content://com.example.messenger.files/pictures/7"
 
 
 def line(message: dict[str, Any]) -> bytes:
@@ -21,6 +25,30 @@ def key(package: str, seq: int) -> str:
     return f"0|{package}|{seq}|null|10001"
 
 
+def ready(
+    stream: str, data: bytes, mime: str | None = "image/jpeg", uri: str = URI
+) -> dict[str, Any]:
+    return {
+        "state": "ready",
+        "id": stream,
+        "uri": uri,
+        "mime": mime,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def entry(media: dict[str, Any] | None, text: str = "사진") -> dict[str, Any]:
+    return {
+        "text": text,
+        "time": 1000,
+        "sender": "친구",
+        "sender_key": "person-7",
+        "extras": {},
+        "media": media,
+    }
+
+
 class Phone:
     def __init__(
         self, token: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -29,6 +57,7 @@ class Phone:
         self.reader = reader
         self.writer = writer
         self.seq = 0
+        self.limits: dict[str, Any] | None = None
 
     def send(self, **message: Any) -> None:
         self.writer.write(line(message))
@@ -51,7 +80,13 @@ class Phone:
             dropped=dropped,
         )
 
-    def post(self, package: str, text: str = "안녕", seq: int | None = None) -> int:
+    def post(
+        self,
+        package: str,
+        text: str = "안녕",
+        seq: int | None = None,
+        messages: list[dict[str, Any]] | None = None,
+    ) -> int:
         if seq is None:
             self.seq += 1
             seq = self.seq
@@ -64,13 +99,28 @@ class Phone:
             post_time=1000 + seq,
             title="title",
             text=text,
-            messages=[],
+            messages=messages or [],
             is_group=False,
             shortcut_label=None,
             extras={},
             actions=[{"index": 0, "title": "Reply", "inputs": ["reply"]}],
         )
         return seq
+
+    def stream(self, name: str, data: bytes, whole: bool = True) -> None:
+        cuts = [data[at : at + PIECE] for at in range(0, len(data), PIECE)] or [b""]
+        for n, cut in enumerate(cuts, 1):
+            piece: dict[str, Any] = {
+                "stream": name,
+                "data": base64.b64encode(cut).decode(),
+            }
+            if whole and n == len(cuts):
+                piece |= {"last": True, "sha256": hashlib.sha256(data).hexdigest()}
+            self.send(type="piece", **piece)
+
+    def picture(self, package: str, stream: str, data: bytes, **media: Any) -> int:
+        self.stream(stream, data)
+        return self.post(package, messages=[entry(ready(stream, data, **media))])
 
     def remove(self, package: str, seq: int, reason: str = "app") -> None:
         self.send(type="removed", package=package, key=key(package, seq), reason=reason)

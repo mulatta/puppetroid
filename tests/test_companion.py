@@ -76,6 +76,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
     async def up(self, session: str = "s1", dropped: int = 0) -> Phone:
         phone = await self.companion.phone()
         phone.hello(session, dropped=dropped)
+        phone.limits = await phone.receive()
         return phone
 
     async def adapter(self, name: str = "messenger") -> Adapter:

@@ -205,6 +205,7 @@ class Owner:
             if desired.notifications
         }
         for name, companion in self.companions.items():
+            companion.limit(config.media[name])
             companion.feed.readers = {
                 adapter: spec.requires.notifications
                 for adapter, spec in self.adapters.items()
