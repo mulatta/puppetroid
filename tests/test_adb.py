@@ -15,7 +15,7 @@ from unittest import mock
 from fakephone import FakePhone
 
 from puppetroid import adb as adb_module
-from puppetroid.adb import Adb
+from puppetroid.adb import Adb, TimedOut
 from puppetroid.model import Desired, Finding
 from puppetroid.reconcile import CommandFailed, reconcile
 
@@ -70,7 +70,7 @@ class AdbCommands(unittest.TestCase):
     def test_a_command_past_its_timeout_fails_and_stops(self):
         self.enterContext(mock.patch.object(adb_module, "TIMEOUT", 0.5))
         started = time.monotonic()
-        with self.assertRaises(CommandFailed) as raised:
+        with self.assertRaises(TimedOut) as raised:
             self.adb.shell("slow")
         self.assertGreater(time.monotonic() - started, 2.5)
         self.assertLess(time.monotonic() - started, 5)

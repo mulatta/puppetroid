@@ -25,6 +25,10 @@ PANEL_JAR = "/data/local/tmp/puppetroid-panel.jar"
 SET_DISPLAY_POWER = 10
 
 
+class TimedOut(CommandFailed):
+    pass
+
+
 class PhoneGone(CommandFailed):
     def __init__(self, name: str, finding: Finding):
         super().__init__(f"{name}: {finding.reason}")
@@ -54,7 +58,7 @@ class Adb:
             )
         except subprocess.TimeoutExpired as e:
             time.sleep(GRACE)
-            raise CommandFailed(f"{self.name}: adb {args[0]} timed out") from e
+            raise TimedOut(f"{self.name}: adb {args[0]} timed out") from e
 
     def _check(
         self, *args: str, timeout: float | None = None, stdin: str | None = None
