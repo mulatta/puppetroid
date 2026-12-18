@@ -238,6 +238,18 @@ class Feed:
         self.queues.setdefault(adapter, set()).add(queue)
         return queue
 
+    def media(self, adapter: str, session: str, seq: int, name: str) -> bytes | None:
+        self.fit()
+        held = self.held.get((session, seq))
+        if (
+            held is None
+            or adapter not in self._readers(held.event["package"])
+            or self._acked(adapter, session, seq)
+            or name not in held.media
+        ):
+            return None
+        return held.media[name].data
+
     def unsubscribe(self, adapter: str, queue: asyncio.Queue[Message]) -> None:
         self.queues.get(adapter, set()).discard(queue)
 

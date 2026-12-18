@@ -1,9 +1,10 @@
+import base64
 import hashlib
 import json
 from typing import Any
 from unittest import mock
 
-from fakecompanion import URI, Adapter, Phone, entry, ready
+from fakecompanion import MAX_LINE, URI, Adapter, Phone, entry, ready
 from test_companion import CONFIG, MSG, SMS, OwnerSocket
 
 from puppetroid import companion
@@ -253,3 +254,162 @@ class Limits(Media):
         self.assertEqual(
             await self.later(2), [[failed("expired")], [ready("m2", JPEG)]]
         )
+
+
+class Read(Media):
+    async def pieces(self, adapter: Adapter, seq: int, name: str = "m1") -> list[bytes]:
+        pieces: list[bytes] = []
+        last = False
+        while not last:
+            result = await adapter.call(
+                "notifications.media",
+                session="s1",
+                seq=seq,
+                media=name,
+                offset=sum(map(len, pieces)),
+            )
+            self.assertLess(len(json.dumps(result)), MAX_LINE - 64)
+            pieces.append(base64.b64decode(result["data"], validate=True))
+            last = result["last"]
+        return pieces
+
+    async def refused(self, adapter: Adapter, **args: Any) -> str:
+        asked = {"session": "s1", "media": "m1", "offset": 0} | args
+        response = await adapter.request("notifications.media", **asked)
+        self.assertFalse(response["ok"], response)
+        return response["error"]
+
+    async def test_a_picture_comes_back_in_pieces_that_fit_a_line(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", LARGE)
+        await messenger.event()
+        pieces = await self.pieces(messenger, seq)
+        self.assertEqual([len(piece) for piece in pieces], [180000, 180000, 51200])
+        self.assertEqual(b"".join(pieces), LARGE)
+
+    async def test_a_small_picture_is_one_piece(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        await messenger.event()
+        self.assertEqual(await self.pieces(messenger, seq), [JPEG])
+
+    async def test_an_empty_file_is_one_empty_piece(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", b"")
+        await messenger.event()
+        self.assertEqual(await self.pieces(messenger, seq), [b""])
+
+    async def test_an_offset_names_where_a_piece_starts(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        await messenger.event()
+        at = {"session": "s1", "seq": seq, "media": "m1"}
+        self.assertEqual(
+            await messenger.call("notifications.media", **at, offset=1000),
+            {"data": base64.b64encode(JPEG[1000:]).decode(), "last": True},
+        )
+        self.assertEqual(
+            await messenger.call("notifications.media", **at, offset=len(JPEG)),
+            {"data": "", "last": True},
+        )
+        for offset in (-1, len(JPEG) + 1, "0", None, True):
+            with self.subTest(offset=offset):
+                await self.refused(messenger, seq=seq, offset=offset)
+
+    async def test_an_adapter_that_subscribes_later_reads_the_same_bytes(self):
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", LARGE)
+        await self.arrived(phone)
+        late = await self.subscribed()
+        self.assertEqual(media(await late.event()), [ready("m1", LARGE)])
+        self.assertEqual(b"".join(await self.pieces(late, seq)), LARGE)
+
+    async def test_a_picture_sent_again_after_a_lost_link_reads_whole(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        phone.stream("m1", LARGE, whole=False)
+        phone.close()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", LARGE)
+        await messenger.event()
+        self.assertEqual(b"".join(await self.pieces(messenger, seq)), LARGE)
+
+    async def test_no_bytes_stand_behind_an_entry_that_failed(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        unread = phone.post(MSG, messages=[entry(failed("unreadable"))])
+        phone.stream("m2", JPEG)
+        lost = phone.post(MSG, messages=[entry(ready("m2", JPEG[:-1]))])
+        plain = phone.post(MSG, messages=[entry(None)])
+        for seq, name in ((unread, "m1"), (lost, "m2"), (plain, "m1")):
+            await messenger.event()
+            with self.subTest(seq=seq):
+                await self.refused(messenger, seq=seq, media=name)
+
+    async def test_a_picture_is_named_by_its_session_notification_and_id(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        later = phone.picture(MSG, "m2", JPEG)
+        await messenger.event()
+        await messenger.event()
+        for wrong in (
+            {"session": "s2", "seq": seq},
+            {"seq": later},
+            {"seq": seq, "media": "m2"},
+            {"seq": seq + 10},
+            {"seq": str(seq)},
+            {"seq": seq, "media": 1},
+            {"seq": seq, "session": None},
+        ):
+            with self.subTest(wrong=wrong):
+                await self.refused(messenger, **wrong)
+        self.assertEqual(await self.pieces(messenger, later, "m2"), [JPEG])
+
+    async def test_an_acknowledged_notification_gives_up_its_picture(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        later = phone.picture(MSG, "m2", JPEG)
+        await messenger.event()
+        await messenger.event()
+        await messenger.call("notifications.ack", session="s1", seq=seq)
+        await self.refused(messenger, seq=seq)
+        self.assertEqual(await self.pieces(messenger, later, "m2"), [JPEG])
+
+    async def test_an_adapter_reads_the_pictures_of_its_own_packages_only(self):
+        sms = await self.subscribed("sms")
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        phone.post(SMS)
+        await sms.event()
+        await self.refused(sms, seq=seq)
+        self.assertEqual(await self.pieces(await self.adapter(), seq), [JPEG])
+
+    async def test_a_dropped_picture_cannot_be_read(self):
+        self.limit(maxFileBytes=len(JPEG), maxTotalBytes=len(JPEG))
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        later = phone.picture(MSG, "m2", JPEG)
+        await messenger.event()
+        await messenger.event()
+        await self.refused(messenger, seq=seq)
+        self.assertEqual(await self.pieces(messenger, later, "m2"), [JPEG])
+
+    async def test_an_expired_picture_cannot_be_read(self):
+        self.limit(maxAge=60)
+        now = self.enterContext(mock.patch.object(companion, "monotonic"))
+        now.return_value = 1000.0
+        messenger = await self.subscribed()
+        phone = await self.up()
+        seq = phone.picture(MSG, "m1", JPEG)
+        await messenger.event()
+        now.return_value = 1060.0
+        self.assertEqual(await self.pieces(messenger, seq), [JPEG])
+        now.return_value = 1061.0
+        await self.refused(messenger, seq=seq)

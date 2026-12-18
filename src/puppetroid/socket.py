@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import socket
 import struct
@@ -27,6 +28,7 @@ from .phone import (
     Until,
 )
 from .reconcile import CommandFailed
+from .stream import PIECE
 from .turn import Lease, LeaseError
 from .uiautomator import Uiautomator
 
@@ -313,6 +315,23 @@ async def act(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
+async def media(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.companion()
+    session, seq = _arg(args, "session", str), _arg(args, "seq", int)
+    wanted = _arg(args, "media", str)
+    data = companion.feed.media(name, session, seq, wanted)
+    if data is None:
+        raise RequestError(
+            f"notification {seq} of session {session!r} keeps no media {wanted!r}"
+        )
+    offset = _whole(args, "offset", len(data))
+    piece = data[offset : offset + PIECE]
+    return {
+        "data": base64.b64encode(piece).decode(),
+        "last": offset + len(piece) == len(data),
+    }
+
+
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     name = connection.bound()
     owner = connection.owner
@@ -411,6 +430,7 @@ OPS: dict[object, Op] = {
     "notifications.ack": ack,
     "notifications.reply": reply,
     "notifications.act": act,
+    "notifications.media": media,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,
