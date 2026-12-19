@@ -1,6 +1,8 @@
 import json
+import tempfile
 import unittest
 from dataclasses import asdict
+from pathlib import Path
 
 from fakephone import FakePhone
 
@@ -60,6 +62,41 @@ class ParseConfig(unittest.TestCase):
             self._wifi({"home": {"security": "wpa2"}}, {}),
             {"home": WifiNetwork("wpa2", None, None)},
         )
+
+    def test_reads_the_network_from_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "wifi-home-ssid").write_text(SSID)
+            Path(directory, "wifi-home-psk").write_text(PSK + "\n")
+            self.assertEqual(
+                self._wifi(
+                    {"home": {"security": "wpa2"}},
+                    {"CREDENTIALS_DIRECTORY": directory},
+                ),
+                {"home": HOME},
+            )
+
+    def test_the_environment_comes_before_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "wifi-home-ssid").write_text("other net")
+            Path(directory, "wifi-home-psk").write_text("other passphrase")
+            self.assertEqual(
+                self._wifi(
+                    {"home": {"security": "wpa2"}},
+                    ENV | {"CREDENTIALS_DIRECTORY": directory},
+                ),
+                {"home": HOME},
+            )
+
+    def test_a_missing_credential_leaves_the_value_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "wifi-home-ssid").write_text(SSID)
+            self.assertEqual(
+                self._wifi(
+                    {"home": {"security": "wpa2"}},
+                    {"CREDENTIALS_DIRECTORY": directory},
+                ),
+                {"home": WifiNetwork("wpa2", SSID, None)},
+            )
 
     def test_rejects_a_bad_label_or_security(self):
         with self.assertRaises(ConfigError):

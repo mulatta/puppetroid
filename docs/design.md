@@ -93,7 +93,7 @@ The flake packages the contract:
 
 | Output | Content |
 | --- | --- |
-| `nixosModules.default` | The owner's service, the device options, and the adapter options |
+| `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
@@ -224,7 +224,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
-| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, so neither enters the repository or the store. A label whose variables are unset gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed, unless adding a declared one fails in the same run. Networks that a person saved in Settings are left alone |
+| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, or, when a variable is unset, from the credentials `wifi-<label>-ssid` and `wifi-<label>-psk`, so neither enters the repository or the store. A label with neither gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed, unless adding a declared one fails in the same run. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
@@ -283,6 +283,49 @@ The module writes the device and adapter options to
 also exposes the same options through `lib.evalModules`. On macOS,
 `nix eval --json` then produces the same JSON for the CLI.
 
+### Access point
+
+`puppetroid.accessPoint` is optional and off by default. A host without a
+usable Wi-Fi chip, or one that does not want to run a network, leaves it off,
+declares `wifi.<label>` on the device for whatever network the phone joins, and
+puts that network's SSID and passphrase in `PUPPETROID_WIFI_<LABEL>_SSID` and
+`PUPPETROID_WIFI_<LABEL>_PSK`. Off, the option adds nothing to the system: no
+unit, package, kernel setting, firewall table, assertion, or credential.
+
+On, the host's Wi-Fi interface serves one WPA2 network for one station. The
+phone named by `device` is that station. It gets an address and this host as
+its resolver, and its traffic to public addresses leaves through `uplink`
+behind the host's address. The host logs the first connection to each
+destination in the kernel log with the prefix `puppetroid-ap new: `, and with
+`logQueries` dnsmasq logs each query. The phone reaches no service of the host
+other than DHCP and DNS, and no private address.
+
+| Option | Rule |
+| --- | --- |
+| `enable` | Runs the access point. It needs `puppetroid.enable`, `networking.firewall.enable`, and `networking.nftables.enable` |
+| `device` | The declared device that joins. The module declares `wifi.access_point` with `security = "wpa2"` on it |
+| `interface`, `uplink` | The Wi-Fi interface that becomes the access point, and the interface that the phone's traffic leaves through. The host forwards nothing else |
+| `address` | This host's address on the access point with its prefix length, `10.203.0.1/24` by default |
+| `countryCode`, `channel` | The regulatory domain, and a 5 GHz channel outside the radar bands |
+| `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-access_point-ssid` and `wifi-access_point-psk`, so the SSID and passphrase are named once |
+| `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones |
+| `logQueries` | `true` logs each query of the phone and its answer to the journal of `dnsmasq.service` |
+
+The access point runs as hostapd, systemd-networkd, dnsmasq, and the nftables
+table `puppetroid-access-point`, not as part of the owner. The owner parses
+what the phone sends over adb, so a bug there runs with the owner's
+privileges. Driving the access point would need `CAP_NET_ADMIN` and control
+of the firewall, and then such a bug could open the host's network. With the
+access point on, the owner keeps the same user, groups, capabilities, and
+sandbox, and gains only the two credentials. The check
+`access-point-privileges` compares the owner's unit with the access point on
+and off.
+
+What depends on the hardware stays in the host's configuration. A chip that
+cannot run management frame protection as an access point, for example, turns
+it off there with
+`services.hostapd.radios.<interface>.networks.<interface>.settings.ieee80211w`.
+
 ## Secrets and credentials
 
 puppetroid reads secrets and credentials from environment variables, and the
@@ -295,6 +338,7 @@ same variables from the shell.
 | --- | --- | --- |
 | `PUPPETROID_SERIAL_<NAME>` | The serial of device `<name>`, with the name in upper case | The owner, and the CLI in direct mode |
 | `PUPPETROID_WIFI_<LABEL>_SSID`, `PUPPETROID_WIFI_<LABEL>_PSK` | The SSID and passphrase of the Wi-Fi network `<label>`, with the label in upper case. An SSID names a place, so it stays out of the repository too | The owner, and the CLI in direct mode |
+| Credentials `wifi-<label>-ssid`, `wifi-<label>-psk` | The same SSID and passphrase as files in `$CREDENTIALS_DIRECTORY`, with the label as declared. The owner reads one only when its variable is unset. The [access point](#access-point) passes its own SSID and passphrase this way | The owner |
 | `ADB_VENDOR_KEYS` | The path to the private key that the phones authorized. adb itself reads this variable | The adb server that the owner starts |
 
 Adapters receive neither variable. They name a device, and the owner resolves

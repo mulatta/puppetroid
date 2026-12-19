@@ -166,13 +166,26 @@ def _wifi(value: Any, where: str, environ: Mapping[str, str]) -> dict[str, WifiN
             raise ConfigError(f"{at}: label must match {DEVICE_NAME.pattern}")
         fields = _fields(spec, at, {"security"})
         security = _choice(fields.get("security"), WIFI_SECURITIES, f"{at}.security")
-        prefix = f"PUPPETROID_WIFI_{label.upper()}"
         networks[label] = WifiNetwork(
             security,
-            environ.get(f"{prefix}_SSID") or None,
-            environ.get(f"{prefix}_PSK") or None,
+            _wifi_secret(environ, label, "ssid"),
+            _wifi_secret(environ, label, "psk"),
         )
     return networks
+
+
+def _wifi_secret(environ: Mapping[str, str], label: str, kind: str) -> str | None:
+    value = environ.get(f"PUPPETROID_WIFI_{label.upper()}_{kind.upper()}")
+    if value:
+        return value
+    directory = environ.get("CREDENTIALS_DIRECTORY")
+    if directory is None:
+        return None
+    try:
+        value = Path(directory, f"wifi-{label}-{kind}").read_text().rstrip("\n")
+    except FileNotFoundError:
+        return None
+    return value or None
 
 
 def _notifications(value: Any, where: str) -> frozenset[Package]:
