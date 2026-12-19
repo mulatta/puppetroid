@@ -1,0 +1,414 @@
+import hashlib
+import hmac
+import json
+import re
+import shutil
+import socket
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import Enum
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from puppetroid.messenger.feed import Feed
+from puppetroid.messenger.files import Files
+from puppetroid.messenger.model import (
+    ALIAS,
+    Access,
+    App,
+    Item,
+    Kept,
+    NotKept,
+    StoredMessage,
+)
+from puppetroid.messenger.outbox import LIFETIME_S, clock_ms, counts, enqueue, item
+from puppetroid.messenger.status import Board, Up
+from puppetroid.messenger.store import Store
+
+MAX_BODY = 65536
+MAX_DISCARDED = 16 * MAX_BODY
+BATCH = 500
+HASH_PREFIX = "sha256:"
+
+type Body = dict[str, object]
+type Route = tuple[str, re.Pattern[str], Callable[..., None]]
+
+
+@dataclass(frozen=True, slots=True)
+class Api:
+    database: Path
+    app: App
+    clients: Mapping[str, bytes]
+    feed: Feed
+    wake: threading.Event
+    board: Board
+    files: Files
+    keepalive_s: float = 15.0
+    lifetime_ms: int = LIFETIME_S * 1000
+    now_ms: Callable[[], int] = clock_ms
+
+
+class Refusal(Exception):
+    def __init__(self, status: HTTPStatus, error: str) -> None:
+        super().__init__(error)
+        self.status = status
+        self.error = error
+
+
+INVALID = Refusal(HTTPStatus.BAD_REQUEST, "invalid_request")
+NOT_FOUND = Refusal(HTTPStatus.NOT_FOUND, "not_found")
+TOO_LARGE = Refusal(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large")
+
+
+def read_token_hash(value: str) -> bytes:
+    digest = value.removeprefix(HASH_PREFIX)
+    if not value.startswith(HASH_PREFIX) or len(digest) != 64:
+        raise ValueError("the token hash is not sha256: and 64 hex digits")
+    return bytes.fromhex(digest)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], api: Api) -> None:
+        if ":" in address[0]:
+            self.address_family = socket.AF_INET6
+        super().__init__(address, Handler)
+        self.api = api
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    store: Store
+    body: bytes
+    client: str
+
+    @property
+    def api(self) -> Api:
+        assert isinstance(self.server, Server)
+        return self.server.api
+
+    def setup(self) -> None:
+        super().setup()
+        self.store = Store(self.api.database)
+
+    def finish(self) -> None:
+        self.store.close()
+        super().finish()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._handle()
+
+    def do_POST(self) -> None:
+        self._handle()
+
+    def _handle(self) -> None:
+        try:
+            self.body = self._read_body()
+            methods = self._methods(OPEN_ROUTES)
+            if not methods:
+                self.client = self._authenticate()
+                methods = self._methods(ROUTES)
+            if not methods:
+                raise NOT_FOUND
+            if self.command not in methods:
+                raise Refusal(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
+            handler, found = methods[self.command]
+            handler(self, *found.groups())
+        except Refusal as refusal:
+            self.send_json(refusal.status, {"error": refusal.error})
+
+    def _methods(
+        self, routes: list[Route]
+    ) -> dict[str, tuple[Callable[..., None], re.Match[str]]]:
+        return {
+            method: (handler, found)
+            for method, path, handler in routes
+            if (found := path.fullmatch(urlsplit(self.path).path))
+        }
+
+    def _read_body(self) -> bytes:
+        length = self.headers.get("Content-Length", "0")
+        if not length.isascii() or not length.isdigit():
+            self.close_connection = True
+            raise INVALID
+        if int(length) > MAX_DISCARDED:
+            self.close_connection = True
+            raise TOO_LARGE
+        body = self.rfile.read(int(length))
+        if len(body) > MAX_BODY:
+            raise TOO_LARGE
+        return body
+
+    def _authenticate(self) -> str:
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        digest = hashlib.sha256(token.encode()).digest()
+        known = [
+            client
+            for client, token_hash in self.api.clients.items()
+            if hmac.compare_digest(digest, token_hash)
+        ]
+        if scheme.lower() != "bearer" or not known:
+            raise Refusal(HTTPStatus.UNAUTHORIZED, "unauthorized")
+        return known[0]
+
+    def send_json(self, status: HTTPStatus, body: Body) -> None:
+        payload = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        if status is HTTPStatus.UNAUTHORIZED:
+            self.send_header("WWW-Authenticate", "Bearer")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def stream_events(handler: Handler) -> None:
+    after = parse_qs(urlsplit(handler.path).query).get("after", [""])[-1]
+    if not after.isascii() or not after.isdigit():
+        raise INVALID
+    api = handler.api
+    handler.send_response(HTTPStatus.OK)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Store-Generation", handler.store.generation())
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    seq = int(after)
+    try:
+        while True:
+            latest = api.feed.latest()
+            while batch := handler.store.allowed_after(handler.client, seq, BATCH):
+                handler.wfile.write(
+                    b"".join(_event(api.app, stored) for stored in batch)
+                )
+                seq = batch[-1].seq
+            handler.wfile.flush()
+            if not api.feed.wait_past(latest, api.keepalive_s):
+                handler.wfile.write(b": keep-alive\n\n")
+    except OSError:
+        pass
+
+
+def send_message(handler: Handler) -> None:
+    try:
+        body = json.loads(handler.body)
+    except ValueError:
+        raise INVALID from None
+    if not isinstance(body, dict):
+        raise INVALID
+    chat_id, text, client_key = (
+        body.get(name) for name in ("chat_id", "text", "client_key")
+    )
+    if (
+        not isinstance(chat_id, str)
+        or not isinstance(text, str)
+        or not isinstance(client_key, str)
+        or not (chat_id and text and client_key)
+    ):
+        raise INVALID
+    chat_id = handler.store.resolve(chat_id)
+    if not handler.store.serves(handler.client, chat_id):
+        raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
+    api = handler.api
+    queued = enqueue(
+        handler.store,
+        handler.client,
+        chat_id,
+        text,
+        client_key,
+        api.now_ms(),
+        api.lifetime_ms,
+    )
+    api.wake.set()
+    handler.send_json(HTTPStatus.OK, _item(queued))
+
+
+def show_message(handler: Handler, item_id: str) -> None:
+    found = item(handler.store, handler.client, int(item_id), handler.api.now_ms())
+    if found is None or not handler.store.serves(handler.client, found.chat_id):
+        raise NOT_FOUND
+    handler.send_json(HTTPStatus.OK, _item(found))
+
+
+def send_file(handler: Handler, file_id: str) -> None:
+    kept = handler.store.served_file(handler.client, int(file_id))
+    if kept is None:
+        raise NOT_FOUND
+    try:
+        file = handler.api.files.open(kept.sha256)
+    except FileNotFoundError:
+        raise NOT_FOUND from None
+    with file:
+        handler.send_response(HTTPStatus.OK)
+        handler.send_header("Content-Type", kept.mime)
+        handler.send_header("Content-Length", str(kept.size))
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        try:
+            shutil.copyfileobj(file, handler.wfile)
+        except OSError:
+            handler.close_connection = True
+
+
+def list_chats(handler: Handler) -> None:
+    chats: list[Body] = [
+        {
+            "chat_id": chat.chat_id,
+            "alias": chat.alias,
+            "name": chat.name,
+            "chat_kind": _kind(chat.is_group),
+            "can_reply": chat.can_reply,
+            "restricted": chat.restricted,
+            "last_message_ms": chat.last_message_ms,
+        }
+        for chat in handler.store.allowed_chats(handler.client)
+    ]
+    handler.send_json(HTTPStatus.OK, {"chats": chats})
+
+
+def show_chat(handler: Handler, named: str) -> None:
+    chat = handler.store.chat(handler.store.resolve(named))
+    if chat is None or not handler.store.serves(handler.client, chat.chat_id):
+        raise NOT_FOUND
+    handler.send_json(
+        HTTPStatus.OK,
+        {
+            "chat_id": chat.chat_id,
+            "alias": chat.alias,
+            "name": chat.name,
+            "chat_kind": _kind(chat.is_group),
+            "restricted": chat.access is Access.RESTRICTED,
+        },
+    )
+
+
+def check_health(handler: Handler) -> None:
+    if not isinstance(handler.api.board.read().owner, Up) or handler.store.halted():
+        raise Refusal(HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
+    handler.send_json(HTTPStatus.OK, {})
+
+
+def show_health(handler: Handler) -> None:
+    api = handler.api
+    status = api.board.read()
+    now_ms = api.now_ms()
+    latest_seq, last_message_ms = handler.store.latest(handler.client)
+    in_state, first_queued_expiry_ms = counts(handler.store, handler.client, now_ms)
+    files = handler.store.file_counts(handler.client)
+    oldest_queued_age_ms = (
+        None
+        if first_queued_expiry_ms is None
+        else max(0, now_ms - (first_queued_expiry_ms - api.lifetime_ms))
+    )
+    handler.send_json(
+        HTTPStatus.OK,
+        {
+            "owner": {
+                "connected": isinstance(status.owner, Up),
+                "since_ms": status.owner.since_ms,
+                "device_ready": isinstance(status.owner, Up)
+                and status.owner.device_ready,
+                "last_event_ms": status.last_event_ms,
+            },
+            "halted": handler.store.halted(),
+            "store": {
+                "generation": handler.store.generation(),
+                "latest_seq": latest_seq,
+                "last_message_ms": last_message_ms,
+            },
+            "outbox": {state.value: count for state, count in in_state.items()}
+            | {"oldest_queued_age_ms": oldest_queued_age_ms},
+            "reported": {
+                "parse_failures": _by_reason(status.parse_failures),
+                "skipped": _by_reason(status.skipped),
+                "dropped": status.dropped,
+            },
+            "files": {
+                "kept": files.kept,
+                "bytes": files.bytes,
+                "failed": _by_reason(files.failed),
+            },
+        },
+    )
+
+
+OPEN_ROUTES: list[Route] = [
+    ("GET", re.compile(r"/healthz"), check_health),
+]
+
+ROUTES: list[Route] = [
+    ("GET", re.compile(r"/v1/health"), show_health),
+    ("GET", re.compile(r"/v1/events"), stream_events),
+    ("POST", re.compile(r"/v1/messages"), send_message),
+    ("GET", re.compile(r"/v1/messages/(\d{1,18})"), show_message),
+    ("GET", re.compile(r"/v1/files/(\d{1,18})"), send_file),
+    ("GET", re.compile(r"/v1/chats"), list_chats),
+    ("GET", re.compile(rf"/v1/chats/(\d+|{ALIAS.pattern})"), show_chat),
+]
+
+
+def _kind(is_group: bool) -> str:
+    return "group" if is_group else "direct"
+
+
+def _by_reason[Reason: Enum](counted: Mapping[Reason, int]) -> dict[str, int]:
+    return {
+        reason.value: counted[reason]
+        for reason in sorted(counted, key=lambda reason: reason.value)
+    }
+
+
+def _item(found: Item) -> Body:
+    return {
+        "id": found.id,
+        "chat_id": found.chat_id,
+        "client_key": found.client_key,
+        "state": found.state.value,
+        "reason": found.reason,
+    }
+
+
+def _file(stored: StoredMessage) -> Body | None:
+    match stored.file:
+        case Kept(mime=mime, size=size):
+            return {"state": "ready", "id": stored.seq, "mime": mime, "size": size}
+        case NotKept(reason=reason, mime=mime, size=size):
+            return {
+                "state": "failed",
+                "reason": reason.value,
+                "mime": mime,
+                "size": size,
+            }
+    return None
+
+
+def _event(app: App, stored: StoredMessage) -> bytes:
+    message = stored.message
+    data = {
+        "seq": stored.seq,
+        "chat_id": message.chat_id,
+        "chat_alias": stored.chat_alias,
+        "chat_name": message.chat_name,
+        "chat_kind": _kind(message.is_group),
+        "message_id": message.message_id,
+        "sender": message.sender,
+        "sender_key": message.sender_key,
+        "text": message.text,
+        "message_kind": app.kind(message.text),
+        "truncated": app.truncated(message.text),
+        "time_ms": message.time_ms,
+        "file": _file(stored),
+    }
+    return (
+        f"id: {stored.seq}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+    )

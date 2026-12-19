@@ -1,0 +1,1185 @@
+import sqlite3
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from puppetroid.messenger.model import (
+    Access,
+    AccountMismatch,
+    Chat,
+    ChatSender,
+    Cursor,
+    Item,
+    Kept,
+    Message,
+    Missing,
+    NotKept,
+    Outcome,
+    Parsed,
+    ReplyResult,
+    ReplyTarget,
+    State,
+    Stored,
+)
+from puppetroid.messenger.outbox import Sender, enqueue, item
+from puppetroid.messenger.store import FileCounts, Store, UnknownVersion
+
+CLIENT = "first"
+OTHER = "second"
+
+OLD_LAYOUT = """
+CREATE TABLE account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_id TEXT NOT NULL,
+    mismatch INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE chats (
+    chat_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_group INTEGER NOT NULL,
+    reply_session TEXT,
+    reply_key TEXT,
+    reply_action INTEGER
+, alias TEXT) STRICT;
+CREATE TABLE allowlist (
+    chat_id TEXT PRIMARY KEY
+, since_seq INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL REFERENCES chats,
+    message_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_key TEXT,
+    text TEXT NOT NULL,
+    time_ms INTEGER NOT NULL,
+    UNIQUE (chat_id, message_id)
+) STRICT;
+CREATE TABLE cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    session TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE store (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        generation TEXT NOT NULL
+    ) STRICT;
+CREATE INDEX messages_chat_seq ON messages (chat_id, seq);
+CREATE TABLE files (
+        seq INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+        sha256 TEXT,
+        reason TEXT,
+        mime TEXT,
+        size INTEGER,
+        CHECK ((sha256 IS NULL) != (reason IS NULL)),
+        CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+    ) STRICT;
+CREATE INDEX files_sha256 ON files (sha256);
+CREATE TABLE allowed_senders (
+        chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+        sender_key TEXT NOT NULL,
+        since_seq INTEGER NOT NULL,
+        PRIMARY KEY (chat_id, sender_key)
+    ) STRICT;
+CREATE UNIQUE INDEX chats_alias ON chats (alias);
+CREATE TABLE clients (
+        name TEXT PRIMARY KEY
+    ) STRICT;
+CREATE TABLE chat_clients (
+        chat_id TEXT PRIMARY KEY,
+        client TEXT NOT NULL,
+        since_seq INTEGER NOT NULL
+    ) STRICT;
+CREATE TABLE "outbox" (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        client TEXT NOT NULL,
+        client_key TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL
+            CHECK (state IN ('queued', 'sending', 'executed', 'failed', 'unknown')),
+        reason TEXT,
+        sending_at_ms INTEGER,
+        expires_at_ms INTEGER NOT NULL,
+        UNIQUE (client, client_key)
+    ) STRICT;
+CREATE INDEX outbox_state ON outbox (state, id);
+CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+PRAGMA user_version = 9;
+"""
+
+OLD_ROWS = """
+INSERT INTO store VALUES (1, '00112233445566778899aabbccddeeff');
+INSERT INTO account (id, account_id) VALUES (1, '1001');
+INSERT INTO chats VALUES
+    ('2002', 'Invented Chat', 0, 's1', 'invented-key', 1, 'invented-alias'),
+    ('2003', 'Invented Group', 1, NULL, NULL, NULL, NULL);
+INSERT INTO allowlist VALUES ('2002', 0);
+INSERT INTO allowed_senders VALUES ('2003', 'key-a', 0);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000),
+        ('2003', '3002', 'Invented A', 'key-a', 'invented a', 2000),
+        ('2003', '3003', 'Invented B', 'key-b', 'invented b', 3000);
+INSERT INTO files VALUES
+    (1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', NULL, 'image/jpeg', 10),
+    (2, NULL, 'lost', NULL, NULL);
+INSERT INTO cursor VALUES (1, 's1', 7);
+INSERT INTO clients VALUES ('first');
+INSERT INTO chat_clients VALUES ('2002', 'first', 0), ('2003', 'first', 0);
+INSERT INTO outbox (
+    client, client_key, chat_id, text, state, sending_at_ms, expires_at_ms
+)
+    VALUES ('first', 'key-1', '2002', 'invented sent', 'executed', 500, 9000),
+        ('first', 'key-2', '2002', 'invented waiting', 'queued', NULL, 99000);
+"""
+
+
+def message(message_id, chat_id="2002", account_id="1001", **more):
+    fields = {
+        "chat_id": chat_id,
+        "account_id": account_id,
+        "message_id": message_id,
+        "sender": "Invented Sender",
+        "sender_key": None,
+        "text": "invented text",
+        "time_ms": 1000,
+        "is_group": False,
+        "chat_name": "Invented Chat",
+        **more,
+    }
+    return Message(**fields)
+
+
+def event(*messages):
+    return Parsed(messages=messages)
+
+
+class StoreCase(unittest.TestCase):
+    chats = ("2002", "2003", "2004")
+
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        self.store = self.open()
+        for chat_id in self.chats:
+            self.store.assign(chat_id, CLIENT)
+
+    def open(self):
+        store = Store(self.path)
+        self.addCleanup(store.close)
+        return store
+
+    def ids(self, chat_id="2002"):
+        return [stored.message.message_id for stored in self.store.messages(chat_id)]
+
+
+class OldLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(OLD_LAYOUT + OLD_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def layout(self, path):
+        db = sqlite3.connect(path)
+        try:
+            tables = [
+                name
+                for (name,) in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+                )
+            ]
+            return db.execute("PRAGMA user_version").fetchone(), {
+                table: (
+                    db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
+                    db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
+                    sorted(
+                        (
+                            index[1:],
+                            db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
+                        )
+                        for index in db.execute(f"PRAGMA index_list({table})")
+                    ),
+                    db.execute(
+                        "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
+                        (table,),
+                    ).fetchone(),
+                )
+                for table in tables
+            }
+        finally:
+            db.close()
+
+    def test_new_store_has_the_layout_of_the_old_one(self):
+        new = self.path.with_name("new")
+        Store(new).close()
+        self.assertEqual(self.layout(new), self.layout(self.path))
+
+    def test_old_store_serves_what_it_held(self):
+        self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
+        self.assertEqual(self.store.account_id(), "1001")
+        self.assertEqual(self.store.cursor(), Cursor("s1", 7))
+        self.assertEqual(self.store.declared(), {CLIENT})
+        self.assertEqual(self.store.assigned(), {"2002": CLIENT, "2003": CLIENT})
+        self.assertEqual(
+            self.store.chats(),
+            [
+                Chat("2002", "Invented Chat", False, Access.ALLOWED, "invented-alias"),
+                Chat("2003", "Invented Group", True, Access.RESTRICTED),
+            ],
+        )
+        served = self.store.allowed_after(CLIENT, 0, 100)
+        self.assertEqual(
+            [(s.seq, s.message.message_id, s.file, s.chat_alias) for s in served],
+            [
+                (1, "3001", kept("a"), "invented-alias"),
+                (2, "3002", NotKept(Missing.LOST), None),
+            ],
+        )
+        self.assertEqual(self.store.served_file(CLIENT, 1), kept("a"))
+        self.assertEqual(
+            [item(self.store, CLIENT, item_id, 1000) for item_id in (1, 2)],
+            [
+                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None),
+                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None),
+            ],
+        )
+
+    def test_old_store_keeps_its_version_and_its_rows(self):
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 9)
+        self.assertEqual(self.ids(), ["3001"])
+        self.assertEqual(self.ids("2003"), ["3002", "3003"])
+
+    def test_old_store_sends_the_waiting_reply_and_takes_more(self):
+        calls = []
+
+        class Owner:
+            def reply(_, target, text):
+                calls.append((target, text))
+                return ReplyResult(Outcome.EXECUTED)
+
+        sent = Sender(self.store, Owner()).send_next(1000)
+        assert sent is not None
+        self.assertEqual((sent.id, sent.state), (2, State.EXECUTED))
+        self.assertEqual(
+            calls, [(ReplyTarget("s1", "invented-key", 1), "invented waiting")]
+        )
+        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-3", 0, 1)
+        self.assertEqual(queued.id, 3)
+        stored = self.store.record("s1", 8, event(message("3004")))
+        assert isinstance(stored, Stored)
+        self.assertEqual([s.seq for s in stored.new], [4])
+
+    def test_store_of_another_version_is_refused(self):
+        other = self.path.with_name("other")
+        db = sqlite3.connect(other)
+        db.execute("PRAGMA user_version = 8")
+        db.close()
+        with self.assertRaises(UnknownVersion):
+            Store(other)
+
+
+class Generation(StoreCase):
+    def test_store_has_a_generation_that_it_keeps(self):
+        generation = self.store.generation()
+        self.assertRegex(generation, "^[0-9a-f]{32}$")
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.store.generation(), generation)
+
+    def test_another_store_has_another_generation(self):
+        other = Store(self.path.with_name("other"))
+        self.addCleanup(other.close)
+        self.assertNotEqual(other.generation(), self.store.generation())
+
+
+class Messages(StoreCase):
+    def test_stored_message_comes_back_as_it_was_parsed(self):
+        one = message("3001", sender_key="invented-key", is_group=True)
+        recorded = self.store.record("s1", 1, event(one))
+        assert isinstance(recorded, Stored)
+        self.assertEqual([stored.message for stored in recorded.new], [one])
+        self.assertEqual(self.store.messages("2002"), list(recorded.new))
+
+    def test_repeated_message_is_stored_once(self):
+        self.store.record("s1", 1, event(message("3001")))
+        again = self.store.record("s1", 2, event(message("3001"), message("3002")))
+        assert isinstance(again, Stored)
+        self.assertEqual([s.message.message_id for s in again.new], ["3002"])
+        self.assertEqual(self.ids(), ["3001", "3002"])
+
+    def test_same_message_id_in_another_chat_is_another_message(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, event(message("3001", chat_id="2003")))
+        self.assertEqual((self.ids("2002"), self.ids("2003")), (["3001"], ["3001"]))
+
+    def test_seq_only_increases(self):
+        self.store.record("s1", 1, event(message("3001"), message("3002")))
+        self.store.record("s1", 2, event(message("3001")))
+        self.store.record("s1", 3, event(message("4001", chat_id="2003")))
+        seqs = [s.seq for chat in ("2002", "2003") for s in self.store.messages(chat)]
+        self.assertEqual(seqs, sorted(set(seqs)))
+        self.assertEqual(len(seqs), 3)
+
+    def test_chat_is_ordered_by_message_id_not_by_arrival(self):
+        self.store.record("s1", 1, event(message("10")))
+        self.store.record("s1", 2, event(message("9")))
+        stored = self.store.messages("2002")
+        self.assertEqual([s.message.message_id for s in stored], ["9", "10"])
+        self.assertGreater(stored[0].seq, stored[1].seq)
+
+    def test_messages_survive_a_restart(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.ids(), ["3001"])
+
+
+class Chats(StoreCase):
+    def test_chat_has_a_name_and_a_kind(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(
+            "s1",
+            2,
+            event(message("4001", "2003", is_group=True, chat_name="Invented Group")),
+        )
+        self.assertEqual(
+            self.store.chats(),
+            [
+                Chat("2002", "Invented Chat", False, Access.DENIED),
+                Chat("2003", "Invented Group", True, Access.DENIED),
+            ],
+        )
+
+    def test_chat_takes_its_newest_name(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, event(message("3002", chat_name="Invented Rename")))
+        self.assertEqual(
+            [chat.name for chat in self.store.chats()], ["Invented Rename"]
+        )
+
+    def test_allowlist_starts_empty_and_takes_allow_and_deny(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.assertEqual(self.store.chats()[0].access, Access.DENIED)
+        self.store.allow("2002")
+        self.store.allow("2002")
+        self.assertEqual(self.store.chats()[0].access, Access.ALLOWED)
+        self.store.deny("2002")
+        self.assertEqual(self.store.chats()[0].access, Access.DENIED)
+
+    def test_chat_can_be_allowed_before_its_first_message(self):
+        self.store.allow("2002")
+        self.assertEqual(self.store.chats(), [])
+        self.store.record("s1", 1, event(message("3001")))
+        self.assertEqual(self.store.chats()[0].access, Access.ALLOWED)
+
+
+class Served(StoreCase):
+    def served(self, after=0):
+        return [
+            stored.message.message_id
+            for stored in self.store.allowed_after(CLIENT, after, 100)
+        ]
+
+    def test_message_from_before_its_chat_was_allowed_is_never_served(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.allow("2002")
+        self.assertEqual(self.served(), [])
+        self.store.record("s1", 2, event(message("3002")))
+        self.assertEqual(self.served(), ["3002"])
+
+    def test_chat_allowed_before_its_first_message_serves_it(self):
+        self.store.allow("2002")
+        self.store.record("s1", 1, event(message("3001")))
+        self.assertEqual(self.served(), ["3001"])
+
+    def test_messages_of_other_chats_do_not_open_an_older_one(self):
+        self.store.allow("2003")
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, event(message("4001", chat_id="2003")))
+        self.store.allow("2002")
+        self.store.record("s1", 3, event(message("4002", chat_id="2003")))
+        self.store.record("s1", 4, event(message("3002")))
+        self.assertEqual(self.served(), ["4001", "4002", "3002"])
+
+    def test_allowing_an_allowed_chat_again_hides_nothing(self):
+        self.store.allow("2002")
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.allow("2002")
+        self.assertEqual(self.served(), ["3001"])
+
+    def test_message_from_the_time_a_chat_was_denied_is_never_served(self):
+        self.store.allow("2002")
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.deny("2002")
+        self.store.record("s1", 2, event(message("3002")))
+        self.store.allow("2002")
+        self.store.record("s1", 3, event(message("3003")))
+        self.assertEqual(self.served(), ["3003"])
+
+
+def kept(name, size=10, mime="image/jpeg"):
+    return Kept(name * 64, mime, size)
+
+
+class FilesCase(StoreCase):
+    def record(self, seq, files, chat_id="2002"):
+        messages = [message(message_id, chat_id) for message_id in files]
+        recorded = self.store.record(
+            "s1", seq, event(*messages), {k: v for k, v in files.items() if v}
+        )
+        assert isinstance(recorded, Stored)
+        return recorded.new
+
+    def files(self, chat_id="2002"):
+        return [stored.file for stored in self.store.messages(chat_id)]
+
+
+class Files(FilesCase):
+    def test_message_comes_back_with_the_file_it_was_stored_with(self):
+        gone = NotKept(Missing.TOO_LARGE, "image/", 99)
+        new = self.record(1, {"3001": kept("a"), "3002": None, "3003": gone})
+        self.assertEqual([stored.file for stored in new], [kept("a"), None, gone])
+        self.assertEqual(self.files(), [kept("a"), None, gone])
+
+    def test_repeated_message_keeps_its_first_file(self):
+        self.record(1, {"3001": NotKept(Missing.GONE)})
+        self.record(2, {"3001": kept("a"), "3002": kept("b")})
+        self.assertEqual(self.files(), [NotKept(Missing.GONE), kept("b")])
+
+    def test_store_tells_which_messages_of_a_chat_it_holds(self):
+        self.record(1, {"3001": None})
+        self.record(2, {"3002": None}, chat_id="2003")
+        self.assertEqual(self.store.known("2002", ["3001", "3002"]), {"3001"})
+        self.assertEqual(self.store.known("2002", []), set())
+
+    def test_file_that_a_message_has_is_found_by_its_hash(self):
+        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        self.assertEqual(self.store.kept("a" * 64), kept("a"))
+        self.assertIsNone(self.store.kept("b" * 64))
+        self.assertEqual(self.store.kept_hashes(), {"a" * 64})
+
+    def test_oldest_files_go_first_over_the_total_and_their_messages_say_so(self):
+        self.record(1, {"3001": kept("a", 40)})
+        self.record(2, {"3002": kept("b", 40)})
+        self.assertEqual(self.store.evict(100), [])
+        self.record(3, {"3003": kept("c", 40)})
+        self.assertEqual(self.store.evict(100), ["a" * 64])
+        evicted = NotKept(Missing.EVICTED, "image/jpeg", 40)
+        self.assertEqual(self.files(), [evicted, kept("b", 40), kept("c", 40)])
+        self.assertEqual(self.store.evict(100), [])
+        self.assertEqual(self.store.evict(0), ["b" * 64, "c" * 64])
+
+    def test_picture_of_two_messages_counts_once_and_is_as_old_as_the_newer(self):
+        self.record(1, {"3001": kept("a", 60)})
+        self.record(2, {"3002": kept("b", 30)})
+        self.record(3, {"3003": kept("a", 60)})
+        self.assertEqual(self.store.evict(90), [])
+        self.record(4, {"3004": kept("c", 30)})
+        self.assertEqual(self.store.evict(90), ["b" * 64])
+        self.assertEqual(self.store.evict(30), ["a" * 64])
+        evicted = NotKept(Missing.EVICTED, "image/jpeg", 60)
+        self.assertEqual(self.files()[::2], [evicted, evicted])
+
+    def test_counts_hold_the_files_kept_and_the_reasons_of_the_others(self):
+        self.store.allow("2002")
+        self.store.allow("2003")
+        self.assertEqual(self.store.file_counts(CLIENT), FileCounts(0, 0, {}))
+        self.record(1, {"3001": kept("a", 60), "3002": kept("a", 60)})
+        self.record(2, {"3003": kept("b", 30), "3004": NotKept(Missing.LOST)})
+        self.record(3, {"3005": NotKept(Missing.LOST), "3006": None}, chat_id="2003")
+        self.assertEqual(
+            self.store.file_counts(CLIENT), FileCounts(2, 90, {Missing.LOST: 2})
+        )
+
+    def test_counts_hold_the_files_that_the_client_is_served(self):
+        self.store.allow("2002")
+        self.store.allow("2003")
+        self.record(1, {"3001": kept("a", 60)})
+        self.store.assign("2003", OTHER)
+        self.record(2, {"4001": kept("a", 60), "4002": kept("b", 30)}, chat_id="2003")
+        self.record(3, {"4003": NotKept(Missing.LOST)}, chat_id="2003")
+        self.record(4, {"5001": kept("c", 10)}, chat_id="2005")
+        self.assertEqual(self.store.file_counts(CLIENT), FileCounts(1, 60, {}))
+        self.assertEqual(
+            self.store.file_counts(OTHER), FileCounts(2, 90, {Missing.LOST: 1})
+        )
+        self.store.deny("2002")
+        self.assertEqual(self.store.file_counts(CLIENT), FileCounts(0, 0, {}))
+
+    def test_files_survive_a_restart(self):
+        self.record(1, {"3001": kept("a")})
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.files(), [kept("a")])
+
+    def test_reset_forgets_every_file(self):
+        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        self.store.reset()
+        self.assertEqual(self.store.kept_hashes(), set())
+
+    def test_reset_of_an_adapter_from_before_the_files_still_works(self):
+        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        with self.store.transaction() as db:
+            for table in ("outbox", "messages", "chats", "allowlist", "account"):
+                db.execute(f"DELETE FROM {table}")
+        self.assertEqual(self.store.kept_hashes(), set())
+
+
+class ServedFiles(FilesCase):
+    def seq(self, seq, files, chat_id="2002"):
+        return self.record(seq, files, chat_id)[0].seq
+
+    def test_file_of_an_allowed_chat_is_served_by_its_message(self):
+        self.store.allow("2002")
+        seq = self.seq(1, {"3001": kept("a")})
+        self.assertEqual(self.store.served_file(CLIENT, seq), kept("a"))
+
+    def test_message_without_a_kept_file_serves_none(self):
+        self.store.allow("2002")
+        new = self.record(1, {"3001": None, "3002": NotKept(Missing.LOST)})
+        self.assertEqual(
+            [self.store.served_file(CLIENT, s.seq) for s in new], [None, None]
+        )
+        self.assertIsNone(self.store.served_file(CLIENT, new[-1].seq + 1))
+
+    def test_file_of_a_chat_that_is_not_allowed_is_not_served(self):
+        seq = self.seq(1, {"3001": kept("a")})
+        self.assertIsNone(self.store.served_file(CLIENT, seq))
+
+    def test_file_from_before_its_chat_was_allowed_is_not_served(self):
+        seq = self.seq(1, {"3001": kept("a")})
+        self.store.allow("2002")
+        self.assertIsNone(self.store.served_file(CLIENT, seq))
+
+    def test_picture_of_two_chats_is_served_for_the_allowed_one_only(self):
+        self.store.allow("2002")
+        allowed = self.seq(1, {"3001": kept("a")})
+        denied = self.seq(2, {"4001": kept("a")}, chat_id="2003")
+        self.assertEqual(self.store.served_file(CLIENT, allowed), kept("a"))
+        self.assertIsNone(self.store.served_file(CLIENT, denied))
+
+    def test_evicted_file_is_not_served(self):
+        self.store.allow("2002")
+        seq = self.seq(1, {"3001": kept("a")})
+        self.store.evict(0)
+        self.assertIsNone(self.store.served_file(CLIENT, seq))
+
+
+class SendersCase(StoreCase):
+    def say(self, seq, message_id, sender_key, chat_id="2002", **more):
+        said = message(message_id, chat_id, sender_key=sender_key, **more)
+        recorded = self.store.record("s1", seq, event(said))
+        assert isinstance(recorded, Stored)
+        return recorded.new[0].seq
+
+    def served(self):
+        return [
+            stored.message.message_id
+            for stored in self.store.allowed_after(CLIENT, 0, 100)
+        ]
+
+    def access(self, chat_id="2002"):
+        chat = self.store.chat(chat_id)
+        assert chat is not None
+        return chat.access
+
+
+class Restricted(SendersCase):
+    def test_restricted_chat_serves_its_allowed_senders_only(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(2, "3002", "key-a")
+        self.say(3, "3003", "key-b")
+        self.say(4, "3004", None)
+        self.assertEqual(self.served(), ["3002"])
+
+    def test_restricted_chat_is_covered_and_says_that_it_is_restricted(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.assertTrue(self.store.allowed("2002"))
+        self.assertEqual(self.store.allowlist(), {"2002"})
+        self.assertEqual(self.access(), Access.RESTRICTED)
+
+    def test_nothing_from_before_a_sender_was_allowed_is_served(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "3002", "key-b")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(3, "3003", "key-b")
+        self.store.allow_senders("2002", ["key-b"])
+        self.say(4, "3004", "key-b")
+        self.say(5, "3005", "key-a")
+        self.assertEqual(self.served(), ["3004", "3005"])
+
+    def test_allowing_an_allowed_sender_again_hides_nothing(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(2, "3002", "key-a")
+        self.store.allow_senders("2002", ["key-a", "key-b"])
+        self.assertEqual(self.served(), ["3002"])
+
+    def test_message_from_the_time_a_sender_was_denied_is_never_served(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a", "key-b"])
+        self.say(2, "3002", "key-a")
+        self.store.deny_senders("2002", ["key-a"])
+        self.say(3, "3003", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(4, "3004", "key-a")
+        self.say(5, "3005", "key-b")
+        self.assertEqual(self.served(), ["3004", "3005"])
+
+    def test_sender_is_allowed_in_one_chat_only(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(3, "4002", "key-a", chat_id="2003")
+        self.say(4, "3002", "key-a")
+        self.assertEqual(self.served(), ["3002"])
+        self.assertFalse(self.store.allowed("2003"))
+
+    def test_chat_whose_last_sender_is_denied_is_not_allowed(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.deny_senders("2002", ["key-a"])
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), [])
+        self.assertFalse(self.store.allowed("2002"))
+        self.assertEqual(self.access(), Access.DENIED)
+
+    def test_open_chat_that_is_restricted_serves_nothing_from_before(self):
+        self.store.allow("2002")
+        self.say(1, "3001", "key-a")
+        self.say(2, "3002", "key-b")
+        self.assertEqual(self.served(), ["3001", "3002"])
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(3, "3003", "key-b")
+        self.say(4, "3004", "key-a")
+        self.assertEqual(self.served(), ["3004"])
+
+    def test_restricted_chat_that_is_opened_serves_everyone_from_then_on(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.say(2, "3002", "key-a")
+        self.say(3, "3003", "key-b")
+        self.store.allow("2002")
+        self.say(4, "3004", "key-b")
+        self.say(5, "3005", None)
+        self.assertEqual(self.served(), ["3004", "3005"])
+        self.assertEqual(self.access(), Access.ALLOWED)
+
+    def test_opened_chat_forgets_its_senders(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.allow("2002")
+        self.store.allow_senders("2002", ["key-b"])
+        self.say(2, "3002", "key-a")
+        self.say(3, "3003", "key-b")
+        self.assertEqual(self.served(), ["3003"])
+
+    def test_denied_chat_forgets_its_senders(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.deny("2002")
+        self.assertFalse(self.store.allowed("2002"))
+        self.store.allow_senders("2002", ["key-b"])
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), [])
+
+    def test_chat_that_an_older_adapter_opened_starts_from_no_sender(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.db.execute("INSERT INTO allowlist VALUES ('2002', 1)")
+        self.say(2, "3002", "key-b")
+        self.assertEqual(self.served(), ["3002"])
+        self.assertEqual(self.access(), Access.ALLOWED)
+        self.store.allow_senders("2002", ["key-b"])
+        self.say(3, "3003", "key-a")
+        self.say(4, "3004", "key-b")
+        self.assertEqual(self.served(), ["3004"])
+
+    def test_store_tells_whether_a_message_would_be_served(self):
+        self.say(1, "3001", "key-a")
+        self.assertFalse(self.store.admits("2002", "key-a"))
+        self.store.allow_senders("2002", ["key-a"])
+        self.assertTrue(self.store.admits("2002", "key-a"))
+        self.assertFalse(self.store.admits("2002", "key-b"))
+        self.assertFalse(self.store.admits("2002", None))
+        self.assertFalse(self.store.admits("2003", "key-a"))
+        self.store.allow("2002")
+        self.assertTrue(self.store.admits("2002", "key-b"))
+        self.assertTrue(self.store.admits("2002", None))
+
+    def test_file_of_a_sender_who_is_not_allowed_is_not_served(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        files = {"3002": kept("a"), "3003": kept("a"), "3004": kept("a")}
+        senders = {"3002": "key-a", "3003": "key-b", "3004": None}
+        said = [message(name, sender_key=key) for name, key in senders.items()]
+        recorded = self.store.record("s1", 2, event(*said), files)
+        assert isinstance(recorded, Stored)
+        self.assertEqual(
+            [self.store.served_file(CLIENT, stored.seq) for stored in recorded.new],
+            [kept("a"), None, None],
+        )
+
+    def test_list_of_allowed_chats_tells_a_restricted_one_by_its_senders(self):
+        self.store.allow("2003")
+        self.say(1, "3001", "key-a", time_ms=1000)
+        self.say(2, "4001", "key-a", chat_id="2003", time_ms=2000)
+        self.store.allow_senders("2002", ["key-a"])
+        self.assertEqual(
+            [
+                (chat.chat_id, chat.restricted, chat.last_message_ms)
+                for chat in self.store.allowed_chats(CLIENT)
+            ],
+            [("2002", True, None), ("2003", False, 2000)],
+        )
+        self.say(3, "3002", "key-a", time_ms=3000)
+        self.say(4, "3003", "key-b", time_ms=4000)
+        self.assertEqual(self.store.allowed_chats(CLIENT)[0].last_message_ms, 3000)
+
+    def test_reset_forgets_the_senders(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.reset()
+        self.assertEqual(self.store.allowlist(), set())
+        self.store.assign("2002", CLIENT)
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), [])
+
+    def test_reset_of_an_adapter_from_before_the_senders_forgets_them(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        with self.store.transaction() as db:
+            for table in ("outbox", "messages", "chats", "allowlist", "account"):
+                db.execute(f"DELETE FROM {table}")
+        self.assertEqual(self.store.allowlist(), set())
+
+    def test_restriction_survives_a_restart(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.close()
+        self.store = self.open()
+        self.say(2, "3002", "key-b")
+        self.say(3, "3003", "key-a")
+        self.assertEqual(self.served(), ["3003"])
+
+
+class Senders(SendersCase):
+    def test_chat_lists_who_wrote_in_it_with_the_latest_first(self):
+        self.say(1, "3001", "key-a", sender="Invented A", time_ms=1000)
+        self.say(2, "3002", "key-b", sender="Invented B", time_ms=2000)
+        self.say(3, "3003", "key-a", sender="Invented Rename", time_ms=3000)
+        self.say(4, "4001", "key-c", chat_id="2003", time_ms=4000)
+        self.say(5, "3004", "key-b", sender="Invented B", time_ms=2500)
+        self.assertEqual(
+            self.store.senders("2002"),
+            [
+                ChatSender("key-b", "Invented B", 2, 2500, allowed=False),
+                ChatSender("key-a", "Invented Rename", 2, 3000, allowed=False),
+            ],
+        )
+        self.assertEqual(self.store.senders("2004"), [])
+
+    def test_list_says_which_senders_a_restricted_chat_allows(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "3002", "key-b")
+        self.store.allow_senders("2002", ["key-b"])
+        allowed = {s.sender_key: s.allowed for s in self.store.senders("2002")}
+        self.assertEqual(allowed, {"key-a": False, "key-b": True})
+
+    def test_open_chat_allows_every_sender_also_one_without_a_key(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "3002", None, sender="Invented Keyless")
+        self.say(3, "3003", None, sender="Invented Keyless")
+        keyless = ChatSender(None, "Invented Keyless", 2, 1000, allowed=False)
+        self.assertEqual(self.store.senders("2002")[0], keyless)
+        self.store.allow("2002")
+        self.assertEqual(
+            [sender.allowed for sender in self.store.senders("2002")], [True, True]
+        )
+        self.store.allow_senders("2002", ["key-a"])
+        self.assertEqual(
+            [sender.allowed for sender in self.store.senders("2002")], [False, True]
+        )
+
+
+class Aliases(SendersCase):
+    def alias(self, chat_id="2002"):
+        chat = self.store.chat(chat_id)
+        assert chat is not None
+        return chat.alias
+
+    def test_chat_has_no_alias_at_first(self):
+        self.say(1, "3001", "key-a")
+        self.assertIsNone(self.alias())
+        self.assertEqual(self.store.resolve("2002"), "2002")
+
+    def test_alias_stands_for_its_chat(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.assertTrue(self.store.set_alias("2003", "invented-alias"))
+        self.assertEqual((self.alias(), self.alias("2003")), (None, "invented-alias"))
+        self.assertEqual(self.store.resolve("invented-alias"), "2003")
+
+    def test_name_that_no_chat_has_stands_for_itself(self):
+        self.say(1, "3001", "key-a")
+        self.assertEqual(self.store.resolve("invented-alias"), "invented-alias")
+
+    def test_alias_belongs_to_one_chat(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.assertTrue(self.store.set_alias("2002", "invented-alias"))
+        self.assertFalse(self.store.set_alias("2003", "invented-alias"))
+        self.assertEqual((self.alias(), self.alias("2003")), ("invented-alias", None))
+
+    def test_chat_has_one_alias_and_takes_the_same_one_again(self):
+        self.say(1, "3001", "key-a")
+        self.assertTrue(self.store.set_alias("2002", "invented-alias"))
+        self.assertTrue(self.store.set_alias("2002", "invented-alias"))
+        self.assertTrue(self.store.set_alias("2002", "another-alias"))
+        self.assertEqual(self.alias(), "another-alias")
+        self.assertEqual(self.store.resolve("invented-alias"), "invented-alias")
+
+    def test_cleared_alias_is_free_for_another_chat(self):
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.store.set_alias("2002", "invented-alias")
+        self.assertTrue(self.store.set_alias("2002", None))
+        self.assertIsNone(self.alias())
+        self.assertTrue(self.store.set_alias("2003", "invented-alias"))
+
+    def test_chat_that_posted_nothing_takes_no_alias(self):
+        self.assertFalse(self.store.set_alias("2002", "invented-alias"))
+        self.say(1, "3001", "key-a")
+        self.assertIsNone(self.alias())
+
+    def test_alias_is_never_a_chat_id(self):
+        self.say(1, "3001", "key-a")
+        for alias in ("2003", "2a", "-a", "A", "a_b", "a b", "", "a" * 33, "ä"):
+            with self.subTest(alias=alias), self.assertRaises(ValueError):
+                self.store.set_alias("2002", alias)
+        for alias in ("a", "a2", "a-b", "a" * 32):
+            with self.subTest(alias=alias):
+                self.assertTrue(self.store.set_alias("2002", alias))
+
+    def test_message_carries_the_alias_that_its_chat_has_now(self):
+        self.store.allow("2002")
+        self.say(1, "3001", "key-a")
+        self.assertEqual(
+            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            [None],
+        )
+        self.store.set_alias("2002", "invented-alias")
+        recorded = self.store.record("s1", 2, event(message("3002")))
+        assert isinstance(recorded, Stored)
+        self.assertEqual(recorded.new[0].chat_alias, "invented-alias")
+        self.assertEqual(
+            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            ["invented-alias"] * 2,
+        )
+
+    def test_alias_outlives_a_rename_a_denial_and_a_restart(self):
+        self.say(1, "3001", "key-a")
+        self.store.set_alias("2002", "invented-alias")
+        self.say(2, "3002", "key-a", chat_name="Invented Rename")
+        self.store.allow("2002")
+        self.store.deny("2002")
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.alias(), "invented-alias")
+
+    def test_list_of_allowed_chats_carries_each_alias(self):
+        self.store.allow("2002")
+        self.store.allow("2003")
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.store.set_alias("2003", "invented-alias")
+        self.assertEqual(
+            [(chat.chat_id, chat.alias) for chat in self.store.allowed_chats(CLIENT)],
+            [("2002", None), ("2003", "invented-alias")],
+        )
+
+    def test_reset_forgets_the_aliases(self):
+        self.say(1, "3001", "key-a")
+        self.store.set_alias("2002", "invented-alias")
+        self.store.reset()
+        self.say(2, "3002", "key-a")
+        self.assertIsNone(self.alias())
+        self.assertEqual(self.store.resolve("invented-alias"), "invented-alias")
+
+
+class Clients(SendersCase):
+    chats = ()
+
+    def test_chat_has_no_client_at_first(self):
+        self.store.allow("2002")
+        self.assertEqual(self.store.assigned(), {})
+
+    def test_chat_takes_a_client(self):
+        self.assertIsNone(self.store.assign("2002", "first"))
+        self.assertEqual(self.store.assigned(), {"2002": "first"})
+
+    def test_chat_moves_to_another_client_and_tells_the_former_one(self):
+        self.store.assign("2002", "first")
+        self.assertEqual(self.store.assign("2002", "second"), "first")
+        self.assertEqual(self.store.assigned(), {"2002": "second"})
+
+    def test_chat_that_stays_with_its_client_tells_no_former_one(self):
+        self.store.assign("2002", "first")
+        self.assertIsNone(self.store.assign("2002", "first"))
+        self.assertEqual(self.store.assigned(), {"2002": "first"})
+
+    def test_store_holds_no_second_client_for_a_chat(self):
+        self.store.assign("2002", "first")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.db.execute(
+                "INSERT INTO chat_clients (chat_id, client, since_seq)"
+                " VALUES ('2002', 'second', 0)"
+            )
+
+    def test_client_has_several_chats(self):
+        self.store.assign("2002", "first")
+        self.store.assign("2003", "first")
+        self.assertEqual(self.store.assigned(), {"2002": "first", "2003": "first"})
+
+    def test_chat_gives_its_client_up(self):
+        self.store.assign("2002", "first")
+        self.store.assign("2003", "first")
+        self.store.unassign("2002")
+        self.assertEqual(self.store.assigned(), {"2003": "first"})
+
+    def test_client_outlives_a_denial_and_a_restart(self):
+        self.store.allow("2002")
+        self.store.assign("2002", "first")
+        self.store.deny("2002")
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.store.assigned(), {"2002": "first"})
+
+    def test_reset_forgets_the_clients_of_the_chats(self):
+        self.say(1, "3001", "key-a")
+        self.store.assign("2002", "first")
+        self.store.reset()
+        self.assertEqual(self.store.assigned(), {})
+
+    def test_no_client_is_declared_at_first(self):
+        self.assertEqual(self.store.declared(), set())
+
+    def test_declared_clients_are_those_of_the_last_declaration(self):
+        self.store.declare(["first", "second"])
+        self.store.declare(["second", "third"])
+        self.assertEqual(self.store.declared(), {"second", "third"})
+
+    def test_declaration_survives_a_restart_and_a_reset(self):
+        self.store.declare(["first"])
+        self.store.reset()
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.store.declared(), {"first"})
+
+
+class ServedToClients(SendersCase):
+    chats = ()
+
+    def served(self, client=CLIENT):
+        stored = self.store.allowed_after(client, 0, 100)
+        return [s.message.message_id for s in stored]
+
+    def test_latest_message_is_the_last_one_that_the_client_is_served(self):
+        self.assertEqual(self.store.latest(CLIENT), (0, None))
+        self.store.allow("2002")
+        self.store.allow("2003")
+        self.store.assign("2003", OTHER)
+        self.say(1, "3001", "key-a", time_ms=1000)
+        self.store.assign("2002", CLIENT)
+        self.assertEqual(self.store.latest(CLIENT), (0, None))
+        first = self.say(2, "3002", "key-a", time_ms=2000)
+        second = self.say(3, "4001", "key-a", chat_id="2003", time_ms=3000)
+        self.say(4, "5001", "key-a", chat_id="2004", time_ms=4000)
+        self.assertEqual(self.store.latest(CLIENT), (first, 2000))
+        self.assertEqual(self.store.latest(OTHER), (second, 3000))
+        self.store.allow_senders("2003", ["key-a"])
+        self.say(5, "4002", "key-b", chat_id="2003", time_ms=5000)
+        self.assertEqual(self.store.latest(OTHER), (0, None))
+        third = self.say(6, "4003", "key-a", chat_id="2003", time_ms=6000)
+        self.assertEqual(self.store.latest(OTHER), (third, 6000))
+
+    def test_chat_without_a_client_is_served_to_nobody(self):
+        self.store.allow("2002")
+        self.say(1, "3001", "key-a")
+        self.assertEqual(self.served(), [])
+        self.assertFalse(self.store.serves(CLIENT, "2002"))
+        self.assertEqual(self.store.allowed_chats(CLIENT), [])
+
+    def test_client_is_served_its_chats_and_no_chat_of_another_client(self):
+        for chat_id, client in (("2002", CLIENT), ("2003", OTHER), ("2004", CLIENT)):
+            self.store.allow(chat_id)
+            self.store.assign(chat_id, client)
+        self.say(1, "3001", "key-a")
+        self.say(2, "4001", "key-a", chat_id="2003")
+        self.say(3, "5001", "key-a", chat_id="2004")
+        self.assertEqual(self.served(), ["3001", "5001"])
+        self.assertEqual(self.served(OTHER), ["4001"])
+        self.assertEqual(
+            [chat.chat_id for chat in self.store.allowed_chats(CLIENT)],
+            ["2002", "2004"],
+        )
+        self.assertEqual(
+            [chat.chat_id for chat in self.store.allowed_chats(OTHER)], ["2003"]
+        )
+
+    def test_store_tells_whether_a_client_is_served_a_chat(self):
+        self.store.assign("2002", CLIENT)
+        self.assertFalse(self.store.serves(CLIENT, "2002"))
+        self.store.allow("2002")
+        self.assertTrue(self.store.serves(CLIENT, "2002"))
+        self.assertFalse(self.store.serves(OTHER, "2002"))
+        self.assertFalse(self.store.serves(CLIENT, "2003"))
+
+    def test_nothing_from_before_a_chat_got_its_client_is_served(self):
+        self.store.allow("2002")
+        self.say(1, "3001", "key-a", time_ms=1000)
+        self.store.assign("2002", CLIENT)
+        self.assertEqual(self.served(), [])
+        self.assertIsNone(self.store.allowed_chats(CLIENT)[0].last_message_ms)
+        self.say(2, "3002", "key-a", time_ms=2000)
+        self.assertEqual(self.served(), ["3002"])
+        self.assertEqual(self.store.allowed_chats(CLIENT)[0].last_message_ms, 2000)
+
+    def test_giving_a_chat_to_its_client_again_hides_nothing(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.assign("2002", CLIENT)
+        self.assertEqual(self.served(), ["3001"])
+
+    def test_moved_chat_serves_its_new_client_from_the_move_on(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.assign("2002", OTHER)
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), [])
+        self.assertEqual(self.served(OTHER), ["3002"])
+        self.assertFalse(self.store.serves(CLIENT, "2002"))
+        self.assertTrue(self.store.serves(OTHER, "2002"))
+
+    def test_chat_that_moves_back_serves_nothing_from_before(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.assign("2002", OTHER)
+        self.say(2, "3002", "key-a")
+        self.store.assign("2002", CLIENT)
+        self.say(3, "3003", "key-a")
+        self.assertEqual(self.served(), ["3003"])
+        self.assertEqual(self.served(OTHER), [])
+
+    def test_chat_that_gave_its_client_up_starts_anew_with_it(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.unassign("2002")
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), [])
+        self.store.assign("2002", CLIENT)
+        self.say(3, "3003", "key-a")
+        self.assertEqual(self.served(), ["3003"])
+
+    def test_restricted_chat_serves_its_senders_to_its_client_only(self):
+        self.say(1, "3001", "key-a")
+        self.store.allow_senders("2002", ["key-a"])
+        self.store.assign("2002", OTHER)
+        self.say(2, "3002", "key-a")
+        self.say(3, "3003", "key-b")
+        self.assertEqual(self.served(), [])
+        self.assertEqual(self.served(OTHER), ["3002"])
+
+    def test_file_is_served_to_the_client_of_its_chat_only(self):
+        self.store.allow("2002")
+        before = message("3001")
+        after = message("3002")
+        files = {"3001": kept("a"), "3002": kept("a")}
+        first = self.store.record("s1", 1, event(before), files)
+        self.store.assign("2002", OTHER)
+        second = self.store.record("s1", 2, event(after), files)
+        assert isinstance(first, Stored) and isinstance(second, Stored)
+        early, late = first.new[0].seq, second.new[0].seq
+        self.assertIsNone(self.store.served_file(CLIENT, late))
+        self.assertIsNone(self.store.served_file(OTHER, early))
+        self.assertEqual(self.store.served_file(OTHER, late), kept("a"))
+
+
+class Account(StoreCase):
+    def test_first_account_id_is_kept(self):
+        self.assertIsNone(self.store.account_id())
+        self.store.record("s1", 1, event(message("3001")))
+        self.assertEqual(self.store.account_id(), "1001")
+        self.assertFalse(self.store.halted())
+
+    def test_another_account_id_stops_storing(self):
+        self.store.record("s1", 1, event(message("3001")))
+        other = self.store.record("s1", 2, event(message("3002", account_id="1009")))
+        self.assertEqual(other, AccountMismatch())
+        self.assertTrue(self.store.halted())
+        self.assertEqual(self.store.account_id(), "1001")
+        back = self.store.record("s1", 3, event(message("3003")))
+        self.assertEqual(back, AccountMismatch())
+        self.assertEqual(self.ids(), ["3001"])
+        self.assertEqual(self.store.cursor(), Cursor("s1", 1))
+
+    def test_stop_survives_a_restart(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, event(message("3002", account_id="1009")))
+        self.store.close()
+        self.store = self.open()
+        self.assertTrue(self.store.halted())
+
+    def test_tag_without_an_account_id_is_stored_under_the_known_account(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, event(message("3002", account_id=None)))
+        self.assertEqual(self.ids(), ["3001", "3002"])
+        self.assertFalse(self.store.halted())
+
+
+class Acknowledgement(StoreCase):
+    def test_nothing_to_acknowledge_at_first(self):
+        self.assertIsNone(self.store.cursor())
+
+    def test_cursor_is_the_highest_seq_stored_in_the_session(self):
+        self.store.record("s1", 5, event(message("3001")))
+        self.store.record("s1", 3, event(message("3002")))
+        self.assertEqual(self.store.cursor(), Cursor("s1", 5))
+
+    def test_event_with_nothing_to_store_moves_the_cursor(self):
+        self.store.record("s1", 1, event(message("3001")))
+        self.store.record("s1", 2, Parsed())
+        self.assertEqual(self.store.cursor(), Cursor("s1", 2))
+
+    def test_new_session_replaces_the_cursor(self):
+        self.store.record("s1", 5, event(message("3001")))
+        self.store.record("s2", 1, event(message("3002")))
+        self.assertEqual(self.store.cursor(), Cursor("s2", 1))
+
+    def test_cursor_survives_a_restart(self):
+        self.store.record("s1", 5, event(message("3001")))
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(self.store.cursor(), Cursor("s1", 5))
+
+    def test_cursor_does_not_move_when_storing_fails(self):
+        self.store.record("s1", 1, event(message("3001")))
+        broken = replace(message("3003"), text=None)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.record("s1", 2, event(message("3002"), broken))
+        self.assertEqual(self.store.cursor(), Cursor("s1", 1))
+        self.assertEqual(self.ids(), ["3001"])
+
+
+if __name__ == "__main__":
+    unittest.main()

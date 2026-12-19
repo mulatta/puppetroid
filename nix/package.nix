@@ -17,11 +17,19 @@ python3Packages.buildPythonApplication {
 
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [
-      ../pyproject.toml
-      ../src
-      ../tests
-    ];
+    fileset =
+      lib.fileset.difference
+        (lib.fileset.unions [
+          ../pyproject.toml
+          ../src
+          ../tests
+        ])
+        (
+          lib.fileset.unions [
+            ../src/puppetroid/messenger
+            ../tests/messenger
+          ]
+        );
   };
 
   build-system = [ python3Packages.setuptools ];

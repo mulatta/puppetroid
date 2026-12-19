@@ -1,0 +1,349 @@
+import asyncio
+import contextlib
+import hashlib
+import http.client
+import io
+import json
+import signal
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready
+
+from puppetroid.messenger.cli import database, main
+from puppetroid.messenger.model import Kept
+from puppetroid.messenger.store import Store
+
+ADAPTER = Path(__file__).with_name("adapter.py")
+WAIT = 30
+MESSAGES = 400
+BEFORE_KILL = 250
+KILL_AT = 100
+SENT_AGAIN = 20
+TOKEN = "invented-token"
+TOKEN_HASH = "sha256:" + hashlib.sha256(TOKEN.encode()).hexdigest()
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.events = []
+        self.streaming = asyncio.Event()
+
+    async def read_all(self):
+        while len(self.events) < MESSAGES:
+            await self.read(until=MESSAGES)
+            await asyncio.sleep(0.01)
+
+    async def read(self, until):
+        after = self.events[-1]["seq"] if self.events else 0
+        try:
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        except OSError:
+            return
+        try:
+            writer.write(
+                f"GET /v1/events?after={after} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode()
+            )
+            while await reader.readline() not in (b"\r\n", b""):
+                pass
+            self.streaming.set()
+            data = None
+            while len(self.events) < until and (line := await reader.readline()):
+                if line.startswith(b"data: ") and line.endswith(b"\n"):
+                    data = json.loads(line.removeprefix(b"data: "))
+                elif line == b"\n" and data is not None:
+                    self.events.append(data)
+                    data = None
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+
+class LiveCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.owner = FakeOwner(self.state / "owner.sock")
+        await self.owner.start()
+        self.addAsyncCleanup(self.owner.stop)
+        self.port = free_port()
+        store = Store(database(self.state))
+        store.allow("2002")
+        store.assign("2002", "first")
+        store.close()
+
+    async def start_adapter(
+        self, *options, port=None, stderr=asyncio.subprocess.DEVNULL
+    ):
+        adapter = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *(str(ADAPTER), "--state-dir", str(self.state), "serve"),
+            *("--listen", f"127.0.0.1:{port or self.port}"),
+            *("--client", f"first={TOKEN_HASH}", "--socket", str(self.owner.path)),
+            *options,
+            stderr=stderr,
+        )
+
+        async def stop():
+            if adapter.returncode is None:
+                adapter.terminate()
+            await adapter.wait()
+
+        self.addAsyncCleanup(stop)
+        return adapter
+
+
+class Declared(LiveCase):
+    def in_store(self, read):
+        store = Store(database(self.state))
+        try:
+            return read(store)
+        finally:
+            store.close()
+
+    async def test_service_declares_its_clients_and_names_one_that_it_lacks(self):
+        self.in_store(lambda store: store.declare(["gone"]))
+        self.in_store(lambda store: store.assign("2002", "gone"))
+        adapter = await self.start_adapter(stderr=asyncio.subprocess.PIPE)
+        async with asyncio.timeout(WAIT):
+            while b"gone" not in (line := await adapter.stderr.readline()):
+                self.assertNotEqual(line, b"")
+        self.assertIn(b"WARNING", line)
+        self.assertEqual(self.in_store(Store.declared), {"first"})
+        self.assertEqual(self.in_store(Store.assigned), {"2002": "gone"})
+
+
+class Kill(LiveCase):
+    def notification(self, number):
+        return posted(number, 3000 + number, text=f"invented {number}")
+
+    def post(self, numbers):
+        for number in numbers:
+            self.owner.post(self.notification(number))
+
+    async def test_stream_resumes_after_sigkill_with_every_message_once(self):
+        adapter = await self.start_adapter()
+        client = Client(self.port)
+        seen_at_kill = []
+
+        def kill_at_the_ack(session, seq):
+            if seq == KILL_AT and not seen_at_kill:
+                adapter.send_signal(signal.SIGKILL)
+                seen_at_kill.append(len(client.events))
+
+        self.owner.on_ack = kill_at_the_ack
+        async with asyncio.timeout(WAIT), asyncio.TaskGroup() as tasks:
+            reading = tasks.create_task(client.read_all())
+            await client.streaming.wait()
+            self.post(range(1, BEFORE_KILL + 1))
+            self.assertEqual(await adapter.wait(), -signal.SIGKILL)
+            self.owner.unacknowledged[:0] = [
+                self.notification(number)
+                for number in range(KILL_AT - SENT_AGAIN, KILL_AT)
+            ]
+            self.post(range(BEFORE_KILL + 1, MESSAGES + 1))
+            await self.start_adapter()
+            await reading
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(0.3):
+                await client.read(until=MESSAGES + 1)
+        print(
+            f"the client had {seen_at_kill[0]} of {BEFORE_KILL} messages at the"
+            f" kill, and the owner sent {SENT_AGAIN} earlier ones again",
+            file=sys.stderr,
+        )
+        self.assertGreater(seen_at_kill[0], 0)
+        self.assertEqual(
+            [event["message_id"] for event in client.events],
+            [str(3000 + number) for number in range(1, MESSAGES + 1)],
+        )
+        seqs = [event["seq"] for event in client.events]
+        self.assertEqual(seqs, sorted(set(seqs)))
+
+
+class KillDuringPicture(LiveCase):
+    def notification(self, pictures):
+        event = posted(1, 0)
+        entry = event["messages"].pop()
+        for message_id, (media, data) in pictures.items():
+            extras = {ID: message_id}
+            described = ready(media, data)
+            event["messages"].append(entry | {"extras": extras, "media": described})
+        self.owner.hold(event, dict(pictures.values()))
+        return event
+
+    def held(self):
+        store = Store(database(self.state))
+        try:
+            stored = {s.message.message_id: s.file for s in store.messages("2002")}
+        finally:
+            store.close()
+        directory = self.state / "files"
+        on_disk = {path.name: path.read_bytes() for path in directory.iterdir()}
+        return stored, on_disk
+
+    def fetch(self, file_id):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
+        try:
+            connection.request(
+                "GET",
+                f"/v1/files/{file_id}",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+            response = connection.getresponse()
+            return response.status, response.getheader("Content-Type"), response.read()
+        finally:
+            connection.close()
+
+    async def test_kill_between_a_picture_s_file_and_its_message_leaves_no_half(self):
+        first, second = picture(1000), picture(2 * PIECE, fill=1)
+        kept = [
+            Kept(hashlib.sha256(d).hexdigest(), "image/jpeg", len(d))
+            for d in (first, second)
+        ]
+        adapter = await self.start_adapter()
+        at_kill = []
+
+        def kill_in_the_second_picture(media, offset):
+            if media == "invented-second" and offset and not at_kill:
+                at_kill.append(self.held())
+                adapter.send_signal(signal.SIGKILL)
+
+        self.owner.on_read = kill_in_the_second_picture
+        async with asyncio.timeout(WAIT):
+            self.owner.post(
+                self.notification(
+                    {3001: ("invented-first", first), 3002: ("invented-second", second)}
+                )
+            )
+            self.assertEqual(await adapter.wait(), -signal.SIGKILL)
+            self.assertEqual(at_kill, [({}, {kept[0].sha256: first})])
+            self.assertEqual(self.held(), at_kill[0])
+            self.assertEqual(self.owner.acks, [])
+            await self.start_adapter()
+            while not self.owner.acks:
+                await asyncio.sleep(0.01)
+            client = Client(self.port)
+            await client.read(until=2)
+        self.assertEqual(
+            self.held(),
+            (
+                {"3001": kept[0], "3002": kept[1]},
+                {kept[0].sha256: first, kept[1].sha256: second},
+            ),
+        )
+        self.assertEqual(
+            [media for media, offset in self.owner.reads if offset == 0],
+            ["invented-first", "invented-second"] * 2,
+        )
+        self.assertEqual(
+            [(event["message_id"], event["file"]["state"]) for event in client.events],
+            [("3001", "ready"), ("3002", "ready")],
+        )
+        fetched = [
+            await asyncio.to_thread(self.fetch, event["file"]["id"])
+            for event in client.events
+        ]
+        self.assertEqual(
+            fetched, [(200, "image/jpeg", first), (200, "image/jpeg", second)]
+        )
+
+
+class Reset(LiveCase):
+    def run_command(self, *words):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(APP, ["--state-dir", str(self.state), *words])
+        return code, out.getvalue(), err.getvalue()
+
+    async def serving(self):
+        adapter = await self.start_adapter()
+        while self.owner.subscriptions == 0:
+            await asyncio.sleep(0.01)
+        return adapter
+
+    async def test_reset_is_refused_while_the_service_runs(self):
+        async with asyncio.timeout(WAIT):
+            adapter = await self.serving()
+            code, out, err = self.run_command("account", "reset")
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("Stop it", err)
+            self.assertIn("2002\tallowed", self.run_command("chats", "list")[1])
+            adapter.send_signal(signal.SIGKILL)
+            await adapter.wait()
+        self.assertEqual(self.run_command("account", "reset")[:2], (0, "2002\n"))
+        self.assertEqual(self.run_command("chats", "list")[1], "")
+
+    async def test_second_service_on_one_store_ends_at_once(self):
+        async with asyncio.timeout(WAIT):
+            await self.serving()
+            second = await self.start_adapter(port=free_port())
+            self.assertEqual(await second.wait(), 1)
+        self.assertEqual(self.owner.subscriptions, 1)
+
+
+class Expired(LiveCase):
+    def request(self, method, path, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
+        try:
+            connection.request(
+                method,
+                path,
+                body=None if body is None else json.dumps(body),
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+            return json.loads(connection.getresponse().read())
+        finally:
+            connection.close()
+
+    async def answer(self, text, client_key):
+        body = {"chat_id": "2002", "text": text, "client_key": client_key}
+        while True:
+            try:
+                return await asyncio.to_thread(
+                    self.request, "POST", "/v1/messages", body
+                )
+            except ConnectionRefusedError:
+                await asyncio.sleep(0.01)
+
+    async def shown(self, queued):
+        found = await asyncio.to_thread(
+            self.request, "GET", f"/v1/messages/{queued['id']}"
+        )
+        return found["state"], found["reason"]
+
+    async def test_reply_older_than_its_lifetime_is_not_sent_after_a_restart(self):
+        lifetime = ("--reply-lifetime", "1")
+        async with asyncio.timeout(WAIT):
+            adapter = await self.start_adapter(*lifetime)
+            waiting = await self.answer("invented first", "key-1")
+            self.assertEqual(
+                (waiting["state"], waiting["reason"]), ("queued", "no_reply_target")
+            )
+            adapter.send_signal(signal.SIGKILL)
+            self.assertEqual(await adapter.wait(), -signal.SIGKILL)
+            await asyncio.sleep(1.1)
+            self.owner.post(posted(1, 3001))
+            await self.start_adapter(*lifetime)
+            sent = await self.answer("invented second", "key-2")
+            while await self.shown(sent) != ("executed", None):
+                await asyncio.sleep(0.01)
+        self.assertEqual(
+            [reply["text"] for reply in self.owner.replies], ["invented second"]
+        )
+        self.assertEqual(await self.shown(waiting), ("failed", "expired"))
+
+
+if __name__ == "__main__":
+    unittest.main()

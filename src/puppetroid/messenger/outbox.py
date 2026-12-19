@@ -1,0 +1,214 @@
+import sqlite3
+import time
+
+from puppetroid.messenger.model import (
+    EXPIRED,
+    NO_REPLY_TARGET,
+    SESSION_ENDED,
+    TRANSITIONS,
+    Item,
+    Outcome,
+    Owner,
+    OwnerLost,
+    ReplyResult,
+    ReplyTarget,
+    State,
+)
+from puppetroid.messenger.store import GRANTED, Store
+
+SENDS_PER_WINDOW = 10
+WINDOW_MS = 60_000
+LIFETIME_S = 600
+
+PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
+
+ITEM = f"""
+SELECT o.id, o.chat_id, o.text, o.client_key,
+    CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END AS state,
+    CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
+        WHEN o.state = '{State.QUEUED.value}' AND NOT EXISTS (
+            SELECT 1 FROM chats c
+            WHERE c.chat_id = o.chat_id AND c.reply_key IS NOT NULL
+        ) THEN '{NO_REPLY_TARGET}' ELSE o.reason END AS reason
+FROM outbox o
+"""
+
+NEXT = f"""
+SELECT o.id, o.text, c.reply_session, c.reply_key, c.reply_action
+FROM outbox o
+JOIN chats c USING (chat_id)
+WHERE o.state = :queued
+    AND o.chat_id IN ({GRANTED})
+    AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
+    AND c.reply_key IS NOT NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM outbox earlier
+        WHERE earlier.chat_id = o.chat_id
+            AND earlier.client = o.client
+            AND earlier.id < o.id
+            AND earlier.state IN (:queued, :sending)
+    )
+    AND NOT EXISTS (SELECT 1 FROM account WHERE mismatch)
+    AND (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start) < :limit
+ORDER BY o.id
+LIMIT 1
+"""
+
+COUNTS = f"""
+SELECT CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END
+        AS shown,
+    count(*) AS count, min(o.expires_at_ms) AS first_expiry_ms
+FROM outbox o
+WHERE o.client = :client
+GROUP BY shown
+"""
+
+
+def clock_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+class IllegalTransition(Exception):
+    def __init__(self, source: State, target: State) -> None:
+        super().__init__(f"{source.value} to {target.value}")
+
+
+def enqueue(
+    store: Store,
+    client: str,
+    chat_id: str,
+    text: str,
+    client_key: str,
+    now_ms: int,
+    lifetime_ms: int,
+) -> Item:
+    with store.transaction() as db:
+        db.execute(
+            "INSERT INTO outbox"
+            " (client, client_key, chat_id, text, state, expires_at_ms)"
+            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (client, client_key) DO NOTHING",
+            (
+                client,
+                client_key,
+                chat_id,
+                text,
+                State.QUEUED.value,
+                now_ms + lifetime_ms,
+            ),
+        )
+        row = db.execute(
+            f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key",
+            {"client": client, "client_key": client_key, "now": now_ms},
+        ).fetchone()
+        return _item(row)
+
+
+def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
+    row = store.db.execute(
+        f"{ITEM} WHERE o.id = :id AND o.client = :client",
+        {"id": item_id, "client": client, "now": now_ms},
+    ).fetchone()
+    return None if row is None else _item(row)
+
+
+def counts(
+    store: Store, client: str, now_ms: int
+) -> tuple[dict[State, int], int | None]:
+    found = dict.fromkeys(State, 0)
+    first_queued_expiry_ms = None
+    for row in store.db.execute(COUNTS, {"client": client, "now": now_ms}):
+        state = State(row["shown"])
+        found[state] = row["count"]
+        if state is State.QUEUED:
+            first_queued_expiry_ms = row["first_expiry_ms"]
+    return found, first_queued_expiry_ms
+
+
+class Sender:
+    def __init__(self, store: Store, owner: Owner) -> None:
+        self._store = store
+        self._owner = owner
+        with store.transaction() as db:
+            interrupted = db.execute(
+                "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
+            ).fetchall()
+            for row in interrupted:
+                _move(db, row["id"], State.SENDING, State.UNKNOWN)
+
+    def send_next(self, now_ms: int) -> Item | None:
+        with self._store.transaction() as db:
+            expired = db.execute(
+                f"SELECT o.id FROM outbox o WHERE {PAST_ITS_LIFETIME}", {"now": now_ms}
+            ).fetchall()
+            for row in expired:
+                _move(db, row["id"], State.QUEUED, State.FAILED, reason=EXPIRED)
+            row = db.execute(
+                NEXT,
+                {
+                    "queued": State.QUEUED.value,
+                    "sending": State.SENDING.value,
+                    "window_start": now_ms - WINDOW_MS,
+                    "limit": SENDS_PER_WINDOW,
+                },
+            ).fetchone()
+            if row is None:
+                return None
+            _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
+        target = ReplyTarget(
+            row["reply_session"], row["reply_key"], row["reply_action"]
+        )
+        try:
+            result = self._owner.reply(target, row["text"])
+        except OwnerLost:
+            result = ReplyResult(Outcome.UNKNOWN)
+        with self._store.transaction() as db:
+            _move(db, row["id"], State.SENDING, result.state(), reason=result.reason)
+            if result.reason == SESSION_ENDED:
+                db.execute(
+                    "UPDATE chats SET reply_session = NULL, reply_key = NULL,"
+                    " reply_action = NULL WHERE reply_session = ?",
+                    (target.session,),
+                )
+        sent = self._store.db.execute(
+            f"{ITEM} WHERE o.id = :id", {"id": row["id"], "now": now_ms}
+        ).fetchone()
+        return _item(sent)
+
+
+def _move(
+    db: sqlite3.Connection,
+    item_id: int,
+    source: State,
+    target: State,
+    reason: str | None = None,
+    sending_at_ms: int | None = None,
+) -> None:
+    if target not in TRANSITIONS[source]:
+        raise IllegalTransition(source, target)
+    moved = db.execute(
+        "UPDATE outbox SET state = :target, reason = :reason, sending_at_ms ="
+        " CASE WHEN :target = :queued THEN NULL"
+        " ELSE coalesce(:sending_at_ms, sending_at_ms) END"
+        " WHERE id = :id AND state = :source",
+        {
+            "target": target.value,
+            "reason": reason,
+            "queued": State.QUEUED.value,
+            "sending_at_ms": sending_at_ms,
+            "id": item_id,
+            "source": source.value,
+        },
+    ).rowcount
+    if moved != 1:
+        raise IllegalTransition(source, target)
+
+
+def _item(row: sqlite3.Row) -> Item:
+    return Item(
+        id=row["id"],
+        chat_id=row["chat_id"],
+        text=row["text"],
+        client_key=row["client_key"],
+        state=State(row["state"]),
+        reason=row["reason"],
+    )

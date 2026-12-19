@@ -1,0 +1,114 @@
+import hashlib
+import http.client
+import json
+import statistics
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from fakeowner import APP, ingest
+from test_performance import CHATS, MESSAGES, lines, percentile_95
+
+from puppetroid.messenger.api import Api, Server
+from puppetroid.messenger.feed import Feed
+from puppetroid.messenger.files import Files
+from puppetroid.messenger.model import Stored
+from puppetroid.messenger.status import Board, Down, Status
+from puppetroid.messenger.store import Store
+
+LIMIT_MS = 100
+WAIT = 60
+TOKEN = "invented-token"
+
+
+class Reader(threading.Thread):
+    def __init__(self, port):
+        super().__init__(daemon=True)
+        self.port = port
+        self.open = threading.Event()
+        self.received = {}
+        self.message_ids = []
+
+    def run(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
+        connection.request(
+            "GET", "/v1/events?after=0", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        response = connection.getresponse()
+        self.open.set()
+        data = None
+        while len(self.received) < MESSAGES:
+            line = response.readline()
+            if line.startswith(b"data: "):
+                data = json.loads(line.removeprefix(b"data: "))
+            elif line == b"\n" and data is not None:
+                self.received[data["seq"]] = time.perf_counter()
+                self.message_ids.append(data["message_id"])
+                data = None
+        connection.close()
+
+
+def latencies_ms(directory, gap_s=0.0):
+    database = Path(directory) / "db"
+    store = Store(database)
+    for number in range(CHATS):
+        store.allow(str(2000 + number))
+        store.assign(str(2000 + number), "first")
+    feed = Feed()
+    token_hash = hashlib.sha256(TOKEN.encode()).digest()
+    api = Api(
+        database,
+        APP,
+        {"first": token_hash},
+        feed,
+        threading.Event(),
+        Board(Status(Down(0))),
+        Files(database.with_name("files")),
+    )
+    server = Server(("127.0.0.1", 0), api)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    reader = Reader(server.server_address[1])
+    reader.start()
+    assert reader.open.wait(WAIT)
+    stored = {}
+    try:
+        for line in list(lines(MESSAGES)):
+            result = ingest(store, json.loads(line))
+            at = time.perf_counter()
+            assert isinstance(result, Stored)
+            for new in result.new:
+                stored[new.seq] = at
+            feed.publish(result.new[-1].seq)
+            time.sleep(gap_s)
+        reader.join(WAIT)
+        assert not reader.is_alive()
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+    assert sorted(stored) == sorted(reader.received)
+    assert reader.message_ids == sorted(reader.message_ids, key=int)
+    assert len(set(reader.message_ids)) == MESSAGES
+    return [(reader.received[seq] - at) * 1000 for seq, at in stored.items()]
+
+
+class StoredMessageToStream(unittest.TestCase):
+    def test_95th_percentile_of_1000_messages(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        latencies = latencies_ms(directory)
+        self.assertEqual(len(latencies), MESSAGES)
+        self.assertLess(percentile_95(latencies), LIMIT_MS)
+
+
+if __name__ == "__main__":
+    gap_s = float(sys.argv[1]) / 1000 if len(sys.argv) > 1 else 0.0
+    for run in range(1, 8):
+        with tempfile.TemporaryDirectory() as directory:
+            latencies = latencies_ms(directory, gap_s)
+        print(
+            f"run {run}: median {statistics.median(latencies):.3f} ms,"
+            f" p95 {percentile_95(latencies):.3f} ms, max {max(latencies):.3f} ms"
+        )
