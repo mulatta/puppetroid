@@ -443,7 +443,7 @@ class Gates(OutboxCase):
         self.store.deny_senders("2002", ["invented-sender-key"])
         owner = FakeOwner()
         self.assertIsNone(Sender(self.store, owner).send_next(0))
-        self.assertEqual((owner.calls, self.state(queued)), ([], State.QUEUED))
+        self.assertEqual((owner.calls, self.state(queued)), ([], State.FAILED))
 
     def test_nothing_leaves_after_another_account_id(self):
         self.live("2002")
@@ -574,9 +574,11 @@ class Clients(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.assign("2002", OTHER)
         self.assertEqual(self.sent(), [])
-        self.assertEqual(self.shown(queued), (State.QUEUED, None))
+        self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
         self.assertEqual(self.sent(LIFETIME_MS), [])
-        self.assertEqual(self.shown(queued, LIFETIME_MS), EXPIRED)
+        self.assertEqual(
+            self.shown(queued, LIFETIME_MS), (State.FAILED, "chat_not_allowed")
+        )
 
     def test_reply_of_the_former_client_does_not_hold_back_the_new_one(self):
         self.live("2002")
@@ -585,13 +587,12 @@ class Clients(OutboxCase):
         enqueue(self.store, "2002", "invented new", "key-1", client=OTHER)
         self.assertEqual(self.sent(), ["invented new"])
 
-    def test_reply_leaves_when_its_chat_comes_back_within_its_lifetime(self):
+    def test_reply_stays_failed_when_its_chat_comes_back(self):
         self.live("2002")
         enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.assign("2002", OTHER)
-        self.assertEqual(self.sent(), [])
         self.store.assign("2002", CLIENT)
-        self.assertEqual(self.sent(), ["invented answer"])
+        self.assertEqual(self.sent(), [])
 
     def test_reply_for_a_chat_that_gave_its_client_up_is_not_sent(self):
         self.live("2002")
@@ -646,6 +647,51 @@ class Limit(OutboxCase):
         owner = FakeOwner()
         self.assertIsNone(Sender(self.store, owner).send_next(1))
         self.assertEqual(owner.calls, [])
+
+
+class Unserved(OutboxCase):
+    def test_queued_reply_fails_when_its_chat_is_no_longer_its_clients(self):
+        changes = {
+            "deny": lambda: self.store.deny("2002"),
+            "move": lambda: self.store.assign("2002", OTHER),
+            "unassign": lambda: self.store.unassign("2002"),
+            "deny the last sender": lambda: self.store.deny_senders("2002", ["key-a"]),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.live("2002", "2003")
+                self.store.allow_senders("2002", ["key-a"])
+                queued = enqueue(self.store, "2002", "invented answer", f"key-{name}")
+                other = enqueue(self.store, "2003", "invented other", f"other-{name}")
+                change()
+                self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
+                self.assertEqual(self.shown(other)[0], State.QUEUED)
+
+    def test_reply_in_flight_when_its_chat_moves_keeps_its_outcome(self):
+        self.live("2002")
+        queued = enqueue(self.store, "2002", "invented answer", "key-1")
+        store = self.store
+
+        class Owner:
+            def reply(_, target, text):
+                store.assign("2002", OTHER)
+                return EXECUTED
+
+        Sender(self.store, Owner()).send_next(0)
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+
+    def test_reply_that_comes_back_unsent_to_a_moved_chat_fails(self):
+        self.live("2002")
+        queued = enqueue(self.store, "2002", "invented answer", "key-1")
+        store = self.store
+
+        class Owner:
+            def reply(_, target, text):
+                store.assign("2002", OTHER)
+                return NOT_CONNECTED
+
+        Sender(self.store, Owner()).send_next(0)
+        self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
 
 
 if __name__ == "__main__":

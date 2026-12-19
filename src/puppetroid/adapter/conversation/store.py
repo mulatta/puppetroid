@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 from puppetroid.adapter.conversation.model import (
     ALIAS,
+    CHAT_NOT_ALLOWED,
     Access,
     AccountMismatch,
     AllowedChat,
@@ -164,6 +165,15 @@ WHERE seq = (
 """
 
 SERVED_FILES = f"FROM files f CROSS JOIN messages m USING (seq) WHERE {SERVED_TO}"
+
+UNSERVED_QUEUED = f"""
+SELECT o.id FROM outbox o
+WHERE o.state = '{State.QUEUED.value}' AND NOT EXISTS (
+    SELECT 1 FROM chat_clients c
+    WHERE c.chat_id = o.chat_id AND c.client = o.client AND c.chat_id IN ({GRANTED})
+)
+ORDER BY o.id
+"""
 
 SERVES = f"""
 SELECT 1 FROM chat_clients
@@ -460,11 +470,13 @@ class Store:
                 " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
                 [(chat_id, sender_key) for sender_key in sender_keys],
             )
+            fail_unserved(db)
 
     def deny(self, chat_id: str) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM allowlist WHERE chat_id = ?", (chat_id,))
             db.execute("DELETE FROM allowed_senders WHERE chat_id = ?", (chat_id,))
+            fail_unserved(db)
 
     def deny_senders(self, chat_id: str, sender_keys: Iterable[str]) -> None:
         with self.transaction() as db:
@@ -472,6 +484,7 @@ class Store:
                 "DELETE FROM allowed_senders WHERE chat_id = ? AND sender_key = ?",
                 [(chat_id, sender_key) for sender_key in sender_keys],
             )
+            fail_unserved(db)
 
     def declared(self) -> set[str]:
         return {row["name"] for row in self.db.execute("SELECT name FROM clients")}
@@ -500,10 +513,13 @@ class Store:
                 " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
                 (chat_id, client),
             )
+            fail_unserved(db)
             return None if former is None else former["client"]
 
     def unassign(self, chat_id: str) -> None:
-        self.db.execute("DELETE FROM chat_clients WHERE chat_id = ?", (chat_id,))
+        with self.transaction() as db:
+            db.execute("DELETE FROM chat_clients WHERE chat_id = ?", (chat_id,))
+            fail_unserved(db)
 
     def reset(self) -> None:
         with self.transaction() as db:
@@ -525,6 +541,14 @@ class Store:
     def halted(self) -> bool:
         row = self.db.execute("SELECT mismatch FROM account").fetchone()
         return row is not None and bool(row["mismatch"])
+
+
+def fail_unserved(db: sqlite3.Connection) -> None:
+    for row in db.execute(UNSERVED_QUEUED).fetchall():
+        db.execute(
+            "UPDATE outbox SET state = ?, reason = ?, seq = ? WHERE id = ?",
+            (State.FAILED.value, CHAT_NOT_ALLOWED, next_seq(db), row["id"]),
+        )
 
 
 def next_seq(db: sqlite3.Connection) -> int:

@@ -247,12 +247,14 @@ class Allowed(ApiCase):
         status, answer = self.request("GET", "/v1/chats/2003")
         self.assertEqual((status, answer), (404, {"error": "not_found"}))
 
-    def test_item_of_a_chat_that_was_denied_is_not_found(self):
+    def test_item_of_a_chat_that_was_denied_fails_for_its_client(self):
         self.notify()
         _, queued = self.send()
         self.store.deny("2002")
-        status, _ = self.request("GET", f"/v1/messages/{queued['id']}")
-        self.assertEqual(status, 404)
+        self.assertEqual(
+            self.request("GET", f"/v1/messages/{queued['id']}"),
+            (200, queued | {"state": "failed", "reason": "chat_not_allowed"}),
+        )
 
     def test_stream_leaves_out_a_chat_that_is_not_allowed(self):
         self.notify("2003", allow=False, text="invented hidden")
@@ -368,19 +370,21 @@ class Clients(ApiCase):
         self.assertEqual(self.send("2002", "invented first")[1], mine)
         self.assertEqual(self.outbox(), 2)
 
-    def test_reply_that_waits_when_its_chat_moves_is_not_sent(self):
+    def test_reply_that_waits_when_its_chat_moves_fails_for_its_client(self):
         self.notify("2002")
         _, waiting = self.send()
         self.store.assign("2002", OTHER)
         owner = Owner()
         self.assertIsNone(Sender(self.store, owner).send_next(self.now_ms))
         self.assertEqual(owner.texts, [])
-        for token in (TOKEN, OTHER_TOKEN):
-            with self.subTest(token=token):
-                status, answer = self.request(
-                    "GET", f"/v1/messages/{waiting['id']}", token=token
-                )
-                self.assertEqual((status, answer), (404, {"error": "not_found"}))
+        self.assertEqual(
+            self.request("GET", f"/v1/messages/{waiting['id']}"),
+            (200, waiting | {"state": "failed", "reason": "chat_not_allowed"}),
+        )
+        self.assertEqual(
+            self.request("GET", f"/v1/messages/{waiting['id']}", token=OTHER_TOKEN),
+            (404, {"error": "not_found"}),
+        )
         _, new = self.send(text="invented new", token=OTHER_TOKEN)
         Sender(self.store, owner).send_next(self.now_ms)
         self.assertEqual(owner.texts, ["invented new"])
@@ -1202,7 +1206,7 @@ class ItemEvents(ApiCase):
             (queued["id"], "failed", "expired"),
         )
 
-    def test_stream_tells_a_client_only_its_own_items_of_chats_it_serves(self):
+    def test_stream_tells_a_client_only_its_own_items(self):
         self.store.assign("2003", OTHER)
         self.notify("2002")
         self.notify("2003")
@@ -1218,6 +1222,11 @@ class ItemEvents(ApiCase):
         response = self.stream(0)
         read_event(response)
         self.assertEqual(read_item(response)["client_key"], "key-mine")
+        gone = read_item(response)
+        self.assertEqual(
+            (gone["client_key"], gone["state"], gone["reason"]),
+            ("key-gone", "failed", "chat_not_allowed"),
+        )
         self.notify("2002", text="invented after")
         self.assertEqual(read_event(response)[1]["text"], "invented after")
 

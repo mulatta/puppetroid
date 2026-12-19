@@ -60,7 +60,7 @@ module as_coded {
       .then(watch("c1"))
       .expect(and { s.rows.get(0).heard == "executed", s.pending.get("c1") == Set(), safety })
 
-  run reassignedChatSkipsItsItemOnTheStreamTest =
+  run reassignedChatTellsItsClientOnTheStreamTest =
     init
       .then(post("c1", "x1", "k1", "t1"))
       .then(giveChat("x2", "c1"))
@@ -68,7 +68,8 @@ module as_coded {
       .then(giveChat("x1", "c2"))
       .then(watch("c1"))
       .expect(and {
-        s.rows.get(0).skipped,
+        s.rows.get(0).heard == "failed",
+        s.rows.get(0).reason == "chat_not_allowed",
         s.rows.get(1).heard == "queued",
         s.pending.get("c1") == Set(),
         streamIsCurrent,
@@ -197,16 +198,19 @@ module as_coded {
       .then(phoneActs(Q0))
       .expect(not(ranOnlyForServedChat))
 
-  run reassignedChatHidesOutcomeTest =
+  run reassignedChatFailsItsReplyTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
       .then(giveChat("x1", "c2"))
       .then(pick)
+      .then(read("c1", 0))
       .expect(and {
-        s.rows.get(0).state == "queued",
-        not(clientCanReadItsItems),
-        not(noQueuedItemThatCannotGo),
+        s.rows.get(0).state == "failed",
+        s.rows.get(0).reason == "chat_not_allowed",
+        s.rows.get(0).toldFailed,
+        noQueuedItemThatCannotGo,
+        safety,
       })
 
   run otherClientsSendsHoldReplyTest =

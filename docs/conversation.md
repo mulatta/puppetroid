@@ -157,8 +157,7 @@ data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "ch
 `{"state": "failed", "reason", "mime", "size"}`.
 
 An `item` event carries an outbox item of the client after its state
-changed. Like `GET /v1/messages/<id>`, it reaches only the item's client, and
-only while that client is served the item's chat:
+changed. Like `GET /v1/messages/<id>`, it reaches only the item's client:
 
 ```text
 event: item
@@ -203,6 +202,14 @@ text is refused with `idempotency_conflict`, so a client never takes the
 old item for its new text. An item that waits longer than
 `--reply-lifetime` fails as `expired`, and one for a chat without a reply
 target says `no_reply_target`. At most 10 replies leave per minute.
+
+An item stays its client's after the client loses its chat. When a chat is
+denied, loses its last allowed sender, or goes to another client or to none,
+the queued replies of the client that loses it fail as `chat_not_allowed` in
+the same change. A reply that was already leaving keeps its outcome. The
+client still reads each of its items, through `GET /v1/messages/<id>` and
+the stream, because an item holds what the client sent and nothing that
+arrived in the chat. A chat that comes back does not send a failed reply.
 
 A chat that is not allowed, not the client's, or of another client looks like
 a chat that does not exist. Errors are a status and `{"error": …}`:

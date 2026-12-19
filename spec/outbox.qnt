@@ -29,7 +29,6 @@ module outbox {
     toldExecuted: bool,
     ranUnserved: bool,
     heard: str,
-    skipped: bool,
   }
 
   type ChatState = { granted: bool, client: Client, target: int }
@@ -98,10 +97,17 @@ module outbox {
   pure def setRow(w: World, i: int, r: Row): World = { ...w, rows: w.rows.set(i, r) }
 
   pure def moved(w: World, i: int, r: Row): World = {
-    val row = { ...w, rows: w.rows.put(i, { ...r, heard: "", skipped: false }) }
+    val row = { ...w, rows: w.rows.put(i, { ...r, heard: "" }) }
     if (STREAM) { ...row, pending: w.pending.set(r.client, w.pending.get(r.client).union(Set(i))) }
     else row
   }
+
+  pure def dropUnserved(w: World): World = w.ids().fold(w, (acc, i) => {
+    val r = acc.rows.get(i)
+    if (r.state == "queued" and not(acc.serves(r.client, r.chat)))
+      acc.moved(i, { ...r, state: "failed", reason: "chat_not_allowed" })
+    else acc
+  })
 
   pure def expireAll(w: World): World = w.ids().fold(w, (acc, i) => {
     val r = acc.rows.get(i)
@@ -150,7 +156,7 @@ module outbox {
         client: c, key: k, chat: ch, text: t, state: "queued", reason: "",
         inWindow: false, pastLifetime: false, ran: 0, reachedPhone: false,
         toldFailed: false, toldExecuted: false, ranUnserved: false,
-        heard: "", skipped: false,
+        heard: "",
       }), count: s.count + 1 },
     },
   }
@@ -158,7 +164,6 @@ module outbox {
   action read(c: Client, i: int): bool = all {
     s.ids().contains(i),
     s.rows.get(i).client == c,
-    s.serves(c, s.rows.get(i).chat),
     val r = s.rows.get(i)
     s' = s.setRow(i, { ...r,
       toldFailed: r.toldFailed or r.shownState() == "failed",
@@ -169,18 +174,16 @@ module outbox {
   action watch(c: Client): bool = {
     val w = s.expireAll()
     val waiting = w.pending.get(c)
-    val visible = waiting.filter(i => w.serves(c, w.rows.get(i).chat))
     all {
       STREAM,
-      visible != Set(),
+      waiting != Set(),
       s' = { ...w,
         rows: w.rows.keys().mapBy(j => {
           val r = w.rows.get(j)
-          if (visible.contains(j)) { ...r, heard: r.state, skipped: false,
+          if (waiting.contains(j)) { ...r, heard: r.state,
             toldFailed: r.toldFailed or r.state == "failed",
             toldExecuted: r.toldExecuted or r.state == "executed",
           }
-          else if (waiting.contains(j)) { ...r, skipped: true }
           else r
         }),
         pending: w.pending.set(c, Set()),
@@ -262,7 +265,7 @@ module outbox {
     val requeue = s.sender.result == "failed" and Set("not_connected", "session_ended").contains(s.sender.reason)
     val row = if (requeue) { ...r, state: "queued", reason: s.sender.reason, inWindow: false }
       else { ...r, state: s.sender.result, reason: s.sender.reason }
-    val w = { ...s.moved(i, row), sender: IDLE }
+    val w = { ...s.moved(i, row), sender: IDLE }.dropUnserved()
     s' = if (s.sender.reason == "session_ended")
       { ...w, chats: CHATS.mapBy(ch => {
         val c = w.chats.get(ch)
@@ -318,9 +321,10 @@ module outbox {
   action crash: bool = s' = { ...s, socket: "down", sender: IDLE }
 
   action allow(ch: Chat): bool = s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: true }) }
-  action deny(ch: Chat): bool = s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: false }) }
+  action deny(ch: Chat): bool =
+    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: false }) }.dropUnserved()
   action giveChat(ch: Chat, c: Client): bool =
-    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }
+    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }.dropUnserved()
 
   action flow(c: Client, ch: Chat, k: Key, t: Text, i: int): bool = any {
     post(c, ch, k, t),
@@ -396,7 +400,7 @@ module outbox {
 
   val streamIsCurrent: bool = s.ids().forall(i => {
     val r = s.rows.get(i)
-    (not(s.pending.get(r.client).contains(i)) and not(r.skipped)) implies r.heard == r.state
+    not(s.pending.get(r.client).contains(i)) implies r.heard == r.state
   })
 
   val failedHasReason: bool = s.ids().forall(i =>
@@ -408,10 +412,6 @@ module outbox {
   )
 
   val ranOnlyForServedChat: bool = s.ids().forall(i => not(s.rows.get(i).ranUnserved))
-
-  val clientCanReadItsItems: bool = s.ids().forall(i =>
-    s.serves(s.rows.get(i).client, s.rows.get(i).chat)
-  )
 
   val noQueuedItemThatCannotGo: bool = s.ids().forall(i => {
     val r = s.rows.get(i)

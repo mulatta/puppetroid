@@ -205,6 +205,7 @@ NOT_CONNECTED = "not_connected"
 SESSION_ENDED = "session_ended"
 NO_REPLY_TARGET = "no_reply_target"
 EXPIRED = "expired"
+CHAT_NOT_ALLOWED = "chat_not_allowed"
 UNSENT = frozenset({NOT_CONNECTED, SESSION_ENDED})
 
 

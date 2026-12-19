@@ -15,7 +15,12 @@ from puppetroid.adapter.conversation.model import (
     ReusedKey,
     State,
 )
-from puppetroid.adapter.conversation.store import GRANTED, Store, next_seq
+from puppetroid.adapter.conversation.store import (
+    GRANTED,
+    Store,
+    fail_unserved,
+    next_seq,
+)
 
 SENDS_PER_WINDOW = 10
 WINDOW_MS = 60_000
@@ -120,9 +125,7 @@ def changed_after(
     store: Store, client: str, seq: int, now_ms: int, limit: int
 ) -> list[Item]:
     rows = store.db.execute(
-        f"{ITEM} WHERE o.client = :client AND o.seq > :seq"
-        " AND o.chat_id IN (SELECT chat_id FROM chat_clients WHERE client = :client)"
-        f" AND o.chat_id IN ({GRANTED}) ORDER BY o.seq LIMIT :limit",
+        f"{ITEM} WHERE o.client = :client AND o.seq > :seq ORDER BY o.seq LIMIT :limit",
         {"client": client, "seq": seq, "now": now_ms, "limit": limit},
     )
     return [_item(row) for row in rows]
@@ -185,6 +188,7 @@ class Sender:
             result = ReplyResult(Outcome.UNKNOWN)
         with self._store.transaction() as db:
             _move(db, row["id"], State.SENDING, result.state(), reason=result.reason)
+            fail_unserved(db)
             if result.reason == SESSION_ENDED:
                 db.execute(
                     "UPDATE chats SET reply_session = NULL, reply_key = NULL,"

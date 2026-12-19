@@ -263,7 +263,7 @@ def send_message(handler: Handler) -> None:
 
 def show_message(handler: Handler, item_id: str) -> None:
     found = item(handler.store, handler.client, int(item_id), handler.api.now_ms())
-    if found is None or not handler.store.serves(handler.client, found.chat_id):
+    if found is None:
         raise NOT_FOUND
     handler.send_json(HTTPStatus.OK, _item(found))
 
