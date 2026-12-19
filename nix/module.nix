@@ -284,7 +284,13 @@ let
 
   declared = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
-      lib.filter (d: d.file != toString ./module.nix) options.puppetroid.devices.definitionsWithLocations
+      lib.filter (
+        d:
+        !lib.elem d.file [
+          (toString ./module.nix)
+          (toString ./access-point.nix)
+        ]
+      ) options.puppetroid.devices.definitionsWithLocations
     )
   );
 
@@ -311,6 +317,8 @@ let
   };
 in
 {
+  imports = [ ./access-point.nix ];
+
   options.puppetroid = {
     enable = lib.mkEnableOption "the puppetroid owner, its adb server, and the udev rule for Android phones";
     package = mkOption {
@@ -449,6 +457,10 @@ in
       assertion = d.media.maxFileBytes <= d.media.maxTotalBytes;
       message = "puppetroid.devices.${name}.media: maxFileBytes is at most maxTotalBytes.";
     }) cfg.devices
+    ++ lib.optional cfg.accessPoint.enable {
+      assertion = lib.elem cfg.accessPoint.device declared;
+      message = "puppetroid.accessPoint.device: no device ${cfg.accessPoint.device} is declared on this machine.";
+    }
     ++ lib.mapAttrsToList (name: a: {
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";

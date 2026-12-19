@@ -85,6 +85,10 @@
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           formatting = formatter.${system}.check self;
+          access-point-privileges = pkgsFor.${system}.callPackage ./nix/access-point-privileges.nix {
+            inherit (lib) nixosSystem;
+            module = self.nixosModules.default;
+          };
           spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
             inherit (packages.${system}) quint;
           };
@@ -107,6 +111,9 @@
           };
           uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator-test.nix {
             inherit (packages.${system}) companion-test uiautomator;
+          };
+          access-point = pkgsFor.${system}.callPackage ./nix/access-point-test.nix {
+            module = self.nixosModules.default;
           };
           lease = (androidPkgsFor system).callPackage ./nix/lease-test.nix {
             module = self.nixosModules.default;
