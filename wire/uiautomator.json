@@ -1,0 +1,45 @@
+{
+  "main": "puppetroid.uiautomator.Main",
+  "ready": "listening",
+  "socket": "localabstract",
+  "path": "/jsonrpc/0",
+  "service": "com.github.uiautomator2.stub.AutomatorService",
+  "methods": [
+    {
+      "method": "dumpWindowHierarchy",
+      "params": ["boolean", "integer", "boolean"],
+      "result": "string"
+    },
+    { "method": "waitForIdle", "params": ["integer"], "result": "null" },
+    {
+      "method": "click",
+      "params": ["integer", "integer", "integer"],
+      "result": "boolean"
+    },
+    {
+      "method": "setText",
+      "params": ["selector", "string"],
+      "result": "boolean"
+    },
+    { "method": "pressKeyCode", "params": ["integer"], "result": "boolean" },
+    {
+      "method": "swipe",
+      "params": ["integer", "integer", "integer", "integer", "integer"],
+      "result": "boolean"
+    }
+  ],
+  "selector": {
+    "class": "com.github.uiautomator2.stub.Selector",
+    "fields": {
+      "mask": "integer",
+      "text": "string",
+      "description": "string",
+      "resourceId": "string",
+      "className": "string",
+      "packageName": "string",
+      "instance": "integer",
+      "childOrSibling": "array",
+      "childOrSiblingSelector": "array"
+    }
+  }
+}

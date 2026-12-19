@@ -116,6 +116,9 @@
           uiautomator = (androidPkgsFor system).callPackage ./nix/uiautomator-test.nix {
             inherit (packages.${system}) companion-test uiautomator;
           };
+          uiautomator-wire = (androidPkgsFor system).callPackage ./nix/uiautomator-wire.nix {
+            inherit (packages.${system}) uiautomator;
+          };
           access-point = pkgsFor.${system}.callPackage ./nix/access-point-test.nix {
             module = self.nixosModules.default;
           };

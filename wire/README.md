@@ -8,6 +8,7 @@ one side fails a test until the other side and the file agree again.
 | File | What it lists | Checked by |
 | --- | --- | --- |
 | `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_wire_companion.py` for the owner, `companion/host_check.py` in the flake check `companion` for the companion |
+| `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_wire_uiautomator.py` for the owner, `uiautomator/check_wire.py` in the flake check `uiautomator-wire` for the server |
 
 ## companion.json
 
@@ -38,3 +39,24 @@ A side also takes every example the other side sends:
 
 To change a line, change the side that sends it and its example here. The
 test of the side that reads it then says whether it still does.
+
+## uiautomator.json
+
+The owner starts `main` with `app_process` and one argument, a name. The
+server listens on the socket of that name in the `socket` namespace, prints
+`ready` on a line of its own, and answers JSON-RPC 2.0 at `path`.
+
+`methods` lists each method of `service` that the owner calls, the kind of
+each param, and the kind of the result the owner reads. A `selector` param is
+an object with the fields in `selector`, each set through its setter on that
+class.
+
+The owner's test runs the owner's calls against a fake server and compares
+the methods, the kinds of their params, and the fields of each selector with
+the file, in both directions. The server answers each method with a result of
+the listed kind, and the test checks that the owner reads it.
+
+The server's check reads the APK the flake builds with `dexdump`. Each listed
+method needs an overload in `service` whose params and result have the listed
+kinds, each selector field needs its setter, `main` needs a `main(String...)`
+that uses `ready` and `path`, and a class beside it must open the socket.
