@@ -182,7 +182,7 @@ class Outcomes(OutboxCase):
     def test_item_takes_the_outcome_that_the_owner_answers(self):
         answers = {
             State.EXECUTED: EXECUTED,
-            State.FAILED: ReplyResult(Outcome.FAILED, "session_ended"),
+            State.FAILED: ReplyResult(Outcome.FAILED, "rejected"),
             State.UNKNOWN: ReplyResult(Outcome.UNKNOWN),
         }
         for number, (state, answer) in enumerate(answers.items()):
@@ -210,7 +210,6 @@ class Outcomes(OutboxCase):
             EXECUTED,
             ReplyResult(Outcome.UNKNOWN),
             ReplyResult(Outcome.FAILED, "rejected"),
-            ReplyResult(Outcome.FAILED, "session_ended"),
             ReplyResult(Outcome.FAILED),
         )
         for number, answer in enumerate(answers):
@@ -277,7 +276,7 @@ class NotConnected(OutboxCase):
 class SessionEnded(OutboxCase):
     def test_chats_of_an_ended_session_wait_for_a_newer_notification(self):
         self.live("2002", "2003")
-        failed = enqueue(self.store, "2002", "invented first", "key-1")
+        first = enqueue(self.store, "2002", "invented first", "key-1")
         same_chat = enqueue(self.store, "2002", "invented second", "key-2")
         same_session = enqueue(self.store, "2003", "invented other", "key-3")
         owner = FakeOwner(ReplyResult(Outcome.FAILED, "session_ended"))
@@ -286,18 +285,20 @@ class SessionEnded(OutboxCase):
         self.assertIsNone(sender.send_next(0))
         self.assertEqual(owner.texts(), ["invented first"])
         self.assertEqual(
-            [self.shown(queued) for queued in (failed, same_chat, same_session)],
-            [
-                (State.FAILED, "session_ended"),
-                (State.QUEUED, "no_reply_target"),
-                (State.QUEUED, "no_reply_target"),
-            ],
+            [self.shown(queued) for queued in (first, same_chat, same_session)],
+            [(State.QUEUED, "no_reply_target")] * 3,
         )
         self.notify("2002")
         sender.send_next(0)
+        sender.send_next(0)
         self.assertIsNone(sender.send_next(0))
-        self.assertEqual(owner.texts(), ["invented first", "invented second"])
-        self.assertEqual(self.shown(same_chat), (State.EXECUTED, None))
+        self.assertEqual(
+            owner.texts(), ["invented first", "invented first", "invented second"]
+        )
+        self.assertEqual(
+            [self.shown(queued) for queued in (first, same_chat)],
+            [(State.EXECUTED, None)] * 2,
+        )
 
     def test_newer_session_of_a_chat_keeps_its_reply_target(self):
         self.live("2002", "2003")

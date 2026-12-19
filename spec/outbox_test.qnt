@@ -144,7 +144,7 @@ module as_coded {
       .then(commit)
       .expect(and { s.rows.get(0).state == "executed", not(s.shown.get("x1")) })
 
-  run companionRestartFailsFirstReplyOnlyTest =
+  run companionRestartHoldsEveryReplyTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
@@ -156,11 +156,19 @@ module as_coded {
       .then(commit)
       .then(pick)
       .expect(and {
-        s.rows.get(0).reason == "session_ended",
+        s.rows.get(0).state == "queued",
         s.rows.get(1).state == "queued",
+        shownReason(s, s.rows.get(0)) == "no_reply_target",
         shownReason(s, s.rows.get(1)) == "no_reply_target",
-        not(noSessionEndedFailure),
+        noSessionEndedFailure,
+        safety,
       })
+      .then(notify("x1"))
+      .then(pick)
+      .then(call)
+      .then(phoneActs({ id: 0, chat: "x1", session: 1 }))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).ran == 1, safety })
 
   run clockStepBackSendsExpiredReplyTest =
     init

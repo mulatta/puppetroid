@@ -205,6 +205,7 @@ NOT_CONNECTED = "not_connected"
 SESSION_ENDED = "session_ended"
 NO_REPLY_TARGET = "no_reply_target"
 EXPIRED = "expired"
+UNSENT = frozenset({NOT_CONNECTED, SESSION_ENDED})
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +214,7 @@ class ReplyResult:
     reason: str | None = None
 
     def state(self) -> State:
-        if self.outcome is Outcome.FAILED and self.reason == NOT_CONNECTED:
+        if self.outcome is Outcome.FAILED and self.reason in UNSENT:
             return State.QUEUED
         return State(self.outcome.value)
 

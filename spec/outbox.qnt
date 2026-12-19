@@ -260,8 +260,8 @@ module outbox {
     s.sender.phase == "result",
     val i = s.sender.id
     val r = s.rows.get(i)
-    val requeue = s.sender.result == "failed" and s.sender.reason == "not_connected"
-    val row = if (requeue) { ...r, state: "queued", reason: "not_connected", inWindow: false }
+    val requeue = s.sender.result == "failed" and Set("not_connected", "session_ended").contains(s.sender.reason)
+    val row = if (requeue) { ...r, state: "queued", reason: s.sender.reason, inWindow: false }
       else { ...r, state: s.sender.result, reason: s.sender.reason }
     val w = { ...s.moved(i, row), sender: IDLE }
     s' = if (s.sender.reason == "session_ended")
@@ -425,7 +425,9 @@ module outbox {
     s.ids().filter(i => s.rows.get(i).chat == ch and s.rows.get(i).reason == "rejected").size() <= 1
   )
 
-  val noSessionEndedFailure: bool = s.ids().forall(i => s.rows.get(i).reason != "session_ended")
+  val noSessionEndedFailure: bool = s.ids().forall(i =>
+    s.rows.get(i).state == "failed" implies s.rows.get(i).reason != "session_ended"
+  )
 
   val rateLimitIsPerClient: bool = s.ids().forall(i => {
     val r = s.rows.get(i)

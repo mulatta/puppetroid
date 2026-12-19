@@ -188,7 +188,10 @@ state is `queued`, `sending`, `executed`, `failed`, or `unknown`. `unknown`
 means the reply was written to the owner and no outcome came back, so it may
 have reached the phone. A reply that the service could not write, because
 the owner connection had already ended, goes back to `queued` with
-`not_connected` and leaves again later. A repeated
+`not_connected` and leaves again later. A reply that the owner did not send
+because the companion restarted, `session_ended`, goes back to `queued` too,
+and it waits with the other replies of that session for its chat's next
+notification. A repeated
 `client_key` with the same chat and text returns the existing item, and an
 alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the

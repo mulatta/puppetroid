@@ -579,23 +579,25 @@ class Send(ServiceCase):
             [reply["text"] for reply in self.owner.replies], ["invented answer"] * 3
         )
 
-    async def test_reply_to_an_ended_session_is_final(self):
+    async def test_reply_to_an_ended_session_waits_for_the_next_notification(self):
         self.serve()
         await self.live()
         self.owner.answers = [SESSION_ENDED]
-        failed = self.answer("invented first", "key-1")
+        first = self.answer("invented first", "key-1")
         waiting = self.answer("invented second", "key-2")
-        await self.eventually(lambda: self.shown(failed)[0] is State.FAILED)
+        await self.eventually(lambda: len(self.owner.replies) == 1)
         await asyncio.sleep(0.05)
-        self.assertEqual(self.shown(failed), (State.FAILED, "session_ended"))
+        self.assertEqual(self.shown(first), (State.QUEUED, "no_reply_target"))
         self.assertEqual(self.shown(waiting), (State.QUEUED, "no_reply_target"))
         self.assertEqual(len(self.owner.replies), 1)
         self.owner.post(posted(1, 3002, session="invented-newer-session"))
         await self.eventually(lambda: self.shown(waiting)[0] is State.EXECUTED)
+        self.assertEqual(self.shown(first), (State.EXECUTED, None))
         self.assertEqual(
             [(reply["session"], reply["text"]) for reply in self.owner.replies],
             [
                 (SESSION, "invented first"),
+                ("invented-newer-session", "invented first"),
                 ("invented-newer-session", "invented second"),
             ],
         )
@@ -855,7 +857,7 @@ class Logs(ServiceCase):
             self.serve()
             await self.live()
             self.owner.post(posted(2, None))
-            self.owner.answers = [SESSION_ENDED]
+            self.owner.answers = [REJECTED]
             failed = self.answer("invented text", "key-1")
             await self.eventually(lambda: self.shown(failed)[0] is State.FAILED)
             self.owner.post(posted(3, 3002, account_id="1009"))

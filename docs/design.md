@@ -1340,7 +1340,7 @@ branches on the code:
 | `reason` | Who decided | What happened | What the adapter does |
 | --- | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up, so the owner sent nothing | It may send the same reply again later. The owner opens a new link every 5 seconds while the phone is connected. If the companion restarted in the meantime, the next try gets `session_ended` |
-| `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It does not repeat this reply. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
+| `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It may send the same reply again, to a notification of the new session. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
 | `rejected` | The companion | The companion received the reply and did not run the action. `detail` holds the companion's text, such as `unknown key`, `no action 1`, `action takes no text`, or `action canceled` | It does not repeat this reply, because the companion would give the same answer |
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is
