@@ -128,12 +128,10 @@ in
       }
     ];
 
-    puppetroid.devices.${ap.device}.wifi.${label}.security = "wpa2";
-
-    systemd.services.puppetroid.serviceConfig.LoadCredential = [
-      "wifi-${label}-ssid:${ap.ssidFile}"
-      "wifi-${label}-psk:${ap.passphraseFile}"
-    ];
+    puppetroid.devices.${ap.device}.wifi.${label} = {
+      security = "wpa2";
+      inherit (ap) ssidFile passphraseFile;
+    };
 
     hardware.wirelessRegulatoryDatabase = true;
 

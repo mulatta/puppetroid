@@ -21,8 +21,8 @@ let
           networking.nftables.enable = true;
           puppetroid = {
             enable = true;
-            environmentFile = "/run/secrets/puppetroid.env";
-            devices.phone1 = { };
+            adbKeyFile = "/run/secrets/adbkey";
+            devices.phone1.serialFile = "/run/secrets/phone1-serial";
             accessPoint = {
               inherit enable;
               device = "phone1";
@@ -73,12 +73,21 @@ let
 in
 assert expect "the owner with and without the access point" (owner on) (owner off);
 assert expect "the owner's credentials" (credentials on) [
-  "LoadCredential=wifi-access_point-ssid:/run/secrets/ap/ssid"
-  "LoadCredential=wifi-access_point-psk:/run/secrets/ap/passphrase"
+  "LoadCredential=adb-key:/run/secrets/adbkey"
+  "LoadCredential=serial-phone1:/run/secrets/phone1-serial"
+  "LoadCredential=wifi-phone1-access_point-ssid:/run/secrets/ap/ssid"
+  "LoadCredential=wifi-phone1-access_point-psk:/run/secrets/ap/passphrase"
 ];
-assert expect "the owner's credentials without the access point" (credentials off) [ ];
+assert expect "the owner's credentials without the access point" (credentials off) [
+  "LoadCredential=adb-key:/run/secrets/adbkey"
+  "LoadCredential=serial-phone1:/run/secrets/phone1-serial"
+];
 assert expect "the wifi of phone1" on.puppetroid.devices.phone1.wifi {
-  access_point.security = "wpa2";
+  access_point = {
+    security = "wpa2";
+    ssidFile = "/run/secrets/ap/ssid";
+    passphraseFile = "/run/secrets/ap/passphrase";
+  };
 };
 assert expect "the wifi of phone1 without the access point" off.puppetroid.devices.phone1.wifi { };
 assert expect "access point units without the access point" (lib.filter (

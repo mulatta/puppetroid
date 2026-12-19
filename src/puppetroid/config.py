@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import credential
 from .apk import ApkError, read_apk
 from .model import (
     APP_OP_MODES,
@@ -158,7 +159,9 @@ def _appops(value: Any, where: str) -> dict[AppOpKey, AppOpMode]:
     return appops
 
 
-def _wifi(value: Any, where: str, environ: Mapping[str, str]) -> dict[str, WifiNetwork]:
+def _wifi(
+    value: Any, where: str, device: str, environ: Mapping[str, str]
+) -> dict[str, WifiNetwork]:
     networks: dict[str, WifiNetwork] = {}
     for label, spec in _object(value, where).items():
         at = f"{where}.{label}"
@@ -168,24 +171,10 @@ def _wifi(value: Any, where: str, environ: Mapping[str, str]) -> dict[str, WifiN
         security = _choice(fields.get("security"), WIFI_SECURITIES, f"{at}.security")
         networks[label] = WifiNetwork(
             security,
-            _wifi_secret(environ, label, "ssid"),
-            _wifi_secret(environ, label, "psk"),
+            credential.read(f"wifi-{device}-{label}-ssid", environ),
+            credential.read(f"wifi-{device}-{label}-psk", environ),
         )
     return networks
-
-
-def _wifi_secret(environ: Mapping[str, str], label: str, kind: str) -> str | None:
-    value = environ.get(f"PUPPETROID_WIFI_{label.upper()}_{kind.upper()}")
-    if value:
-        return value
-    directory = environ.get("CREDENTIALS_DIRECTORY")
-    if directory is None:
-        return None
-    try:
-        value = Path(directory, f"wifi-{label}-{kind}").read_text().rstrip("\n")
-    except FileNotFoundError:
-        return None
-    return value or None
 
 
 def _notifications(value: Any, where: str) -> frozenset[Package]:
@@ -230,7 +219,11 @@ def _media(value: Any, where: str) -> MediaLimits:
 
 
 def _device(
-    value: Any, where: str, environ: Mapping[str, str], companion: Apk | None
+    value: Any,
+    where: str,
+    device: str,
+    environ: Mapping[str, str],
+    companion: Apk | None,
 ) -> Desired:
     fields = _fields(
         value,
@@ -276,7 +269,7 @@ def _device(
         else _string(input_method, f"{where}.inputMethod"),
         panel=None if panel is None else _choice(panel, PANEL_STATES, f"{where}.panel"),
         dnd=None if dnd is None else _choice(dnd, ZEN_STATES, f"{where}.dnd"),
-        wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", environ),
+        wifi=_wifi(fields.get("wifi", {}), f"{where}.wifi", device, environ),
         notifications=notifications,
         lock_on_unplug=lock_on_unplug,
         idle_screen=None
@@ -303,7 +296,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
-        devices[name] = _device(fields, where, environ, apk)
+        devices[name] = _device(fields, where, name, environ, apk)
     adapters: dict[str, Adapter] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
@@ -313,7 +306,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             raise ConfigError(f"{where}.device: {device!r} is not declared")
         user = _string(fields.get("user"), f"{where}.user")
         requires = _device(
-            fields.get("requires", {}), f"{where}.requires", environ, apk
+            fields.get("requires", {}), f"{where}.requires", device, environ, apk
         )
         adapters[name] = Adapter(device, user, requires)
     return Config(devices, adapters, lease_timeouts, media)

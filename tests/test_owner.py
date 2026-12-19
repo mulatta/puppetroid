@@ -12,12 +12,20 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from credentials import credentials
 from fakephone import FakePhone
 from fakeserver import FakeServer
 
 from puppetroid.config import ConfigError
 from puppetroid.model import Desired, Finding, Reason
-from puppetroid.owner import LIMIT, Owner, admit, parse_devices, read_frames
+from puppetroid.owner import (
+    LIMIT,
+    Owner,
+    adb_server_environment,
+    admit,
+    parse_devices,
+    read_frames,
+)
 from puppetroid.reconcile import CommandFailed, Outcome, reconcile_run
 
 SERIAL = "TESTSERIAL01"
@@ -46,6 +54,23 @@ class Admit(unittest.TestCase):
         with self.assertRaises(ConfigError):
             admit(self.socket, "puppetroid-test-no-such-group")
         self.assertEqual(stat.S_IMODE(self.socket.stat().st_mode), 0o755)
+
+
+class AdbServerEnvironment(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.environ = {"CREDENTIALS_DIRECTORY": str(self.directory), "HOME": "/h"}
+
+    def test_the_server_alone_gets_the_key_credential_as_its_vendor_key(self):
+        (self.directory / "adb-key").write_text("key")
+        environment = adb_server_environment(self.environ)
+        self.assertEqual(
+            environment["ADB_VENDOR_KEYS"], str(self.directory / "adb-key")
+        )
+        self.assertNotIn("ADB_VENDOR_KEYS", self.environ)
+
+    def test_without_the_credential_the_server_gets_no_vendor_key(self):
+        self.assertEqual(adb_server_environment(self.environ), self.environ)
 
 
 class TrackDevices(unittest.TestCase):
@@ -78,9 +103,7 @@ class OwnerRuns(unittest.TestCase):
         self.config.write_text(json.dumps(CONFIG))
         self.state = root / "state"
         self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        self.enterContext(
-            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
-        )
+        self.credentials = credentials(self, {"serial-phone": SERIAL})
         self.runs: list[str] = []
         self.release = threading.Event()
         self.release.set()

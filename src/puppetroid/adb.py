@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
+from . import credential
 from .model import Finding, Reason
 from .reconcile import USER, CommandFailed
 
@@ -205,7 +206,7 @@ class Adb:
 
 
 def connect(name: str) -> Adb | Finding:
-    serial = os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", "")
+    serial = credential.serial(name)
     if not serial:
         return Finding("", Reason.NO_SERIAL)
     adb = Adb(name, serial)

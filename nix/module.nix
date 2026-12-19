@@ -10,6 +10,11 @@ let
   inherit (lib) mkOption types;
   cfg = config.puppetroid;
 
+  secretFile = types.pathWith {
+    inStore = false;
+    absolute = true;
+  };
+
   deviceModule = {
     options = {
       unlistedApps = mkOption {
@@ -110,29 +115,46 @@ let
       wifi = mkOption {
         type = types.attrsOf (
           types.submodule {
-            options.security = mkOption {
-              type = types.enum [
-                "open"
-                "owe"
-                "wpa2"
-                "wpa3"
-              ];
-              description = "The security type of the network.";
+            options = {
+              security = mkOption {
+                type = types.enum [
+                  "open"
+                  "owe"
+                  "wpa2"
+                  "wpa3"
+                ];
+                description = "The security type of the network.";
+              };
+              ssidFile = mkOption {
+                type = secretFile;
+                example = "/run/secrets/wifi-home/ssid";
+                description = ''
+                  A file outside the store that holds the SSID. An SSID names a
+                  place, so it stays out of the repository.
+                '';
+              };
+              passphraseFile = mkOption {
+                type = types.nullOr secretFile;
+                default = null;
+                example = "/run/secrets/wifi-home/passphrase";
+                description = "A file outside the store that holds the passphrase, which `wpa2` and `wpa3` need.";
+              };
             };
           }
         );
         default = { };
         example = {
-          home.security = "wpa2";
+          home = {
+            security = "wpa2";
+            ssidFile = "/run/secrets/wifi-home/ssid";
+            passphraseFile = "/run/secrets/wifi-home/passphrase";
+          };
         };
         description = ''
           Wi-Fi networks by label, which the owner keeps suggested to the phone.
-          The SSID and passphrase of label `<label>` come from
-          `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK` in
-          {option}`puppetroid.environmentFile`, or, when a variable is unset,
-          from the owner's credentials `wifi-<label>-ssid` and
-          `wifi-<label>-psk`. Other networks that adb suggested
-          are removed, unless adding one of these fails in the same run.
+          The owner's unit gets both files as credentials. Other networks that
+          adb suggested are removed, unless adding one of these fails in the
+          same run.
         '';
       };
       notifications = mkOption {
@@ -201,6 +223,20 @@ let
     };
   };
 
+  serialModule = {
+    options.serialFile = mkOption {
+      type = types.nullOr secretFile;
+      default = null;
+      example = "/run/secrets/puppetroid-phone1-serial";
+      description = ''
+        A file outside the store that holds the serial of the phone, as
+        `adb devices` prints it. The owner's unit gets it as a credential.
+        Without it the device gets the finding `NO_SERIAL`. An adapter's
+        `requires` cannot set it.
+      '';
+    };
+  };
+
   leaseModule = {
     options.leaseTimeout = mkOption {
       type = types.ints.between 1 86400;
@@ -247,6 +283,7 @@ let
   device = types.submoduleWith {
     modules = [
       deviceModule
+      serialModule
       leaseModule
       mediaModule
     ];
@@ -305,6 +342,26 @@ let
       --ks-pass "file:$CREDENTIALS_DIRECTORY/companion-keystore-password" \
       --out ${signedCompanion} ${cfg.companion.apk}
   '';
+
+  credentials =
+    lib.optional (cfg.adbKeyFile != null) "adb-key:${cfg.adbKeyFile}"
+    ++ lib.optionals signsCompanion [
+      "companion-keystore:${cfg.companion.keystoreFile}"
+      "companion-keystore-password:${cfg.companion.keystorePasswordFile}"
+    ]
+    ++ lib.concatLists (
+      lib.mapAttrsToList (
+        name: d:
+        lib.optional (d.serialFile != null) "serial-${name}:${d.serialFile}"
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
+            label: w:
+            [ "wifi-${name}-${label}-ssid:${w.ssidFile}" ]
+            ++ lib.optional (w.passphraseFile != null) "wifi-${name}-${label}-psk:${w.passphraseFile}"
+          ) d.wifi
+        )
+      ) cfg.devices
+    );
 
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
@@ -375,14 +432,15 @@ in
         declared.
       '';
     };
-    environmentFile = mkOption {
-      type = types.nullOr types.str;
+    adbKeyFile = mkOption {
+      type = types.nullOr secretFile;
       default = null;
-      example = "/run/secrets/puppetroid.env";
+      example = "/run/secrets/puppetroid-adbkey";
       description = ''
-        A file of `NAME=value` lines outside the store that holds
-        `PUPPETROID_SERIAL_<NAME>` for each device, the Wi-Fi variables of
-        each `wifi` label, and `ADB_VENDOR_KEYS`.
+        A file outside the store that holds the private key that the phones
+        authorized for USB debugging, as `adb keygen` writes it. The owner's
+        unit gets it as a credential and names it to the adb server alone.
+        With `null`, adb makes a key of its own in the owner's home.
       '';
     };
     interval = mkOption {
@@ -490,10 +548,23 @@ in
     ++ lib.concatLists (
       lib.mapAttrsToList (
         name: d:
-        map (label: {
-          assertion = builtins.match "[a-z][a-z0-9_]*" label != null;
-          message = "puppetroid.devices.${name}.wifi.${label}: a label matches [a-z][a-z0-9_]*.";
-        }) (lib.attrNames d.wifi)
+        lib.concatLists (
+          lib.mapAttrsToList (label: w: [
+            {
+              assertion = builtins.match "[a-z][a-z0-9_]*" label != null;
+              message = "puppetroid.devices.${name}.wifi.${label}: a label matches [a-z][a-z0-9_]*.";
+            }
+            {
+              assertion =
+                lib.elem w.security [
+                  "open"
+                  "owe"
+                ]
+                || w.passphraseFile != null;
+              message = "puppetroid.devices.${name}.wifi.${label}: ${w.security} needs passphraseFile.";
+            }
+          ]) d.wifi
+        )
       ) cfg.devices
     );
 
@@ -524,10 +595,7 @@ in
           "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android"
         ]
         ++ lib.optional signsCompanion signCompanion;
-        LoadCredential = lib.mkIf signsCompanion [
-          "companion-keystore:${cfg.companion.keystoreFile}"
-          "companion-keystore-password:${cfg.companion.keystorePasswordFile}"
-        ];
+        LoadCredential = credentials;
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)
           "serve"
@@ -540,7 +608,6 @@ in
         User = "puppetroid";
         Group = "puppetroid";
         SupplementaryGroups = [ adaptersGroup ];
-        EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         RuntimeDirectory = "puppetroid";
         RuntimeDirectoryMode = "0751";
         StateDirectory = "puppetroid";

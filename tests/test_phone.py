@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from credentials import credentials
 from fakescreen import (
     DUMP,
     FIELD,
@@ -405,9 +406,9 @@ class StartApp(unittest.TestCase):
         environment = {
             "PATH": f"{root}{os.pathsep}{os.environ.get('PATH', '')}",
             "FAKE_ADB_LOG": str(self.log),
-            "PUPPETROID_SERIAL_PHONE": "TESTSERIAL01",
         }
         self.enterContext(mock.patch.dict(os.environ, environment))
+        self.credentials = credentials(self, {"serial-phone": "TESTSERIAL01"})
 
     def commands(self) -> list[list[str]]:
         return [shlex.split(line) for line in self.log.read_text().splitlines()]
@@ -471,7 +472,7 @@ class StartApp(unittest.TestCase):
         self.assertEqual(phone.start_app("phone", "org.example.unplugs"), Unknown())
 
     def test_a_phone_that_is_gone_gets_no_command(self):
-        self.enterContext(mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": ""}))
+        (self.credentials / "serial-phone").unlink()
         with self.assertRaises(PhoneGone):
             phone.start_app("phone", PACKAGE)
         self.assertFalse(self.log.exists())

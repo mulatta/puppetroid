@@ -3,7 +3,6 @@ import contextlib
 import gc
 import io
 import json
-import os
 import tempfile
 import threading
 import time
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from credentials import credentials
 from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
 
@@ -63,9 +63,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
         self.config.write_text(config())
         self.state = root / "state"
         self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        self.enterContext(
-            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
-        )
+        self.credentials = credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
         self.enterContext(mock.patch.object(owner_module, "RETRY", 0.01))
         self.users = Users("test")
@@ -230,9 +228,7 @@ class Reload(OnePhone):
         await asyncio.wait_for(adapter.call("device.wait_ready"), 5)
 
     async def test_one_phone_under_two_names_is_a_config_error(self):
-        self.enterContext(
-            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_RENAMED": SERIAL})
-        )
+        (self.credentials / "serial-renamed").write_text(SERIAL)
         for devices in ({"renamed": {}}, {"phone": {}, "renamed": {}}):
             with self.subTest(devices=list(devices)):
                 self.config.write_text(json.dumps({"version": 1, "devices": devices}))
@@ -241,9 +237,7 @@ class Reload(OnePhone):
                 self.assertNotIn(SERIAL, self.owner.config_error or "")
 
     async def test_a_selector_that_is_no_serial_is_a_config_error(self):
-        self.enterContext(
-            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_OTHER": "model:Example"})
-        )
+        (self.credentials / "serial-other").write_text("model:Example")
         self.config.write_text(json.dumps({"version": 1, "devices": {"other": {}}}))
         self.assertFalse(self.owner.load())
 

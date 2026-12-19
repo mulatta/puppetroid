@@ -114,7 +114,8 @@ The trust boundary and the things outside it are in
   owner runs as that user. Each adapter runs as a user of its own and reaches
   the phone through the owner's socket alone.
 - puppetroid does not depend on a secret manager or a deployment tool. Every
-  secret and credential reaches puppetroid through an environment variable.
+  secret reaches the owner as a file that its unit loads as a systemd
+  credential.
 - An adb command that the owner gives up on also stops on the phone. Checked
   on one Android 14 phone over USB. Killing the adb client stops the command
   within 2 seconds, so the owner waits that long after a timeout before it
@@ -181,9 +182,10 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 { pkgs, ... }:
 {
   puppetroid.enable = true;
-  puppetroid.environmentFile = "/run/secrets/puppetroid.env";
+  puppetroid.adbKeyFile = "/run/secrets/puppetroid-adbkey";
 
   puppetroid.devices.phone1 = {
+    serialFile = "/run/secrets/phone1-serial";
     unlistedApps = "keep";
     apps = {
       "com.android.adbkeyboard" = {
@@ -194,7 +196,11 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     };
     settings.global.stay_on_while_plugged_in = "3";
     inputMethod = "com.android.adbkeyboard/.AdbIME";
-    wifi.home.security = "wpa2";
+    wifi.home = {
+      security = "wpa2";
+      ssidFile = "/run/secrets/wifi-home/ssid";
+      passphraseFile = "/run/secrets/wifi-home/passphrase";
+    };
     panel = "off";
     dnd = "none";
     idleScreen = "home";
@@ -224,7 +230,9 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
-| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. The SSID and passphrase come from `PUPPETROID_WIFI_<LABEL>_SSID` and `PUPPETROID_WIFI_<LABEL>_PSK`, or, when a variable is unset, from the credentials `wifi-<label>-ssid` and `wifi-<label>-psk`, so neither enters the repository or the store. A label with neither gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed, unless adding a declared one fails in the same run. Networks that a person saved in Settings are left alone |
+| `serialFile` | A file outside the store that holds the phone's serial, as `adb devices` prints it. The owner's unit loads it as the credential `serial-<name>`. Without it, the device gets the finding `NO_SERIAL`. An adapter that sets it in `requires` fails evaluation. See [Serial numbers](#serial-numbers) |
+| `wifi.<label>.security` | A Wi-Fi network that the phone keeps as a network suggestion: `open`, `owe`, `wpa2`, or `wpa3`. A label matches `[a-z][a-z0-9_]*` |
+| `wifi.<label>.ssidFile`, `wifi.<label>.passphraseFile` | Files outside the store that hold the SSID and the passphrase. The owner's unit loads them as the credentials `wifi-<name>-<label>-ssid` and `wifi-<name>-<label>-psk`, so neither enters the repository or the store. `wpa2` and `wpa3` without `passphraseFile` fail evaluation. A label whose credential is missing or empty gets the finding `NO_SECRET`, and then the run removes no network. Once any network is declared, every other network that adb suggested is removed, unless adding a declared one fails in the same run. Networks that a person saved in Settings are left alone |
 | `panel` | `on` or `off`. `off` turns the display panel off while Android keeps running and drawing, so a phone that serves as a host's device does not burn in its screen. `null`, the default, leaves the panel alone |
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
@@ -238,8 +246,8 @@ string. Typed options for common settings can come later. Each typed option
 lowers to a string setting, the way typed NixOS options sit on top of
 `boot.kernel.sysctl`.
 
-A device name matches `[a-z][a-z0-9_]*`. The name fixes the name of the
-environment variable that holds the serial, so the name has no hyphen. See
+A device name matches `[a-z][a-z0-9_]*`. The name is part of the names of the
+device's credentials, so it has no hyphen. See
 [Secrets and credentials](#secrets-and-credentials).
 
 ### Adapter options
@@ -264,7 +272,7 @@ runs as the adapter's `user`.
 | Option | Rule |
 | --- | --- |
 | `enable` | Turns on the owner, its socket, and the udev rule |
-| `environmentFile` | Path to a file of `NAME=value` lines. Only the owner's unit reads it, with `EnvironmentFile=`. The path is a string outside the store |
+| `adbKeyFile` | A file outside the store that holds the private key that the phones authorized, as `adb keygen` writes it. The owner's unit loads it as the credential `adb-key`, and the owner names it to the adb server alone. With `null`, the default, adb makes a key of its own in the owner's home. See [The adb key](#the-adb-key) |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
@@ -287,9 +295,8 @@ also exposes the same options through `lib.evalModules`. On macOS,
 
 `puppetroid.accessPoint` is optional and off by default. A host without a
 usable Wi-Fi chip, or one that does not want to run a network, leaves it off,
-declares `wifi.<label>` on the device for whatever network the phone joins, and
-puts that network's SSID and passphrase in `PUPPETROID_WIFI_<LABEL>_SSID` and
-`PUPPETROID_WIFI_<LABEL>_PSK`. Off, the option adds nothing to the system: no
+declares `wifi.<label>` on the device for whatever network the phone joins,
+with files that hold that network's SSID and passphrase. Off, the option adds nothing to the system: no
 unit, package, kernel setting, firewall table, assertion, or credential.
 
 On, the host's Wi-Fi interface serves one WPA2 network for one station. The
@@ -303,11 +310,11 @@ other than DHCP and DNS, and no private address.
 | Option | Rule |
 | --- | --- |
 | `enable` | Runs the access point. It needs `puppetroid.enable`, `networking.firewall.enable`, and `networking.nftables.enable` |
-| `device` | The declared device that joins. The module declares `wifi.access_point` with `security = "wpa2"` on it |
+| `device` | The declared device that joins. The module declares `wifi.access_point` on it, with `security = "wpa2"` and the two files below |
 | `interface`, `uplink` | The Wi-Fi interface that becomes the access point, and the interface that the phone's traffic leaves through. The host forwards nothing else |
 | `address` | This host's address on the access point with its prefix length, `10.203.0.1/24` by default |
 | `countryCode`, `channel` | The regulatory domain, and a 5 GHz channel outside the radar bands |
-| `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-access_point-ssid` and `wifi-access_point-psk`, so the SSID and passphrase are named once |
+| `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-<device>-access_point-ssid` and `wifi-<device>-access_point-psk`, the way it gets any `wifi` label, so the SSID and passphrase are named once |
 | `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones |
 | `logQueries` | `true` logs each query of the phone and its answer to the journal of `dnsmasq.service` |
 
@@ -328,21 +335,25 @@ it off there with
 
 ## Secrets and credentials
 
-puppetroid reads secrets and credentials from environment variables, and the
-companion's signing key from two files. It names no tool that writes them.
+puppetroid reads every secret from a file that the owner's unit loads with
+`LoadCredential=`. The owner reads it from `$CREDENTIALS_DIRECTORY`, which only
+the owner's user can read, and no secret enters the owner's environment, the
+store, or the config JSON. puppetroid names no tool that writes the files.
 sops-nix, agenix, clan vars, another secret manager, or a file written by hand
-can write the `environmentFile` and the key files. On macOS, the CLI reads the
-same variables from the shell.
+can write them. On macOS, the CLI in direct mode reads the same files from the
+directory that `CREDENTIALS_DIRECTORY` names in the shell.
 
-| Variable | Holds | Read by |
-| --- | --- | --- |
-| `PUPPETROID_SERIAL_<NAME>` | The serial of device `<name>`, with the name in upper case | The owner, and the CLI in direct mode |
-| `PUPPETROID_WIFI_<LABEL>_SSID`, `PUPPETROID_WIFI_<LABEL>_PSK` | The SSID and passphrase of the Wi-Fi network `<label>`, with the label in upper case. An SSID names a place, so it stays out of the repository too | The owner, and the CLI in direct mode |
-| Credentials `wifi-<label>-ssid`, `wifi-<label>-psk` | The same SSID and passphrase as files in `$CREDENTIALS_DIRECTORY`, with the label as declared. The owner reads one only when its variable is unset. The [access point](#access-point) passes its own SSID and passphrase this way | The owner |
-| `ADB_VENDOR_KEYS` | The path to the private key that the phones authorized. adb itself reads this variable | The adb server that the owner starts |
+| Credential | Option | Holds | Read by |
+| --- | --- | --- | --- |
+| `serial-<name>` | `devices.<name>.serialFile` | The serial of device `<name>` | The owner, and the CLI in direct mode |
+| `wifi-<name>-<label>-ssid`, `wifi-<name>-<label>-psk` | `devices.<name>.wifi.<label>.ssidFile`, `.passphraseFile` | The SSID and passphrase of the Wi-Fi network `<label>` of device `<name>`. An SSID names a place, so it stays out of the repository too. The [access point](#access-point) passes its own SSID and passphrase this way | The owner, and the CLI in direct mode |
+| `adb-key` | `adbKeyFile` | The private key that the phones authorized | The adb server that the owner starts, which gets its path in `ADB_VENDOR_KEYS`. The owner reads no key and gives the variable to no other process |
+| `companion-keystore`, `companion-keystore-password` | `companion.keystoreFile`, `companion.keystorePasswordFile` | The key that signs the companion | `apksigner` in `ExecStartPre=` |
 
-Adapters receive neither variable. They name a device, and the owner resolves
-it.
+The owner's other children, the adb clients that run each command, inherit
+its environment, which holds the path of the credentials directory and no
+secret. They run as the owner's user. Adapters receive no credential. They
+name a device, and the owner resolves it.
 
 ### Serial numbers
 
@@ -353,8 +364,8 @@ phone. On the host, every user can read the serial from
 source repository where the declaration is committed.
 
 - The serial never enters Nix evaluation, the store, or the config JSON.
-- puppetroid reads `PUPPETROID_SERIAL_<NAME>` at run time. A device whose
-  variable is unset or empty gets the finding `NO_SERIAL`, and the other
+- puppetroid reads the credential `serial-<name>` at run time. A device whose
+  credential is missing or empty gets the finding `NO_SERIAL`, and the other
   devices go on.
 - puppetroid's own log lines and `status.json` name the device, never the
   serial. The adb server's log lines, which the journal also holds, name
@@ -363,9 +374,11 @@ source repository where the declaration is committed.
 ### The adb key
 
 The adb key is the credential. The adb server holds it and authenticates to
-each phone with it. Only the owner's user can read the key file. Moving a
-phone to another host means authorizing that host's key on the phone again.
-No declaration does that step.
+each phone with it. The key file may be readable by root alone, because the
+unit loads it as a credential. adb reads `ADB_VENDOR_KEYS` only in its server,
+when the server starts, so the owner sets it in the server's environment and
+not in its own. Moving a phone to another host means authorizing that host's
+key on the phone again. No declaration does that step.
 
 ### The companion's signing key
 
@@ -599,8 +612,8 @@ def apply(device: Device, action: Action) -> None: ...
 | `REVERTED` | The item differed again on consecutive runs after a successful apply |
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
-| `NO_SERIAL` | `PUPPETROID_SERIAL_<NAME>` is unset or empty |
-| `NO_SECRET` | A variable that an item needs, such as a Wi-Fi SSID or passphrase, is unset or empty |
+| `NO_SERIAL` | The credential `serial-<name>` is missing or empty |
+| `NO_SECRET` | A credential that an item needs, such as a Wi-Fi SSID or passphrase, is missing or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
 | `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications` and `lockOnUnplug`, the companion is not on the phone and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
@@ -695,7 +708,9 @@ and does these things:
   libudev, reports a phone after udev has run its rules. This was checked
   on a real phone unplugged and plugged in while the owner ran.
 - Reads `adb track-devices` and matches each serial against the
-  `PUPPETROID_SERIAL_<NAME>` variables.
+  `serial-<name>` credentials. A phone whose serial matches no declared device
+  gets no run and no lease. The owner only logs how many such phones are
+  connected.
 - Runs reconcile when a phone connects, when the config changes, and every
   `interval` seconds. For each device with `panel = "off"`, it also reads
   the panel every 10 seconds and runs reconcile when the panel is on,
@@ -1696,7 +1711,7 @@ Every command prints for people by default and prints JSON with `--json`.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `EnvironmentFile=`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. With a companion keystore, it also has `LoadCredential=` for the two key files and an `ExecStartPre=` step that signs the companion |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. The runtime directory has mode 0751, so a member of the group can pass through it and cannot list it |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |

@@ -62,12 +62,15 @@ testers.runNixOSTest {
       puppetroid = {
         enable = true;
         interval = 20;
-        environmentFile = "/etc/puppetroid.env";
+        adbKeyFile = "/etc/puppetroid-test/adbkey";
         companion = {
           keystoreFile = "/run/companion.keystore";
           keystorePasswordFile = "/run/companion.password";
         };
-        devices.phone.dnd = "none";
+        devices.phone = {
+          serialFile = "/etc/puppetroid-test/serial-phone";
+          dnd = "none";
+        };
         adapters.test = {
           device = "phone";
           user = "test-adapter";
@@ -105,10 +108,10 @@ testers.runNixOSTest {
         };
       };
 
-      environment.etc."puppetroid.env".text = ''
-        PUPPETROID_SERIAL_PHONE=emulator-5554
-        ADB_VENDOR_KEYS=${adbkey}/adbkey
-      '';
+      environment.etc = {
+        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
+        "puppetroid-test/serial-phone".text = "emulator-5554";
+      };
 
       environment.systemPackages = [
         pkgs.android-tools

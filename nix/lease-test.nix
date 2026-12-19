@@ -86,8 +86,11 @@ testers.runNixOSTest {
           '';
         };
         interval = 3600;
-        environmentFile = "/etc/puppetroid.env";
-        devices.phone.settings.global.puppetroid_test = "declared";
+        adbKeyFile = "/etc/puppetroid-test/adbkey";
+        devices.phone = {
+          serialFile = "/etc/puppetroid-test/serial-phone";
+          settings.global.puppetroid_test = "declared";
+        };
         adapters.test = {
           device = "phone";
           user = "test-adapter";
@@ -110,10 +113,10 @@ testers.runNixOSTest {
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
 
-      environment.etc."puppetroid.env".text = ''
-        PUPPETROID_SERIAL_PHONE=emulator-5554
-        ADB_VENDOR_KEYS=${adbkey}/adbkey
-      '';
+      environment.etc = {
+        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
+        "puppetroid-test/serial-phone".text = "emulator-5554";
+      };
 
       environment.systemPackages = [
         pkgs.android-tools

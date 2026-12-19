@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from credentials import credentials
+
 from puppetroid import uiautomator
 from puppetroid.adb import PhoneGone
 from puppetroid.reconcile import CommandFailed
@@ -132,10 +134,10 @@ class OnePhone(unittest.TestCase):
         environment = {
             "PATH": f"{self.root}{os.pathsep}{os.environ.get('PATH', '')}",
             "FAKE_PHONE": str(self.root),
-            "PUPPETROID_SERIAL_PHONE": SERIAL,
             "PUPPETROID_UIAUTOMATOR_APK": "/uiautomator.apk",
         }
         self.enterContext(mock.patch.dict(os.environ, environment))
+        credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.object(uiautomator, "STOP_TIMEOUT", 0.5))
         self.server = Uiautomator("phone")
         self.addCleanup(self.clean)

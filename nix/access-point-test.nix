@@ -171,8 +171,8 @@ pkgs.testers.runNixOSTest {
 
       with subtest("the owner holds the SSID and passphrase as credentials"):
           credentials = "/run/credentials/puppetroid.service"
-          assert ap.succeed(f"cat {credentials}/wifi-access_point-ssid") == "${ssid}"
-          assert ap.succeed(f"cat {credentials}/wifi-access_point-psk") == "${passphrase}"
+          assert ap.succeed(f"cat {credentials}/wifi-phone1-access_point-ssid") == "${ssid}"
+          assert ap.succeed(f"cat {credentials}/wifi-phone1-access_point-psk") == "${passphrase}"
 
       with subtest("the phone joins with the SSID and passphrase of the secret files and gets an address"):
           join("phone", "wlan1")

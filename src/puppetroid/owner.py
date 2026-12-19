@@ -8,7 +8,7 @@ import signal
 import socket
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Generator
+from collections.abc import AsyncIterator, Callable, Coroutine, Generator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from . import credential
 from .adb import PhoneGone, connect, reached
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
@@ -40,6 +41,7 @@ SCHEDULED = frozenset({"interval", "panel"})
 PANEL_CHECK = 10
 RETRY = 1
 SELECTORS = ("model:", "product:", "device:", "usb:")
+ADB_KEY = "adb-key"
 
 
 def log(message: str) -> None:
@@ -226,7 +228,7 @@ class Owner:
     def _check_serials(self, names: AbstractSet[str]) -> None:
         known: dict[str, str] = {}
         for name in sorted(names | self.turns.keys()):
-            serial = os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}")
+            serial = credential.serial(name)
             if serial and serial.startswith(SELECTORS):
                 raise ConfigError(f"devices.{name}: adb's selectors are no serial")
             if serial and serial in known:
@@ -238,10 +240,7 @@ class Owner:
                 known[serial] = name
 
     def _match_phones(self) -> dict[str, str]:
-        names = {
-            os.environ.get(f"PUPPETROID_SERIAL_{name.upper()}", ""): name
-            for name in self.devices
-        }
+        names = {credential.serial(name) or "": name for name in self.devices}
         self.connected = {names[serial] for serial in (self.ready or ()) & names.keys()}
         return names
 
@@ -577,6 +576,16 @@ def admit(path: Path, group: str) -> None:
     path.chmod(0o660)
 
 
+def adb_server_environment(
+    environ: Mapping[str, str] = os.environ,
+) -> dict[str, str]:
+    environment = dict(environ)
+    directory = environ.get("CREDENTIALS_DIRECTORY")
+    if directory is not None and Path(directory, ADB_KEY).is_file():
+        environment["ADB_VENDOR_KEYS"] = str(Path(directory, ADB_KEY))
+    return environment
+
+
 async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     runtime = Path(os.environ["RUNTIME_DIRECTORY"])
     owner = Owner(config, Path(os.environ["STATE_DIRECTORY"]))
@@ -594,7 +603,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     # adb's own USB scan opens a phone on the kernel event, before udev sets its group.
     os.environ["ADB_LIBUSB"] = "1"
     server = await asyncio.create_subprocess_exec(
-        "adb", "-L", spec, "server", "nodaemon"
+        "adb", "-L", spec, "server", "nodaemon", env=adb_server_environment()
     )
     tracker: asyncio.subprocess.Process | None = None
     try:

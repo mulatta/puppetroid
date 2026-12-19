@@ -23,7 +23,6 @@ from puppetroid.reconcile import CommandFailed, reconcile
 SSID = "home net"
 PSK = "secret passphrase"
 HOME = WifiNetwork("wpa2", SSID, PSK)
-ENV = {"PUPPETROID_WIFI_HOME_SSID": SSID, "PUPPETROID_WIFI_HOME_PSK": PSK}
 
 
 class RefusingPhone(FakePhone):
@@ -48,61 +47,60 @@ class ParseSuggestions(unittest.TestCase):
 
 
 class ParseConfig(unittest.TestCase):
-    def _wifi(self, wifi: dict, env: dict[str, str]) -> dict:
-        config = {"version": 1, "devices": {"p": {"wifi": wifi}}}
-        return dict(parse_config(config, env).devices["p"].wifi)
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.environ = {"CREDENTIALS_DIRECTORY": str(self.directory)}
 
-    def test_reads_the_network_from_the_environment(self):
+    def _wifi(self, wifi: dict, environ: dict[str, str]) -> dict:
+        config = {"version": 1, "devices": {"p": {"wifi": wifi}}}
+        return dict(parse_config(config, environ).devices["p"].wifi)
+
+    def test_reads_the_network_from_the_device_credentials(self):
+        (self.directory / "wifi-p-home-ssid").write_text(SSID)
+        (self.directory / "wifi-p-home-psk").write_text(PSK + "\n")
         self.assertEqual(
-            self._wifi({"home": {"security": "wpa2"}}, ENV), {"home": HOME}
+            self._wifi({"home": {"security": "wpa2"}}, self.environ), {"home": HOME}
         )
 
-    def test_an_unset_variable_leaves_the_value_out(self):
+    def test_an_adapter_requires_the_credentials_of_its_device(self):
+        (self.directory / "wifi-p-home-ssid").write_text(SSID)
+        (self.directory / "wifi-p-home-psk").write_text(PSK)
+        config = {
+            "version": 1,
+            "devices": {"p": {}},
+            "adapters": {
+                "a": {
+                    "device": "p",
+                    "user": "a",
+                    "requires": {"wifi": {"home": {"security": "wpa2"}}},
+                }
+            },
+        }
+        requires = parse_config(config, self.environ).adapters["a"].requires
+        self.assertEqual(dict(requires.wifi), {"home": HOME})
+
+    def test_variables_are_not_read(self):
+        environ = {
+            "PUPPETROID_WIFI_HOME_SSID": SSID,
+            "PUPPETROID_WIFI_HOME_PSK": PSK,
+        }
         self.assertEqual(
-            self._wifi({"home": {"security": "wpa2"}}, {}),
+            self._wifi({"home": {"security": "wpa2"}}, environ),
             {"home": WifiNetwork("wpa2", None, None)},
         )
 
-    def test_reads_the_network_from_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "wifi-home-ssid").write_text(SSID)
-            Path(directory, "wifi-home-psk").write_text(PSK + "\n")
-            self.assertEqual(
-                self._wifi(
-                    {"home": {"security": "wpa2"}},
-                    {"CREDENTIALS_DIRECTORY": directory},
-                ),
-                {"home": HOME},
-            )
-
-    def test_the_environment_comes_before_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "wifi-home-ssid").write_text("other net")
-            Path(directory, "wifi-home-psk").write_text("other passphrase")
-            self.assertEqual(
-                self._wifi(
-                    {"home": {"security": "wpa2"}},
-                    ENV | {"CREDENTIALS_DIRECTORY": directory},
-                ),
-                {"home": HOME},
-            )
-
     def test_a_missing_credential_leaves_the_value_out(self):
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "wifi-home-ssid").write_text(SSID)
-            self.assertEqual(
-                self._wifi(
-                    {"home": {"security": "wpa2"}},
-                    {"CREDENTIALS_DIRECTORY": directory},
-                ),
-                {"home": WifiNetwork("wpa2", SSID, None)},
-            )
+        (self.directory / "wifi-p-home-ssid").write_text(SSID)
+        self.assertEqual(
+            self._wifi({"home": {"security": "wpa2"}}, self.environ),
+            {"home": WifiNetwork("wpa2", SSID, None)},
+        )
 
     def test_rejects_a_bad_label_or_security(self):
         with self.assertRaises(ConfigError):
-            self._wifi({"Home": {"security": "wpa2"}}, ENV)
+            self._wifi({"Home": {"security": "wpa2"}}, self.environ)
         with self.assertRaises(ConfigError):
-            self._wifi({"home": {"security": "wep"}}, ENV)
+            self._wifi({"home": {"security": "wep"}}, self.environ)
 
     def test_the_passphrase_never_shows(self):
         self.assertNotIn(PSK, repr(HOME))

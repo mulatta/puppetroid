@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from credentials import credentials
 from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
 from fakeserver import FakeServer
 
@@ -47,9 +48,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
         self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        self.enterContext(
-            mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
-        )
+        self.credentials = credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.findings: list[Finding] = []
         self.companion = FakeCompanion()
