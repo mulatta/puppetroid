@@ -44,16 +44,42 @@ takes free-form text, and `offered_file` reads the `media` of an entry. The
 app's parser decides which fields name the chat, the account, and the
 message.
 
-The device state that the app needs, its package and its permissions, goes in
-the adapter's `requires` of the NixOS options, see
-[Adapter options](design.md#adapter-options).
-
 An adapter's entry point is one line:
 
 ```python
 def main(argv=None):
     return puppetroid.adapter.conversation.cli.main(APP, argv)
 ```
+
+## Declaring an adapter
+
+The adapter's package installs the CLI as `bin/puppetroid-<name>`, with
+`<name>` the `App`'s name. A host runs it with puppetroid's own NixOS module,
+under the same name:
+
+```nix
+puppetroid.adapters.example = {
+  device = "phone1";
+  package = pkgs.puppetroid-example;
+  requires.apps."com.example.messenger" = {
+    state = "installed";
+    permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+    notifications = true;
+  };
+  conversation = {
+    enable = true;
+    listen = "127.0.0.1:7441";
+    clients.first.tokenHash = "sha256:<hex>";
+  };
+};
+```
+
+The module makes the user `puppetroid-example`, the service
+`puppetroid-example` with the state directory `/var/lib/puppetroid-example`,
+and the command `puppetroid-example` that runs the CLI as that user. An
+adapter's own NixOS module, when it has one, only sets `package` and
+`requires` and leaves the rest to the host. See
+[Adapter options](design.md#adapter-options).
 
 ## The service
 

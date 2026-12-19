@@ -119,6 +119,10 @@
           access-point = pkgsFor.${system}.callPackage ./nix/access-point-test.nix {
             module = self.nixosModules.default;
           };
+          conversation = pkgsFor.${system}.callPackage ./nix/conversation-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid-adapter;
+          };
           lease = (androidPkgsFor system).callPackage ./nix/lease-test.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid puppetroid-adapter;

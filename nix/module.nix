@@ -378,7 +378,10 @@ let
   };
 in
 {
-  imports = [ ./access-point.nix ];
+  imports = [
+    ./access-point.nix
+    ./conversation.nix
+  ];
 
   options.puppetroid = {
     enable = lib.mkEnableOption "the puppetroid owner, its adb server, and the udev rule for Android phones";
@@ -460,42 +463,59 @@ in
     };
     adapters = mkOption {
       type = types.attrsOf (
-        types.submodule {
-          options = {
-            device = mkOption {
-              type = types.str;
-              description = "The device that the adapter may use. This machine must declare it.";
-            };
-            user = mkOption {
-              type = types.str;
-              example = "messenger";
-              description = ''
-                The unix user that the adapter's service runs as. The module
-                adds it to the group `puppetroid-adapters`, whose members may
-                open the owner's socket. It is not `root` or `puppetroid`, and
-                two adapters do not share one.
-              '';
-            };
-            requires = mkOption {
-              type = types.deferredModule;
-              default = { };
-              example = {
-                apps."com.example.messenger" = {
-                  state = "installed";
-                  notifications = true;
-                };
+        types.submodule (
+          { name, ... }:
+          {
+            options = {
+              device = mkOption {
+                type = types.str;
+                description = "The device that the adapter may use. This machine must declare it.";
               };
-              description = ''
-                Device state that the adapter needs, in the shape of a device.
-                It merges into the declaration of {option}`device`, and two
-                different values for one item fail evaluation.
-              '';
+              user = mkOption {
+                type = types.str;
+                default = "puppetroid-${name}";
+                defaultText = lib.literalExpression ''"puppetroid-''${name}"'';
+                description = ''
+                  The unix user that the adapter's service runs as. The module
+                  adds it to the group `puppetroid-adapters`, whose members may
+                  open the owner's socket. It is not `root` or `puppetroid`, and
+                  two adapters do not share one.
+                '';
+              };
+              package = mkOption {
+                type = types.nullOr types.package;
+                default = null;
+                description = ''
+                  The adapter's program, which has `bin/puppetroid-<name>`.
+                  {option}`conversation` runs it. Without that, the module does
+                  nothing with it yet.
+                '';
+              };
+              requires = mkOption {
+                type = types.deferredModule;
+                default = { };
+                example = {
+                  apps."com.example.messenger" = {
+                    state = "installed";
+                    notifications = true;
+                  };
+                };
+                description = ''
+                  Device state that the adapter needs, in the shape of a device.
+                  It merges into the declaration of {option}`device`, and two
+                  different values for one item fail evaluation.
+                '';
+              };
             };
-          };
-        }
+          }
+        )
       );
       default = { };
-      description = "Adapters by name. Each adapter's own module defines its service.";
+      description = ''
+        Adapters by name. The module runs an adapter whose
+        {option}`conversation.enable` is set. Any other adapter's own module
+        defines its service.
+      '';
     };
   };
 

@@ -209,11 +209,16 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 
   puppetroid.adapters.messenger = {
     device = "phone1";
+    package = pkgs.puppetroid-messenger;
     requires.apps."com.example.messenger" = {
       state = "installed";
       permissions."android.permission.POST_NOTIFICATIONS" = "grant";
       appops.package.RUN_IN_BACKGROUND = "allow";
       notifications = true;
+    };
+    conversation = {
+      enable = true;
+      clients.first.tokenHash = "sha256:<hex>";
     };
   };
 }
@@ -252,20 +257,46 @@ device's credentials, so it has no hyphen. See
 
 ### Adapter options
 
-An adapter registers itself under `puppetroid.adapters.<name>`. The
-registration is data. The adapter's own NixOS module defines the adapter's
-systemd service, the way the nginx module defines `systemd.services.nginx`.
-puppetroid writes no unit for an adapter, because each adapter picks its own
-language, state directory, and the API it opens to consumers.
+An adapter registers itself under `puppetroid.adapters.<name>`. For an
+adapter built on the [conversation core](conversation.md), the registration
+also runs it: with `conversation.enable`, puppetroid's module makes the
+adapter's user and its service. Any other adapter's own NixOS module defines
+its systemd service, because such an adapter picks its own language, state
+directory, and the API it opens to consumers.
 
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that the adapter's service runs as. The host declares it as a fixed user, because the owner looks it up by name. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
+| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `conversation.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
+| `package` | The adapter's program, with `bin/puppetroid-<name>`. `conversation` runs it. Without `conversation.enable`, the module does nothing with it yet |
 | `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails |
 
-The adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
-runs as the adapter's `user`.
+| `conversation.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
+| `conversation.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
+| `conversation.clients.<client>.tokenHash` | The SHA-256 of a client's bearer token, as `sha256:<hex>`. At least one client is declared. A client name matches `[a-z][a-z0-9-]{0,31}`, and two clients do not share a hash, or Nix evaluation fails |
+| `conversation.replyLifetime` | The seconds that a queued reply may wait, 600 by default |
+| `conversation.maxFileBytes`, `conversation.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
+
+An adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
+runs as the adapter's `user`. For a conversation adapter the module writes
+that service:
+
+- `ExecStart=` runs `puppetroid-<name> serve` with `--listen`, one `--client
+  <client>=<hash>` for each client, `--reply-lifetime`, `--max-file-bytes`,
+  and `--max-total-bytes`.
+- `StateDirectory=puppetroid-<name>` with mode `0700`, the core's default
+  state directory, and `UMask=0077`.
+- The sandbox: no capabilities, `ProtectSystem=strict`, `ProtectHome`,
+  `PrivateDevices`, `PrivateTmp`, `NoNewPrivileges`,
+  `MemoryDenyWriteExecute`, the address families `AF_UNIX`, `AF_INET`, and
+  `AF_INET6`, and the system calls of `@system-service` without
+  `@privileged` and `@resources`.
+- A command `puppetroid-<name>` on the PATH runs the program as the adapter's
+  user, for root or that user, so `chats` and `account` read the same state
+  directory as the service.
+
+The check `conversation` runs such an adapter in a VM, and `module-eval`
+holds its unit and assertions.
 
 ### Host options
 
@@ -1716,6 +1747,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Piece | What it does |
 | --- | --- |
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
+| `puppetroid-<name>.service` | Runs a conversation adapter as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. The runtime directory has mode 0751, so a member of the group can pass through it and cannot list it |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
