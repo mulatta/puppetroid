@@ -97,7 +97,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol and has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, and `puppetroid.messenger`, the [messenger core](messenger.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -1512,7 +1512,9 @@ notifications and an SMS adapter that can write to any number share no useful
 send operation.
 
 No adapter lives in this repository. An adapter's repository holds its own
-design, its parser for its app, its store, and the API for its consumers.
+design and its parser for its app. An adapter for a messenger that answers
+through notifications can take its store, its API, and its CLI from
+[the messenger core](messenger.md) in `puppetroid-adapter`.
 
 ### Handoff
 

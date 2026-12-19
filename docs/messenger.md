@@ -1,0 +1,151 @@
+# The messenger core
+
+`puppetroid.messenger` is the part of a messenger adapter that does not
+depend on the app. It ships in the `puppetroid-adapter` package beside
+`puppetroid.adapter`. An adapter for a messenger app gives it an `App` and
+gets a service, an HTTP API for its clients, a store, and a CLI.
+
+The core reads messages from the notifications that the owner forwards and
+answers through a notification's reply action. It never uses the screen.
+
+```text
+client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
+```
+
+## What an app supplies
+
+```python
+App(name, title, parse, kind, truncated)
+```
+
+| Field | Is |
+| --- | --- |
+| `name` | The adapter's name. The CLI is `puppetroid-<name>`, its default state directory is `/var/lib/puppetroid-<name>`, and it says `hello` to the owner under this name unless `serve --adapter` names another |
+| `title` | The app's name for people. The CLI's help and the finding of a changed account use it |
+| `parse` | Turns a `posted` event into a `Parsed` or a `ParseFailure`. An event that holds no message, such as a summary, is an empty `Parsed` |
+| `kind` | Names the kind of a message from its text, such as `text` or a kind of picture that the app posts as a fixed phrase. The API sends it as `message_kind` |
+| `truncated` | Tells whether the app cut a message's text. The API sends it as `truncated` |
+
+`Parsed` holds the messages of one notification in the order in which they
+are stored, the reply target, the entries that the parser left out by reason,
+and the files that the entries offer, by message ID. Each `Message` carries a
+chat ID, an account ID or none, a message ID, a sender, a sender key or none,
+the text, the time in milliseconds, whether the chat is a group, and the
+chat's name. IDs are strings.
+
+`puppetroid.messenger.notification` reads the parts of a `posted` event that
+puppetroid defines and the app does not: `reply_target` finds the action that
+takes free-form text, and `offered_file` reads the `media` of an entry. The
+app's parser decides which fields name the chat, the account, and the
+message.
+
+The device state that the app needs, its package and its permissions, goes in
+the adapter's `requires` of the NixOS options, see
+[Adapter options](design.md#adapter-options).
+
+An adapter's entry point is one line:
+
+```python
+def main(argv=None):
+    return puppetroid.messenger.cli.main(APP, argv)
+```
+
+## The service
+
+`puppetroid-<name> serve` runs three things in one process. The service
+connects to the owner, waits for the device, subscribes to notifications,
+and stores each `posted` event before it acknowledges it. A thread sends the
+outbox through the owner's `notifications.reply`. The API serves the clients.
+
+- A message is stored once per `(chat ID, message ID)`, and a store `seq`
+  numbers the stored messages.
+- The first account ID that a notification carries is the store's account.
+  A notification with another one stops storing and sending, and the service
+  reports it with `health.report` until `account reset`.
+- A notification that cannot be read, entries that were left out, and events
+  that the owner dropped are counted and reported with `health.report`
+  without their text or IDs.
+- A file that an entry offers is read from the owner only for an allowed chat
+  and sender, only when it is a picture within `--max-file-bytes`, and kept
+  by its SHA-256 under `files` in the state directory. Over
+  `--max-total-bytes` the oldest files go and their messages say `evicted`.
+
+## Chats, senders, aliases, and clients
+
+The `chats` command on the host decides what the API serves.
+
+| Command | Does |
+| --- | --- |
+| `chats list` | Prints each chat's ID, state, kind, alias, client, and name |
+| `chats allow <chat>` | Serves the chat from now on |
+| `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
+| `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
+| `chats deny <chat> [--sender <key>]` | Takes the chat, or one allowed sender, away |
+| `chats senders <chat>` | Prints who wrote in the chat |
+| `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
+| `chats client <chat> <client>` | Gives the chat to one client of the API |
+| `account reset` | Empties the store and the files while the service is stopped |
+
+A client is served a message when the chat is allowed, the chat is the
+client's, the message arrived after both, and a restricted chat allows its
+sender. Nothing from before a chat was allowed, restricted to a sender, or
+given to a client is ever served.
+
+## API
+
+Every request but `GET /healthz` carries `Authorization: Bearer <token>`. The
+service hashes the token with SHA-256 and compares it with each client's hash
+from `serve --client <name>=sha256:<hex>`.
+
+| Request | Does |
+| --- | --- |
+| `GET /v1/events?after=<seq>` | Streams the client's messages with a higher `seq` as server-sent events and stays open |
+| `POST /v1/messages` with `chat_id`, `text`, `client_key` | Queues a reply and returns the item. `chat_id` is a chat ID or an alias |
+| `GET /v1/messages/<id>` | Returns an item of the client |
+| `GET /v1/files/<id>` | Returns the kept file of the message with that `seq` |
+| `GET /v1/chats` | Lists the client's allowed chats |
+| `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
+| `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
+| `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
+
+An event of the stream:
+
+```text
+id: 12
+data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "chat_kind": "direct", "message_id": "3001", "sender": "…", "sender_key": null, "text": "…", "message_kind": "text", "truncated": false, "time_ms": 0, "file": null}
+```
+
+`file` is null, `{"state": "ready", "id", "mime", "size"}`, or
+`{"state": "failed", "reason", "mime", "size"}`. The response carries
+`Store-Generation`. A client keeps it beside its `seq` and starts again at
+`after=0` when it changes.
+
+An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
+state is `queued`, `sending`, `executed`, `failed`, or `unknown`. A repeated
+`client_key` returns the existing item. An item that waits longer than
+`--reply-lifetime` fails as `expired`, and one for a chat without a reply
+target says `no_reply_target`. At most 10 replies leave per minute.
+
+A chat that is not allowed, not the client's, or of another client looks like
+a chat that does not exist. Errors are a status and `{"error": …}`:
+`invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
+`not_found` (404), `method_not_allowed` (405), `too_large` (413), and
+`unavailable` (503).
+
+## Store
+
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 9`.
+A store at version 0 is created at version 9. A store at any other version is
+refused. A lock file beside it keeps a second `serve` or a `reset` out.
+
+| Table | Holds |
+| --- | --- |
+| `store` | The generation, which `account reset` changes |
+| `account` | The account ID and whether another one was seen |
+| `chats` | Each chat's name, kind, reply target, and alias |
+| `messages` | Each message by `seq` |
+| `files` | Each message's file: a kept hash or the reason it is not kept |
+| `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
+| `clients`, `chat_clients` | The clients that `serve` declared, and each chat's client with its `seq` |
+| `outbox` | Each reply, its client, key, state, and expiry |
+| `cursor` | The last notification `seq` of the owner's session that is stored |
