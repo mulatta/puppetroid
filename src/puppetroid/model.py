@@ -51,7 +51,7 @@ class Apk:
 
 @dataclass(frozen=True)
 class AppSpec:
-    state: AppTarget
+    state: AppTarget | None
     apk: Apk | None = None
 
 
@@ -525,6 +525,8 @@ def _permission(
 def _app(
     package: Package, spec: AppSpec, state: AppState | None
 ) -> tuple[list[Action], list[Finding]]:
+    if spec.state is None:
+        return [], []
     if spec.state == "absent":
         return ([Uninstall(package, state.enabled)] if state else []), []
     installed = state.version_code if state else None

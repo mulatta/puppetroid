@@ -89,6 +89,10 @@
             inherit (lib) nixosSystem;
             module = self.nixosModules.default;
           };
+          module-eval = pkgsFor.${system}.callPackage ./nix/module-eval.nix {
+            inherit (lib) nixosSystem;
+            module = self.nixosModules.default;
+          };
           spec = pkgsFor.${system}.callPackage ./nix/spec.nix {
             inherit (packages.${system}) quint;
           };

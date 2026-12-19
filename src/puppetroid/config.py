@@ -123,10 +123,16 @@ def _apps(value: Any, where: str) -> dict[Package, AppSpec]:
     for name, spec in _object(value, where).items():
         package = Package(name)
         fields = _fields(spec, f"{where}.{name}", {"state", "apk"})
-        state = _choice(fields.get("state"), APP_TARGETS, f"{where}.{name}.state")
+        state = fields.get("state")
         apk = fields.get("apk")
+        if state is None:
+            if apk is not None:
+                raise ConfigError(f"{where}.{name}.apk: needs a state")
+            apps[package] = AppSpec(None)
+            continue
         apps[package] = AppSpec(
-            state, None if apk is None else _apk(package, apk, f"{where}.{name}.apk")
+            _choice(state, APP_TARGETS, f"{where}.{name}.state"),
+            None if apk is None else _apk(package, apk, f"{where}.{name}.apk"),
         )
     return apps
 
@@ -254,8 +260,10 @@ def _device(
     lock_on_unplug = _boolean(
         fields.get("lockOnUnplug", False), f"{where}.lockOnUnplug"
     )
-    if notifications or lock_on_unplug:
-        apps.setdefault(COMPANION, AppSpec("installed", companion))
+    if (notifications or lock_on_unplug) and (
+        COMPANION not in apps or apps[COMPANION].state is None
+    ):
+        apps[COMPANION] = AppSpec("installed", companion)
     return Desired(
         apps=apps,
         unlisted=_choice(

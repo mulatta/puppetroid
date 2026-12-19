@@ -77,16 +77,14 @@ testers.runNixOSTest {
         adapters.test = {
           device = "phone";
           user = "test-adapter";
-          requires = {
-            notifications = [
-              "com.android.shell"
-              testPackage
-            ];
-            apps.${testPackage} = {
+          requires.apps = {
+            "com.android.shell".notifications = true;
+            ${testPackage} = {
               state = "installed";
               apk = companion-test;
+              permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+              notifications = true;
             };
-            permissions.${testPackage}."android.permission.POST_NOTIFICATIONS" = "grant";
           };
         };
       };

@@ -7,6 +7,7 @@ from fakephone import FakeApp, FakePhone
 
 from puppetroid.config import ConfigError, parse_config
 from puppetroid.model import (
+    COMPANION,
     Apk,
     AppSpec,
     AppState,
@@ -102,6 +103,21 @@ class ParseConfig(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._device({"apps": {"a.b": {"state": "installed", "installer": "x"}}})
 
+    def test_an_app_without_a_state_is_listed_and_not_managed(self):
+        desired = self._device({"apps": {"org.example.app": {}}})
+        self.assertEqual(desired.apps, {APP: AppSpec(None)})
+
+    def test_notifications_manage_a_companion_listed_without_a_state(self):
+        desired = self._device(
+            {"apps": {"puppetroid.companion": {}}, "notifications": ["a.b"]}
+        )
+        self.assertEqual(desired.apps[COMPANION], AppSpec("installed"))
+
+    def test_rejects_an_apk_without_a_state(self):
+        apk = write_apk(self.dir / "app.apk", "org.example.app", 7)
+        with self.assertRaises(ConfigError):
+            self._device({"apps": {"org.example.app": {"apk": str(apk)}}})
+
     def test_rejects_unknown_unlisted_mode(self):
         with self.assertRaises(ConfigError):
             self._device({"unlistedApps": "report"})
@@ -172,6 +188,12 @@ class Diff(unittest.TestCase):
         self.assertEqual(
             diff(Desired(apps={APP: AppSpec("installed")}), observed), ([], [])
         )
+
+    def test_an_app_without_a_state_is_neither_installed_nor_removed(self):
+        desired = Desired(apps={APP: AppSpec(None)}, unlisted="remove")
+        observed = _observed(org_example_app=AppState(3, False, True))
+        self.assertEqual(diff(desired, observed), ([], []))
+        self.assertEqual(diff(desired, Observed()), ([], []))
 
 
 class Reconcile(unittest.TestCase):

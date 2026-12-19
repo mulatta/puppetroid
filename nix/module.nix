@@ -30,73 +30,84 @@ let
           types.submodule {
             options = {
               state = mkOption {
-                type = types.enum [
-                  "installed"
-                  "disabled"
-                  "absent"
-                ];
-                description = "The state of the app for user 0.";
+                type = types.nullOr (
+                  types.enum [
+                    "installed"
+                    "disabled"
+                    "absent"
+                  ]
+                );
+                default = null;
+                description = ''
+                  The state of the app for user 0. `null` leaves the install
+                  alone, and the app still counts as listed for
+                  {option}`unlistedApps`.
+                '';
               };
               apk = mkOption {
                 type = types.nullOr types.path;
                 default = null;
-                description = "The APK to install. Its versionCode is a floor.";
+                description = "The APK to install. Its versionCode is a floor. It needs a {option}`state`.";
+              };
+              permissions = mkOption {
+                type = types.attrsOf (
+                  types.enum [
+                    "grant"
+                    "deny"
+                  ]
+                );
+                default = { };
+                example = {
+                  "android.permission.POST_NOTIFICATIONS" = "grant";
+                };
+                description = "Runtime permissions of the app by permission name.";
+              };
+              appops =
+                let
+                  modes = mkOption {
+                    type = types.attrsOf (
+                      types.enum [
+                        "allow"
+                        "ignore"
+                        "deny"
+                        "default"
+                        "foreground"
+                      ]
+                    );
+                    default = { };
+                    example = {
+                      RUN_IN_BACKGROUND = "allow";
+                    };
+                    description = "App op modes by op name as `cmd appops get` prints it.";
+                  };
+                in
+                {
+                  uid = modes;
+                  package = modes;
+                };
+              notifications = mkOption {
+                type = types.bool;
+                default = false;
+                description = ''
+                  Let adapters receive the app's notifications. It makes the
+                  owner install the companion that
+                  {option}`puppetroid.companion.keystoreFile` signs and allow
+                  it as a notification listener.
+                '';
               };
             };
           }
         );
         default = { };
+        example = {
+          "com.example.messenger" = {
+            state = "installed";
+            permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+            appops.package.RUN_IN_BACKGROUND = "allow";
+            notifications = true;
+          };
+        };
         description = "Apps by package name.";
-      };
-      permissions = mkOption {
-        type = types.attrsOf (
-          types.attrsOf (
-            types.enum [
-              "grant"
-              "deny"
-            ]
-          )
-        );
-        default = { };
-        example = {
-          "com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
-        };
-        description = "Runtime permissions by package and permission name.";
-      };
-      appops = mkOption {
-        type =
-          let
-            modes = types.attrsOf (
-              types.enum [
-                "allow"
-                "ignore"
-                "deny"
-                "default"
-                "foreground"
-              ]
-            );
-          in
-          types.attrsOf (
-            types.submodule {
-              options = {
-                uid = mkOption {
-                  type = modes;
-                  default = { };
-                  description = "App op modes in the UID scope.";
-                };
-                package = mkOption {
-                  type = modes;
-                  default = { };
-                  description = "App op modes in the package scope.";
-                };
-              };
-            }
-          );
-        default = { };
-        example = {
-          "com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
-        };
-        description = "App op modes by package, scope, and op name as `cmd appops get` prints it.";
       };
       settings = lib.genAttrs [ "global" "secure" "system" ] (
         namespace:
@@ -155,17 +166,6 @@ let
           The owner's unit gets both files as credentials. Other networks that
           adb suggested are removed, unless adding one of these fails in the
           same run.
-        '';
-      };
-      notifications = mkOption {
-        type = types.listOf types.str;
-        default = [ ];
-        example = [ "com.example.messenger" ];
-        description = ''
-          Packages whose notifications adapters may receive. A list that is not
-          empty makes the owner install the companion that
-          {option}`puppetroid.companion.keystoreFile` signs and allow it as a
-          notification listener.
         '';
       };
       lockOnUnplug = mkOption {
@@ -294,16 +294,20 @@ let
     {
       inherit (d)
         unlistedApps
-        permissions
-        appops
         settings
-        notifications
         lockOnUnplug
         ;
       wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
       apps = lib.mapAttrs (
-        _: app: { inherit (app) state; } // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
+        _: app:
+        lib.optionalAttrs (app.state != null) { inherit (app) state; }
+        // lib.optionalAttrs (app.apk != null) { apk = "${app.apk}"; }
       ) d.apps;
+      permissions = lib.filterAttrs (_: p: p != { }) (lib.mapAttrs (_: app: app.permissions) d.apps);
+      appops = lib.filterAttrs (_: o: o.uid != { } || o.package != { }) (
+        lib.mapAttrs (_: app: { inherit (app.appops) uid package; }) d.apps
+      );
+      notifications = lib.attrNames (lib.filterAttrs (_: app: app.notifications) d.apps);
     }
     // lib.optionalAttrs (d.inputMethod != null) { inherit (d) inputMethod; }
     // lib.optionalAttrs (d.panel != null) { inherit (d) panel; }
@@ -387,8 +391,9 @@ in
         type = types.path;
         defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.companion";
         description = ''
-          The unsigned APK of the companion app, which a device with
-          `notifications` needs. The owner's unit signs it each time it starts.
+          The unsigned APK of the companion app, which an app with
+          `notifications` or a device with `lockOnUnplug` needs. The owner's
+          unit signs it each time it starts.
         '';
       };
       keystoreFile = mkOption {
@@ -404,8 +409,8 @@ in
           A keystore outside the store that holds the one key that signs the
           companion. Android refuses an update that another key signed, so a
           new key means uninstalling the companion from each phone. With
-          `null`, the owner installs no companion, and a device with
-          `notifications` must already have it.
+          `null`, the owner installs no companion, and a device with an
+          app with `notifications` must already have it.
         '';
       };
       keystorePasswordFile = mkOption {
@@ -475,8 +480,10 @@ in
               type = types.deferredModule;
               default = { };
               example = {
-                notifications = [ "com.example.messenger" ];
-                apps."com.example.messenger".state = "installed";
+                apps."com.example.messenger" = {
+                  state = "installed";
+                  notifications = true;
+                };
               };
               description = ''
                 Device state that the adapter needs, in the shape of a device.
@@ -544,6 +551,25 @@ in
         (
           lib.mapAttrs' (name: lib.nameValuePair "devices.${name}") cfg.devices
           // lib.mapAttrs' (name: a: lib.nameValuePair "adapters.${name}.requires" (requires a)) cfg.adapters
+        )
+    ++
+      lib.concatMap
+        (
+          { option, device }:
+          lib.mapAttrsToList (pkg: app: {
+            assertion = app.apk == null || app.state != null;
+            message = "puppetroid.${option}.apps.${pkg}.apk: an APK needs a state.";
+          }) device.apps
+        )
+        (
+          lib.mapAttrsToList (name: d: {
+            option = "devices.${name}";
+            device = d;
+          }) cfg.devices
+          ++ lib.mapAttrsToList (name: a: {
+            option = "adapters.${name}.requires";
+            device = requires a;
+          }) cfg.adapters
         )
     ++ lib.concatLists (
       lib.mapAttrsToList (

@@ -209,11 +209,11 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 
   puppetroid.adapters.messenger = {
     device = "phone1";
-    requires = {
-      notifications = [ "com.example.messenger" ];
-      apps."com.example.messenger".state = "installed";
-      permissions."com.example.messenger"."android.permission.POST_NOTIFICATIONS" = "grant";
-      appops."com.example.messenger".package.RUN_IN_BACKGROUND = "allow";
+    requires.apps."com.example.messenger" = {
+      state = "installed";
+      permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+      appops.package.RUN_IN_BACKGROUND = "allow";
+      notifications = true;
     };
   };
 }
@@ -223,11 +223,12 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 
 | Option | Rule |
 | --- | --- |
-| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package that a permission, an app op, or the input method names |
-| `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent`. A `disabled` app without `apk` that is not on the phone needs nothing. An `absent` app is uninstalled for user 0 |
-| `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it |
-| `permissions.<pkg>.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
-| `appops.<pkg>.uid.<OP>`, `appops.<pkg>.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
+| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package under `apps`, whatever its `state`, and the package of the input method |
+| `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent`. A `disabled` app without `apk` that is not on the phone needs nothing. An `absent` app is uninstalled for user 0. `null`, the default, leaves the install alone, so an app listed only for its permissions, app ops, or notifications is neither installed nor removed |
+| `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it. An `apk` without a `state` fails evaluation and parsing |
+| `apps.<pkg>.permissions.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
+| `apps.<pkg>.appops.uid.<OP>`, `apps.<pkg>.appops.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
+| `apps.<pkg>.notifications` | `true` lets adapters receive the app's notifications. `false` is the default. One app with `true` makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
 | `serialFile` | A file outside the store that holds the phone's serial, as `adb devices` prints it. The owner's unit loads it as the credential `serial-<name>`. Without it, the device gets the finding `NO_SERIAL`. An adapter that sets it in `requires` fails evaluation. See [Serial numbers](#serial-numbers) |
@@ -237,7 +238,6 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
-| `notifications` | Packages whose notifications adapters may receive. The default is an empty list. A list that is not empty makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 
@@ -262,7 +262,7 @@ language, state directory, and the API it opens to consumers.
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
 | `user` | The unix user that the adapter's service runs as. The host declares it as a fixed user, because the owner looks it up by name. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
-| `requires` | Device state in the shape of the device options. The module system merges it into the declaration of `device`. When two adapters require different values for one item, Nix evaluation fails |
+| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails |
 
 The adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
 runs as the adapter's `user`.
@@ -277,7 +277,7 @@ runs as the adapter's `user`.
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
 | `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, and only when the machine declares an adapter, because only an adapter can open a lease |
-| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
+| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with an app with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -286,7 +286,11 @@ adapter's API. Which machine holds which phone is a decision of the
 configuration that deploys puppetroid. puppetroid has no fleet layer.
 
 The module writes the device and adapter options to
-`/etc/puppetroid/config.json` with `pkgs.formats.json`. The file starts with
+`/etc/puppetroid/config.json` with `pkgs.formats.json`. The JSON keeps the
+shape that reconcile reads: `apps.<pkg>` holds `state` and `apk` alone, and
+each app's permissions, app ops, and notifications go to the device's
+`permissions.<pkg>`, `appops.<pkg>`, and `notifications` list. An app without
+a `state` is `{}` under `apps`. The check `module-eval` holds this lowering. The file starts with
 `"version": 1`, and puppetroid refuses a version it does not know. The flake
 also exposes the same options through `lib.evalModules`. On macOS,
 `nix eval --json` then produces the same JSON for the CLI.
@@ -615,7 +619,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SERIAL` | The credential `serial-<name>` is missing or empty |
 | `NO_SECRET` | A credential that an item needs, such as a Wi-Fi SSID or passphrase, is missing or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
-| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For `notifications` and `lockOnUnplug`, the companion is not on the phone and this run does not install it |
+| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications` and for `lockOnUnplug`, the companion is not on the phone and this run does not install it |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -726,8 +730,8 @@ and does these things:
   through `reloadTriggers`, and the owner reads the config again without a
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
-- Opens the link to the companion of each connected device that declares
-  `notifications`, and opens it again after it breaks.
+- Opens the link to the companion of each connected device with an app that
+  declares `notifications`, and opens it again after it breaks.
 - Writes each device's `status.json`.
 
 ### The socket
@@ -760,7 +764,7 @@ joins.
 | Op | What it does |
 | --- | --- |
 | `device.wait_ready` | Returns when the phone is connected and the adapter's `requires` items have no finding for the current config |
-| `notifications.subscribe` | Streams the notifications of the packages in the adapter's `requires.notifications`, starting with those that no adapter acknowledged |
+| `notifications.subscribe` | Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that no adapter acknowledged |
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
@@ -866,7 +870,7 @@ The stream also tells an adapter when notifications of its packages were lost:
 
 `status.json` keeps the device's totals under `dropped`. See
 [One reconcile run](#one-reconcile-run). The ops on notifications
-need `hello` with an adapter whose `requires.notifications` is not empty.
+need `hello` with an adapter whose `requires` has an app with `notifications`.
 
 A lease belongs to one connection, and a connection holds or awaits one lease
 at a time. When the connection closes or the timeout passes, the owner ends the
@@ -1219,8 +1223,8 @@ newline. A peer closes the link on a longer line:
   never on disk, so an adapter that subscribes again receives them. Both sides
   drop their oldest notification first, and adapters learn of each loss through
   a `dropped` event. See [The socket](#the-socket). Its `ack` names the
-  highest `seq` up to which every adapter whose `requires.notifications` holds a
-  notification's package acknowledged that notification. A notification that no
+  highest `seq` up to which every adapter whose `requires` gives a
+  notification's app `notifications` acknowledged that notification. A notification that no
   adapter reads counts as acknowledged at once.
 - A reply action cannot leave the phone. The companion keeps the latest action
   of each notification `key` in memory. `session` changes when the companion
@@ -1269,8 +1273,8 @@ A notification moves from the phone to the host at these times:
   again, it posts every notification that the phone still shows under a new
   session, so only those that the phone no longer shows stay lost.
 
-The owner opens the link of a device while the phone is connected and the
-device declares `notifications`:
+The owner opens the link of a device while the phone is connected and one of
+the device's apps declares `notifications`:
 
 1. It listens on `companion/<device>.sock` in its runtime directory and runs
    `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
