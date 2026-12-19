@@ -153,15 +153,18 @@ data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "ch
 
 An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
 state is `queued`, `sending`, `executed`, `failed`, or `unknown`. A repeated
-`client_key` returns the existing item. An item that waits longer than
+`client_key` with the same chat and text returns the existing item, and an
+alias counts as its chat's ID. The same `client_key` with another chat or
+text is refused with `idempotency_conflict`, so a client never takes the
+old item for its new text. An item that waits longer than
 `--reply-lifetime` fails as `expired`, and one for a chat without a reply
 target says `no_reply_target`. At most 10 replies leave per minute.
 
 A chat that is not allowed, not the client's, or of another client looks like
 a chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
-`not_found` (404), `method_not_allowed` (405), `too_large` (413), and
-`unavailable` (503).
+`not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
+`too_large` (413), and `unavailable` (503).
 
 ## Store
 

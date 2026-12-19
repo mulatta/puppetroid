@@ -267,6 +267,7 @@ class OldLayout(StoreCase):
             calls, [(ReplyTarget("s1", "invented-key", 1), "invented waiting")]
         )
         queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-3", 0, 1)
+        assert isinstance(queued, Item)
         self.assertEqual(queued.id, 3)
         stored = self.store.record("s1", 8, event(message("3004")))
         assert isinstance(stored, Stored)

@@ -12,6 +12,7 @@ from puppetroid.adapter.conversation.model import (
     OwnerLost,
     ReplyResult,
     ReplyTarget,
+    ReusedKey,
     State,
 )
 from puppetroid.adapter.conversation.store import GRANTED, Store
@@ -81,25 +82,28 @@ def enqueue(
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> Item:
+) -> Item | ReusedKey:
+    keyed = {"client": client, "client_key": client_key, "now": now_ms}
+    found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
     with store.transaction() as db:
-        db.execute(
-            "INSERT INTO outbox"
-            " (client, client_key, chat_id, text, state, expires_at_ms)"
-            " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (client, client_key) DO NOTHING",
-            (
-                client,
-                client_key,
-                chat_id,
-                text,
-                State.QUEUED.value,
-                now_ms + lifetime_ms,
-            ),
-        )
-        row = db.execute(
-            f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key",
-            {"client": client, "client_key": client_key, "now": now_ms},
-        ).fetchone()
+        row = db.execute(found, keyed).fetchone()
+        if row is None:
+            db.execute(
+                "INSERT INTO outbox"
+                " (client, client_key, chat_id, text, state, expires_at_ms)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    client,
+                    client_key,
+                    chat_id,
+                    text,
+                    State.QUEUED.value,
+                    now_ms + lifetime_ms,
+                ),
+            )
+            row = db.execute(found, keyed).fetchone()
+        elif (row["chat_id"], row["text"]) != (chat_id, text):
+            return ReusedKey()
         return _item(row)
 
 

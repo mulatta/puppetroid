@@ -22,6 +22,7 @@ from puppetroid.adapter.conversation.model import (
     Item,
     Kept,
     NotKept,
+    ReusedKey,
     StoredMessage,
 )
 from puppetroid.adapter.conversation.outbox import (
@@ -235,6 +236,8 @@ def send_message(handler: Handler) -> None:
         api.now_ms(),
         api.lifetime_ms,
     )
+    if isinstance(queued, ReusedKey):
+        raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
     api.wake.set()
     handler.send_json(HTTPStatus.OK, _item(queued))
 

@@ -2,10 +2,12 @@ module outbox {
   type Client = str
   type Chat = str
   type Key = str
+  type Text = str
 
   const CLIENTS: Set[Client]
   const FIRST_CLIENT: Chat -> Client
   const KEYS: Set[Key]
+  const TEXTS: Set[Text]
   const MAX_ITEMS: int
   const MAX_SESSION: int
   const SENDS_PER_WINDOW: int
@@ -17,6 +19,7 @@ module outbox {
     client: Client,
     key: Key,
     chat: Chat,
+    text: Text,
     state: str,
     reason: str,
     inWindow: bool,
@@ -121,13 +124,22 @@ module outbox {
     onPhone: Set(),
   }
 
-  action post(c: Client, ch: Chat, k: Key): bool = all {
+  pure val CONFLICT: int = -2
+
+  pure def answerTo(w: World, c: Client, ch: Chat, k: Key, t: Text): int = {
+    val keyed = w.ids().filter(i => w.rows.get(i).client == c and w.rows.get(i).key == k)
+    if (keyed == Set()) w.count
+    else keyed.fold(CONFLICT, (found, i) =>
+      if (w.rows.get(i).chat == ch and w.rows.get(i).text == t) i else found)
+  }
+
+  action post(c: Client, ch: Chat, k: Key, t: Text): bool = all {
     s.serves(c, ch),
-    if (s.ids().exists(i => s.rows.get(i).client == c and s.rows.get(i).key == k)) s' = s
+    if (s.answerTo(c, ch, k, t) != s.count) s' = s
     else all {
       s.count < MAX_ITEMS,
       s' = { ...s, count: s.count + 1, rows: s.rows.put(s.count, {
-        client: c, key: k, chat: ch, state: "queued", reason: "",
+        client: c, key: k, chat: ch, text: t, state: "queued", reason: "",
         inWindow: false, pastLifetime: false, ran: 0, reachedPhone: false,
         toldFailed: false, toldExecuted: false, ranUnserved: false,
       }) },
@@ -282,8 +294,8 @@ module outbox {
   action giveChat(ch: Chat, c: Client): bool =
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }
 
-  action flow(c: Client, ch: Chat, k: Key, i: int): bool = any {
-    post(c, ch, k),
+  action flow(c: Client, ch: Chat, k: Key, t: Text, i: int): bool = any {
+    post(c, ch, k, t),
     read(c, i),
     windowSlides(i),
     pick,
@@ -314,15 +326,25 @@ module outbox {
     nondet c = CLIENTS.oneOf()
     nondet ch = CHATS.oneOf()
     nondet k = KEYS.oneOf()
+    nondet t = TEXTS.oneOf()
     nondet i = 0.to(MAX_ITEMS - 1).oneOf()
     nondet restarted = Bool.oneOf()
     nondet calm = Bool.oneOf()
-    if (calm) flow(c, ch, k, i) else any { flow(c, ch, k, i), disturb(c, ch, i, restarted) }
+    if (calm) flow(c, ch, k, t, i) else any { flow(c, ch, k, t, i), disturb(c, ch, i, restarted) }
   }
 
   val oncePerClientKey: bool = s.ids().forall(i => s.ids().forall(j =>
     (i != j) implies not(s.rows.get(i).client == s.rows.get(j).client and s.rows.get(i).key == s.rows.get(j).key)
   ))
+
+  val itemHoldsItsRequest: bool =
+    CLIENTS.forall(c => CHATS.forall(ch => KEYS.forall(k => TEXTS.forall(t => {
+      val i = s.answerTo(c, ch, k, t)
+      s.ids().contains(i) implies {
+        val r = s.rows.get(i)
+        and { r.client == c, r.key == k, r.chat == ch, r.text == t }
+      }
+    }))))
 
   val handedAtMostOnce: bool = s.ids().forall(i => s.rows.get(i).ran <= 1)
 
@@ -386,6 +408,7 @@ module outbox {
 
   val safety: bool = and {
     oncePerClientKey,
+    itemHoldsItsRequest,
     handedAtMostOnce,
     outcomeMatchesPhone,
     toldTruth,
@@ -416,6 +439,7 @@ module outbox_code {
     CLIENTS = Set("c1", "c2"),
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
     MAX_SESSION = 2,
     SENDS_PER_WINDOW = 1,
@@ -430,6 +454,7 @@ module outbox_tlc {
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
     KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1"),
     MAX_ITEMS = 2,
     MAX_SESSION = 1,
     SENDS_PER_WINDOW = 1,

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from puppetroid.adapter.conversation import outbox
@@ -10,6 +11,7 @@ from puppetroid.adapter.conversation.model import (
     Parsed,
     ReplyResult,
     ReplyTarget,
+    ReusedKey,
     State,
 )
 from puppetroid.adapter.conversation.outbox import Sender
@@ -117,7 +119,7 @@ class Queued(OutboxCase):
     def test_same_client_key_returns_the_existing_item(self):
         self.live("2002")
         first = enqueue(self.store, "2002", "invented answer", "key-1")
-        again = enqueue(self.store, "2002", "another text", "key-1")
+        again = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual(again, first)
         owner = FakeOwner()
         sender = Sender(self.store, owner)
@@ -126,6 +128,21 @@ class Queued(OutboxCase):
         self.assertEqual(owner.texts(), ["invented answer"])
         after = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual((after.id, after.state), (first.id, State.EXECUTED))
+
+    def test_same_client_key_with_other_content_is_refused(self):
+        self.live("2002", "2003")
+        first = enqueue(self.store, "2002", "invented answer", "key-1")
+        for chat_id, text in (("2002", "another text"), ("2003", "invented answer")):
+            with self.subTest(chat_id=chat_id, text=text):
+                self.assertEqual(
+                    enqueue(self.store, chat_id, text, "key-1"), ReusedKey()
+                )
+        owner = FakeOwner()
+        Sender(self.store, owner).send_next(0)
+        self.assertEqual(owner.texts(), ["invented answer"])
+        self.assertEqual(
+            item(self.store, first.id), replace(first, state=State.EXECUTED)
+        )
 
 
 class Sending(OutboxCase):

@@ -3,6 +3,7 @@ module as_coded {
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     CLIENTS = Set("c1", "c2"),
     KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
     MAX_SESSION = 2,
     SENDS_PER_WINDOW = 1,
@@ -17,8 +18,8 @@ module as_coded {
   run sentOnceTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(call)
       .then(phoneActs(Q0))
@@ -30,10 +31,26 @@ module as_coded {
         safety,
       })
 
+  run reusedKeyWithOtherContentIsRefusedTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(post("c1", "x1", "k1", "t2"))
+      .then(giveChat("x2", "c1"))
+      .then(post("c1", "x2", "k1", "t1"))
+      .expect(and {
+        s.count == 1,
+        s.answerTo("c1", "x1", "k1", "t1") == 0,
+        s.answerTo("c1", "x1", "k1", "t2") == CONFLICT,
+        s.answerTo("c1", "x2", "k1", "t1") == CONFLICT,
+        s.answerTo("c1", "x1", "k2", "t2") == 1,
+        safety,
+      })
+
   run lostAfterHandingIsUnknownTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(call)
       .then(socketDrops)
@@ -46,7 +63,7 @@ module as_coded {
   run endedSocketGivesUnknownTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(socketDrops)
       .then(pick)
       .then(call)
@@ -60,7 +77,7 @@ module as_coded {
   run crashBeforeCallGivesUnknownTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(crash)
       .then(reconnect)
@@ -69,8 +86,8 @@ module as_coded {
   run dismissedTargetRejectsEachReplyTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
-      .then(post("c1", "x1", "k2"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(post("c1", "x1", "k2", "t1"))
       .then(dismiss("x1", true))
       .then(pick)
       .then(call)
@@ -90,7 +107,7 @@ module as_coded {
   run dismissedNotificationStillTakesReplyTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(dismiss("x1", false))
       .then(pick)
       .then(call)
@@ -101,8 +118,8 @@ module as_coded {
   run companionRestartFailsFirstReplyOnlyTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
-      .then(post("c1", "x1", "k2"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(post("c1", "x1", "k2", "t1"))
       .then(linkDown)
       .then(linkUpAgain(true))
       .then(pick)
@@ -119,7 +136,7 @@ module as_coded {
   run clockStepBackSendsExpiredReplyTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(lifetimeEnds(0))
       .then(read("c1", 0))
       .then(clockStepsBack(0))
@@ -132,7 +149,7 @@ module as_coded {
   run denyAfterClaimStillSendsTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(deny("x1"))
       .then(call)
@@ -142,7 +159,7 @@ module as_coded {
   run reassignedChatHidesOutcomeTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(giveChat("x1", "c2"))
       .then(pick)
       .expect(and {
@@ -155,12 +172,12 @@ module as_coded {
     init
       .then(notify("x1"))
       .then(notify("x2"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(call)
       .then(phoneActs(Q0))
       .then(commit)
-      .then(post("c2", "x2", "k1"))
+      .then(post("c2", "x2", "k1", "t1"))
       .then(pick)
       .expect(and { s.rows.get(1).state == "queued", not(rateLimitIsPerClient) })
 }
@@ -170,6 +187,7 @@ module target_cleared_on_removed {
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     CLIENTS = Set("c1", "c2"),
     KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
     MAX_SESSION = 2,
     SENDS_PER_WINDOW = 1,
@@ -181,7 +199,7 @@ module target_cleared_on_removed {
   run dismissedTargetWaitsTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(dismiss("x1", true))
       .then(pick)
       .then(notify("x1"))
@@ -194,7 +212,7 @@ module target_cleared_on_removed {
   run endedSocketRequeuesTest =
     init
       .then(notify("x1"))
-      .then(post("c1", "x1", "k1"))
+      .then(post("c1", "x1", "k1", "t1"))
       .then(socketDrops)
       .then(pick)
       .then(call)

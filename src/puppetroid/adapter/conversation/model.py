@@ -189,6 +189,11 @@ class Item:
     reason: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReusedKey:
+    pass
+
+
 class Outcome(Enum):
     EXECUTED = "executed"
     FAILED = "failed"

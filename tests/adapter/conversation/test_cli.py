@@ -11,6 +11,7 @@ from puppetroid.adapter.conversation.cli import database, files, main, parser
 from puppetroid.adapter.conversation.model import (
     AccountMismatch,
     Cursor,
+    Item,
     Kept,
     ParseFailure,
     Stored,
@@ -374,9 +375,11 @@ class Reset(unittest.TestCase):
         self.store.assign("2002", "first")
         ingest(self.store, posted(1, 3001, "2002"))
         ingest(self.store, posted(2, 3002, "2003"))
-        self.item = enqueue(
+        queued = enqueue(
             self.store, "first", "2002", "invented answer", "key-1", 0, 1000
         )
+        assert isinstance(queued, Item)
+        self.item = queued
 
     def reset(self):
         out, err = io.StringIO(), io.StringIO()
@@ -437,6 +440,7 @@ class Reset(unittest.TestCase):
         again = enqueue(
             self.store, "first", "2002", "invented answer", "key-1", 0, 1000
         )
+        assert isinstance(again, Item)
         self.assertEqual(again.id, self.item.id + 1)
 
     def test_reset_keeps_the_place_in_the_owner_s_events(self):

@@ -463,7 +463,7 @@ class Messages(ApiCase):
     def test_repeated_client_key_gives_the_same_item(self):
         self.notify()
         _, first = self.send(text="invented answer")
-        _, again = self.send(text="another text")
+        _, again = self.send(text="invented answer")
         self.assertEqual(again, first)
         self.assertEqual(self.outbox(), 1)
         owner = Owner()
@@ -473,6 +473,19 @@ class Messages(ApiCase):
         self.assertEqual(owner.texts, ["invented answer"])
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
+
+    def test_client_key_with_other_content_is_a_conflict(self):
+        self.notify("2002")
+        self.notify("2003")
+        _, first = self.send("2002", "invented answer")
+        for chat_id, text in (("2002", "another text"), ("2003", "invented answer")):
+            with self.subTest(chat_id=chat_id, text=text):
+                self.assertEqual(
+                    self.send(chat_id, text),
+                    (409, {"error": "idempotency_conflict"}),
+                )
+        self.assertEqual(self.outbox(), 1)
+        self.assertEqual(self.send("2002", "invented answer"), (200, first))
 
     def test_send_limit_leaves_the_eleventh_message_queued(self):
         self.notify()
