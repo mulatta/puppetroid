@@ -182,7 +182,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def stream_events(handler: Handler) -> None:
-    after = parse_qs(urlsplit(handler.path).query).get("after", [""])[-1]
+    after = handler.headers.get("Last-Event-ID")
+    if after is None:
+        after = parse_qs(urlsplit(handler.path).query).get("after", [""])[-1]
     if not after.isascii() or not after.isdigit():
         raise INVALID
     api = handler.api

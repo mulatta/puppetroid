@@ -130,7 +130,7 @@ from `serve --client <name>=sha256:<hex>`.
 
 | Request | Does |
 | --- | --- |
-| `GET /v1/events?after=<seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
+| `GET /v1/events?after=<seq>` or with `Last-Event-ID: <seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
 | `POST /v1/messages` with `chat_id`, `text`, `client_key` | Queues a reply and returns the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/messages/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns the kept file of the message with that `seq` |
@@ -172,6 +172,13 @@ next stream that wakes, which an open stream does at least every 15
 seconds. `message` is
 the default event of server-sent events, so a browser's `onmessage` still
 gets only messages.
+
+A stream starts after the `seq` in the `Last-Event-ID` header when the request
+carries one, and after `after` otherwise. The header wins over `after`
+because a browser's `EventSource` reconnects to the URL that it first
+opened, with its first `after`, and puts the `id` of the last event it read
+in the header. A value that is not a `seq`, in either place, is refused with
+`invalid_request`.
 
 The response carries `Store-Generation`. A client keeps it beside its `seq`
 and starts again at `after=0` when it changes.

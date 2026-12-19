@@ -133,13 +133,13 @@ class ApiCase(unittest.TestCase):
         body = {"chat_id": chat_id, "text": text, "client_key": client_key}
         return self.request("POST", "/v1/messages", body, token=token)
 
-    def stream(self, after, token=TOKEN):
+    def stream(self, after, token=TOKEN, last_event_id=None):
         connection = self.connect()
-        connection.request(
-            "GET",
-            f"/v1/events?after={after}",
-            headers={"Authorization": f"Bearer {token}"},
-        )
+        headers = {"Authorization": f"Bearer {token}"}
+        if last_event_id is not None:
+            headers["Last-Event-ID"] = last_event_id
+        query = "" if after is None else f"?after={after}"
+        connection.request("GET", f"/v1/events{query}", headers=headers)
         response = connection.getresponse()
         self.assertEqual(response.status, 200)
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
@@ -1092,6 +1092,33 @@ class Events(ApiCase):
                 self.assertEqual(
                     response.getheader("Store-Generation"), self.store.generation()
                 )
+
+    def test_stream_resumes_after_the_last_event_id(self):
+        first = self.notify(text="invented first")[0]
+        self.notify(text="invented second")
+        for after in (None, 0, first.seq + 1):
+            with self.subTest(after=after):
+                response = self.stream(after, last_event_id=str(first.seq))
+                self.assertEqual(read_event(response)[1]["text"], "invented second")
+
+    def test_last_event_id_that_is_no_seq_is_refused(self):
+        for query in ("", "?after=0"):
+            for value in ("", "invented", "-1", "1.5"):
+                with self.subTest(query=query, value=value):
+                    connection = self.connect()
+                    connection.request(
+                        "GET",
+                        f"/v1/events{query}",
+                        headers={
+                            "Authorization": f"Bearer {TOKEN}",
+                            "Last-Event-ID": value,
+                        },
+                    )
+                    response = connection.getresponse()
+                    self.assertEqual(
+                        (response.status, json.loads(response.read())),
+                        (400, {"error": "invalid_request"}),
+                    )
 
     def test_stream_needs_a_seq_to_start_after(self):
         for query in ("", "?after=", "?after=invented", "?after=-1"):
