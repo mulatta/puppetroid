@@ -77,7 +77,7 @@ class OwnerRuns(unittest.TestCase):
         self.config = root / "config.json"
         self.config.write_text(json.dumps(CONFIG))
         self.state = root / "state"
-        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(
             mock.patch.dict(os.environ, {"PUPPETROID_SERIAL_PHONE": SERIAL})
         )
@@ -125,6 +125,24 @@ class OwnerRuns(unittest.TestCase):
 
         asyncio.run(go())
         self.assertEqual(self.runs, ["phone", "phone"])
+
+    def test_a_phone_that_no_device_declares_only_gets_a_log_line(self):
+        async def go():
+            owner = self.owner()
+            owner.on_devices({})
+            await owner.settle()
+            self.log.seek(0)
+            self.log.truncate()
+            owner.on_devices({"STRANGER01": "device"})
+            await owner.settle()
+            return owner.connected
+
+        self.assertEqual(asyncio.run(go()), set())
+        self.assertEqual(self.runs, ["phone"])
+        self.assertEqual(
+            self.log.getvalue().strip(),
+            "1 connected phone(s) match no declared device",
+        )
 
     def test_requests_during_a_run_add_one_run(self):
         async def go():
