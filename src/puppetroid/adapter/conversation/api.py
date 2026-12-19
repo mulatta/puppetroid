@@ -27,9 +27,11 @@ from puppetroid.adapter.conversation.model import (
 )
 from puppetroid.adapter.conversation.outbox import (
     LIFETIME_S,
+    changed_after,
     clock_ms,
     counts,
     enqueue,
+    expire,
     item,
 )
 from puppetroid.adapter.conversation.status import Board, Up
@@ -194,16 +196,30 @@ def stream_events(handler: Handler) -> None:
     try:
         while True:
             latest = api.feed.latest()
-            while batch := handler.store.allowed_after(handler.client, seq, BATCH):
-                handler.wfile.write(
-                    b"".join(_event(api.app, stored) for stored in batch)
-                )
-                seq = batch[-1].seq
+            expire(handler.store, api.now_ms())
+            while batch := _events_after(handler, seq):
+                handler.wfile.write(b"".join(event for _, event in batch))
+                seq = batch[-1][0]
             handler.wfile.flush()
             if not api.feed.wait_past(latest, api.keepalive_s):
                 handler.wfile.write(b": keep-alive\n\n")
     except OSError:
         pass
+
+
+def _events_after(handler: Handler, seq: int) -> list[tuple[int, bytes]]:
+    api = handler.api
+    messages = handler.store.allowed_after(handler.client, seq, BATCH)
+    items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
+    complete_to = min(
+        (batch[-1].seq for batch in (messages, items) if len(batch) == BATCH),
+        default=None,
+    )
+    events = sorted(
+        [(stored.seq, _event(api.app, stored)) for stored in messages]
+        + [(changed.seq, _item_event(changed)) for changed in items]
+    )
+    return [event for event in events if complete_to is None or event[0] <= complete_to]
 
 
 def send_message(handler: Handler) -> None:
@@ -238,6 +254,7 @@ def send_message(handler: Handler) -> None:
     )
     if isinstance(queued, ReusedKey):
         raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
+    api.feed.publish(queued.seq)
     api.wake.set()
     handler.send_json(HTTPStatus.OK, _item(queued))
 
@@ -418,6 +435,13 @@ def _event(app: App, stored: StoredMessage) -> bytes:
         "time_ms": message.time_ms,
         "file": _file(stored),
     }
-    return (
-        f"id: {stored.seq}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
-    )
+    return _sse("message", stored.seq, data)
+
+
+def _item_event(changed: Item) -> bytes:
+    return _sse("item", changed.seq, {"seq": changed.seq} | _item(changed))
+
+
+def _sse(kind: str, seq: int, data: Body) -> bytes:
+    payload = json.dumps(data, ensure_ascii=False)
+    return f"event: {kind}\nid: {seq}\ndata: {payload}\n\n".encode()

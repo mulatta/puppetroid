@@ -130,7 +130,7 @@ from `serve --client <name>=sha256:<hex>`.
 
 | Request | Does |
 | --- | --- |
-| `GET /v1/events?after=<seq>` | Streams the client's messages with a higher `seq` as server-sent events and stays open |
+| `GET /v1/events?after=<seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
 | `POST /v1/messages` with `chat_id`, `text`, `client_key` | Queues a reply and returns the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/messages/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns the kept file of the message with that `seq` |
@@ -139,17 +139,42 @@ from `serve --client <name>=sha256:<hex>`.
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
 
-An event of the stream:
+The stream has two kinds of event, named by `event:`. A `message` event
+carries a message:
 
 ```text
+event: message
 id: 12
 data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "chat_kind": "direct", "message_id": "3001", "sender": "…", "sender_key": null, "text": "…", "message_kind": "text", "truncated": false, "time_ms": 0, "file": null}
 ```
 
 `file` is null, `{"state": "ready", "id", "mime", "size"}`, or
-`{"state": "failed", "reason", "mime", "size"}`. The response carries
-`Store-Generation`. A client keeps it beside its `seq` and starts again at
-`after=0` when it changes.
+`{"state": "failed", "reason", "mime", "size"}`.
+
+An `item` event carries an outbox item of the client after its state
+changed. Like `GET /v1/messages/<id>`, it reaches only the item's client, and
+only while that client is served the item's chat:
+
+```text
+event: item
+id: 14
+data: {"seq": 14, "id": 5, "chat_id": "2002", "client_key": "…", "state": "executed", "reason": null}
+```
+
+Messages and state changes take their `seq` from one sequence, so one `seq`
+is a client's whole place in the stream. Each change of an item, its
+creation included, gives the item a new `seq`, and the stream carries the
+item's state at that time. An item whose state changed twice before the
+stream read it comes once, with the later state, so a client that resumes
+gets the current state of every item that changed after its `seq` and no
+history. An item that passes its lifetime is failed as `expired` by the
+next stream that wakes, which an open stream does at least every 15
+seconds. `message` is
+the default event of server-sent events, so a browser's `onmessage` still
+gets only messages.
+
+The response carries `Store-Generation`. A client keeps it beside its `seq`
+and starts again at `after=0` when it changes.
 
 An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
 state is `queued`, `sending`, `executed`, `failed`, or `unknown`. A repeated
@@ -168,9 +193,9 @@ a chat that does not exist. Errors are a status and `{"error": …}`:
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 9`.
-A store at version 0 is created at version 9. A store at any other version is
-refused. A lock file beside it keeps a second `serve` or a `reset` out.
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 10`.
+A store at version 0 is created at version 10, and one at version 9 gains the
+`seq` of its outbox when it opens. A store at any other version is refused. A lock file beside it keeps a second `serve` or a `reset` out.
 
 | Table | Holds |
 | --- | --- |

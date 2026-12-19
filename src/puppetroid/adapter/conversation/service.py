@@ -247,7 +247,13 @@ class Service:
 
     async def _send(self, owner: SocketOwner) -> None:
         sending = asyncio.get_running_loop().run_in_executor(
-            None, send_until_lost, self.database, owner, self.wake, self.link.retry_s
+            None,
+            send_until_lost,
+            self.database,
+            owner,
+            self.wake,
+            self.feed,
+            self.link.retry_s,
         )
         try:
             await asyncio.shield(sending)
@@ -272,7 +278,11 @@ def _declined(
 
 
 def send_until_lost(
-    database: Path, owner: SocketOwner, wake: threading.Event, retry_s: float
+    database: Path,
+    owner: SocketOwner,
+    wake: threading.Event,
+    feed: Feed,
+    retry_s: float,
 ) -> None:
     store = Store(database)
     try:
@@ -282,7 +292,9 @@ def send_until_lost(
             sent = sender.send_next(clock_ms())
             if sent is None:
                 wake.wait(IDLE_S)
-            elif sent.state is State.QUEUED:
+                continue
+            feed.publish(sent.seq)
+            if sent.state is State.QUEUED:
                 owner.lost.wait(retry_s)
     finally:
         store.close()

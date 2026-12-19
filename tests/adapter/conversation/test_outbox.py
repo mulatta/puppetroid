@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 from puppetroid.adapter.conversation import outbox
@@ -140,9 +139,7 @@ class Queued(OutboxCase):
         owner = FakeOwner()
         Sender(self.store, owner).send_next(0)
         self.assertEqual(owner.texts(), ["invented answer"])
-        self.assertEqual(
-            item(self.store, first.id), replace(first, state=State.EXECUTED)
-        )
+        self.assertEqual(self.state(first), State.EXECUTED)
 
 
 class Sending(OutboxCase):

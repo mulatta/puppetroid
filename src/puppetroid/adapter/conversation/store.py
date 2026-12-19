@@ -25,7 +25,7 @@ from puppetroid.adapter.conversation.model import (
 
 type File = Kept | NotKept
 
-VERSION = 9
+VERSION = 10
 
 SCHEMA = f"""
 CREATE TABLE account (
@@ -102,10 +102,17 @@ CREATE TABLE outbox (
     reason TEXT,
     sending_at_ms INTEGER,
     expires_at_ms INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
     UNIQUE (client, client_key)
 ) STRICT;
 CREATE INDEX outbox_state ON outbox (state, id);
 CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+CREATE INDEX outbox_seq ON outbox (client, seq);
+"""
+
+TO_10 = """
+ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX outbox_seq ON outbox (client, seq);
 """
 
 
@@ -230,9 +237,11 @@ class Store:
                 found = self._version()
                 if found == 0:
                     db.executescript(SCHEMA)
-                    db.execute(f"PRAGMA user_version = {VERSION}")
+                elif found == 9:
+                    db.executescript(TO_10)
                 elif found != VERSION:
                     raise UnknownVersion(path, found)
+                db.execute(f"PRAGMA user_version = {VERSION}")
 
     def close(self) -> None:
         self.db.close()
@@ -509,6 +518,16 @@ class Store:
     def halted(self) -> bool:
         row = self.db.execute("SELECT mismatch FROM account").fetchone()
         return row is not None and bool(row["mismatch"])
+
+
+def next_seq(db: sqlite3.Connection) -> int:
+    db.execute(
+        "INSERT INTO sqlite_sequence (name, seq) SELECT 'messages', 0"
+        " WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'messages')"
+    )
+    return db.execute(
+        "UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'messages' RETURNING seq"
+    ).fetchone()[0]
 
 
 def _stored(row: sqlite3.Row) -> StoredMessage:

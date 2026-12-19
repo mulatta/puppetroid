@@ -15,7 +15,7 @@ from puppetroid.adapter.conversation.model import (
     ReusedKey,
     State,
 )
-from puppetroid.adapter.conversation.store import GRANTED, Store
+from puppetroid.adapter.conversation.store import GRANTED, Store, next_seq
 
 SENDS_PER_WINDOW = 10
 WINDOW_MS = 60_000
@@ -24,7 +24,7 @@ LIFETIME_S = 600
 PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
 
 ITEM = f"""
-SELECT o.id, o.chat_id, o.text, o.client_key,
+SELECT o.id, o.chat_id, o.text, o.client_key, o.seq,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END AS state,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
         WHEN o.state = '{State.QUEUED.value}' AND NOT EXISTS (
@@ -90,8 +90,8 @@ def enqueue(
         if row is None:
             db.execute(
                 "INSERT INTO outbox"
-                " (client, client_key, chat_id, text, state, expires_at_ms)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                " (client, client_key, chat_id, text, state, expires_at_ms, seq)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     client,
                     client_key,
@@ -99,6 +99,7 @@ def enqueue(
                     text,
                     State.QUEUED.value,
                     now_ms + lifetime_ms,
+                    next_seq(db),
                 ),
             )
             row = db.execute(found, keyed).fetchone()
@@ -113,6 +114,27 @@ def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
         {"id": item_id, "client": client, "now": now_ms},
     ).fetchone()
     return None if row is None else _item(row)
+
+
+def changed_after(
+    store: Store, client: str, seq: int, now_ms: int, limit: int
+) -> list[Item]:
+    rows = store.db.execute(
+        f"{ITEM} WHERE o.client = :client AND o.seq > :seq"
+        " AND o.chat_id IN (SELECT chat_id FROM chat_clients WHERE client = :client)"
+        f" AND o.chat_id IN ({GRANTED}) ORDER BY o.seq LIMIT :limit",
+        {"client": client, "seq": seq, "now": now_ms, "limit": limit},
+    )
+    return [_item(row) for row in rows]
+
+
+def expire(store: Store, now_ms: int) -> None:
+    past = store.db.execute(
+        f"SELECT 1 FROM outbox o WHERE {PAST_ITS_LIFETIME} LIMIT 1", {"now": now_ms}
+    )
+    if past.fetchone() is not None:
+        with store.transaction() as db:
+            _expire(db, now_ms)
 
 
 def counts(
@@ -141,11 +163,7 @@ class Sender:
 
     def send_next(self, now_ms: int) -> Item | None:
         with self._store.transaction() as db:
-            expired = db.execute(
-                f"SELECT o.id FROM outbox o WHERE {PAST_ITS_LIFETIME}", {"now": now_ms}
-            ).fetchall()
-            for row in expired:
-                _move(db, row["id"], State.QUEUED, State.FAILED, reason=EXPIRED)
+            _expire(db, now_ms)
             row = db.execute(
                 NEXT,
                 {
@@ -179,6 +197,15 @@ class Sender:
         return _item(sent)
 
 
+def _expire(db: sqlite3.Connection, now_ms: int) -> None:
+    expired = db.execute(
+        f"SELECT o.id FROM outbox o WHERE {PAST_ITS_LIFETIME} ORDER BY o.id",
+        {"now": now_ms},
+    ).fetchall()
+    for row in expired:
+        _move(db, row["id"], State.QUEUED, State.FAILED, reason=EXPIRED)
+
+
 def _move(
     db: sqlite3.Connection,
     item_id: int,
@@ -190,7 +217,8 @@ def _move(
     if target not in TRANSITIONS[source]:
         raise IllegalTransition(source, target)
     moved = db.execute(
-        "UPDATE outbox SET state = :target, reason = :reason, sending_at_ms ="
+        "UPDATE outbox SET state = :target, reason = :reason, seq = :seq,"
+        " sending_at_ms ="
         " CASE WHEN :target = :queued THEN NULL"
         " ELSE coalesce(:sending_at_ms, sending_at_ms) END"
         " WHERE id = :id AND state = :source",
@@ -199,6 +227,7 @@ def _move(
             "reason": reason,
             "queued": State.QUEUED.value,
             "sending_at_ms": sending_at_ms,
+            "seq": next_seq(db),
             "id": item_id,
             "source": source.value,
         },
@@ -215,4 +244,5 @@ def _item(row: sqlite3.Row) -> Item:
         client_key=row["client_key"],
         state=State(row["state"]),
         reason=row["reason"],
+        seq=row["seq"],
     )

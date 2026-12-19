@@ -156,13 +156,32 @@ def read_block(response):
     return lines
 
 
-def read_event(response):
+def read_kind(response):
     while True:
         fields = dict(
             line.split(": ", 1) for line in read_block(response) if line[0] != ":"
         )
         if fields:
-            return int(fields["id"]), json.loads(fields["data"])
+            return fields["event"], int(fields["id"]), json.loads(fields["data"])
+
+
+def read_event(response):
+    kind, seq, data = read_kind(response)
+    assert kind == "message", kind
+    return seq, data
+
+
+def read_item(response):
+    kind, seq, data = read_kind(response)
+    assert kind == "item", kind
+    assert seq == data["seq"], (seq, data)
+    return data
+
+
+def read_result(response):
+    while (data := read_item(response))["state"] == "sending":
+        pass
+    return data
 
 
 class Token(ApiCase):
@@ -1081,6 +1100,106 @@ class Events(ApiCase):
                 self.assertEqual((status, answer), (400, {"error": "invalid_request"}))
 
 
+class ItemEvents(ApiCase):
+    def sent(self, owner=None):
+        found = Sender(self.store, owner or Owner()).send_next(self.now_ms)
+        assert found is not None
+        self.feed.publish(self.feed.latest() + 1)
+        return found
+
+    def test_stream_tells_the_state_of_a_reply_among_the_messages(self):
+        first = self.notify(text="invented first")[0]
+        response = self.stream(0)
+        self.assertEqual(read_event(response)[0], first.seq)
+        _, queued = self.send()
+        told = read_item(response)
+        self.assertEqual(
+            told,
+            {
+                "seq": told["seq"],
+                "id": queued["id"],
+                "chat_id": "2002",
+                "client_key": "key-1",
+                "state": "queued",
+                "reason": None,
+            },
+        )
+        self.assertLess(first.seq, told["seq"])
+        self.sent()
+        executed = read_result(response)
+        self.assertEqual(
+            (executed["id"], executed["state"], executed["reason"]),
+            (queued["id"], "executed", None),
+        )
+        self.assertLess(told["seq"], executed["seq"])
+        later = self.notify(text="invented later")[0]
+        self.assertEqual(read_event(response)[0], later.seq)
+        self.assertLess(executed["seq"], later.seq)
+
+    def test_stream_from_a_seq_tells_the_items_changed_after_it(self):
+        self.notify()
+        _, first = self.send(client_key="key-1")
+        _, second = self.send(client_key="key-2")
+        self.sent()
+        replay = self.stream(0)
+        read_event(replay)
+        told = [read_item(replay) for _ in range(2)]
+        self.assertEqual(
+            [(data["id"], data["state"]) for data in told],
+            [(second["id"], "queued"), (first["id"], "executed")],
+        )
+        resumed = self.stream(told[0]["seq"])
+        self.assertEqual(read_item(resumed), told[1])
+
+    def test_failed_reply_says_why(self):
+        self.notify()
+        _, queued = self.send()
+        response = self.stream(0)
+        read_event(response)
+        read_item(response)
+        self.sent(FailingOwner())
+        failed = read_result(response)
+        self.assertEqual(
+            (failed["id"], failed["state"], failed["reason"]),
+            (queued["id"], "failed", "rejected"),
+        )
+
+    def test_reply_past_its_lifetime_is_told_as_expired(self):
+        self.store.allow("2004")
+        _, queued = self.send("2004")
+        self.now_ms += LIFETIME_MS
+        response = self.stream(0)
+        expired = read_item(response)
+        self.assertEqual(
+            (expired["id"], expired["state"], expired["reason"]),
+            (queued["id"], "failed", "expired"),
+        )
+
+    def test_stream_tells_a_client_only_its_own_items_of_chats_it_serves(self):
+        self.store.assign("2003", OTHER)
+        self.notify("2002")
+        self.notify("2003")
+        self.send("2003", client_key="key-other", token=OTHER_TOKEN)
+        self.send("2002", client_key="key-mine")
+        self.store.assign("2004", OTHER)
+        self.store.allow("2004")
+        self.send("2004", client_key="key-moved", token=OTHER_TOKEN)
+        self.store.assign("2004", CLIENT)
+        self.store.allow("2005")
+        self.send("2005", client_key="key-gone")
+        self.store.assign("2005", OTHER)
+        response = self.stream(0)
+        read_event(response)
+        self.assertEqual(read_item(response)["client_key"], "key-mine")
+        self.notify("2002", text="invented after")
+        self.assertEqual(read_event(response)[1]["text"], "invented after")
+
+
+class FailingOwner:
+    def reply(self, target, text):
+        return ReplyResult(Outcome.FAILED, "rejected")
+
+
 class Fetch(ApiCase):
     def test_file_comes_with_its_type_and_its_bytes(self):
         data = picture(300_000)
@@ -1146,6 +1265,18 @@ class KeepAlive(ApiCase):
         self.assertEqual(read_block(response), [": keep-alive"])
         self.notify(text="invented later")
         self.assertEqual(read_event(response)[1]["text"], "invented later")
+
+    def test_open_stream_tells_a_reply_that_expires(self):
+        self.store.allow("2004")
+        _, queued = self.send("2004")
+        response = self.stream(0)
+        self.assertEqual(read_item(response)["state"], "queued")
+        self.now_ms += LIFETIME_MS
+        expired = read_item(response)
+        self.assertEqual(
+            (expired["id"], expired["state"], expired["reason"]),
+            (queued["id"], "failed", "expired"),
+        )
 
 
 if __name__ == "__main__":

@@ -103,6 +103,35 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(stop)
         return adapter
 
+    def request(self, method, path, body=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
+        try:
+            connection.request(
+                method,
+                path,
+                body=None if body is None else json.dumps(body),
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+            return json.loads(connection.getresponse().read())
+        finally:
+            connection.close()
+
+    async def answer(self, text, client_key):
+        body = {"chat_id": "2002", "text": text, "client_key": client_key}
+        while True:
+            try:
+                return await asyncio.to_thread(
+                    self.request, "POST", "/v1/messages", body
+                )
+            except ConnectionRefusedError:
+                await asyncio.sleep(0.01)
+
+    async def shown(self, queued):
+        found = await asyncio.to_thread(
+            self.request, "GET", f"/v1/messages/{queued['id']}"
+        )
+        return found["state"], found["reason"]
+
 
 class Declared(LiveCase):
     def in_store(self, read):
@@ -294,35 +323,6 @@ class Reset(LiveCase):
 
 
 class Expired(LiveCase):
-    def request(self, method, path, body=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
-        try:
-            connection.request(
-                method,
-                path,
-                body=None if body is None else json.dumps(body),
-                headers={"Authorization": f"Bearer {TOKEN}"},
-            )
-            return json.loads(connection.getresponse().read())
-        finally:
-            connection.close()
-
-    async def answer(self, text, client_key):
-        body = {"chat_id": "2002", "text": text, "client_key": client_key}
-        while True:
-            try:
-                return await asyncio.to_thread(
-                    self.request, "POST", "/v1/messages", body
-                )
-            except ConnectionRefusedError:
-                await asyncio.sleep(0.01)
-
-    async def shown(self, queued):
-        found = await asyncio.to_thread(
-            self.request, "GET", f"/v1/messages/{queued['id']}"
-        )
-        return found["state"], found["reason"]
-
     async def test_reply_older_than_its_lifetime_is_not_sent_after_a_restart(self):
         lifetime = ("--reply-lifetime", "1")
         async with asyncio.timeout(WAIT):
@@ -343,6 +343,47 @@ class Expired(LiveCase):
             [reply["text"] for reply in self.owner.replies], ["invented second"]
         )
         self.assertEqual(await self.shown(waiting), ("failed", "expired"))
+
+
+class Results(LiveCase):
+    async def told(self, until):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        try:
+            writer.write(
+                "GET /v1/events?after=0 HTTP/1.1\r\n"
+                f"Host: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode()
+            )
+            while await reader.readline() not in (b"\r\n", b""):
+                pass
+            told, fields = [], {}
+            while line := await reader.readline():
+                if line == b"\n" and fields:
+                    told.append((fields["event"], json.loads(fields["data"])))
+                    if until(*told[-1]):
+                        return told
+                    fields = {}
+                elif not line.startswith(b":"):
+                    name, _, value = line.decode().rstrip("\n").partition(": ")
+                    fields[name] = value
+            return told
+        finally:
+            writer.close()
+
+    async def test_stream_tells_the_result_of_a_reply(self):
+        async with asyncio.timeout(WAIT):
+            await self.start_adapter()
+            queued = await self.answer("invented answer", "key-1")
+            self.owner.post(posted(1, 3001))
+            told = await self.told(
+                lambda kind, data: kind == "item" and data["state"] == "executed"
+            )
+        self.assertIn("3001", [data.get("message_id") for _, data in told])
+        self.assertEqual(
+            {data["id"] for kind, data in told if kind == "item"}, {queued["id"]}
+        )
+        self.assertEqual(
+            [reply["text"] for reply in self.owner.replies], ["invented answer"]
+        )
 
 
 if __name__ == "__main__":

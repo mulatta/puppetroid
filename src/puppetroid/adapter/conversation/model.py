@@ -187,6 +187,7 @@ class Item:
     client_key: str
     state: State
     reason: str | None
+    seq: int
 
 
 @dataclass(frozen=True, slots=True)

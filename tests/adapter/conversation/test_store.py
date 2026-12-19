@@ -240,15 +240,15 @@ class OldLayout(StoreCase):
         self.assertEqual(
             [item(self.store, CLIENT, item_id, 1000) for item_id in (1, 2)],
             [
-                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None),
-                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None),
+                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 0),
+                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None, 0),
             ],
         )
 
-    def test_old_store_keeps_its_version_and_its_rows(self):
+    def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 9)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 10)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -268,10 +268,10 @@ class OldLayout(StoreCase):
         )
         queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-3", 0, 1)
         assert isinstance(queued, Item)
-        self.assertEqual(queued.id, 3)
+        self.assertEqual((queued.id, queued.seq), (3, 6))
         stored = self.store.record("s1", 8, event(message("3004")))
         assert isinstance(stored, Stored)
-        self.assertEqual([s.seq for s in stored.new], [4])
+        self.assertEqual([s.seq for s in stored.new], [7])
 
     def test_store_of_another_version_is_refused(self):
         other = self.path.with_name("other")

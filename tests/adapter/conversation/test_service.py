@@ -560,7 +560,9 @@ class Reconnect(ServiceCase):
         with self.assertRaises(ConnectionError):
             await connection.event()
         owner = SocketOwner(connection, asyncio.get_running_loop())
-        await asyncio.to_thread(send_until_lost, self.database, owner, self.wake, 0.01)
+        await asyncio.to_thread(
+            send_until_lost, self.database, owner, self.wake, Feed(), 0.01
+        )
         self.assertEqual(self.shown(in_flight)[0], State.UNKNOWN)
         self.assertEqual(self.shown(behind)[0], State.QUEUED)
 

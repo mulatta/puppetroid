@@ -436,7 +436,7 @@ class Reset(unittest.TestCase):
         self.store.allow("2002")
         stored = ingest(self.store, posted(3, 3003, "2002"))
         assert isinstance(stored, Stored)
-        self.assertEqual([new.seq for new in stored.new], [3])
+        self.assertEqual([new.seq for new in stored.new], [4])
         again = enqueue(
             self.store, "first", "2002", "invented answer", "key-1", 0, 1000
         )

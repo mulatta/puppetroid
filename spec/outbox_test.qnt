@@ -10,6 +10,7 @@ module as_coded {
     CLOCK_STEPS_BACK = true,
     KEEP_TARGET_ON_REMOVED = true,
     UNKNOWN_ON_ENDED_SOCKET = true,
+    STREAM = true,
   ).* from "./outbox"
 
   pure val Q0 = { id: 0, chat: "x1", session: 0 }
@@ -45,6 +46,34 @@ module as_coded {
         s.answerTo("c1", "x2", "k1", "t1") == CONFLICT,
         s.answerTo("c1", "x1", "k2", "t2") == 1,
         safety,
+      })
+
+  run streamTellsTheLatestStateOnceTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(watch("c1"))
+      .expect(and { s.rows.get(0).heard == "queued", s.pending.get("c1") == Set() })
+      .then(pick)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .expect(s.pending.get("c1") == Set(0))
+      .then(watch("c1"))
+      .expect(and { s.rows.get(0).heard == "executed", s.pending.get("c1") == Set(), safety })
+
+  run reassignedChatSkipsItsItemOnTheStreamTest =
+    init
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(giveChat("x2", "c1"))
+      .then(post("c1", "x2", "k2", "t1"))
+      .then(giveChat("x1", "c2"))
+      .then(watch("c1"))
+      .expect(and {
+        s.rows.get(0).skipped,
+        s.rows.get(1).heard == "queued",
+        s.pending.get("c1") == Set(),
+        streamIsCurrent,
       })
 
   run lostAfterHandingIsUnknownTest =
@@ -194,6 +223,7 @@ module target_cleared_on_removed {
     CLOCK_STEPS_BACK = false,
     KEEP_TARGET_ON_REMOVED = false,
     UNKNOWN_ON_ENDED_SOCKET = false,
+    STREAM = true,
   ).* from "./outbox"
 
   run dismissedTargetWaitsTest =
