@@ -27,9 +27,8 @@ python3Packages.buildPythonPackage {
     root = ../.;
     fileset = lib.fileset.unions [
       ../src/puppetroid/__init__.py
-      ../src/puppetroid/adapter.py
-      ../src/puppetroid/messenger
-      ../tests/messenger
+      ../src/puppetroid/adapter
+      ../tests/adapter
     ];
   };
 
@@ -42,12 +41,12 @@ python3Packages.buildPythonPackage {
   nativeCheckInputs = [ python3Packages.unittestCheckHook ];
   unittestFlags = [
     "-s"
-    "tests/messenger"
+    "tests/adapter/conversation"
   ];
 
   pythonImportsCheck = [
     "puppetroid.adapter"
-    "puppetroid.messenger.cli"
+    "puppetroid.adapter.conversation.cli"
   ];
 
   # The tests serve the API on the loopback address.

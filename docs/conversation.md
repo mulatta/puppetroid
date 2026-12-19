@@ -1,12 +1,17 @@
-# The messenger core
+# The conversation core
 
-`puppetroid.messenger` is the part of a messenger adapter that does not
-depend on the app. It ships in the `puppetroid-adapter` package beside
-`puppetroid.adapter`. An adapter for a messenger app gives it an `App` and
-gets a service, an HTTP API for its clients, a store, and a CLI.
+`puppetroid.adapter.conversation` is the part of an adapter that does not
+depend on the app, for an app that posts conversation notifications. A
+conversation notification uses `MessagingStyle` and is tied to a conversation
+shortcut. It carries the recent messages of one chat and a reply action whose
+`RemoteInput` takes text. The core ships in the `puppetroid-adapter` package
+beside `puppetroid.adapter`. An adapter gives it an `App` and gets a service,
+an HTTP API for its clients, a store, and a CLI.
 
-The core reads messages from the notifications that the owner forwards and
-answers through a notification's reply action. It never uses the screen.
+The core reads each message from the notification that the owner forwards when
+it arrives, and it answers through that notification's reply action. It never
+uses the screen. Sending through an app's share intent is a different path,
+[C6](contract-plan.md#c6-files-and-shares), and the core does not use it.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
@@ -33,7 +38,7 @@ chat ID, an account ID or none, a message ID, a sender, a sender key or none,
 the text, the time in milliseconds, whether the chat is a group, and the
 chat's name. IDs are strings.
 
-`puppetroid.messenger.notification` reads the parts of a `posted` event that
+`puppetroid.adapter.conversation.notification` reads the parts of a `posted` event that
 puppetroid defines and the app does not: `reply_target` finds the action that
 takes free-form text, and `offered_file` reads the `media` of an entry. The
 app's parser decides which fields name the chat, the account, and the
@@ -47,7 +52,7 @@ An adapter's entry point is one line:
 
 ```python
 def main(argv=None):
-    return puppetroid.messenger.cli.main(APP, argv)
+    return puppetroid.adapter.conversation.cli.main(APP, argv)
 ```
 
 ## The service

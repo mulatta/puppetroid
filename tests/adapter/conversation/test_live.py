@@ -13,9 +13,9 @@ from pathlib import Path
 
 from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready
 
-from puppetroid.messenger.cli import database, main
-from puppetroid.messenger.model import Kept
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.cli import database, main
+from puppetroid.adapter.conversation.model import Kept
+from puppetroid.adapter.conversation.store import Store
 
 ADAPTER = Path(__file__).with_name("adapter.py")
 WAIT = 30

@@ -12,12 +12,12 @@ from pathlib import Path
 from fakeowner import APP, ingest
 from test_performance import CHATS, MESSAGES, lines, percentile_95
 
-from puppetroid.messenger.api import Api, Server
-from puppetroid.messenger.feed import Feed
-from puppetroid.messenger.files import Files
-from puppetroid.messenger.model import Stored
-from puppetroid.messenger.status import Board, Down, Status
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.api import Api, Server
+from puppetroid.adapter.conversation.feed import Feed
+from puppetroid.adapter.conversation.files import Files
+from puppetroid.adapter.conversation.model import Stored
+from puppetroid.adapter.conversation.status import Board, Down, Status
+from puppetroid.adapter.conversation.store import Store
 
 LIMIT_MS = 100
 WAIT = 60

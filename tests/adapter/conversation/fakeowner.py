@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from puppetroid.adapter import MAX_LINE, PROTOCOL
-from puppetroid.messenger.ingest import record
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.ingest import record
+from puppetroid.adapter.conversation.model import (
     AccountMismatch,
     App,
     FailureReason,
@@ -16,11 +16,16 @@ from puppetroid.messenger.model import (
     ParseFailure,
     Stored,
 )
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.model import (
     Message as Said,
 )
-from puppetroid.messenger.notification import mapping, offered_file, reply_target, whole
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.notification import (
+    mapping,
+    offered_file,
+    reply_target,
+    whole,
+)
+from puppetroid.adapter.conversation.store import Store
 
 type Message = dict[str, Any]
 
@@ -320,7 +325,7 @@ def posted(
         "event": "posted",
         "session": session,
         "seq": seq,
-        "package": "invented.messenger",
+        "package": "invented.app",
         "key": f"invented-key-{chat_id}",
         "post_time": seq,
         "title": "Invented Sender",

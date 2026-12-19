@@ -123,7 +123,8 @@ every op without a lease.
 ## C4: adapter users, protocol version, and the adapter package
 
 Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
-`src/puppetroid/adapter.py`, `nix/module.nix`, `nix/package.nix`, `flake.nix`.
+`src/puppetroid/adapter/__init__.py`, `nix/module.nix`, `nix/package.nix`,
+`flake.nix`.
 
 - [x] Add the adapter option `user` and the group `puppetroid-adapters`, and give
       `owner.sock` to that group.
@@ -165,7 +166,7 @@ Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
 
 Files: `companion/`, a new `src/puppetroid/stream.py`,
 `src/puppetroid/companion.py`, `src/puppetroid/owner.py`,
-`src/puppetroid/socket.py`, `src/puppetroid/adapter.py`,
+`src/puppetroid/socket.py`, `src/puppetroid/adapter/__init__.py`,
 `src/puppetroid/config.py`, `nix/module.nix`, `nix/notifications-test.nix`.
 
 - [x] Add the device options `media.maxFileBytes`, `media.maxTotalBytes`, and

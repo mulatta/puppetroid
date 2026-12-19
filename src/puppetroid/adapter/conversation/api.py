@@ -13,9 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from puppetroid.messenger.feed import Feed
-from puppetroid.messenger.files import Files
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.feed import Feed
+from puppetroid.adapter.conversation.files import Files
+from puppetroid.adapter.conversation.model import (
     ALIAS,
     Access,
     App,
@@ -24,9 +24,15 @@ from puppetroid.messenger.model import (
     NotKept,
     StoredMessage,
 )
-from puppetroid.messenger.outbox import LIFETIME_S, clock_ms, counts, enqueue, item
-from puppetroid.messenger.status import Board, Up
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.outbox import (
+    LIFETIME_S,
+    clock_ms,
+    counts,
+    enqueue,
+    item,
+)
+from puppetroid.adapter.conversation.status import Board, Up
+from puppetroid.adapter.conversation.store import Store
 
 MAX_BODY = 65536
 MAX_DISCARDED = 16 * MAX_BODY

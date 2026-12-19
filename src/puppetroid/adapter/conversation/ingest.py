@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.model import (
     AccountMismatch,
     Kept,
     NotKept,
@@ -9,7 +9,7 @@ from puppetroid.messenger.model import (
     ParseFailure,
     Stored,
 )
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.store import Store
 
 
 def record(

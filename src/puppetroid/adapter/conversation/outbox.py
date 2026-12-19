@@ -1,7 +1,7 @@
 import sqlite3
 import time
 
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.model import (
     EXPIRED,
     NO_REPLY_TARGET,
     SESSION_ENDED,
@@ -14,7 +14,7 @@ from puppetroid.messenger.model import (
     ReplyTarget,
     State,
 )
-from puppetroid.messenger.store import GRANTED, Store
+from puppetroid.adapter.conversation.store import GRANTED, Store
 
 SENDS_PER_WINDOW = 10
 WINDOW_MS = 60_000

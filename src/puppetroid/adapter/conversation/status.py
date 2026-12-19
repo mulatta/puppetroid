@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from puppetroid.messenger.model import FailureReason
+from puppetroid.adapter.conversation.model import FailureReason
 
 type Counts = Mapping[FailureReason, int]
 type Finding = dict[str, str]

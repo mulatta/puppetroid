@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from puppetroid.messenger import outbox
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation import outbox
+from puppetroid.adapter.conversation.model import (
     Message,
     Outcome,
     OwnerLost,
@@ -12,8 +12,8 @@ from puppetroid.messenger.model import (
     ReplyTarget,
     State,
 )
-from puppetroid.messenger.outbox import Sender
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.outbox import Sender
+from puppetroid.adapter.conversation.store import Store
 
 EXECUTED = ReplyResult(Outcome.EXECUTED)
 NOT_CONNECTED = ReplyResult(Outcome.FAILED, "not_connected")

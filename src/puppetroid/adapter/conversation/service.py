@@ -8,10 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from puppetroid.adapter import Connection, Mismatch, Refused, connect
-from puppetroid.messenger.feed import Feed
-from puppetroid.messenger.files import MAX_FILE, MAX_TOTAL, Files, picture_type
-from puppetroid.messenger.ingest import record
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.feed import Feed
+from puppetroid.adapter.conversation.files import (
+    MAX_FILE,
+    MAX_TOTAL,
+    Files,
+    picture_type,
+)
+from puppetroid.adapter.conversation.ingest import record
+from puppetroid.adapter.conversation.model import (
     App,
     Cursor,
     Kept,
@@ -27,9 +32,9 @@ from puppetroid.messenger.model import (
     State,
     Stored,
 )
-from puppetroid.messenger.outbox import Sender, clock_ms
-from puppetroid.messenger.status import Board, Down, Finding, Up
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.outbox import Sender, clock_ms
+from puppetroid.adapter.conversation.status import Board, Down, Finding, Up
+from puppetroid.adapter.conversation.store import Store
 
 log = logging.getLogger(__name__)
 

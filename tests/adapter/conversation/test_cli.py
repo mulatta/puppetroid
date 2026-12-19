@@ -7,16 +7,16 @@ from pathlib import Path
 
 from fakeowner import APP, ingest, parse, posted
 
-from puppetroid.messenger.cli import database, files, main, parser
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.cli import database, files, main, parser
+from puppetroid.adapter.conversation.model import (
     AccountMismatch,
     Cursor,
     Kept,
     ParseFailure,
     Stored,
 )
-from puppetroid.messenger.outbox import enqueue, item
-from puppetroid.messenger.store import Store
+from puppetroid.adapter.conversation.outbox import enqueue, item
+from puppetroid.adapter.conversation.store import Store
 
 
 class ChatsCase(unittest.TestCase):

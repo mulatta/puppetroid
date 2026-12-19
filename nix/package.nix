@@ -26,8 +26,8 @@ python3Packages.buildPythonApplication {
         ])
         (
           lib.fileset.unions [
-            ../src/puppetroid/messenger
-            ../tests/messenger
+            ../src/puppetroid/adapter/conversation
+            ../tests/adapter/conversation
           ]
         );
   };

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from puppetroid.messenger.model import (
+from puppetroid.adapter.conversation.model import (
     ALIAS,
     Access,
     AccountMismatch,
