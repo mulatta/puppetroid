@@ -15,5 +15,12 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
     --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun
   quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal returnsToIdle
+  for m in as_coded target_cleared_on_removed; do
+    quint test outbox_test.qnt --main $m
+  done
+  quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
+    --invariants oncePerClientKey handedAtMostOnce outcomeMatchesPhone failedHasReason
+  quint verify outbox.qnt --main outbox_tlc --backend tlc \
+    --invariants oncePerClientKey handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason
   touch $out
 ''
