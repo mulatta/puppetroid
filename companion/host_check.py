@@ -7,8 +7,11 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
-RECEIVER = "puppetroid.companion/.TokenReceiver"
+CONTRACT = json.loads(Path(sys.argv[1]).read_text())
+RECEIVER = CONTRACT["broadcast"]["receiver"]
 TEST_APP = "puppetroid.testapp"
 TITLE = "퍼펫로이드 시험"
 TEXT = "안녕하세요, 답장해 주세요"
@@ -16,9 +19,37 @@ REPLY = "네, 잘 받았어요 👍"
 LATE_REPLY = "지워진 뒤의 답장"
 SHORTCUT = "friend-7"
 PICTURES = "content://puppetroid.testapp.pictures"
-MAX_LINE = 262144
+MAX_LINE = CONTRACT["max_line"]
 PIECE = 180000
 READ_TIMEOUT = 10
+SENT: list[dict] = []
+
+
+def example(sender: str, type: str) -> dict:
+    return next(m for m in CONTRACT[sender] if m["type"] == type)
+
+
+def shapes(messages: list[dict]) -> set[tuple[str, tuple[str, ...]]]:
+    found = set()
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            found.add((path, tuple(sorted(value))))
+            for name, inner in value.items():
+                if name not in CONTRACT["free_form"]:
+                    walk(inner, f"{path}.{name}")
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner, f"{path}[]")
+
+    for message in messages:
+        walk(message, message["type"])
+    return found
+
+
+def padded(message: dict, size: int) -> bytes:
+    line = json.dumps(message).encode()
+    return line[:-1] + b" " * (size - len(line)) + b"}\n"
 
 
 def adb(*args: str) -> str:
@@ -82,6 +113,7 @@ class Peer:
         line, _, self.buffer = self.buffer.partition(b"\n")
         assert len(line) < MAX_LINE, len(line)
         message = json.loads(line)
+        SENT.append(message)
         if message["type"] != "piece":
             return message
         assert message["stream"] not in self.streams, message["stream"]
@@ -135,8 +167,10 @@ class Host:
         return Peer(conn)
 
     def broadcast(self, token: str) -> None:
+        extras = CONTRACT["broadcast"]["extras"] | {"token": token}
         shell(
-            f"am broadcast -n {RECEIVER} --es token {token} --es address {self.address}"
+            f"am broadcast -n {RECEIVER} "
+            + " ".join(f"--es {name} {value}" for name, value in extras.items())
         )
 
     def connect(self) -> tuple[Peer, dict]:
@@ -148,7 +182,7 @@ class Host:
         assert hello is not None
         assert hello["type"] == "hello", hello
         assert hello["token"] == token, hello
-        assert hello["version"] == 3, hello
+        assert hello["version"] == example("companion", "hello")["version"], hello
         assert isinstance(hello["session"], str) and hello["session"], hello
         assert hello["dropped"] == 0, hello
         return peer, hello
@@ -195,7 +229,8 @@ def wait_for_log(line: str) -> None:
         time.sleep(1)
 
 
-def main(address: str) -> None:
+def main() -> None:
+    address = CONTRACT["broadcast"]["extras"]["address"]
     host = Host(address)
 
     print("a broadcast connects the companion, which says hello with the token")
@@ -390,5 +425,28 @@ def main(address: str) -> None:
     after = peer.until(picture_after(slow["seq"]))
     assert pictures(after) == [ready(pictures(after)[0]["id"], 994)], after
 
+    print("the companion takes every line the contract says the owner sends")
+    for message in CONTRACT["owner"]:
+        peer.write(message)
+    peer.run("c1", type="act", key="0|none", action=0)
 
-main(sys.argv[1])
+    print("a line of the size in the contract arrives, and a longer one closes")
+    peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE))
+    peer.run("c2", type="act", key="0|none", action=0)
+    peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE + 1))
+    try:
+        peer.drain(10)
+    except EOFError:
+        pass
+    else:
+        raise AssertionError("a line over the limit did not close the link")
+
+    print("the companion sends what the contract lists")
+    sent, listed = shapes(SENT), shapes(CONTRACT["companion"])
+    assert sent == listed, (
+        f"sent, not in the contract: {sorted(sent - listed)}; "
+        f"in the contract, never sent: {sorted(listed - sent)}"
+    )
+
+
+main()

@@ -20,6 +20,7 @@ python3Packages.buildPythonApplication {
     fileset =
       lib.fileset.difference
         (lib.fileset.unions [
+          ../wire
           ../pyproject.toml
           ../src
           ../tests

@@ -109,6 +109,6 @@ testers.runNixOSTest {
     machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
     machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
     machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
-    print(machine.succeed("python3 ${../companion/host_check.py} localabstract:puppetroid 2>&1"))
+    print(machine.succeed("python3 ${../companion/host_check.py} ${../wire/companion.json} 2>&1"))
   '';
 }

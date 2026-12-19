@@ -1,0 +1,121 @@
+{
+  "broadcast": {
+    "receiver": "puppetroid.companion/.TokenReceiver",
+    "extras": {
+      "token": "token",
+      "address": "localabstract:puppetroid"
+    }
+  },
+  "max_line": 262144,
+  "free_form": ["extras"],
+  "owner": [
+    { "type": "limits", "file": 16777216, "total": 67108864 },
+    { "type": "ack", "seq": 0 },
+    {
+      "type": "reply",
+      "id": "r1",
+      "key": "0|none",
+      "action": 0,
+      "text": "hi"
+    },
+    { "type": "act", "id": "a1", "key": "0|none", "action": 0 }
+  ],
+  "companion": [
+    {
+      "type": "hello",
+      "token": "token",
+      "session": "s1",
+      "version": 3,
+      "dropped": 0
+    },
+    { "type": "piece", "stream": "m1", "data": "aGk=" },
+    {
+      "type": "piece",
+      "stream": "m1",
+      "data": "IQ==",
+      "last": true,
+      "sha256": "c0ddd62c7717180e7ffb8a15bb9674d3ec92592e0b7ac7d1d5289836b4553be2"
+    },
+    {
+      "type": "posted",
+      "seq": 1,
+      "package": "puppetroid.testapp",
+      "key": "0|puppetroid.testapp|1|null|10001",
+      "tag": null,
+      "post_time": 1000,
+      "title": "title",
+      "text": "text",
+      "messages": [
+        {
+          "text": "text",
+          "time": 1000,
+          "sender": "sender",
+          "sender_key": "person-1",
+          "extras": {},
+          "media": null
+        },
+        {
+          "text": "picture",
+          "time": 1001,
+          "sender": "sender",
+          "sender_key": "person-1",
+          "extras": {},
+          "media": {
+            "uri": "content://puppetroid.testapp.pictures/3",
+            "mime": "image/",
+            "state": "ready",
+            "id": "m1",
+            "size": 3,
+            "sha256": "c0ddd62c7717180e7ffb8a15bb9674d3ec92592e0b7ac7d1d5289836b4553be2"
+          }
+        },
+        {
+          "text": "picture",
+          "time": 1002,
+          "sender": "sender",
+          "sender_key": "person-1",
+          "extras": {},
+          "media": {
+            "uri": "content://puppetroid.testapp.pictures/4",
+            "mime": "image/",
+            "state": "failed",
+            "reason": "too_large"
+          }
+        },
+        {
+          "text": "picture",
+          "time": 1003,
+          "sender": "sender",
+          "sender_key": "person-1",
+          "extras": {},
+          "media": {
+            "uri": "content://puppetroid.testapp.pictures/5",
+            "mime": "image/",
+            "state": "failed",
+            "reason": "unreadable",
+            "detail": "timeout"
+          }
+        }
+      ],
+      "truncated": 0,
+      "is_group": false,
+      "shortcut_id": null,
+      "shortcut_label": null,
+      "extras": {},
+      "actions": [{ "index": 0, "title": "reply", "inputs": ["reply"] }]
+    },
+    {
+      "type": "removed",
+      "package": "puppetroid.testapp",
+      "key": "0|puppetroid.testapp|1|null|10001",
+      "reason": "app"
+    },
+    { "type": "result", "id": "r1", "outcome": "executed" },
+    {
+      "type": "result",
+      "id": "a1",
+      "outcome": "failed",
+      "reason": "unknown key"
+    }
+  ]
+}

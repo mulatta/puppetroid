@@ -1,0 +1,169 @@
+import asyncio
+import base64
+import json
+import os
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from fakecompanion import FakeCompanion, Phone
+
+from puppetroid import companion
+from puppetroid.config import MediaLimits
+
+CONTRACT = json.loads(
+    (Path(__file__).resolve().parents[1] / "wire" / "companion.json").read_text()
+)
+SESSION = "s1"
+
+type Shape = tuple[str, tuple[str, ...]]
+
+
+def shapes(messages: list[dict[str, Any]]) -> set[Shape]:
+    found: set[Shape] = set()
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            found.add((path, tuple(sorted(value))))
+            for name, inner in value.items():
+                if name not in CONTRACT["free_form"]:
+                    walk(inner, f"{path}.{name}")
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner, f"{path}[]")
+
+    for message in messages:
+        walk(message, message["type"])
+    return found
+
+
+def examples(type: str) -> list[dict[str, Any]]:
+    return [m for m in CONTRACT["companion"] if m["type"] == type]
+
+
+async def received(phone: Phone) -> dict[str, Any]:
+    message = await phone.receive()
+    assert message is not None
+    return message
+
+
+def padded(message: dict[str, Any], size: int) -> bytes:
+    line = json.dumps(message).encode()
+    return line[:-1] + b" " * (size - len(line)) + b"}\n"
+
+
+class Owner(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
+        self.peer = FakeCompanion()
+        self.logged: list[str] = []
+        self.owner = companion.Companion("phone", self.logged.append)
+        running = asyncio.create_task(self.owner.run(self.peer.open))
+        self.addCleanup(running.cancel)
+
+    async def up(self) -> Phone:
+        phone = await self.peer.phone()
+        self.addCleanup(phone.close)
+        (hello,) = examples("hello")
+        phone.send(**hello | {"token": phone.token})
+        return phone
+
+    async def barrier(self, phone: Phone) -> None:
+        acting = asyncio.create_task(self.owner.act(SESSION, "k", 0))
+        request = await received(phone)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await acting, {"outcome": "executed"}, self.logged)
+
+    async def test_the_owner_sends_what_the_contract_lists(self):
+        phone = await self.up()
+        sent = [await received(phone)]
+        (posted,) = examples("posted")
+        phone.send(**posted)
+        sent.append(await received(phone))
+        self.owner.limit(MediaLimits(file=1, total=2))
+        sent.append(await received(phone))
+        for call, outcome in (
+            (self.owner.reply(SESSION, posted["key"], 0, "hi"), "executed"),
+            (self.owner.act(SESSION, posted["key"], 1), "failed"),
+        ):
+            running = asyncio.create_task(call)
+            request = await received(phone)
+            sent.append(request)
+            phone.send(type="result", id=request["id"], outcome=outcome)
+            await running
+        phone.close()
+        phone = await self.up()
+        sent += [await received(phone), await received(phone)]
+        self.assertEqual(shapes(sent), shapes(CONTRACT["owner"]))
+
+    async def test_the_owner_takes_what_the_contract_says_the_companion_sends(self):
+        (posted,) = examples("posted")
+        self.owner.feed.readers = {"reader": {posted["package"]}}
+        phone = await self.up()
+        await phone.receive()
+        for message in CONTRACT["companion"][1:]:
+            phone.send(**message)
+        await self.barrier(phone)
+        streams: dict[str, bytes] = {}
+        for piece in examples("piece"):
+            data = base64.b64decode(piece["data"])
+            streams[piece["stream"]] = streams.get(piece["stream"], b"") + data
+        ready = [
+            m["media"]["id"]
+            for m in posted["messages"]
+            if (m["media"] or {}).get("state") == "ready"
+        ]
+        self.assertTrue(ready)
+        for name in ready:
+            self.assertEqual(
+                self.owner.feed.media("reader", SESSION, posted["seq"], name),
+                streams[name],
+            )
+
+    async def test_a_line_of_the_contract_size_arrives_and_a_longer_one_closes(self):
+        phone = await self.up()
+        await phone.receive()
+        (removed,) = examples("removed")
+        phone.send_raw(padded(removed, CONTRACT["max_line"]))
+        await self.barrier(phone)
+        phone.send_raw(padded(removed, CONTRACT["max_line"] + 1))
+        self.assertTrue(await phone.closed())
+
+
+class FakeDevice:
+    def __init__(self) -> None:
+        self.reversed: tuple[str, str] | None = None
+        self.broadcast: tuple[str, ...] = ()
+        self.client = socket.socket(socket.AF_UNIX)
+
+    def reverse(self, remote: str, local: str) -> None:
+        self.reversed = (remote, local)
+
+    def shell_stdin(self, *args: str) -> None:
+        self.broadcast = args
+        assert self.reversed is not None
+        self.client.connect(self.reversed[1].removeprefix("localfilesystem:"))
+
+
+class Broadcast(unittest.IsolatedAsyncioTestCase):
+    async def test_the_owner_wakes_the_companion_as_the_contract_says(self):
+        device = FakeDevice()
+        self.addCleanup(device.client.close)
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
+        self.enterContext(mock.patch.object(companion, "connect", lambda name: device))
+        accepted = await companion.open_companion("phone", "t0ken")
+        accepted.close()
+        command, rest = device.broadcast[:4], device.broadcast[4:]
+        self.assertEqual(
+            command, ("am", "broadcast", "-n", CONTRACT["broadcast"]["receiver"])
+        )
+        extras = dict(zip(rest[1::3], rest[2::3], strict=True))
+        self.assertEqual(rest[::3], ("--es",) * len(extras))
+        expected = CONTRACT["broadcast"]["extras"]
+        self.assertEqual(extras, expected | {"token": "t0ken"})
+        assert device.reversed is not None
+        self.assertEqual(device.reversed[0], expected["address"])
