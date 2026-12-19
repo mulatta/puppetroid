@@ -12,7 +12,6 @@ module outbox {
   const MAX_SESSION: int
   const SENDS_PER_WINDOW: int
   const CLOCK_STEPS_BACK: bool
-  const KEEP_TARGET_ON_REMOVED: bool
   const STREAM: bool
 
   type Row = {
@@ -282,7 +281,7 @@ module outbox {
   action dismiss(ch: Chat, cancels: bool): bool = all {
     s.shown.get(ch),
     val w = { ...s, shown: s.shown.set(ch, false), canceled: s.canceled.set(ch, cancels) }
-    s' = if (KEEP_TARGET_ON_REMOVED or not(s.linkUp and s.socket == "up")) w
+    s' = if (not(s.linkUp and s.socket == "up")) w
       else { ...w, chats: s.chats.set(ch, { ...s.chats.get(ch), target: NO_TARGET }) },
   }
 
@@ -482,7 +481,6 @@ module outbox_code {
     MAX_SESSION = 2,
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = true,
-    KEEP_TARGET_ON_REMOVED = true,
     STREAM = true,
   ).*
 }
@@ -497,7 +495,6 @@ module outbox_tlc {
     MAX_SESSION = 1,
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = false,
-    KEEP_TARGET_ON_REMOVED = true,
     STREAM = false,
   ).*
 }

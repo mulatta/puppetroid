@@ -175,6 +175,8 @@ class Service:
                                 parse_failures=Counter(status.parse_failures)
                                 + Counter([reason]),
                             )
+                case "removed":
+                    store.forget_target(event["session"], event["key"])
                 case "dropped":
                     status = replace(status, dropped=status.dropped + event["count"])
             self.board.post(status)

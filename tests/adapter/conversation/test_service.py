@@ -128,6 +128,41 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         await self.eventually(lambda: (SESSION, seq) in self.owner.acks)
 
 
+class Removed(ServiceCase):
+    def remove(self, session=SESSION, key="invented-key-2002"):
+        self.owner.tell(
+            {"event": "removed", "session": session, "key": key, "reason": "user"}
+        )
+
+    def can_reply(self):
+        return {
+            chat.chat_id: chat.can_reply for chat in self.store.allowed_chats("first")
+        }
+
+    async def test_reply_after_its_notification_is_removed_waits_for_the_next(self):
+        self.serve()
+        await self.live()
+        self.remove()
+        await self.eventually(lambda: self.can_reply() == {"2002": False})
+        waiting = self.answer("invented answer", "key-1")
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.shown(waiting), (State.QUEUED, "no_reply_target"))
+        self.assertEqual(self.owner.replies, [])
+        self.owner.post(posted(2, 3002))
+        await self.eventually(lambda: self.shown(waiting)[0] is State.EXECUTED)
+        self.assertEqual(len(self.owner.replies), 1)
+
+    async def test_removal_of_another_notification_keeps_the_target(self):
+        self.serve()
+        await self.live()
+        await self.live(2, 3002, "2003")
+        self.remove(key="invented-key-2003")
+        self.remove(session="invented-older-session")
+        await self.eventually(lambda: self.can_reply() == {"2002": True, "2003": False})
+        sent = self.answer("invented answer", "key-1")
+        await self.eventually(lambda: self.shown(sent)[0] is State.EXECUTED)
+
+
 class Start(ServiceCase):
     async def test_it_waits_for_the_phone_before_it_subscribes(self):
         self.serve()

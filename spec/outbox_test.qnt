@@ -8,7 +8,6 @@ module as_coded {
     MAX_SESSION = 2,
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = true,
-    KEEP_TARGET_ON_REMOVED = true,
     STREAM = true,
   ).* from "./outbox"
 
@@ -112,12 +111,28 @@ module as_coded {
       .then(reconnect)
       .expect(and { s.rows.get(0).state == "unknown", not(unknownOnlyIfReachedPhone) })
 
-  run dismissedTargetRejectsEachReplyTest =
+  run dismissedTargetWaitsTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(dismiss("x1", true))
+      .then(pick)
+      .expect(and { s.rows.get(0).state == "queued", shownReason(s, s.rows.get(0)) == "no_reply_target" })
+      .then(notify("x1"))
+      .then(pick)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", noRejectedReply, safety })
+
+  run removalWhileTheLinkIsDownStillRejectsEachReplyTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
       .then(post("c1", "x1", "k2", "t1"))
+      .then(linkDown)
       .then(dismiss("x1", true))
+      .then(linkUpAgain(false))
       .then(pick)
       .then(call)
       .then(phoneActs(Q0))
@@ -132,17 +147,6 @@ module as_coded {
         s.rows.get(1).reason == "rejected",
         not(atMostOneRejectedPerChat),
       })
-
-  run dismissedNotificationStillTakesReplyTest =
-    init
-      .then(notify("x1"))
-      .then(post("c1", "x1", "k1", "t1"))
-      .then(dismiss("x1", false))
-      .then(pick)
-      .then(call)
-      .then(phoneActs(Q0))
-      .then(commit)
-      .expect(and { s.rows.get(0).state == "executed", not(s.shown.get("x1")) })
 
   run companionRestartHoldsEveryReplyTest =
     init
@@ -217,32 +221,4 @@ module as_coded {
       .then(post("c2", "x2", "k1", "t1"))
       .then(pick)
       .expect(and { s.rows.get(1).state == "queued", not(rateLimitIsPerClient) })
-}
-
-module target_cleared_on_removed {
-  import outbox(
-    FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
-    CLIENTS = Set("c1", "c2"),
-    KEYS = Set("k1", "k2"),
-    TEXTS = Set("t1", "t2"),
-    MAX_ITEMS = 3,
-    MAX_SESSION = 2,
-    SENDS_PER_WINDOW = 1,
-    CLOCK_STEPS_BACK = false,
-    KEEP_TARGET_ON_REMOVED = false,
-    STREAM = true,
-  ).* from "./outbox"
-
-  run dismissedTargetWaitsTest =
-    init
-      .then(notify("x1"))
-      .then(post("c1", "x1", "k1", "t1"))
-      .then(dismiss("x1", true))
-      .then(pick)
-      .then(notify("x1"))
-      .then(pick)
-      .then(call)
-      .then(phoneActs({ id: 0, chat: "x1", session: 0 }))
-      .then(commit)
-      .expect(and { s.rows.get(0).state == "executed", noRejectedReply })
 }

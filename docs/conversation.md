@@ -96,6 +96,11 @@ outbox through the owner's `notifications.reply`. The API serves the clients.
 - A notification that cannot be read, entries that were left out, and events
   that the owner dropped are counted and reported with `health.report`
   without their text or IDs.
+- A `removed` event for the notification that a chat's replies go through
+  takes that reply target away, so replies to the chat wait with
+  `no_reply_target` until its next notification instead of going to a
+  notification that the phone no longer shows. A removal while the owner link
+  is down is not seen, and replies then still go to the old notification.
 - A file that an entry offers is read from the owner only for an allowed chat
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over

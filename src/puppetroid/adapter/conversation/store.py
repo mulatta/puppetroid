@@ -418,6 +418,13 @@ class Store:
         ).fetchone()
         return chat if row is None else row["chat_id"]
 
+    def forget_target(self, session: str, key: str) -> None:
+        self.db.execute(
+            "UPDATE chats SET reply_session = NULL, reply_key = NULL,"
+            " reply_action = NULL WHERE reply_session = ? AND reply_key = ?",
+            (session, key),
+        )
+
     def set_alias(self, chat_id: str, alias: str | None) -> bool:
         if alias is not None and not ALIAS.fullmatch(alias):
             raise ValueError(alias)
