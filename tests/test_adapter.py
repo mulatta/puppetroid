@@ -13,6 +13,7 @@ from puppetroid.adapter import (
     MAX_REQUEST,
     Connection,
     Mismatch,
+    NotSent,
     Refused,
     UnknownProtocol,
     connect,
@@ -284,6 +285,19 @@ class Events(Owner):
             with self.assertRaises(ConnectionError):
                 await asyncio.wait_for(connection.event(), WAIT)
         with self.assertRaises(ConnectionError):
+            await asyncio.wait_for(connection.call("device.wait_ready"), WAIT)
+
+    async def test_only_a_request_after_the_end_is_known_unsent(self):
+        async def owner(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            await reader.readline()
+
+        connection = await self.connected(owner)
+        with self.assertRaises(ConnectionError) as written:
+            await asyncio.wait_for(connection.call("device.wait_ready"), WAIT)
+        self.assertNotIsInstance(written.exception, NotSent)
+        with self.assertRaises(NotSent):
             await asyncio.wait_for(connection.call("device.wait_ready"), WAIT)
 
 

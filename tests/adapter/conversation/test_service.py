@@ -549,7 +549,7 @@ class Reconnect(ServiceCase):
             ["invented first", "invented second"],
         )
 
-    async def test_only_the_reply_in_flight_is_unknown_after_the_socket_is_lost(self):
+    async def test_reply_that_meets_an_ended_socket_is_queued_again(self):
         ingest(self.store, posted(1, 3001))
         self.store.allow("2002")
         in_flight = self.answer("invented first", "key-1")
@@ -563,8 +563,9 @@ class Reconnect(ServiceCase):
         await asyncio.to_thread(
             send_until_lost, self.database, owner, self.wake, Feed(), 0.01
         )
-        self.assertEqual(self.shown(in_flight)[0], State.UNKNOWN)
+        self.assertEqual(self.shown(in_flight), (State.QUEUED, "not_connected"))
         self.assertEqual(self.shown(behind)[0], State.QUEUED)
+        self.assertEqual(self.owner.replies, [])
 
 
 class Send(ServiceCase):

@@ -9,7 +9,6 @@ module as_coded {
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = true,
     KEEP_TARGET_ON_REMOVED = true,
-    UNKNOWN_ON_ENDED_SOCKET = true,
     STREAM = true,
   ).* from "./outbox"
 
@@ -89,7 +88,7 @@ module as_coded {
       .then(reconnect)
       .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).ran == 1, safety })
 
-  run endedSocketGivesUnknownTest =
+  run endedSocketRequeuesTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
@@ -98,9 +97,10 @@ module as_coded {
       .then(call)
       .then(commit)
       .expect(and {
-        s.rows.get(0).state == "unknown",
-        s.rows.get(0).ran == 0,
-        not(unknownOnlyIfReachedPhone),
+        s.rows.get(0).state == "queued",
+        s.rows.get(0).reason == "not_connected",
+        unknownOnlyIfReachedPhone,
+        safety,
       })
 
   run crashBeforeCallGivesUnknownTest =
@@ -222,7 +222,6 @@ module target_cleared_on_removed {
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = false,
     KEEP_TARGET_ON_REMOVED = false,
-    UNKNOWN_ON_ENDED_SOCKET = false,
     STREAM = true,
   ).* from "./outbox"
 
@@ -238,14 +237,4 @@ module target_cleared_on_removed {
       .then(phoneActs({ id: 0, chat: "x1", session: 0 }))
       .then(commit)
       .expect(and { s.rows.get(0).state == "executed", noRejectedReply })
-
-  run endedSocketRequeuesTest =
-    init
-      .then(notify("x1"))
-      .then(post("c1", "x1", "k1", "t1"))
-      .then(socketDrops)
-      .then(pick)
-      .then(call)
-      .then(commit)
-      .expect(and { s.rows.get(0).state == "queued", unknownOnlyIfReachedPhone })
 }

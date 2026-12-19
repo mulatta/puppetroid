@@ -184,7 +184,11 @@ The response carries `Store-Generation`. A client keeps it beside its `seq`
 and starts again at `after=0` when it changes.
 
 An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
-state is `queued`, `sending`, `executed`, `failed`, or `unknown`. A repeated
+state is `queued`, `sending`, `executed`, `failed`, or `unknown`. `unknown`
+means the reply was written to the owner and no outcome came back, so it may
+have reached the phone. A reply that the service could not write, because
+the owner connection had already ended, goes back to `queued` with
+`not_connected` and leaves again later. A repeated
 `client_key` with the same chat and text returns the existing item, and an
 alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the

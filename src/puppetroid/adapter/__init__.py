@@ -27,6 +27,10 @@ class Mismatch(Exception):
     pass
 
 
+class NotSent(ConnectionError):
+    pass
+
+
 class Connection:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.device: str | None = None
@@ -82,7 +86,7 @@ class Connection:
                 f"the {MAX_REQUEST} that the owner reads"
             )
         if self._ended is not None:
-            raise ConnectionError(self._ended)
+            raise NotSent(self._ended)
         waiting = self._responses[id] = asyncio.get_running_loop().create_future()
         try:
             self._writer.write(line + b"\n")

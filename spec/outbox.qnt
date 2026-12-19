@@ -13,7 +13,6 @@ module outbox {
   const SENDS_PER_WINDOW: int
   const CLOCK_STEPS_BACK: bool
   const KEEP_TARGET_ON_REMOVED: bool
-  const UNKNOWN_ON_ENDED_SOCKET: bool
   const STREAM: bool
 
   type Row = {
@@ -225,10 +224,7 @@ module outbox {
 
   action call: bool = all {
     s.sender.phase == "claimed",
-    if (s.socket == "ended")
-      s' = if (UNKNOWN_ON_ENDED_SOCKET) s.answer("unknown", "")
-        else s.answer("failed", "not_connected")
-    else if (not(s.linkUp)) s' = s.answer("failed", "not_connected")
+    if (s.socket == "ended" or not(s.linkUp)) s' = s.answer("failed", "not_connected")
     else if (s.sender.target != s.session) s' = s.answer("failed", "session_ended")
     else {
       val i = s.sender.id
@@ -485,7 +481,6 @@ module outbox_code {
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = true,
     KEEP_TARGET_ON_REMOVED = true,
-    UNKNOWN_ON_ENDED_SOCKET = true,
     STREAM = true,
   ).*
 }
@@ -501,7 +496,6 @@ module outbox_tlc {
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = false,
     KEEP_TARGET_ON_REMOVED = true,
-    UNKNOWN_ON_ENDED_SOCKET = true,
     STREAM = false,
   ).*
 }

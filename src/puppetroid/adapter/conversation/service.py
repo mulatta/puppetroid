@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from puppetroid.adapter import Connection, Mismatch, Refused, connect
+from puppetroid.adapter import Connection, Mismatch, NotSent, Refused, connect
 from puppetroid.adapter.conversation.feed import Feed
 from puppetroid.adapter.conversation.files import (
     MAX_FILE,
@@ -17,6 +17,7 @@ from puppetroid.adapter.conversation.files import (
 )
 from puppetroid.adapter.conversation.ingest import record
 from puppetroid.adapter.conversation.model import (
+    NOT_CONNECTED,
     App,
     Cursor,
     Kept,
@@ -77,6 +78,9 @@ class SocketOwner:
         )
         try:
             result = asyncio.run_coroutine_threadsafe(call, self._loop).result()
+        except NotSent:
+            self.lost.set()
+            return ReplyResult(Outcome.FAILED, NOT_CONNECTED)
         except (ConnectionError, concurrent.futures.CancelledError) as e:
             self.lost.set()
             raise OwnerLost from e
