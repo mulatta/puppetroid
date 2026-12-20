@@ -857,7 +857,8 @@ The socket takes one JSON object per line in each direction. A request is
 to 128 characters that the owner does not read and copies into the request's
 [audit record](#the-audit). A caller puts there the ID of the item in its own
 store that the request concerns, such as `outbox:57`. Any other `ref` is an
-error.
+error. `call` of `puppetroid.adapter` sends it as `ref`, and
+[the chat core](chat.md) sends `outbox:<id>` with each reply.
 
 The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
 user, the users in `operators`, and the `user` of each registered adapter.
@@ -905,6 +906,7 @@ joins.
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
 | `phone.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
+| `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
@@ -1979,8 +1981,9 @@ two places:
   neither a process per record, as `systemd-cat` would, nor a library.
 
 A line that is removed or changed breaks the chain at the record after it.
-The last line of the newest file has no record after it, so its removal does
-not show. A record that cannot be written to one place is still written to the
+The last line of the newest file has no record after it, so only the owner,
+which holds the last record it wrote, sees its removal, and only until it
+restarts. A record that cannot be written to one place is still written to the
 other, and the owner logs the failure. A power loss can cut the last record
 short. When the newest file ends in a line that is not a record, the owner
 cuts that line off, logs how many bytes it dropped, and goes on from the
@@ -1988,6 +1991,49 @@ record before it, so a lost power supply does not keep the phone's adapters
 down. Root on the host can still
 reach the adb server's socket and stop the owner, and the records show such
 an act only as a gap.
+
+#### Checking the audit
+
+Only the owner's user reads the files, and the hash key is a credential of
+the owner's unit. Two ops let root and the operators check the files and
+search them through the owner, so the files and the key stay closed to
+everyone else. A group that could read them would let an operator read
+every record and the key itself, and hash numbers without a record of it.
+Through the owner, each check and each search is a record. Only a CLI peer
+gets an answer, and an adapter gets an error.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `audit.verify` | None | `intact`: whether the chain holds. When it holds, `first` and `last`, the first and the last id in the files, and `deleted_before`, whether the first record follows a month that the retention deleted. When it does not, `id`, the first id that was removed or changed, and `why` |
+| `audit.find` | `value`: a number or a text | `hash`: the keyed hash of `value`. `found`: the number of records that name it. Before the result, an event `{"event": "record", "line": …}` for each record, with its line as the file holds it |
+
+- `audit.verify` reads the files of the months kept, in order, up to the
+  record that the owner wrote last when the request came, and checks that
+  line against that record too. A record whose `prev` is not the hash of the
+  line before it shows that the line before it was changed, when the two ids
+  follow each other, or else that the ids between them are missing. A line
+  that is not a JSON record is named by the id after the last good one.
+- The first record in the files points to a line that the retention deleted.
+  That is no break when the record lies in the oldest month that the
+  retention keeps, the third month before the newest file. In a later month
+  it is a break, because the retention keeps the month of the line that it
+  points to. So when the owner wrote nothing in the oldest month that the
+  retention keeps, the start of the files shows a break until that month
+  ages out. A cut of the first lines of the
+  oldest file looks the same as the retention, and `audit.verify` cannot
+  tell the two apart.
+- `audit.find` hashes `value` as a record does and returns each line in
+  which that hash stands as a JSON string, in any field: the `address` of
+  `sms.send`, the `text` of a reply or of typed text, a selector, or a word of
+  an adb command. A number finds the `sms.send` records to it. A reply
+  through a notification names the notification's `key` and the text, not
+  the chat, so its text finds it and a chat ID does not.
+- The record of `audit.find` holds `value` as its keyed hash, like a private
+  argument of any op, so a later search for the same value lists the searches
+  before it. `puppetroid audit find` reads the value on standard input, so it
+  stays out of shell history and the process list.
+- Both ops read the files in a thread, and the socket goes on serving while
+  they run.
 
 ### Adapters
 
@@ -2138,6 +2184,8 @@ not know.
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid phone <device> shell -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
+| `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
@@ -2151,6 +2199,10 @@ The owner does not serve these commands yet. See
 [Open decisions](#open-decisions).
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
+
+`phone`, `audit verify`, and `audit find` take `--socket`. When no owner
+answers on the socket, they say that the owner is not running and exit 1.
+There is no command that lists records, because the log stack does that.
 
 When the phone answers with text that puppetroid cannot read, such as a
 `zen_mode` of `null` or a SurfaceFlinger dump with no display, the CLI prints

@@ -136,7 +136,7 @@ class Channel(Protocol):
     def receive(self, store: Store) -> AsyncGenerator[News]: ...
     async def committed(self, store: Store) -> None: ...
     async def report(self, findings: list[Finding]) -> None: ...
-    def send(self, store: Store, chat_id: str, text: str) -> SendResult: ...
+    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult: ...
 ```
 
 `receive` yields what the channel heard, one value at a time:
@@ -153,6 +153,12 @@ class Channel(Protocol):
 
 After it stored a `Batch`, `Changed` or `Lost`, the core calls `committed`,
 and `chat.notification` acknowledges its cursor to the owner there.
+
+The core gives `send` the `ref` `outbox:<id>` of the outbox item, and the
+channel passes it to the owner with the op that sends, so the owner's
+[audit record](design.md#the-audit) of the reply names the item.
+`chat.notification` passes it to `notifications.reply`. With the item's ID,
+`outbox show` prints what was sent and where.
 
 `send` returns the outcome that the outbox records:
 
@@ -185,8 +191,10 @@ socket)` connects to the owner and connects again when the link breaks.
 caller reports its findings with `report` between `Ready` and the
 subscription, and calls `ack(session, seq)` once it stored a notification.
 The library sends each place once per connection. `reply`, `act` and
-`media` wrap the owner's ops of the same names. They raise `NotSent` when no
-connection is up, so the caller decides what a lost link means for it.
+`media` wrap the owner's ops of the same names, and `reply` takes the `ref`
+that the owner records. They raise `NotSent` when no connection is up, so
+the caller decides what a lost link means for it. `sms.send` of
+`puppetroid.adapter.sms` takes a `ref` too.
 
 ## Chats, senders, aliases, and clients
 
@@ -202,6 +210,7 @@ The `chats` command on the host decides what the API serves.
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
 | `chats client <chat> <client>` | Gives the chat to one client of the API |
+| `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names |
 | `account reset` | Empties the store and the files while the service is stopped |
 
 A client is served a message when the chat is allowed, the chat is the

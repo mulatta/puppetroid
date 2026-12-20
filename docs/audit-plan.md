@@ -165,23 +165,29 @@ The log stack already lists and filters records, so the command does only what
 the log stack cannot: check the chain, and find a number or a text, which needs
 the hash key that only the host holds.
 
-- [ ] Depends on: A1.
-- [ ] Builds: every socket request accepts the optional `ref`, which A1
+- [x] Depends on: A1.
+- [x] Builds: every socket request accepts the optional `ref`, which A1
       records; `puppetroid.adapter` passes it; the chat core sends
-      `outbox:<id>` with each reply and `sms.send`.
-- [ ] Builds: `puppetroid audit verify` checks the chain across the months
+      `outbox:<id>` with each reply and `sms.send`. The chat core has no SMS
+      channel before S6, so for now only `sms.send` of the library takes
+      `ref`.
+- [x] Builds: `puppetroid audit verify` checks the chain across the months
       kept and names the first bad id. `puppetroid audit find` reads a number
       or a text on standard input, computes its keyed hash on the host, and
       prints the records that name it. Both run for root and for an
       operator (A4).
-- [ ] Result: from a record of a reply, the operator finds the reply's text
+- [x] Result: from a record of a reply, the operator finds the reply's text
       and chat in the adapter's store with the adapter's CLI.
-- [ ] Unit: a reply through the chat core is recorded with its outbox id;
+- [x] Unit: a reply through the chat core is recorded with its outbox id;
       `puppetroid audit` finds a record by a number; a broken chain is
-      reported with the first bad id.
-- [ ] Live: in a VM, a reply through the test adapter is found by
-      `puppetroid audit` and its `ref` names the outbox item that holds it.
-- [ ] Perf: none beyond A1.
+      reported with the first bad id; the months that the retention deleted
+      are no break; an adapter cannot call the ops; the value given to
+      `find` reaches neither sink.
+- [x] Live: in a VM, a reply through the test adapter is found by
+      `puppetroid audit find` with its text, and its `ref` names the outbox
+      item that holds it. A reply names no chat ID, so the chat ID finds
+      nothing. See [Open](#open).
+- [x] Perf: none beyond A1.
 
 ## A4: maintenance ops and operators for the CLI
 
@@ -253,7 +259,7 @@ notifications or take replies.
       the adb server: a line in the operator's instructions, proposed to the
       operator, not edited by the agent.
 - [ ] Live, after the operator deploys pint: the records appear in
-      VictoriaLogs; `puppetroid audit` on pint verifies the chain.
+      VictoriaLogs; `puppetroid audit verify` on pint verifies the chain.
 
 ## A7: a companion link no app can close
 
@@ -276,7 +282,7 @@ owner also took more than two minutes to see a dead link.
 | Task that needs root today | Without root |
 | --- | --- |
 | Looking at the phone (`settings`, `dumpsys`) | `puppetroid phone <device> shell` as an operator (A4) |
-| Reading the audit | `puppetroid audit` as an operator (A3) |
+| Checking and searching the audit | `puppetroid audit verify` and `find` as an operator (A3) |
 | Reading an adapter's store | the adapter's CLI as an operator (A4) |
 | Stopping, starting and restarting an adapter, `account reset` | `systemctl` and the adapter's CLI as an operator, allowed by a polkit rule |
 | Reading the logs | the `systemd-journal` group, or the log stack |
@@ -346,3 +352,8 @@ from the discussion:
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.
+- A reply through a notification is recorded with the notification's `key`
+  and its text, and `ref` names the outbox item, but no field names the chat.
+  `puppetroid audit find` with a chat ID therefore finds no reply. A request
+  field that the owner records as a keyed hash, such as the chat ID, would
+  close that. It is not decided.
