@@ -54,6 +54,10 @@ let
 
     OPS["test.call"] = test_call
     OPS["test.shell"] = test_shell
+    from .audit import ARGS, PLAIN
+
+    ARGS["test.call"] = {"method": PLAIN, "params": PLAIN, "timeout": PLAIN}
+    ARGS["test.shell"] = {"script": PLAIN}
   '';
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
@@ -154,14 +158,17 @@ testers.runNixOSTest {
 
   testScript = ''
     import datetime as dt
-    import json
     import shlex
+
+    ${builtins.readFile ./audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     setting = f"{adb} shell settings get global puppetroid_test"
     installed = f"{adb} shell pm list packages ${testPackage}"
     info = ["test.call", {"method": "deviceInfo", "params": []}]
     ended = "run ended with 0 finding(s)"
+    answered = []
+    started = []
 
     def swipe(steps, timeout=60):
         return ["test.call", {"method": "swipe", "params": [40, 300, 280, 300, steps], "timeout": timeout}]
@@ -196,9 +203,11 @@ testers.runNixOSTest {
         for answer in batch:
             print(json.dumps(answer, ensure_ascii=False))
         assert not unexpected, unexpected
+        answered.extend(batch)
         return batch
 
     def start_adapter(name, *steps):
+        started.append(name)
         machine.succeed(f"systemd-run --unit={name} -p User=test-adapter -p StandardOutput=file:/run/{name}.jsonl lease-adapter {shlex.quote(json.dumps(steps))}")
 
     def answers(name, count):
@@ -437,5 +446,15 @@ testers.runNixOSTest {
         machine.sleep(3)
         assert screen() == before
         assert "auncher" in front()
+
+    with subtest("the audit holds one record per answered request, and its chain verifies"):
+        def ran():
+            files = " ".join(f"/run/{name}.jsonl" for name in started)
+            printed = machine.succeed(f"cat {files}")
+            later = [json.loads(line) for line in printed.splitlines() if line.startswith("{")]
+            return Counter(answer["op"] for answer in answered + later)
+
+        typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글"]
+        check_audit(machine, "adapter:test", ran, {"op", "lease", "run"}, typed)
   '';
 }

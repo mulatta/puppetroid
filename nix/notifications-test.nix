@@ -147,8 +147,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
-    import hashlib
-    import json
+    ${builtins.readFile ./audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     events = "/var/lib/test-adapter/events.jsonl"
@@ -411,5 +410,12 @@ testers.runNixOSTest {
         p95 = latencies[94]
         print(f"post to adapter: median {latencies[49]:.3f} s, p95 {p95:.3f} s")
         assert p95 <= 1.0, f"p95 {p95:.3f} s is above 1 second"
+
+    with subtest("the audit holds one record per request of the test adapter, and its chain verifies"):
+        def called():
+            lines = machine.succeed(f"jq -c 'select(.called) | .called' {events}").split()
+            return Counter(json.loads(line) for line in lines)
+
+        check_audit(machine, "adapter:test", called, {"op", "link", "run"}, ["답장 확인"])
   '';
 }

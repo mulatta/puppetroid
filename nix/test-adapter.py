@@ -31,8 +31,18 @@ async def read(connection, posted):
     await connection.call("notifications.ack", session=at[0], seq=at[1])
 
 
+def counted(call):
+    async def counting(op, **args):
+        record({"called": op})
+        return await call(op, **args)
+
+    return counting
+
+
 async def main():
+    record({"called": "hello"})
     connection = await connect("test")
+    connection.call = counted(connection.call)
     await connection.call("device.wait_ready")
     await connection.call("notifications.subscribe")
     record({"subscribed": time.time()})
