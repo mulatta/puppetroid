@@ -1913,10 +1913,12 @@ The fields of an `adb` record:
 - `parent` is the id of the earlier record that the command ran under: the
   `start` of its reconcile run, the `opened` record of the lease whose op ran
   it, or the `ended` record of the lease whose end stopped the uiautomator
-  server and pressed home. A command that opens the companion link or checks
-  the panel between runs has no parent.
+  server and pressed home. A command that opens the companion link, checks
+  the panel between runs, or runs for `phone.shell` has no parent. The
+  `maintenance` record of a `phone.shell` lists its commands in `adb`, and
+  they are never counted as repeats.
 
-  Which words of a command are private is in `COMMANDS` of
+  Which words of a shell command are private is in `COMMANDS` of
   `src/puppetroid/audit.py`, by the words the command starts with. A private
   word is recorded as its keyed hash:
 
@@ -1924,10 +1926,13 @@ The fields of an `adb` record:
   | --- | --- |
   | `cmd wifi add-suggestion` | The network's name and passphrase |
   | `cmd wifi remove-suggestion` | The network's name |
-  | `am broadcast -n` | The token that the companion answers with |
+  | `am broadcast` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
 
-  `ADB` names each method of `Adb` that runs a command and says whether its
-  words are looked up in `COMMANDS`. A test fails when a method has no row.
+  `ADB` names each method of `Adb` that runs a command, `run_shell` of
+  `phone.shell` among them, and says whether its words are plain, looked up
+  in `COMMANDS`, or private by position. `reverse` and `unreverse` record the
+  link's address as its keyed hash, the same hash as in the broadcast, so a
+  reverse can be tied to its link. A test fails when a method has no row.
   The owner never types text with `input text`, so no command carries a
   message.
 - `count`, `first` and `last` are on a record of repeats. A command is a
