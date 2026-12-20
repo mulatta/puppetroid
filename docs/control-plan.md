@@ -1,0 +1,155 @@
+# Plan: scripts and agents on the phone
+
+At the end, an operator drives a phone from a script on their own machine, and
+an agent drives it through MCP, and both go through the owner's ops as an
+adapter does: each call is one op, one audit record, inside a lease. The owner
+runs no one's code. The ops are a written contract with a version, and a model
+checks that writes to one device never overlap, whoever sends them.
+
+```text
+ operator: puppetroid run ──┐
+ operator: puppetroid shell ─┤  (device.shell: maintenance only)
+ adapter library ────────────┼─▶ owner.sock ─▶ owner ─▶ phone
+ MCP adapter ────────────────┘        one op = one record
+```
+
+`puppetroid shell` stays the operator's tool for looking at the phone and for
+repairs. Scripts and agents never send shell commands: what they need and the
+ops lack becomes an op. There is no separate HTTP API for the screen: the chat
+API exists for chats, and MCP serves the screen.
+
+This plan follows [audit-plan.md](audit-plan.md). S6 and S7 of
+[chat-plan.md](chat-plan.md) may run beside it once R1 lands.
+
+## Decisions
+
+- **Op names stay as they are on the wire.** Ops are `group.verb`
+  (`app.start`, `input.tap`); the client functions are named the way
+  [uiautomator2](https://github.com/openatx/uiautomator2)'s client is
+  (`d.app_start`, `d(text=...).click()`) and translate. The two layers do not
+  need the same names. `phone.shell` becomes `device.shell`, with the old name
+  accepted for a while.
+- **uiautomator2's client is not used.** It reaches the phone through adb and
+  its server's shell method, outside the owner and its lease. Its device-side
+  server is already the one the owner drives.
+- **One function, one op.** No op runs several steps: a batch would be one
+  record for many actions, and the permission of its weakest step would cover
+  all. Ops on one device already run one at a time.
+- **Selectors keep the owner's keys** (`text`, `desc`, `res_id`, `class`,
+  `package`, `index`); the client maps uiautomator2's (`description`,
+  `resourceId`, `className`, `packageName`, `instance`) onto them and refuses
+  what the ops do not support.
+- **`puppetroid run`** is the name: one line with `-c`, a script on standard
+  input, or a file. `shell` runs in the phone's shell; `run` runs puppetroid's
+  functions.
+
+## Order
+
+| ID | Change | Depends on |
+| --- | --- | --- |
+| R0 | observe, plan and apply through the owner; help text; `device.shell` | |
+| R1 | The owner socket's contract, its version, and a model of the ops on one device | R0 |
+| R2 | Operator leases and `puppetroid run` | R1 |
+| R3 | The ops scripts miss | R2 |
+| R4 | An MCP adapter over the same ops | R2 |
+
+R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
+
+## R0: every operator command through the owner
+
+- [ ] CLI-only ops `device.observe`, `device.plan` and `device.reconcile`;
+      `observe`, `plan` and `apply` use them, and `--direct` runs only while the
+      owner is stopped.
+- [ ] A reconcile asked for and the periodic one never run at once on a
+      device.
+- [ ] `phone.shell` renamed `device.shell`, the old name accepted.
+- [ ] Help for every command and option; `adapter-cli` hidden; adapter
+      wrappers found on `PATH` listed; an adapter named like a built-in command
+      refused by the module.
+
+## R1: the contract and the model
+
+Today the ops live in `socket.py` and `audit.py`, and who may call each one is
+spread over checks in their handlers (`bound`, `cli_only`, `listening`,
+`texting`). `wire/` holds contracts for the companion and the uiautomator
+server, not for `owner.sock`.
+
+- [ ] Builds: `wire/owner.json`, one entry per op: its arguments and types,
+      which peers may call it (adapter, adapter with a `requires` entry, CLI),
+      whether it needs a lease or the device's write turn, and the audit rule of
+      each argument. A test fails when the handlers, the `ARGS` table or the
+      permission checks disagree with it.
+- [ ] Builds: a protocol version in the contract; `hello` already carries the
+      adapter's. A CLI request carries it too, so an old CLI against a new
+      owner fails with a message, not with a missing op.
+- [ ] Builds: `spec/write_turn.qnt` grows to the peers of today and of R2:
+      adapters with leases, the periodic and the requested reconcile,
+      `device.shell`, and operator leases. The invariant stays "one write on a
+      device at a time". The model reads the contract's table of which op needs
+      the turn.
+- [ ] Result: the model decides whether `device.shell`, which today takes no
+      turn, may interleave with a lease's taps. If not, it takes the turn.
+- [ ] Unit: contract and code agree; a new op without an entry fails.
+
+## R2: operator leases and `puppetroid run`
+
+- [ ] Builds: a CLI peer opens a lease and calls the screen and notification
+      ops inside it. An operator has no `requires`; `device.shell` already gives
+      more. An operator lease waits its turn like an adapter's and has no
+      priority.
+- [ ] Builds: `puppetroid run` with `-c`, standard input or a file, and the
+      functions over the adapter library's connection. A run opens one lease,
+      writes one `maintenance` record with the script as typed, sends each op
+      with `ref: run:<record id>`, and closes the lease when the script ends or
+      fails.
+- [ ] Builds: no `d.shell`. A function that needs a shell command is a missing
+      op.
+- [ ] Measure first, on the emulator: the time of one selector op, which reads
+      the whole window before it acts, and how much of it the read takes. Then
+      decide between leaving it, resolving the selector on the phone's server,
+      and keeping the last read of a lease until the next write.
+- [ ] Measure: for the same screen, the bytes and tokens of `screen.read`
+      against uiautomator2's `dump_hierarchy`, and of a read without empty
+      fields and without bounds. The cheapest form that still lets a reader act
+      becomes the default, before R4 hands it to agents.
+- [ ] Live: in a VM, a one-line run and a heredoc run open an app, wait, tap
+      and read; every op carries the run's ref; a run that fails midway closes
+      its lease.
+
+## R3: the ops scripts miss
+
+Candidates, from uiautomator2's client and from what scripts did with the
+shell. Each lands only when a script needs it.
+
+| Op | uiautomator2 | Note |
+| --- | --- | --- |
+| `app.start` with `activity`, `url`, `stop` | `app_start`, `open_url` | today it takes a package only |
+| `app.stop` | `app_stop` | |
+| `app.current` | `app_current` | or the package in `screen.read` |
+| `screen.capture` | `screenshot` | an image: its audit rule is a hash and a size |
+| more keys for `input.key` | `press` | today home, back and enter |
+| `screen.scroll` to a selector | `scroll.to` | |
+| contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
+| ratios for points | `click(0.5, 0.5)` | the client may convert, no op change |
+
+`send_keys`, which types through an input method, is not a candidate while
+`input.text` covers the fields scripts fill.
+
+## R4: an MCP adapter
+
+- [ ] Builds: an adapter, with its own user and `requires`, that serves R2's
+      functions as MCP tools under the same names. It holds a lease per agent
+      task, not per tool call, and gives it back when the task ends or goes
+      quiet.
+- [ ] Builds: its records are `adapter:<name>`; the agent's request id rides in
+      `ref`.
+- [ ] Builds: screen reads in the form R2 chose.
+- [ ] Live: an agent reads, taps and types in the emulator through MCP; the
+      records show each tool call; the agent cannot reach `device.shell`.
+
+## Open
+
+- Whether the operator may also call `notifications.reply` and `sms.send`
+  from a run, and how a script asks the person before it sends.
+- How long an MCP task may hold a lease while a chat adapter waits to reply.
+- Whether `run` scripts are Python only.
