@@ -26,6 +26,10 @@ final class Link {
         void write(OutputStream out) throws IOException;
     }
 
+    private interface Step {
+        void run() throws IOException;
+    }
+
     final String token;
     private final Store store;
     private final String address;
@@ -72,10 +76,16 @@ final class Link {
         }
         outbox.add(END);
         if (current != null) {
-            try {
-                current.close();
-            } catch (IOException ignored) {
-            }
+            quietly(current::shutdownInput);
+            quietly(current::shutdownOutput);
+            quietly(current::close);
+        }
+    }
+
+    private static void quietly(Step step) {
+        try {
+            step.run();
+        } catch (IOException ignored) {
         }
     }
 
