@@ -7,16 +7,16 @@ HTTP API and a CLI. It reads and sends through a channel. The core ships in
 the `puppetroid-adapter` package beside `puppetroid.adapter`.
 
 ```text
-3  adapter       an App with a parser       a non-chat adapter
-2  chat          chat.notification                 │
-1  library       adapter.notifications ────────────┘
+3  adapter       an App with a parser    puppetroid-sms      a non-chat adapter
+2  chat          chat.notification       chat.sms                   │
+1  library       adapter.notifications   adapter.sms ───────────────┘
 0  socket        adapter.Connection
 ```
 
-A layer never imports a layer above it. The core outside
-`chat.notification` imports nothing that names a notification, a session or
-a reply target, and `adapter.notifications` imports nothing from the core.
-A test fails when either does.
+A layer never imports a layer above it. The core outside its channels
+imports nothing that names a notification, a session, a reply target or
+SMS, neither library imports anything from the core, and one channel
+imports nothing of the other. A test fails when any does.
 
 `chat.notification` is the channel for an app that posts conversation
 notifications. A conversation notification uses `MessagingStyle` and is tied
@@ -196,6 +196,66 @@ that the owner records. They raise `NotSent` when no connection is up, so
 the caller decides what a lost link means for it. `sms.send` of
 `puppetroid.adapter.sms` takes a `ref` too.
 
+## The SMS channel
+
+`chat.sms` reads the phone's SMS store through the owner's `sms.read`,
+`sms.subscribe` and `sms.send`, and `puppetroid-sms` is the adapter built
+on it. The adapter has no app code, so it ships in this repository as the
+package `puppetroid-sms`. Its API and CLI are the ones above.
+
+| Thing | Is |
+| --- | --- |
+| Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`: the channel drops the `0` and puts the value of `PUPPETROID_SMS_NATIONAL`, such as `+82`, in front. Without that variable, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
+| Chat of several numbers | The sorted numbers joined with commas. It is read-only |
+| Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
+| Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
+| Chat name | The chat ID; the channel reads no contacts |
+| File | The first media part of an MMS, as `failed` with the reason `unreadable` and its MIME type. No op reads its bytes yet |
+
+The store's `thread_id` names no chat, because Android changes it when a
+thread is deleted and has none before a first message. A national number
+and its E.164 form, as one row from the network and one typed on the
+phone, are the same chat.
+
+The channel's cursor is the last `sms` and `mms` ID that it stored, kept in
+its own table and committed with the messages. On the first start the
+channel reads the store from the beginning, so the store keeps everything
+the phone kept; after that it reads from the cursor whenever the owner
+tells it of a new row, and after a restart it neither loses nor repeats a
+row. A row without an address is counted as `no_chat_id`.
+
+A chat of one number can take a reply as soon as it is allowed and has a
+client, also before the number ever wrote:
+
+```sh
+puppetroid-sms chats allow +821000000009
+puppetroid-sms chats client +821000000009 first
+```
+
+A reply goes to the chat ID with `sms.send` and the `ref` of its outbox
+item. `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
+`generic_failure` or `null_pdu` are the outbox's outcome; `not_connected`
+queues the reply again. A reply to a chat of several numbers, or to an
+address that is no number, waits as `read_only` until it expires.
+
+A host declares the adapter with puppetroid's module and the adapter's own:
+
+```nix
+imports = [ puppetroid.nixosModules.default puppetroid.nixosModules.sms ];
+puppetroid.adapters.sms = {
+  device = "phone1";
+  chat = {
+    enable = true;
+    clients.first.tokenHash = "sha256:<hex>";
+  };
+};
+systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL = "+82";
+```
+
+`nixosModules.sms` sets `package` and `requires.sms`. The variable reaches
+only `serve`, the one command that reads numbers from the phone; the CLI
+takes a chat ID as `chats list` prints it.
+
 ## Chats, senders, aliases, and clients
 
 The `chats` command on the host decides what the API serves.
@@ -203,7 +263,7 @@ The `chats` command on the host decides what the API serves.
 | Command | Does |
 | --- | --- |
 | `chats list` | Prints each chat's ID, state, kind, alias, client, and name |
-| `chats allow <chat>` | Serves the chat from now on |
+| `chats allow <chat>` | Serves the chat from now on. A chat ID is a number, which may start with `+`, or several joined by commas |
 | `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
 | `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
 | `chats deny <chat> [--sender <key>]` | Takes the chat, or one allowed sender, away |
@@ -334,3 +394,10 @@ version is refused. A lock file beside it keeps a second `serve` or a `reset` ou
 | `cursor` | The last notification `seq` of the owner's session that is stored |
 | `notification_targets` | The notification whose reply action answers each chat |
 | `sendable` | A view of the chats in `notification_targets` |
+
+`chat.sms` adds its own:
+
+| Table | Holds |
+| --- | --- |
+| `sms_cursor` | The last `sms` and `mms` ID that is stored |
+| `sendable` | A view of the chats with a client whose ID is one number |

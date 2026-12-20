@@ -8,9 +8,12 @@ import puppetroid.adapter
 ADAPTER = Path(puppetroid.adapter.__file__).parent
 CORE = ADAPTER / "chat"
 CHANNEL = CORE / "notification.py"
+SMS_CHANNEL = CORE / "sms.py"
 CORE_MODULE = "puppetroid.adapter.chat"
 LIBRARY = ADAPTER / "notifications.py"
+SMS_LIBRARY = ADAPTER / "sms.py"
 NAMES_A_NOTIFICATION = re.compile("notification|session|reply_?target", re.IGNORECASE)
+NAMES_SMS = re.compile(r"\bsms\b|puppetroid\.adapter\.sms")
 
 
 def imported(path):
@@ -25,7 +28,9 @@ def imported(path):
 
 
 def core():
-    return sorted(path for path in CORE.rglob("*.py") if path != CHANNEL)
+    return sorted(
+        path for path in CORE.rglob("*.py") if path not in (CHANNEL, SMS_CHANNEL)
+    )
 
 
 class Layers(unittest.TestCase):
@@ -42,10 +47,33 @@ class Layers(unittest.TestCase):
                     [],
                 )
 
-    def test_notifications_library_imports_nothing_from_the_chat_core(self):
-        self.assertIn("puppetroid.adapter", imported(LIBRARY))
+    def test_core_imports_nothing_of_sms(self):
+        for path in core():
+            with self.subTest(path=path.name):
+                self.assertEqual(
+                    [name for name in imported(path) if NAMES_SMS.search(name)], []
+                )
+
+    def test_libraries_import_nothing_from_the_chat_core(self):
+        for path in (LIBRARY, SMS_LIBRARY):
+            with self.subTest(path=path.name):
+                self.assertTrue(imported(path))
+                self.assertEqual(
+                    [name for name in imported(path) if name.startswith(CORE_MODULE)],
+                    [],
+                )
+
+    def test_one_channel_imports_nothing_of_the_other(self):
         self.assertEqual(
-            [name for name in imported(LIBRARY) if name.startswith(CORE_MODULE)], []
+            [
+                name
+                for name in imported(SMS_CHANNEL)
+                if NAMES_A_NOTIFICATION.search(name)
+            ],
+            [],
+        )
+        self.assertEqual(
+            [name for name in imported(CHANNEL) if NAMES_SMS.search(name)], []
         )
 
 

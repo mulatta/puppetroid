@@ -5,10 +5,13 @@
   androidenv,
   writers,
   module,
+  smsModule,
   puppetroid-adapter,
 }:
 let
   sender = "5550100";
+  token = "invented-token";
+  backlog = 300;
 
   sdk =
     (androidenv.composeAndroidPackages {
@@ -34,7 +37,10 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, pkgs, ... }:
     {
-      imports = [ module ];
+      imports = [
+        module
+        smsModule
+      ];
 
       virtualisation = {
         memorySize = 6144;
@@ -59,6 +65,18 @@ testers.runNixOSTest {
           user = "sms-adapter";
           requires.sms = true;
         };
+        adapters.sms = {
+          device = "phone";
+          chat = {
+            enable = true;
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+          };
+        };
+      };
+
+      systemd.services.puppetroid-sms = {
+        wantedBy = lib.mkForce [ ];
+        environment.PUPPETROID_SMS_NATIONAL = "+1";
       };
 
       users.users.sms-adapter = {
@@ -88,7 +106,9 @@ testers.runNixOSTest {
 
       environment.systemPackages = [
         pkgs.android-tools
+        pkgs.curl
         pkgs.jq
+        pkgs.sqlite
       ];
 
       systemd.services.emulator = {
@@ -130,6 +150,33 @@ testers.runNixOSTest {
     events = "/var/lib/sms-adapter/events.jsonl"
     status = "/var/lib/puppetroid/phone/status.json"
 
+    api = "curl -sf -H 'Authorization: Bearer ${token}' http://127.0.0.1:7441"
+    stream = "/tmp/stream"
+
+    counted = "sqlite3 'file:/var/lib/puppetroid-sms/state.db?mode=ro' 'SELECT count(*) FROM messages'"
+
+    def stored():
+        senders = machine.succeed("puppetroid-sms chats senders ${sender}")
+        return sum(int(line.split("\t")[2]) for line in senders.splitlines())
+
+    def kept_by_phone():
+        found = "map(select(.table)) | unique_by([.table, .id]) | length"
+        return int(machine.succeed(f"jq -s '{found}' {events}"))
+
+    def held_by_phone():
+        queries = (
+            "content://sms --where 'type IN (1, 2)'",
+            "content://mms --where 'msg_box IN (1, 2) AND m_type IN (128, 132)'",
+        )
+        rows = "".join(machine.succeed(f"{adb} shell \"content query --projection _id --uri {q}\"") for q in queries)
+        return sum(line.startswith("Row: ") for line in rows.splitlines())
+
+    def streamed(text):
+        found = f"grep -m1 '\"text\": \"{text}\"' {stream}"
+        line = machine.wait_until_succeeds(found, timeout=60)
+        arrived, data = line.split(" ", 1)
+        return float(arrived), json.loads(data.removeprefix("data: "))
+
     def row(kind, body):
         found = f"map(select(.type == \"{kind}\" and .body == \"{body}\")) | first"
         return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
@@ -167,5 +214,55 @@ testers.runNixOSTest {
             f"[ $(jq -s 'map(select(.body == \"puppetroid-inbound\")) | length' {events}) = 2 ]",
             timeout=120,
         )
+
+    with subtest("the sms adapter backfills every row that sms.read returns"):
+        for n in range(${toString backlog}):
+            machine.succeed(f"{adb} emu sms send ${sender} puppetroid-backlog-{n}")
+        row("inbox", "puppetroid-backlog-${toString (backlog - 1)}")
+        kept = kept_by_phone()
+        held = held_by_phone()
+        assert kept == held > ${toString backlog}, (kept, held)
+        started, ended = map(float, machine.succeed(
+            "date +%s.%N; systemctl start puppetroid-sms.service;"
+            f" for _ in $(seq 2400); do [ \"$({counted} 2>/dev/null)\" = {kept} ] && break; sleep 0.05; done;"
+            " date +%s.%N"
+        ).split())
+        print(f"backfill of {kept} rows: {ended - started:.3f} s from the start of the unit until the store held them")
+        assert stored() == kept, stored()
+
+    with subtest("an SMS reaches the adapter's event stream within two seconds"):
+        machine.succeed("puppetroid-sms chats allow ${sender}")
+        machine.succeed("puppetroid-sms chats client ${sender} first")
+        machine.succeed(
+            f"(curl -sfN -H 'Authorization: Bearer ${token}' 'http://127.0.0.1:7441/v1/events?after=0'"
+            f" | while IFS= read -r line; do case $line in data:*) echo \"$(date +%s.%N) $line\";; esac; done > {stream}) >/dev/null 2>&1 &"
+        )
+        machine.sleep(1)
+        started = float(machine.succeed(f"date +%s.%N; {adb} emu sms send ${sender} puppetroid-streamed >&2"))
+        arrived, message = streamed("puppetroid-streamed")
+        print(f"SMS to the event stream: {arrived - started:.3f} s")
+        assert (message["chat_id"], message["sender_key"]) == ("${sender}", "${sender}"), message
+        assert message["message_id"].startswith("sms:"), message
+        assert arrived - started < 2, arrived - started
+
+    with subtest("a reply through the API is sent and audited with its outbox item"):
+        body = json.dumps({"chat_id": "${sender}", "text": "puppetroid-chat-sent", "client_key": "vm-1"})
+        item = json.loads(machine.succeed(f"{api}/v1/messages -H 'Content-Type: application/json' -d '{body}'"))
+        machine.wait_until_succeeds(f"{api}/v1/messages/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
+        found = f"select(.op == \"sms.send\" and .ref == \"outbox:{item['id']}\")"
+        record = json.loads(machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c '{found}'"))
+        assert (record["peer"], record["result"]) == ("adapter:sms", "executed"), record
+        journal = machine.succeed("journalctl -t puppetroid-audit -o cat")
+        assert "puppetroid-chat-sent" not in journal and "${sender}" not in journal
+        _, echoed = streamed("puppetroid-chat-sent")
+        assert (echoed["sender"], echoed["sender_key"]) == ("me", None), echoed
+
+    with subtest("the sms adapter starts again without a duplicate"):
+        before = stored()
+        machine.succeed("systemctl restart puppetroid-sms.service")
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:7441/healthz", timeout=60)
+        machine.succeed(f"{adb} emu sms send ${sender} puppetroid-after-restart")
+        machine.wait_until_succeeds(f"[ $({counted}) = {before + 1} ]", timeout=60)
+        assert stored() == before + 1, stored()
   '';
 }

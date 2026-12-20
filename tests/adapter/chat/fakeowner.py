@@ -57,9 +57,14 @@ class FakeOwner:
         self.reads: list[tuple[str, int]] = []
         self.on_read: Callable[[str, int], None] = lambda media, offset: None
         self.answers_reads = True
+        self.rows: list[Message] = []
+        self.sms_reads: list[Message] = []
+        self.sends: list[Message] = []
+        self.send_answers: list[Message | None] = []
         self._server: asyncio.Server | None = None
         self._writers: set[asyncio.StreamWriter] = set()
         self._subscribers: set[asyncio.StreamWriter] = set()
+        self._texters: set[asyncio.StreamWriter] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
@@ -89,6 +94,11 @@ class FakeOwner:
         for media, data in files.items():
             self.held[event["session"], event["seq"], media] = data
 
+    def add_row(self, row: Message) -> None:
+        self.rows.append(row)
+        for writer in self._texters:
+            _send(writer, {"event": "row", "table": row["table"], "id": row["id"]})
+
     def tell(self, event: Message) -> None:
         for writer in self._subscribers:
             _send(writer, event)
@@ -115,6 +125,7 @@ class FakeOwner:
         finally:
             self._writers.discard(writer)
             self._subscribers.discard(writer)
+            self._texters.discard(writer)
             writer.close()
 
     def _hello(self, writer: asyncio.StreamWriter, request: Message) -> bool:
@@ -181,6 +192,19 @@ class FakeOwner:
                 if isinstance(answer, asyncio.Event):
                     await answer.wait()
                     answer = EXECUTED
+                if answer is not SILENT:
+                    _answer(writer, request, answer)
+            case "sms.subscribe":
+                self._texters.add(writer)
+                _answer(writer, request, {})
+            case "sms.read":
+                after = args["after"]
+                self.sms_reads.append(after)
+                rows = [row for row in self.rows if row["id"] > after[row["table"]]]
+                _answer(writer, request, {"rows": rows[: args["limit"]]})
+            case "sms.send":
+                self.sends.append(args | {"ref": request.get("ref")})
+                answer = self.send_answers.pop(0) if self.send_answers else EXECUTED
                 if answer is not SILENT:
                     _answer(writer, request, answer)
             case "notifications.act":
