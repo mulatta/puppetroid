@@ -314,11 +314,15 @@ class Command(Operated):
         for argv in (
             ["shell", "--socket", str(self.socket), "phone", *SDK],
             ["shell", "--socket", str(self.socket), "--"],
-            ["phone", "phone", "shell", "--socket", str(self.socket), "--", *SDK],
         ):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as exited:
                 await self.command(*argv)
             self.assertEqual(exited.exception.code, 2)
+        status, _, err = await self.command(
+            "phone", "phone", "shell", "--socket", str(self.socket), "--", *SDK
+        )
+        self.assertEqual(status, cli.ERROR)
+        self.assertIn("puppetroid-phone is not on PATH", err)
         self.assertEqual(self.ran, [])
 
 

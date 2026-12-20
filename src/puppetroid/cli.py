@@ -15,6 +15,7 @@ from typing import IO, Any
 from .adapter import COMMAND_FD
 from .adb import Adb, connect
 from .config import ConfigError, only_device, parse_config
+from .hosts import Host, hosts_path, load_hosts, over_ssh
 from .model import (
     NAMESPACES,
     ZEN_MODE,
@@ -41,6 +42,7 @@ from .socket import MAX_STDIN, peer_uid
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
 COMMAND = re.compile(r"[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*")
+ADAPTER = re.compile(r"[a-z][a-z0-9-]*")
 
 
 def _config_path(arg: str | None) -> Path:
@@ -258,15 +260,18 @@ def _verify(args: argparse.Namespace) -> int:
     return NO_DIFF if result["intact"] else DIFFERS
 
 
-def _find(args: argparse.Namespace) -> int:
+def _value() -> str:
     if sys.stdin.isatty():
         value = getpass.getpass("number or text: ")
     else:
         value = sys.stdin.read().removesuffix("\n")
     if not value:
-        print("puppetroid: give a number or a text on standard input", file=sys.stderr)
-        return ERROR
-    request = {"id": 1, "op": "audit.find", "args": {"value": value}}
+        raise ValueError("give a number or a text on standard input")
+    return value
+
+
+def _find(args: argparse.Namespace) -> int:
+    request = {"id": 1, "op": "audit.find", "args": {"value": args.value}}
     response = _exchange(args.socket, request, lambda event: print(event["line"]))
     if not response["ok"]:
         print(f"puppetroid: {response['error']}", file=sys.stderr)
@@ -324,12 +329,25 @@ def _call(args: argparse.Namespace) -> int:
     return _ran(_exchange(args.socket, args.argv))
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config")
     common.add_argument("--json", action="store_true")
     common.add_argument("--direct", action="store_true")
-    parser = argparse.ArgumentParser(prog="puppetroid")
+    parser = argparse.ArgumentParser(
+        prog="puppetroid",
+        epilog="puppetroid NAME ARGS ... runs the adapter's CLI puppetroid-NAME",
+    )
+    parser.add_argument(
+        "--host",
+        metavar="NAME",
+        help=f"run the command on this host of {hosts_path()} over ssh;"
+        " its default host when left out",
+    )
+    parser.add_argument(
+        "--local", action="store_true", help="run the command here, on no host"
+    )
+    parser.set_defaults(here=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
         sub = commands.add_parser(name, parents=[common])
@@ -349,7 +367,7 @@ def _parser() -> argparse.ArgumentParser:
     serve_parser.add_argument(
         "--adapters-group", help="the group whose members may open owner.sock"
     )
-    serve_parser.set_defaults(run=_serve, direct=True)
+    serve_parser.set_defaults(run=_serve, direct=True, here=True)
     shell = commands.add_parser(
         "shell",
         usage="puppetroid shell [--socket SOCKET] [device] [-- argv ...]",
@@ -387,24 +405,61 @@ def _parser() -> argparse.ArgumentParser:
         " write its output and exit status to stdout",
     )
     serve_cli.add_argument("program", nargs="+")
-    serve_cli.set_defaults(run=_relay, direct=True)
+    serve_cli.set_defaults(run=_relay, direct=True, here=True)
     call = adapter_cli.add_parser(
         "call", help="send the arguments to the socket and print what comes back"
     )
     call.add_argument("socket", type=Path)
     call.add_argument("argv", nargs="+", help="the arguments, after --")
-    call.set_defaults(run=_call, direct=True)
-    return parser
+    call.set_defaults(run=_call, direct=True, here=True)
+    return parser, frozenset(commands.choices)
+
+
+def _target(argv: list[str]) -> tuple[Host | None, list[str]]:
+    name, local = None, False
+    while argv:
+        if argv[0] == "--local":
+            local, argv = True, argv[1:]
+        elif argv[0] == "--host" and len(argv) > 1:
+            name, argv = argv[1], argv[2:]
+        elif argv[0].startswith("--host="):
+            name, argv = argv[0].removeprefix("--host="), argv[1:]
+        else:
+            break
+    if local and name is not None:
+        raise ConfigError("--host and --local exclude each other")
+    return None if local else load_hosts(hosts_path()).pick(name), argv
+
+
+def _forward(host: Host, argv: list[str], given: bytes | None) -> int:
+    return subprocess.run(over_ssh(host, argv), input=given, check=False).returncode
+
+
+def _adapter(argv: list[str]) -> int:
+    wrapper = f"puppetroid-{argv[0]}"
+    try:
+        return subprocess.run([wrapper, *argv[1:]], check=False).returncode
+    except FileNotFoundError:
+        raise OSError(
+            f"{argv[0]} is no command of puppetroid, and {wrapper} is not on PATH"
+        ) from None
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    command: list[str] = []
+    parser, builtins = _parser()
+    try:
+        host, argv = _target(argv)
+        if argv and argv[0] not in builtins and ADAPTER.fullmatch(argv[0]):
+            return _forward(host, argv, None) if host else _adapter(argv)
+    except (ConfigError, OSError) as e:
+        print(f"puppetroid: {e}", file=sys.stderr)
+        return ERROR
+    head, command = argv, []
     if argv[:1] == ["shell"] and "--" in argv:
         split = argv.index("--")
-        argv, command = argv[:split], argv[split + 1 :]
-    parser = _parser()
-    args = parser.parse_args(argv)
+        head, command = argv[:split], argv[split + 1 :]
+    args = parser.parse_args(head)
     if not args.direct:
         print(
             f"puppetroid: {args.command} reaches the phone only with --direct,"
@@ -413,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return ERROR
     try:
+        given = None
         if args.run is _shell:
             args.stdin = _script()
             if not command and args.stdin is None:
@@ -421,6 +477,12 @@ def main(argv: list[str] | None = None) -> int:
                     " input, as in puppetroid shell < check.sh"
                 )
             args.argv = command or ["sh"]
+            given = (args.stdin or "").encode()
+        if args.run is _find:
+            args.value = _value()
+            given = f"{args.value}\n".encode()
+        if host is not None and not args.here:
+            return _forward(host, argv, given)
         return args.run(args)
     except (ConfigError, CommandFailed, OSError, ValueError) as e:
         print(f"puppetroid: {e}", file=sys.stderr)

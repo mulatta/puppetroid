@@ -2210,6 +2210,7 @@ not know.
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
+| `puppetroid <name> <arguments>` | Runs `puppetroid-<name> <arguments>`, the adapter's CLI wrapper that the module puts on the host's PATH, such as `puppetroid kakaotalk chats list`. Any name that is not one of the commands above counts as an adapter's name, so the CLI knows no adapter names, and a name without a wrapper on PATH stops with a message that names `puppetroid-<name>` |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
@@ -2246,6 +2247,69 @@ When the phone answers with text that puppetroid cannot read, such as a
 one line and exits 1.
 
 Every command prints for people by default and prints JSON with `--json`.
+
+### Hosts
+
+An operator runs the same commands on their own machine, such as a Mac
+with no phone, and the CLI runs each one on the phone's host over SSH.
+Every command then goes through that host's owner, so the audit records it
+as the operator's user on that host.
+
+Two files configure the CLI, and they have different owners:
+
+| File | Whose | What it holds |
+| --- | --- | --- |
+| `/etc/puppetroid/config.json` | The owner's, written by the Nix module | The devices, adapters and operators of this host. `observe`, `plan`, `apply` and `serve` read it |
+| `$XDG_CONFIG_HOME/puppetroid/hosts.json`, by default `~/.config/puppetroid/hosts.json` | The operator's | The hosts the CLI forwards commands to. Only the CLI reads it |
+
+The second file has its own name and shape, so an owner that runs without
+NixOS can keep its config under `~/.config/puppetroid/config.json` without
+the two being confused:
+
+```json
+{ "default": "phone-host", "hosts": { "phone-host": { "ssh": "operator@phone-host.example" } } }
+```
+
+- `hosts` maps a name to an object with only `ssh`, the destination that
+  `ssh` takes, such as `user@host` or a `Host` of `~/.ssh/config`. A
+  destination that starts with `-` is refused, so it cannot pass as an
+  option of `ssh`.
+- `default`, optional, names one of `hosts`.
+- The CLI checks the shape when it reads the file and stops with the path
+  and the problem. A missing file is no hosts and no default.
+
+The CLI picks where a command runs before anything else:
+
+1. `--host <name>`, which comes before the command, names a host of the
+   file. A name the file lacks stops the CLI with the names it has.
+2. Without `--host`, the file's `default`.
+3. Without either, or with `--local`, the command runs here, as on the
+   phone's host itself.
+
+`serve` and `adapter-cli` always run here. The host's units and the
+adapters' wrappers start them, and an operator's `hosts.json` on the host
+must not send them elsewhere.
+
+On a host, the CLI runs `ssh <destination> puppetroid --local <arguments>`,
+with the arguments quoted for the remote shell, so `puppetroid shell --
+sh -c 'echo $HOME'` reaches the phone unchanged. `--local` keeps the host
+from forwarding the command again when the operator's `hosts.json`
+reaches the host too, such as through shared dotfiles. Standard output,
+standard error and the exit status of `ssh` are the CLI's own, and `ssh`
+exits with 255 when it cannot reach the host. The CLI parses the command
+here first, so a usage error stops it before `ssh` runs. It also reads the
+input of the commands that take one here, with the same rules as on the
+host, and sends it on standard input:
+
+- `shell` sends the script, or nothing. A script over 16 KiB, and a
+  terminal without a command, stop the CLI before `ssh` runs.
+- `audit find` reads the value here, without echo on a terminal, and sends
+  it on standard input, never as an argument.
+- Every other command, and an adapter's name, passes standard input as it
+  is.
+
+There is no environment variable for the host, so the file is the one
+place that says where commands go.
 
 ## systemd and udev
 
