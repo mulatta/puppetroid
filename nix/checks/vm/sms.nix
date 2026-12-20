@@ -153,7 +153,7 @@ testers.runNixOSTest {
     api = "curl -sf -H 'Authorization: Bearer ${token}' http://127.0.0.1:7441"
     stream = "/tmp/stream"
 
-    counted = "sqlite3 /var/lib/puppetroid-sms/state.db 'SELECT count(*) FROM messages'"
+    counted = "sqlite3 'file:/var/lib/puppetroid-sms/state.db?mode=ro' 'SELECT count(*) FROM messages'"
 
     def stored():
         senders = machine.succeed("puppetroid-sms chats senders ${sender}")
