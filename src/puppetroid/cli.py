@@ -311,76 +311,170 @@ def _call(args: argparse.Namespace) -> int:
     return _ran(_exchange(args.socket, args.argv))
 
 
-def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--config")
-    common.add_argument("--json", action="store_true")
-    common.add_argument("--direct", action="store_true")
-    common.add_argument("--socket", type=Path, default=OWNER_SOCKET)
-    parser = argparse.ArgumentParser(
+DESCRIPTION = """\
+Work on the phones that a puppetroid owner holds. Each command goes to the
+owner, which runs it and records it in its audit. Only --direct goes around
+the owner, and only while it is stopped."""
+
+SHELL_USAGE = """\
+puppetroid shell [--socket SOCKET] [device] -- argv ...
+       puppetroid shell [--socket SOCKET] [device] < script
+       puppetroid shell [--socket SOCKET] [device] -- argv ... < input"""
+
+
+def _wrappers(builtins: frozenset[str]) -> list[str]:
+    found: set[str] = set()
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory:
+            continue
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name.removeprefix("puppetroid-")
+            if (
+                name != entry.name
+                and ADAPTER.fullmatch(name)
+                and entry.is_file()
+                and os.access(entry.path, os.X_OK)
+            ):
+                found.add(name)
+    return sorted(found - builtins)
+
+
+class _Top(argparse.ArgumentParser):
+    builtins: frozenset[str] = frozenset()
+
+    def format_help(self) -> str:
+        wrappers = _wrappers(self.builtins)
+        listed = "".join(f"\n  {name}" for name in wrappers) or " none"
+        self.epilog = (
+            "puppetroid NAME ARGS ... runs the adapter's CLI puppetroid-NAME."
+            f"\nAdapter CLIs on PATH:{listed}"
+        )
+        return super().format_help()
+
+
+def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
+    device_help = "the device to work on; may be left out when only one is declared"
+    socket_help = f"the owner's socket (default: {OWNER_SOCKET})"
+    config_help = (
+        "the config to read (default: $PUPPETROID_CONFIG, then"
+        " /etc/puppetroid/config.json)"
+    )
+    parser = _Top(
         prog="puppetroid",
-        epilog="puppetroid NAME ARGS ... runs the adapter's CLI puppetroid-NAME",
+        description=DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--host",
         metavar="NAME",
-        help=f"run the command on this host of {hosts_path()} over ssh;"
-        " its default host when left out",
+        help=f"run the command over ssh on this host of {hosts_path()};"
+        " the file's default host when left out",
     )
     parser.add_argument(
-        "--local", action="store_true", help="run the command here, on no host"
+        "--local",
+        action="store_true",
+        help="run the command here, even when hosts.json names a default host",
     )
     parser.set_defaults(here=False)
-    commands = parser.add_subparsers(dest="command", required=True)
-    for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
-        sub = commands.add_parser(name, parents=[common])
+    commands = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="COMMAND",
+        title="commands",
+        parser_class=argparse.ArgumentParser,
+    )
+    shown: list[str] = []
+
+    def command(name: str, help: str, **kwargs: Any) -> argparse.ArgumentParser:
+        shown.append(name)
+        return commands.add_parser(name, help=help, description=help, **kwargs)
+
+    for name, run, help, json_help in (
+        (
+            "observe",
+            _observe,
+            "print the phone's state as JSON in the shape of a declaration",
+            "print the JSON on one line",
+        ),
+        (
+            "plan",
+            _plan,
+            "print what apply would change; exit 2 when something differs",
+            "print the actions and findings as JSON",
+        ),
+        (
+            "apply",
+            _apply,
+            (
+                "reconcile the phone with its declaration now and print the"
+                " findings left; exit 2 when some are left"
+            ),
+            "print the findings as JSON",
+        ),
+    ):
+        sub = command(name, help)
+        sub.add_argument("device", nargs="?", help=device_help)
+        sub.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+        sub.add_argument("--json", action="store_true", help=json_help)
         sub.add_argument(
-            "device", nargs="?", help="the device; the config's only one when left out"
+            "--direct",
+            action="store_true",
+            help="reach the phone through adb here, around the owner and its"
+            " audit; runs only while the owner is stopped, to repair it",
         )
+        sub.add_argument("--config", help=f"with --direct, {config_help}")
         sub.set_defaults(run=run, package=[])
     commands.choices["observe"].add_argument(
         "--package",
         action="append",
         type=Package,
-        help="also print the runtime permissions of this package",
+        help="also print the runtime permissions of this package; repeat it"
+        " for more packages",
     )
-    serve_parser = commands.add_parser("serve")
-    serve_parser.add_argument("--config")
-    serve_parser.add_argument("--interval", type=int, default=300)
+    serve_parser = command("serve", "run the owner; its systemd unit starts it")
+    serve_parser.add_argument("--config", help=config_help)
+    serve_parser.add_argument(
+        "--interval",
+        type=int,
+        default=300,
+        help="seconds between scheduled reconcile runs (default: 300)",
+    )
     serve_parser.add_argument(
         "--adapters-group", help="the group whose members may open owner.sock"
     )
     serve_parser.set_defaults(run=_serve, here=True)
-    shell = commands.add_parser(
+    shell = command(
         "shell",
-        usage="puppetroid shell [--socket SOCKET] [device] [-- argv ...]",
-        help="run one command in the phone's shell through the owner,"
-        " recorded in the audit; without argv, sh runs the script on"
-        " standard input",
+        "run a command or a script in the phone's shell",
+        usage=SHELL_USAGE,
+        epilog="Without a command, sh runs the script on standard input. A"
+        " command after -- gets standard input when it is not a terminal.",
     )
-    shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
-    shell.add_argument(
-        "device", nargs="?", help="the device; the owner's only one when left out"
-    )
+    shell.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    shell.add_argument("device", nargs="?", help=device_help)
     shell.set_defaults(run=_shell)
-    audit = commands.add_parser(
-        "audit", help="check and search the audit through the owner"
-    ).add_subparsers(dest="action", required=True)
+    audit = command(
+        "audit", "check the audit's hash chain and find its records"
+    ).add_subparsers(dest="action", required=True, metavar="ACTION")
     verify = audit.add_parser(
         "verify",
         help="check the hash chain of the months kept and name the first bad id",
     )
-    verify.add_argument("--json", action="store_true")
+    verify.add_argument("--json", action="store_true", help="print the result as JSON")
     find = audit.add_parser(
         "find",
         help="read a number or a text on standard input and print the records"
         " that name its keyed hash",
     )
     for sub, run in ((verify, _verify), (find, _find)):
-        sub.add_argument("--socket", type=Path, default=OWNER_SOCKET)
+        sub.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
         sub.set_defaults(run=run)
     adapter_cli = commands.add_parser(
-        "adapter-cli", help="run an adapter's CLI as its user for an operator"
+        "adapter-cli", description="run an adapter's CLI as its user for an operator"
     ).add_subparsers(dest="action", required=True)
     serve_cli = adapter_cli.add_parser(
         "serve",
@@ -395,10 +489,12 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     call.add_argument("socket", type=Path)
     call.add_argument("argv", nargs="+", help="the arguments, after --")
     call.set_defaults(run=_call, here=True)
-    return parser, frozenset(commands.choices)
+    builtins = frozenset(commands.choices)
+    parser.builtins = builtins
+    return parser, builtins, shown
 
 
-def _target(argv: list[str]) -> tuple[Host | None, list[str]]:
+def _target(argv: list[str]) -> tuple[str | None, bool, list[str]]:
     name, local = None, False
     while argv:
         if argv[0] == "--local":
@@ -411,30 +507,36 @@ def _target(argv: list[str]) -> tuple[Host | None, list[str]]:
             break
     if local and name is not None:
         raise ConfigError("--host and --local exclude each other")
-    return None if local else load_hosts(hosts_path()).pick(name), argv
+    return name, local, argv
+
+
+def _host(name: str | None, local: bool) -> Host | None:
+    return None if local else load_hosts(hosts_path()).pick(name)
 
 
 def _forward(host: Host, argv: list[str], given: bytes | None) -> int:
     return subprocess.run(over_ssh(host, argv), input=given, check=False).returncode
 
 
-def _adapter(argv: list[str]) -> int:
+def _adapter(argv: list[str], shown: list[str]) -> int:
     wrapper = f"puppetroid-{argv[0]}"
     try:
         return subprocess.run([wrapper, *argv[1:]], check=False).returncode
     except FileNotFoundError:
         raise OSError(
-            f"{argv[0]} is no command of puppetroid, and {wrapper} is not on PATH"
+            f"{argv[0]} is no command of puppetroid, and {wrapper} is not on"
+            f" PATH; the commands are {', '.join(shown)}"
         ) from None
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    parser, builtins = _parser()
+    parser, builtins, shown = _parser()
     try:
-        host, argv = _target(argv)
+        name, local, argv = _target(argv)
         if argv and argv[0] not in builtins and ADAPTER.fullmatch(argv[0]):
-            return _forward(host, argv, None) if host else _adapter(argv)
+            host = _host(name, local)
+            return _forward(host, argv, None) if host else _adapter(argv, shown)
     except (ConfigError, OSError) as e:
         print(f"puppetroid: {e}", file=sys.stderr)
         return ERROR
@@ -461,7 +563,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.run is _find:
             args.value = _value()
             given = f"{args.value}\n".encode()
-        if host is not None and not args.here:
+        host = None if args.here else _host(name, local)
+        if host is not None:
             return _forward(host, argv, given)
         return args.run(args)
     except (ConfigError, CommandFailed, OSError, ValueError, Refused) as e:

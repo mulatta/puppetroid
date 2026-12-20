@@ -2286,6 +2286,13 @@ one line and exits 1.
 
 Every command prints for people by default and prints JSON with `--json`.
 
+`puppetroid --help` says what each command and option does and lists the
+adapter CLIs it finds on PATH, the executables named `puppetroid-<name>`,
+the way `git help` lists external commands. It hides `adapter-cli`, which
+only units and wrappers run. Help reads no `hosts.json`, so it works when
+that file is broken. A name that is neither a command nor a wrapper on PATH
+stops with a message that lists the commands.
+
 ### Hosts
 
 An operator runs the same commands on their own machine, such as a Mac
