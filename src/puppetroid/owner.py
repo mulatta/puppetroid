@@ -43,7 +43,9 @@ type PanelCheck = Callable[[str], bool]
 type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
 type Boot = Callable[[str], None]
-type Shell = Callable[[str, Sequence[str]], subprocess.CompletedProcess[str]]
+type Shell = Callable[
+    [str, Sequence[str], str | None], subprocess.CompletedProcess[str]
+]
 
 LIMIT = 3
 UNCOUNTED = frozenset({"panel"})
@@ -128,10 +130,12 @@ def press_home(name: str) -> None:
         phone.shell("input", "keyevent", "KEYCODE_HOME")
 
 
-def adb_shell(name: str, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+def adb_shell(
+    name: str, argv: Sequence[str], stdin: str | None
+) -> subprocess.CompletedProcess[str]:
     with reached(name) as phone:
         try:
-            return phone.run_shell(argv)
+            return phone.run_shell(argv, stdin)
         except UnicodeDecodeError:
             raise CommandFailed(f"{name}: the output is not UTF-8") from None
 
@@ -433,8 +437,10 @@ class Owner:
             raise Stopping("the owner is stopping")
         return await asyncio.to_thread(work, *args, **kwargs)
 
-    async def run_shell(self, name: str, argv: Sequence[str]) -> dict[str, Any]:
-        ran = await self._write(self.shell, name, argv)
+    async def run_shell(
+        self, name: str, argv: Sequence[str], stdin: str | None
+    ) -> dict[str, Any]:
+        ran = await self._write(self.shell, name, argv, stdin)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
     def _restores(self, name: str) -> bool:

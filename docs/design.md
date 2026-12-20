@@ -1026,7 +1026,7 @@ command.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `phone.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
+| `phone.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings. `stdin`: optional text of at most 16 KiB in UTF-8, which the command reads on its standard input | `status`: the exit status. `stdout`, `stderr`: the output as text |
 
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
@@ -1041,6 +1041,21 @@ command.
   then needs no config.
 - `puppetroid shell [<device>] -- <argv>` sends the op and exits with
   `status`.
+- A script goes on standard input. `puppetroid shell < check.sh`, or
+  a here-document, runs `sh` on the phone with the script as its input,
+  and `puppetroid shell -- sh -s arg1 < check.sh` gives the input to the
+  command after `--`. Without a command, the CLI sends `argv` `["sh"]`. The
+  CLI reads standard input only when it is not a terminal, and an empty
+  input is no input. Without a command and without input, it stops with a
+  hint instead of waiting. A command whose standard input is a pipe that
+  never closes, such as the loop of `while read`, waits for it like `ssh`
+  does, and `< /dev/null` ends that. Input over 16 KiB, or input that is not
+  UTF-8, stops the CLI before it reaches the owner, and the owner refuses
+  such input too.
+- The `maintenance` record holds `stdin` as given, like `argv`, because the
+  operator typed it. Its `adb` record holds only the command, such as
+  `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
+  so the script is recorded once.
 
 ### Phone ops
 
@@ -1911,7 +1926,10 @@ The fields of an `adb` record:
   recorded. A shell command is recorded as its words before the owner joins
   them into one line for the phone's shell, and a command that the owner
   writes to the shell's standard input, which keeps a Wi-Fi passphrase out of
-  the host's process list, is recorded the same way.
+  the host's process list, is recorded the same way. The input of
+  `phone.shell` is not a command line but the operator's script, which the
+  op's `maintenance` record holds, so the `adb` record of `run_shell` leaves
+  it out.
 - `status` is the exit status. A command that ran past its timeout gives
   `timed out`, one that adb could not start gives `error:` and the error, and
   one that keeps running, such as the uiautomator server or the panel's
@@ -2188,7 +2206,7 @@ not know.
 | `puppetroid apply [<device>]` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
-| `puppetroid shell [<device>] -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Standard input that is not a terminal goes to the command, and without a command `sh` runs it as a script. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |

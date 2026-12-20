@@ -65,7 +65,7 @@ ARGS: dict[str, dict[str, Arg]] = {
     "input.text": {"selector": SELECTOR, "text": TEXT},
     "input.key": {"key": PLAIN},
     "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
-    "phone.shell": {"argv": PLAIN},
+    "phone.shell": {"argv": PLAIN, "stdin": PLAIN},
     "audit.verify": {},
     "audit.find": {"value": PRIVATE},
 }

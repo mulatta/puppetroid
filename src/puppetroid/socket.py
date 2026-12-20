@@ -55,6 +55,7 @@ MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"phone.shell"})
+MAX_STDIN = 16384
 
 
 class RequestError(Exception):
@@ -569,7 +570,12 @@ async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
         or not all(isinstance(arg, str) for arg in argv)
     ):
         raise RequestError("argv is not a list of strings")
-    return await connection.owner.run_shell(device, argv)
+    stdin = args.get("stdin")
+    if stdin is not None and (
+        not isinstance(stdin, str) or len(stdin.encode()) > MAX_STDIN
+    ):
+        raise RequestError(f"stdin is not a text of at most {MAX_STDIN} bytes")
+    return await connection.owner.run_shell(device, argv, stdin)
 
 
 async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:

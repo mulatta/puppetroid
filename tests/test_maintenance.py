@@ -19,9 +19,10 @@ from puppetroid import cli
 from puppetroid import socket as socket_module
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
-from puppetroid.socket import listen
+from puppetroid.socket import MAX_STDIN, listen
 
 SDK = ["getprop", "ro.build.version.sdk"]
+SCRIPT = "getprop ro.build.version.sdk\necho \"$HOME\" 'done'\n"
 CONFIG = {
     "version": 1,
     "devices": {"phone": {}},
@@ -46,7 +47,7 @@ class Operated(unittest.IsolatedAsyncioTestCase):
             self, {"serial-phone": "TESTSERIAL01", "serial-tablet": "TESTSERIAL02"}
         )
         self.recorded = Recorded()
-        self.ran: list[tuple[str, Sequence[str]]] = []
+        self.ran: list[tuple[str, Sequence[str], str | None]] = []
         self.answer = subprocess.CompletedProcess(SDK, 0, "35\n", "")
         self.owner = Owner(
             config,
@@ -65,9 +66,9 @@ class Operated(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(server.close)
 
     def shell(
-        self, device: str, argv: Sequence[str]
+        self, device: str, argv: Sequence[str], stdin: str | None
     ) -> subprocess.CompletedProcess[str]:
-        self.ran.append((device, argv))
+        self.ran.append((device, argv, stdin))
         return self.answer
 
     async def peer(self, user: str, adapter: str | None = None) -> Adapter:
@@ -95,7 +96,7 @@ class Shell(Operated):
                 "result": {"status": 3, "stdout": "35\n", "stderr": "a warning\n"},
             },
         )
-        self.assertEqual(self.ran, [("phone", SDK)])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
 
     async def test_an_adapter_is_refused(self):
         texts = await self.peer("texts", "texts")
@@ -151,11 +152,31 @@ class Shell(Operated):
                 self.assertFalse(response["ok"])
         self.assertEqual(self.ran, [])
 
+    async def test_a_script_on_stdin_reaches_the_shell_and_its_record(self):
+        response = await self.shell_as("alice", argv=["sh"], stdin=SCRIPT)
+        self.assertTrue(response["ok"], response)
+        await self.owner.settle()
+        self.assertEqual(self.ran, [("phone", ["sh"], SCRIPT)])
+        [record] = self.maintenance()
+        self.assertEqual(record["args"], {"argv": ["sh"], "stdin": SCRIPT})
+
+    async def test_stdin_that_is_no_text_or_too_long_is_refused(self):
+        for stdin in (
+            5,
+            ["echo"],
+            "x" * (MAX_STDIN + 1),
+            "가" * (MAX_STDIN // 3 + 1),
+        ):
+            with self.subTest(length=len(stdin) if isinstance(stdin, str) else 0):
+                response = await self.shell_as("alice", argv=["sh"], stdin=stdin)
+                self.assertFalse(response["ok"])
+        self.assertEqual(self.ran, [])
+
     async def test_without_a_device_the_owner_runs_it_on_its_only_device(self):
         response = await self.shell_as("alice", argv=SDK)
         self.assertTrue(response["ok"], response)
         await self.owner.settle()
-        self.assertEqual(self.ran, [("phone", SDK)])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
         [record] = self.maintenance()
         self.assertEqual(record["device"], "phone")
 
@@ -180,13 +201,90 @@ class NoDevice(Operated):
         self.assertEqual(self.ran, [])
 
 
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+    def read(self, size: int | None = -1) -> str:
+        raise AssertionError("the terminal was read")
+
+
 class Command(Operated):
-    async def command(self, *argv: str) -> tuple[int, str, str]:
+    async def command(
+        self, *argv: str, stdin: io.TextIOBase | bytes = b""
+    ) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
+        if isinstance(stdin, bytes):
+            stdin = io.TextIOWrapper(io.BytesIO(stdin))
         self.users.connect_as("alice")
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+            mock.patch("sys.stdin", stdin),
+        ):
             status = await asyncio.to_thread(cli.main, list(argv))
         return status, out.getvalue(), err.getvalue()
+
+    async def test_a_script_on_stdin_runs_in_sh_on_the_phone(self):
+        for rest in ([], ["--"], ["phone", "--"]):
+            with self.subTest(rest=rest):
+                self.ran.clear()
+                ran = await self.command(
+                    "shell", "--socket", str(self.socket), *rest, stdin=SCRIPT.encode()
+                )
+                self.assertEqual(ran, (0, "35\n", ""))
+                self.assertEqual(self.ran, [("phone", ["sh"], SCRIPT)])
+
+    async def test_a_command_with_stdin_gets_it(self):
+        await self.command(
+            "shell",
+            "--socket",
+            str(self.socket),
+            "--",
+            "sh",
+            "-s",
+            "arg1",
+            stdin=SCRIPT.encode(),
+        )
+        self.assertEqual(self.ran, [("phone", ["sh", "-s", "arg1"], SCRIPT)])
+
+    async def test_a_command_on_a_terminal_reads_no_stdin(self):
+        await self.command(
+            "shell", "--socket", str(self.socket), "--", *SDK, stdin=Terminal()
+        )
+        self.assertEqual(self.ran, [("phone", SDK, None)])
+
+    async def test_no_command_on_a_terminal_is_refused_with_a_hint(self):
+        for rest in ([], ["--"]):
+            with self.subTest(rest=rest), self.assertRaises(SystemExit) as exited:
+                await self.command(
+                    "shell", "--socket", str(self.socket), *rest, stdin=Terminal()
+                )
+            self.assertEqual(exited.exception.code, 2)
+        self.assertEqual(self.ran, [])
+
+    async def test_stdin_up_to_16_kib_is_sent_and_more_is_refused(self):
+        script = b"#" * (MAX_STDIN - 1) + b"\n"
+        status, _, _ = await self.command(
+            "shell", "--socket", str(self.socket), stdin=script
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(self.ran, [("phone", ["sh"], script.decode())])
+        self.ran.clear()
+        status, out, err = await self.command(
+            "shell", "--socket", str(self.socket), stdin=script + b"x"
+        )
+        self.assertEqual((status, out), (cli.ERROR, ""))
+        self.assertIn(f"{MAX_STDIN} bytes", err)
+        self.assertEqual(self.ran, [])
+
+    async def test_stdin_that_is_not_utf8_is_refused(self):
+        status, _, err = await self.command(
+            "shell", "--socket", str(self.socket), stdin=b"echo \xff\n"
+        )
+        self.assertEqual(status, cli.ERROR)
+        self.assertIn("UTF-8", err)
+        self.assertEqual(self.ran, [])
 
     async def test_the_command_prints_the_output_and_exits_with_its_status(self):
         self.answer = subprocess.CompletedProcess(SDK, 3, "35\n", "a warning\n")
@@ -194,16 +292,16 @@ class Command(Operated):
             "shell", "--socket", str(self.socket), "phone", "--", "ls", "-l", "/sdcard"
         )
         self.assertEqual(ran, (3, "35\n", "a warning\n"))
-        self.assertEqual(self.ran, [("phone", ["ls", "-l", "/sdcard"])])
+        self.assertEqual(self.ran, [("phone", ["ls", "-l", "/sdcard"], None)])
 
     async def test_without_a_device_the_command_runs_on_the_only_one(self):
         ran = await self.command("shell", "--socket", str(self.socket), "--", *SDK)
         self.assertEqual(ran, (0, "35\n", ""))
-        self.assertEqual(self.ran, [("phone", SDK)])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
 
     async def test_an_argv_that_starts_with_a_dash_is_the_command(self):
         await self.command("shell", "--socket", str(self.socket), "--", "-x", "y")
-        self.assertEqual(self.ran, [("phone", ["-x", "y"])])
+        self.assertEqual(self.ran, [("phone", ["-x", "y"], None)])
 
     async def test_a_refusal_is_one_line_and_exit_1(self):
         status, out, err = await self.command(

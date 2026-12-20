@@ -117,8 +117,12 @@ class Adb:
     def shell(self, *args: str) -> str:
         return self._check("shell", ("shell", shlex.join(args)), ("shell", *args))
 
-    def run_shell(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        return self._run("run_shell", ("shell", shlex.join(argv)), ("shell", *argv))
+    def run_shell(
+        self, argv: Sequence[str], stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return self._run(
+            "run_shell", ("shell", shlex.join(argv)), ("shell", *argv), stdin=stdin
+        )
 
     def shell_stdin(self, *args: str) -> str:
         return self._check(

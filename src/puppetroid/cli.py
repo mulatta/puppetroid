@@ -36,7 +36,7 @@ from .reconcile import (
     read_settings,
     reconcile,
 )
-from .socket import peer_uid
+from .socket import MAX_STDIN, peer_uid
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
@@ -209,9 +209,26 @@ def _exchange(
     raise OSError(f"the owner at {path} closed the connection")
 
 
+def _script() -> str | None:
+    if sys.stdin.isatty():
+        return None
+    given = sys.stdin.buffer.read(MAX_STDIN + 1)
+    if len(given) > MAX_STDIN:
+        raise ValueError(f"shell: the input is over {MAX_STDIN} bytes")
+    try:
+        return given.decode() or None
+    except UnicodeDecodeError:
+        raise ValueError("shell: the input is not UTF-8") from None
+
+
 def _shell(args: argparse.Namespace) -> int:
     device = {} if args.device is None else {"device": args.device}
-    request = {"id": 1, "op": "phone.shell", "args": device | {"argv": args.argv}}
+    stdin = {} if args.stdin is None else {"stdin": args.stdin}
+    request = {
+        "id": 1,
+        "op": "phone.shell",
+        "args": device | {"argv": args.argv} | stdin,
+    }
     response = _exchange(args.socket, request)
     if not response["ok"]:
         print(f"puppetroid: {response['error']}", file=sys.stderr)
@@ -335,9 +352,10 @@ def _parser() -> argparse.ArgumentParser:
     serve_parser.set_defaults(run=_serve, direct=True)
     shell = commands.add_parser(
         "shell",
-        usage="puppetroid shell [--socket SOCKET] [device] -- argv ...",
+        usage="puppetroid shell [--socket SOCKET] [device] [-- argv ...]",
         help="run one command in the phone's shell through the owner,"
-        " recorded in the audit",
+        " recorded in the audit; without argv, sh runs the script on"
+        " standard input",
     )
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
     shell.add_argument(
@@ -387,10 +405,6 @@ def main(argv: list[str] | None = None) -> int:
         argv, command = argv[:split], argv[split + 1 :]
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.run is _shell:
-        if not command:
-            parser.error("shell: give the command after --")
-        args.argv = command
     if not args.direct:
         print(
             f"puppetroid: {args.command} reaches the phone only with --direct,"
@@ -399,6 +413,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return ERROR
     try:
+        if args.run is _shell:
+            args.stdin = _script()
+            if not command and args.stdin is None:
+                parser.error(
+                    "shell: give the command after --, or a script on standard"
+                    " input, as in puppetroid shell < check.sh"
+                )
+            args.argv = command or ["sh"]
         return args.run(args)
     except (ConfigError, CommandFailed, OSError, ValueError) as e:
         print(f"puppetroid: {e}", file=sys.stderr)
