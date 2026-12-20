@@ -1,11 +1,9 @@
-import contextlib
 import hashlib
 import hmac
 import json
 import os
 import re
 import socket
-import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -15,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from .adapter import stderr
 from .contract import OWNER
 
 IDENTIFIER = "puppetroid-audit"
@@ -274,11 +273,6 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
     return "ok", counted
 
 
-def _stderr(message: str) -> None:
-    with contextlib.suppress(OSError):
-        print(message, file=sys.stderr, flush=True)
-
-
 class Audit:
     def __init__(
         self,
@@ -286,7 +280,7 @@ class Audit:
         sinks: Sequence[Sink] = (),
         last: Last = (0, None),
         clock: Callable[[], float] = time.time,
-        log: Callable[[str], None] = _stderr,
+        log: Callable[[str], None] = stderr.log,
         directory: Path | None = None,
     ):
         self.key = key
@@ -520,7 +514,7 @@ def _last_line(path: Path) -> bytes:
 
 
 class Ledger:
-    def __init__(self, directory: Path, log: Callable[[str], None] = _stderr):
+    def __init__(self, directory: Path, log: Callable[[str], None] = stderr.log):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.directory = directory
         self.log = log

@@ -8,7 +8,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
 from collections.abc import (
     AsyncIterator,
@@ -26,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import credential
+from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
 from .audit import SCOPE, Audit, Journal, LeaseRecord, Ledger, RunRecord, Scope
 from .companion import Companion, Opener, open_companion
@@ -67,11 +67,6 @@ RETRY = 1
 SELECTORS = ("model:", "product:", "device:", "usb:")
 ADB_KEY = "adb-key"
 HASH_KEY = "audit-hash-key"
-
-
-def log(message: str) -> None:
-    with contextlib.suppress(OSError):
-        print(message, file=sys.stderr, flush=True)
 
 
 def parse_devices(payload: str) -> dict[str, str]:

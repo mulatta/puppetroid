@@ -38,6 +38,7 @@ from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, enqueue, held
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
+from puppetroid.adapter.stderr import STDERR
 
 log = logging.getLogger(__name__)
 
@@ -654,7 +655,9 @@ def _reset(state_dir: Path, schema: Schema) -> int:
 
 
 def _serve(app: Adapter, args: argparse.Namespace) -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s: %(message)s", stream=STDERR
+    )
     with alone(args.state_dir) as only:
         if not only:
             log.error("another process serves or resets this state directory")
