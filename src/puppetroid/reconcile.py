@@ -1,14 +1,17 @@
 import time
+from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol, assert_never
+from typing import Any, Protocol, assert_never
 
 from .model import (
     ADMIN,
     COMPANION,
+    NAMESPACES,
     SCOPES,
     ZEN_MODE,
+    ZEN_MODE_ETAG,
     Action,
     ActivateAdmin,
     AddWifi,
@@ -208,6 +211,52 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         else frozenset(),
         admin_active=read_admin(phone),
     )
+
+
+def snapshot(phone: Phone, packages: Iterable[Package]) -> dict[str, Any]:
+    apps = {
+        package: {"state": "installed" if state.enabled else "disabled"}
+        for package, state in sorted(read_apps(phone).items())
+    }
+    permissions = {
+        package: {
+            permission: "grant" if granted else "deny"
+            for permission, granted in sorted(
+                read_permissions(phone, package).runtime.items()
+            )
+        }
+        for package in packages
+        if package in apps
+    }
+    settings: dict[str, dict[str, str]] = {}
+    for ns in NAMESPACES:
+        for (_, key), value in read_settings(phone, ns).items():
+            if (ns, key) not in (ZEN_MODE, ZEN_MODE_ETAG):
+                settings.setdefault(ns, {})[key] = value
+    return {
+        "apps": apps,
+        "permissions": permissions,
+        "inputMethod": read_input_method(phone),
+        "settings": settings,
+        "panel": read_panel(phone),
+        "dnd": read_dnd(phone),
+    }
+
+
+def plan(phone: Phone, desired: Desired) -> dict[str, list[dict[str, Any]]]:
+    actions, findings = diff(desired, observe(phone, desired))
+    return {
+        "actions": [
+            {
+                "action": a.verb,
+                "path": a.path,
+                "current": a.current,
+                "desired": a.desired,
+            }
+            for a in actions
+        ],
+        "findings": [asdict(f) for f in findings],
+    }
 
 
 def apply(phone: Phone, action: Action) -> None:

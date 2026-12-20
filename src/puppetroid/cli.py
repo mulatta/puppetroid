@@ -16,27 +16,9 @@ from .adapter import COMMAND_FD
 from .adb import Adb, connect
 from .config import ConfigError, only_device, parse_config
 from .hosts import Host, hosts_path, load_hosts, over_ssh
-from .model import (
-    NAMESPACES,
-    ZEN_MODE,
-    ZEN_MODE_ETAG,
-    Desired,
-    Finding,
-    Package,
-    diff,
-)
+from .model import Desired, Finding, Package
 from .owner import serve
-from .reconcile import (
-    CommandFailed,
-    observe,
-    read_apps,
-    read_dnd,
-    read_input_method,
-    read_panel,
-    read_permissions,
-    read_settings,
-    reconcile,
-)
+from .reconcile import CommandFailed, plan, reconcile, snapshot
 from .socket import MAX_STDIN, peer_uid
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
@@ -63,14 +45,18 @@ def _desired(args: argparse.Namespace) -> tuple[str, Desired]:
     return device, devices[device]
 
 
-def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None:
+def _print_findings(device: str, findings: list[dict[str, Any]], as_json: bool) -> None:
     if as_json:
-        print(json.dumps({"device": device, "findings": [asdict(f) for f in findings]}))
+        print(json.dumps({"device": device, "findings": findings}))
         return
     for f in findings:
-        values = f" ({f.current!r} -> {f.desired!r})" if f.desired is not None else ""
-        detail = f": {f.detail}" if f.detail else ""
-        print(f"{device}: {f.reason} {f.path or 'device'}{values}{detail}")
+        values = (
+            f" ({f['current']!r} -> {f['desired']!r})"
+            if f["desired"] is not None
+            else ""
+        )
+        detail = f": {f['detail']}" if f["detail"] else ""
+        print(f"{device}: {f['reason']} {f['path'] or 'device'}{values}{detail}")
 
 
 def _owner_stopped() -> None:
@@ -94,7 +80,7 @@ def _owner_stopped() -> None:
 def _phone(device: str, as_json: bool) -> Adb:
     phone = connect(device)
     if isinstance(phone, Finding):
-        _print_findings(device, [phone], as_json)
+        _print_findings(device, [asdict(phone)], as_json)
         raise SystemExit(ERROR)
     return phone
 
@@ -102,66 +88,23 @@ def _phone(device: str, as_json: bool) -> Adb:
 def _observe(args: argparse.Namespace) -> int:
     _owner_stopped()
     phone = _phone(args.device or only_device(_declared(args)), args.json)
-    apps = {
-        package: {"state": "installed" if state.enabled else "disabled"}
-        for package, state in sorted(read_apps(phone).items())
-    }
-    permissions = {
-        package: {
-            permission: "grant" if granted else "deny"
-            for permission, granted in sorted(
-                read_permissions(phone, package).runtime.items()
-            )
-        }
-        for package in args.package
-        if package in apps
-    }
-    settings: dict[str, dict[str, str]] = {}
-    for ns in NAMESPACES:
-        for (_, key), value in read_settings(phone, ns).items():
-            if (ns, key) not in (ZEN_MODE, ZEN_MODE_ETAG):
-                settings.setdefault(ns, {})[key] = value
-    print(
-        json.dumps(
-            {
-                "apps": apps,
-                "permissions": permissions,
-                "inputMethod": read_input_method(phone),
-                "settings": settings,
-                "panel": read_panel(phone),
-                "dnd": read_dnd(phone),
-            },
-            indent=None if args.json else 2,
-        )
-    )
+    print(json.dumps(snapshot(phone, args.package), indent=None if args.json else 2))
     return NO_DIFF
 
 
 def _plan(args: argparse.Namespace) -> int:
     _owner_stopped()
     device, desired = _desired(args)
-    actions, findings = diff(desired, observe(_phone(device, args.json), desired))
+    planned = plan(_phone(device, args.json), desired)
+    actions, findings = planned["actions"], planned["findings"]
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "device": device,
-                    "actions": [
-                        {
-                            "action": a.verb,
-                            "path": a.path,
-                            "current": a.current,
-                            "desired": a.desired,
-                        }
-                        for a in actions
-                    ],
-                    "findings": [asdict(f) for f in findings],
-                }
-            )
-        )
+        print(json.dumps({"device": device} | planned))
     else:
         for a in actions:
-            print(f"{device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
+            print(
+                f"{device}: {a['action']} {a['path']} {a['current']!r}"
+                f" -> {a['desired']!r}"
+            )
         _print_findings(device, findings, as_json=False)
         if not actions and not findings:
             print(f"{device}: no changes")
@@ -171,7 +114,7 @@ def _plan(args: argparse.Namespace) -> int:
 def _apply(args: argparse.Namespace) -> int:
     _owner_stopped()
     device, desired = _desired(args)
-    findings = reconcile(_phone(device, args.json), desired)
+    findings = [asdict(f) for f in reconcile(_phone(device, args.json), desired)]
     _print_findings(device, findings, args.json)
     if not findings and not args.json:
         print(f"{device}: converged")

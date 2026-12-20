@@ -218,7 +218,9 @@ class Connection:
             error = f"the result is over the {MAX_RESPONSE} bytes of a line"
             response = {"id": response["id"], "ok": False, "error": error}
             line = encode(response)
-        self.record(request, *summary(response), started, ran)
+        result = response.get("result")
+        run = result.get("run") if isinstance(result, dict) else None
+        self.record(request, *summary(response), started, ran, run)
         self.writer.write(line)
 
     async def answer(self, request: Message) -> Message:
@@ -246,6 +248,7 @@ class Connection:
         count: int | None,
         started: float,
         ran: list[int] | None = None,
+        run: int | None = None,
     ) -> None:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
@@ -264,6 +267,7 @@ class Connection:
                 ms=round((time.monotonic() - started) * 1000),
                 count=count,
                 adb=tuple(ran) if ran else None,
+                run=run,
             )
         )
 
@@ -553,8 +557,8 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
-async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
-    connection.cli_only("phone.shell")
+def _cli_device(connection: Connection, op: str, args: dict[str, Any]) -> str:
+    connection.cli_only(op)
     if "device" not in args:
         try:
             args["device"] = only_device(connection.owner.devices)
@@ -563,6 +567,36 @@ async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
     device = _named(args, "device")
     if device not in connection.owner.devices:
         raise RequestError(f"device {device!r} is not declared")
+    return device
+
+
+async def device_observe(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _cli_device(connection, "device.observe", args)
+    packages = args.get("packages", [])
+    if not isinstance(packages, list) or not all(
+        isinstance(package, str) and package for package in packages
+    ):
+        raise RequestError("packages is not a list of package names")
+    return await connection.owner.observe(device, packages)
+
+
+async def device_plan(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _cli_device(connection, "device.plan", args)
+    return {"device": device} | await connection.owner.plan(device)
+
+
+async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _cli_device(connection, "device.reconcile", args)
+    run, findings = await connection.owner.reconcile_now(device)
+    return {
+        "device": device,
+        "run": run,
+        "findings": [asdict(finding) for finding in findings],
+    }
+
+
+async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _cli_device(connection, "phone.shell", args)
     argv = args.get("argv")
     if (
         not isinstance(argv, list)
@@ -617,6 +651,9 @@ OPS: dict[object, Op] = {
     "input.text": input_text,
     "input.key": input_key,
     "input.swipe": input_swipe,
+    "device.observe": device_observe,
+    "device.plan": device_plan,
+    "device.reconcile": device_reconcile,
     "phone.shell": phone_shell,
     "audit.verify": audit_verify,
     "audit.find": audit_find,

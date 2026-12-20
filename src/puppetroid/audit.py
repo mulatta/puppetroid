@@ -65,6 +65,9 @@ ARGS: dict[str, dict[str, Arg]] = {
     "input.text": {"selector": SELECTOR, "text": TEXT},
     "input.key": {"key": PLAIN},
     "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
+    "device.observe": {"packages": PLAIN},
+    "device.plan": {},
+    "device.reconcile": {},
     "phone.shell": {"argv": PLAIN, "stdin": PLAIN},
     "audit.verify": {},
     "audit.find": {"value": PRIVATE},
@@ -110,6 +113,7 @@ class OpRecord:
     ms: int
     count: int | None = None
     adb: Sequence[int] | None = None
+    run: int | None = None
 
 
 @dataclass(frozen=True)
@@ -283,7 +287,8 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
         return f"error: {response['error']}", None
     result = response["result"]
     counted = next(
-        (len(result[many]) for many in ("nodes", "rows") if many in result), None
+        (len(result[many]) for many in ("nodes", "rows", "findings") if many in result),
+        None,
     )
     if "intact" in result:
         return ("intact" if result["intact"] else f"broken: id {result['id']}"), None

@@ -801,8 +801,8 @@ counts consecutive reverts for each item of each device:
 - A count of 3 or more holds the item. A run started by the schedule or by
   the panel check does not apply a held item and reports it as `REVERTED`
   with its current and declared value. A run started by the owner's start,
-  by a phone that connects, or by a config reload applies every item, so a
-  held item gets one more try at those moments.
+  by a phone that connects, by a config reload, or by `device.reconcile`
+  applies every item, so a held item gets one more try at those moments.
 - A config that loads clears every count, because the declaration changed.
 - The counts live in the owner's memory, so a restart clears them.
 - The panel is never counted. The phone turns it on whenever it wakes, which
@@ -828,7 +828,8 @@ and does these things:
   gets no run and no lease. The owner only logs how many such phones are
   connected.
 - Runs reconcile when a phone connects, when the config changes, and every
-  `interval` seconds. For each device with `panel = "off"`, it also reads
+  `interval` seconds, and when the CLI asks with `device.reconcile`. For
+  each device with `panel = "off"`, it also reads
   the panel every 10 seconds and runs reconcile when the panel is on,
   because the phone turns the panel on again whenever it wakes. A device
   whose last run left the panel on waits for the next scheduled run. A request
@@ -905,9 +906,10 @@ joins.
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
+| `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `phone.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
-| `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
+| `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
@@ -1056,6 +1058,36 @@ command.
   operator typed it. Its `adb` record holds only the command, such as
   `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
   so the script is recorded once.
+
+### Device ops for the CLI
+
+`puppetroid observe`, `plan`, and `apply` send these ops, so an operator
+checks and fixes drift on a host where the owner runs, and the audit records
+who asked.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `device.observe` | `device`, as in `phone.shell`. `packages`: optional names of packages whose runtime permissions to read | The state in the shape of a declaration, as [the CLI](#cli) prints it for `observe` |
+| `device.plan` | `device` | `device`. `actions`: each with `action`, `path`, `current`, and `desired`. `findings`: each with `path`, `reason`, `current`, `desired`, and `detail` |
+| `device.reconcile` | `device` | `device`. `run`: the id of the run's `start` record in the audit. `findings`: what the run left, in the shape of `device.plan` |
+
+- Only a CLI peer gets an answer, as with `phone.shell`. Without `device`,
+  the owner picks its only device.
+- `device.observe` and `device.plan` only read the phone. They do not take
+  the write turn, so they can run during a lease or a run. Their `op` record
+  lists their `adb` records, which have no parent.
+- `device.reconcile` asks for a run as the schedule does, through the
+  device's [write turn](#the-write-turn), and answers when that run ends.
+  The turn grants one run at a time, so the requested run and a scheduled one
+  never overlap. A request during a run gets the next run, which starts when
+  the current one ends. A request during a lease waits until the lease
+  ends. Requests that wait for the same run share it, and so does a
+  scheduled request that waits beside them.
+- The run is recorded like any run: `run` records for its start and end, and
+  `adb` records whose parent is the start. It writes `status.json` and
+  applies held items, as a run after a reload does. The op's `op` record
+  names the run's start in `run`.
+- When the owner stops before the run ends, the op answers with an error.
 
 ### Phone ops
 
@@ -1875,7 +1907,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 
 | Kind | When | Fields |
 | --- | --- | --- |
-| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb` |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run` |
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops) | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
@@ -1911,14 +1943,17 @@ The fields of an `op` record:
   outcome gives `ok`. A refusal is `error:`
   and the error that the caller got. A request whose connection closed before
   its answer is `cancelled`.
-- `count` is the number of nodes of `screen.read` and `screen.wait` and the
-  number of rows of `sms.read`. What a read returned is never recorded, and
+- `count` is the number of nodes of `screen.read` and `screen.wait`, the
+  number of rows of `sms.read`, and the number of findings of `device.plan`
+  and `device.reconcile`. What a read returned is never recorded, and
   neither is the output of `phone.shell`.
 - `ms` is the time from the request to its answer.
 - `adb` lists the ids of the `adb` records of the commands that the op ran,
   such as the start of the uiautomator server or the commands of
   `app.start`. The op record comes after them, because it is written when
   the op ends.
+- `run` is the id of the `start` record of the run that `device.reconcile`
+  asked for. That run's commands are listed by their `parent`, not in `adb`.
 
 The fields of an `adb` record:
 
@@ -2371,5 +2406,5 @@ place that says where commands go.
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
-| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, the CLI without `--direct` stops, and `--direct` refuses while the owner runs. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
+| `status` over `owner.sock` | Deferred. `device.plan` reads the drift now, and `status.json` holds the last run's findings for a reader with access to the owner's state directory. Add the op when an operator needs the last run without reading the phone |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

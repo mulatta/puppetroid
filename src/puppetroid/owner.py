@@ -30,10 +30,18 @@ from .adb import PhoneGone, connect, reached
 from .audit import SCOPE, Audit, Journal, LeaseRecord, Ledger, RunRecord, Scope
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
-from .model import Desired, Finding, Reason, paths
+from .model import Desired, Finding, Package, Reason, paths
 from .peer import Lookup, Peers, resolve, uid_of
 from .phone import Launch, Unknown, start_app
-from .reconcile import CommandFailed, Outcome, RunFailed, read_panel, reconcile_run
+from .reconcile import (
+    CommandFailed,
+    Outcome,
+    RunFailed,
+    plan,
+    read_panel,
+    reconcile_run,
+    snapshot,
+)
 from .socket import listen
 from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
 from .uiautomator import MethodFailed, Uiautomator
@@ -43,6 +51,7 @@ type PanelCheck = Callable[[str], bool]
 type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
 type Boot = Callable[[str], None]
+type Asked = tuple[int, list[Finding]]
 type Shell = Callable[
     [str, Sequence[str], str | None], subprocess.CompletedProcess[str]
 ]
@@ -130,6 +139,16 @@ def press_home(name: str) -> None:
         phone.shell("input", "keyevent", "KEYCODE_HOME")
 
 
+def observe_device(name: str, packages: Sequence[Package]) -> dict[str, Any]:
+    with reached(name) as phone:
+        return snapshot(phone, packages)
+
+
+def plan_device(name: str, desired: Desired) -> dict[str, Any]:
+    with reached(name) as phone:
+        return plan(phone, desired)
+
+
 def adb_shell(
     name: str, argv: Sequence[str], stdin: str | None
 ) -> subprocess.CompletedProcess[str]:
@@ -207,6 +226,7 @@ class Owner:
         self.ready: set[str] | None = None
         self.tasks: set[asyncio.Task[None]] = set()
         self.ops: set[asyncio.Task[Any]] = set()
+        self.asked: dict[str, list[asyncio.Future[Asked]]] = {}
         self.stopping = False
 
     def load(self) -> bool:
@@ -337,6 +357,11 @@ class Owner:
 
     def stop(self) -> None:
         self.stopping = True
+        for asked in self.asked.values():
+            for future in asked:
+                if not future.done():
+                    future.set_exception(Stopping("the owner is stopping"))
+        self.asked.clear()
         self.audit.stop()
 
     def _advance(self, name: str) -> None:
@@ -443,6 +468,20 @@ class Owner:
         ran = await self._write(self.shell, name, argv, stdin)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
+    async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:
+        return await self._write(observe_device, name, packages)
+
+    async def plan(self, name: str) -> dict[str, Any]:
+        return await self._write(plan_device, name, self.devices[name])
+
+    async def reconcile_now(self, name: str) -> Asked:
+        if self.stopping:
+            raise Stopping("the owner is stopping")
+        asked = asyncio.get_running_loop().create_future()
+        self.asked.setdefault(name, []).append(asked)
+        self.request(name, "cli")
+        return await asked
+
     def _restores(self, name: str) -> bool:
         desired = self.devices.get(name)
         return desired is not None and desired.idle_screen is not None
@@ -529,20 +568,36 @@ class Owner:
                 self.request(name, "panel")
 
     async def _reconcile(self, name: str) -> None:
-        if name not in self.devices:
-            return
+        asked = self.asked.pop(name, [])
+        answer: Asked | None = None
+        try:
+            if name in self.devices:
+                answer = await self._recorded_run(name)
+        finally:
+            for future in asked:
+                if future.done():
+                    continue
+                if answer is None:
+                    future.set_exception(CommandFailed(f"{name}: the run did not end"))
+                else:
+                    future.set_result(answer)
+
+    async def _recorded_run(self, name: str) -> Asked | None:
         started = time.monotonic()
-        findings: int | None = None
-        SCOPE.set(Scope(self.audit, self.audit.record(RunRecord(name, "start"))))
+        findings: list[Finding] | None = None
+        start = self.audit.record(RunRecord(name, "start"))
+        SCOPE.set(Scope(self.audit, start))
         try:
             with contextlib.suppress(Stopping):
                 ran = await self._run_once(name)
                 if ran is not None:
-                    findings = len(ran[1])
+                    findings = ran[1]
                     self._record(name, *ran)
         finally:
             ms = round((time.monotonic() - started) * 1000)
-            self.audit.record(RunRecord(name, "end", findings, ms))
+            count = None if findings is None else len(findings)
+            self.audit.record(RunRecord(name, "end", count, ms))
+        return None if findings is None else (start, findings)
 
     def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
         now = datetime.now(UTC).isoformat(timespec="seconds")
