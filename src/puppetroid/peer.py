@@ -1,5 +1,5 @@
 import pwd
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from .config import Adapter, ConfigError
@@ -26,9 +26,10 @@ type Peer = Cli | AdapterUser
 class Peers:
     own: int
     adapters: Mapping[int, str]
+    operators: frozenset[int] = frozenset()
 
     def identify(self, uid: int) -> Peer | None:
-        if uid in (ROOT, self.own):
+        if uid in (ROOT, self.own) or uid in self.operators:
             return Cli()
         adapter = self.adapters.get(uid)
         return None if adapter is None else AdapterUser(adapter)
@@ -39,7 +40,10 @@ def uid_of(user: str) -> int:
 
 
 def resolve(
-    adapters: Mapping[str, Adapter], own: int, uid_of: Lookup = uid_of
+    adapters: Mapping[str, Adapter],
+    own: int,
+    uid_of: Lookup = uid_of,
+    operators: Iterable[str] = (),
 ) -> Peers:
     known: dict[int, str] = {}
     for name, adapter in sorted(adapters.items()):
@@ -60,4 +64,16 @@ def resolve(
                 f"{where}: adapter {known[uid]!r} already runs as {adapter.user!r}"
             )
         known[uid] = name
-    return Peers(own, known)
+    people: set[int] = set()
+    for user in operators:
+        try:
+            uid = uid_of(user)
+        except KeyError:
+            raise ConfigError(f"operators: this host has no user {user!r}") from None
+        if uid in known:
+            raise ConfigError(
+                f"operators: {user!r} is the user of adapter {known[uid]!r}, "
+                "and an adapter's user is no operator"
+            )
+        people.add(uid)
+    return Peers(own, known, frozenset(people))

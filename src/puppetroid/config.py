@@ -64,6 +64,7 @@ class Config:
     adapters: dict[str, Adapter]
     lease_timeouts: dict[str, int]
     media: dict[str, MediaLimits]
+    operators: tuple[str, ...] = ()
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -320,4 +321,9 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.get("requires", {}), f"{where}.requires", device, environ, apk
         )
         adapters[name] = Adapter(device, user, requires)
-    return Config(devices, adapters, lease_timeouts, media)
+    operators = top.get("operators", [])
+    if not isinstance(operators, list) or not all(
+        isinstance(user, str) and user for user in operators
+    ):
+        raise ConfigError("operators: expected a list of user names")
+    return Config(devices, adapters, lease_timeouts, media, tuple(operators))

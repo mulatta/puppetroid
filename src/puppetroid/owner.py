@@ -189,7 +189,7 @@ class Owner:
             data = self.config.read_bytes()
             config = parse_config(json.loads(data))
             self._check_serials(config.devices.keys())
-            peers = resolve(config.adapters, os.getuid(), self.uid_of)
+            peers = resolve(config.adapters, os.getuid(), self.uid_of, config.operators)
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
