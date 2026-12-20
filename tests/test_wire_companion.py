@@ -80,8 +80,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await acting, {"outcome": "executed"}, self.logged)
 
     async def test_the_owner_sends_what_the_contract_lists(self):
+        self.enterContext(mock.patch.object(companion, "PERIOD", 0.05))
         phone = await self.up()
-        sent = [await received(phone)]
+        sent = [await received(phone), await phone.ping()]
         (posted,) = examples("posted")
         phone.send(**posted)
         sent.append(await received(phone))
@@ -134,6 +135,13 @@ class Owner(unittest.IsolatedAsyncioTestCase):
                 self.owner.feed.media("reader", SESSION, posted["seq"], name),
                 streams[name],
             )
+
+    async def test_the_owner_keeps_the_heartbeat_of_the_contract(self):
+        heartbeat = CONTRACT["heartbeat"]
+        self.assertEqual(
+            (companion.PERIOD, companion.SILENCE),
+            (heartbeat["period"], heartbeat["silence"]),
+        )
 
     async def test_a_line_of_the_contract_size_arrives_and_a_longer_one_closes(self):
         phone = await self.up()

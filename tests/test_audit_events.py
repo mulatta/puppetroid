@@ -1,7 +1,10 @@
 import asyncio
+from unittest import mock
 
 from test_phone_ops import Ops
 from test_sms_ops import OwnerSocket
+
+from puppetroid import companion
 
 
 class Leases(Ops):
@@ -64,6 +67,17 @@ class Link(OwnerSocket):
         await self.until_recorded("link", 2)
         closed = self.recorded.records("link")[1]
         self.assertEqual(closed["why"], "the owner closed the link")
+
+    async def test_a_silent_companion_is_recorded_as_closed_by_its_silence(self):
+        with mock.patch.object(companion, "SILENCE", 0.2):
+            phone = await self.up()
+            await self.until_recorded("link", 2)
+            phone.close()
+        closed = self.recorded.records("link")[1]
+        self.assertEqual(
+            (closed["event"], closed["why"]),
+            ("closed", "no line from the companion in 0.2 s"),
+        )
 
     async def until_recorded(self, kind: str, count: int) -> None:
         async with asyncio.timeout(5):

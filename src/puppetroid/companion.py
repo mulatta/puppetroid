@@ -20,8 +20,11 @@ from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 NAME = "puppetroid-"
-VERSION = 4
+VERSION = 5
 MAX_LINE = 262144
+PERIOD = 2
+SILENCE = 6
+PING = {"type": "ping"}
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
 SEND_TIMEOUT = 60
@@ -335,8 +338,12 @@ class Companion:
             up.send(self._limits())
             if up.session in self.feed.through:
                 up.send({"type": "ack", "seq": self.feed.through[up.session]})
-            while (message := await read_message(reader)) is not None:
-                self._receive(up, message)
+            beating = asyncio.create_task(_beat(up))
+            try:
+                while (message := await _heard(reader)) is not None:
+                    self._receive(up, message)
+            finally:
+                beating.cancel()
             raise LinkError("the companion closed the link")
         except BaseException as e:
             if isinstance(self.link, Up):
@@ -365,6 +372,8 @@ class Companion:
                     self._claim(up, message),
                 )
                 self._advance(up.session)
+            case "pong":
+                pass
             case "piece":
                 limits = self.feed.limits
                 receive(up.streams, message, limits.file, limits.total)
@@ -520,6 +529,19 @@ class Companion:
 
     def unwatch(self, adapter: str, queue: asyncio.Queue[Message]) -> None:
         self.watchers.get(adapter, set()).discard(queue)
+
+
+async def _beat(up: Up) -> None:
+    while True:
+        await asyncio.sleep(PERIOD)
+        up.send(PING)
+
+
+async def _heard(reader: asyncio.StreamReader) -> Message | None:
+    try:
+        return await asyncio.wait_for(read_message(reader), SILENCE)
+    except TimeoutError:
+        raise LinkError(f"no line from the companion in {SILENCE} s") from None
 
 
 async def _ask(

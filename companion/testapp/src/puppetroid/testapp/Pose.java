@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 public final class Pose extends BroadcastReceiver {
     static final String TAG = "PuppetroidTestApp";
     static final int PAUSE = 20;
-    static final String LINES = "{\"type\":\"hello\",\"token\":\"guessed\",\"session\":\"pose\",\"version\":4,\"dropped\":0}\n"
+    static final String LINES = "{\"type\":\"hello\",\"token\":\"guessed\",\"session\":\"pose\",\"version\":5,\"dropped\":0}\n"
             + "{\"type\":\"posted\",\"seq\":1,\"package\":\"com.android.shell\",\"key\":\"0|com.android.shell|1|posed|2000\","
             + "\"tag\":\"posed\",\"post_time\":1000,\"title\":\"posed\",\"text\":\"posed by an app\",\"messages\":[],"
             + "\"truncated\":0,\"is_group\":false,\"shortcut_id\":null,\"shortcut_label\":null,\"extras\":{},\"actions\":[]}\n";

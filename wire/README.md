@@ -19,6 +19,9 @@ makes both anew for each link, and the address is always `localabstract`.
 `max_line` is the longest line in bytes, without its newline, that either side
 reads. A longer line closes the link.
 
+`heartbeat` holds two numbers of seconds. The owner sends `ping` every
+`period`, and either side closes a link that brought no line for `silence`.
+
 `owner` and `companion` hold example lines, one for each variant of each type
 that side sends: a `result` that failed has a `reason` and one that ran has
 none, the last `piece` of a stream has `last` and `sha256`. The `version` of

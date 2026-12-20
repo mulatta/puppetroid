@@ -14,6 +14,7 @@ from puppetroid.stream import PIECE
 
 WAIT = 2
 MAX_LINE = 262144
+PING = {"type": "ping"}
 URI = "content://com.example.messenger.files/pictures/7"
 
 
@@ -70,7 +71,7 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 4,
+        version: int = 5,
     ) -> None:
         self.send(
             type="hello",
@@ -125,9 +126,19 @@ class Phone:
     def remove(self, package: str, seq: int, reason: str = "app") -> None:
         self.send(type="removed", package=package, key=key(package, seq), reason=reason)
 
-    async def receive(self) -> dict[str, Any] | None:
+    async def _line(self) -> dict[str, Any] | None:
         data = await asyncio.wait_for(self.reader.readline(), WAIT)
         return json.loads(data) if data else None
+
+    async def receive(self) -> dict[str, Any] | None:
+        while (message := await self._line()) == PING:
+            pass
+        return message
+
+    async def ping(self) -> dict[str, Any] | None:
+        while (message := await self._line()) not in (PING, None):
+            pass
+        return message
 
     async def closed(self) -> bool:
         while True:

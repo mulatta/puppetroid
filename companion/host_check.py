@@ -5,6 +5,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +21,8 @@ LATE_REPLY = "지워진 뒤의 답장"
 SHORTCUT = "friend-7"
 PICTURES = "content://puppetroid.testapp.pictures"
 MAX_LINE = CONTRACT["max_line"]
+PERIOD = CONTRACT["heartbeat"]["period"]
+SILENCE = CONTRACT["heartbeat"]["silence"]
 PIECE = 180000
 READ_TIMEOUT = 10
 COMPANION = "puppetroid.companion"
@@ -100,6 +103,25 @@ class Peer:
         self.buffer = b""
         self.arriving: dict[str, list[bytes]] = {}
         self.streams: dict[str, bytes] = {}
+        self.pongs = 0
+        self.silent = False
+        self.lock = threading.Lock()
+        threading.Thread(target=self.beat, daemon=True).start()
+
+    def beat(self) -> None:
+        ping = json.dumps(example("owner", "ping")).encode() + b"\n"
+        while True:
+            time.sleep(PERIOD)
+            if self.silent:
+                return
+            try:
+                self.send(ping)
+            except OSError:
+                return
+
+    def send(self, data: bytes) -> None:
+        with self.lock:
+            self.conn.sendall(data)
 
     def read(self, timeout: float = 30) -> dict | None:
         deadline = time.monotonic() + timeout
@@ -119,6 +141,9 @@ class Peer:
         assert len(line) < MAX_LINE, len(line)
         message = json.loads(line)
         SENT.append(message)
+        if message["type"] == "pong":
+            self.pongs += 1
+            return self.read(deadline - time.monotonic())
         if message["type"] != "piece":
             return message
         assert message["stream"] not in self.streams, message["stream"]
@@ -152,7 +177,7 @@ class Peer:
         return False
 
     def write(self, message: dict) -> None:
-        self.conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+        self.send(json.dumps(message, ensure_ascii=False).encode() + b"\n")
 
     def run(self, id: str, **request: object) -> dict:
         self.write({"id": id} | request)
@@ -300,10 +325,11 @@ def main() -> None:
 
     print("a host that rejects the token closes, and the companion does not retry")
     expected = secrets.token_hex(16)
+    peer.silent = True
     host.broadcast(secrets.token_hex(16))
     rejected = host.accept(30)
     assert rejected is not None
-    assert peer.ends(3), "the broadcast left the old link open"
+    assert peer.ends(2), "the broadcast left the old link open"
     hello = rejected.read()
     assert hello is not None and hello["token"] != expected, hello
     rejected.close()
@@ -555,10 +581,23 @@ def main() -> None:
     peer.run("c1", type="act", key="0|none", action=0)
 
     print("a line of the size in the contract arrives, and a longer one closes")
-    peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE))
+    peer.send(padded(example("owner", "ack"), MAX_LINE))
     peer.run("c2", type="act", key="0|none", action=0)
-    peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE + 1))
+    peer.send(padded(example("owner", "ack"), MAX_LINE + 1))
     assert peer.ends(10), "a line over the limit did not close the link"
+
+    print("the companion answers the pings of the host")
+    peer, _ = host.connect()
+    peer.drain(3 * PERIOD)
+    assert peer.pongs >= 2, peer.pongs
+
+    print("a host that falls silent loses the link once the silence passes")
+    peer.silent = True
+    started = time.monotonic()
+    assert peer.ends(SILENCE + 10), "the companion kept a silent link"
+    took = time.monotonic() - started
+    print(f"the companion closed a silent link after {took:.1f} s")
+    assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
 
     print("the companion sends what the contract lists")
     sent, listed = shapes(SENT), shapes(CONTRACT["companion"])

@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class Link {
     static final String TAG = "puppetroid";
     static final int MAX_LINE = 262144;
+    static final int SILENCE_MS = 6000;
     private static final Outgoing END = out -> {};
     private static final String ABSTRACT = "localabstract:";
 
@@ -101,6 +102,7 @@ final class Link {
             }
             local.connect(new LocalSocketAddress(
                     address.substring(ABSTRACT.length()), LocalSocketAddress.Namespace.ABSTRACT));
+            local.setSoTimeout(SILENCE_MS);
             InputStream in = local.getInputStream();
             OutputStream out = local.getOutputStream();
             Log.i(TAG, "connected to " + address);
@@ -142,7 +144,9 @@ final class Link {
         for (String line = readLine(in); line != null; line = readLine(in)) {
             JSONObject message = new JSONObject(line);
             String type = message.getString("type");
-            if (type.equals("ack")) {
+            if (type.equals("ping")) {
+                send(new JSONObject().put("type", "pong"));
+            } else if (type.equals("ack")) {
                 store.ack(message.getLong("seq"));
             } else if (type.equals("reply")) {
                 send(store.reply(

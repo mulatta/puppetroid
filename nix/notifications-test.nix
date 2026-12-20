@@ -122,9 +122,11 @@ testers.runNixOSTest {
           ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
           ANDROID_USER_HOME = "/var/lib/emulator";
           ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+          HOME = "/var/lib/emulator";
         };
         serviceConfig.StateDirectory = "emulator";
         script = ''
+          : > $HOME/.emulator_console_auth_token
           mkdir -p $ANDROID_AVD_HOME/phone.avd
           cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
           cat > $ANDROID_AVD_HOME/phone.ini <<EOF
@@ -211,6 +213,26 @@ testers.runNixOSTest {
                 timeout=60,
             )
         )
+
+    def cursor():
+        return json.loads(machine.succeed("journalctl -u puppetroid -n 1 -o json"))["__CURSOR"]
+
+    def owner_since(start):
+        return machine.succeed(f"journalctl -u puppetroid --after-cursor='{start}' -o cat")
+
+    def linked(start):
+        machine.wait_until_succeeds(f"journalctl -u puppetroid --after-cursor='{start}' -o cat | grep -q 'phone: companion link up'", timeout=60)
+
+    def closed_after(start, why, since):
+        closed = f"select(.MESSAGE == \"phone: companion link closed: {why}\")"
+        found = machine.wait_until_succeeds(
+            f"journalctl -u puppetroid --after-cursor='{start}' -o json | jq -ce '{closed}' | head -1 | grep .",
+            timeout=30,
+        )
+        return int(json.loads(found)["__REALTIME_TIMESTAMP"]) / 1e6 - since
+
+    def now():
+        return float(machine.succeed("date +%s.%N"))
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -351,15 +373,6 @@ testers.runNixOSTest {
             machine.wait_until_succeeds(f"[ $({adb} logcat -d -v raw -s PuppetroidTestApp:I | grep -c '^pose {prefix}') -ge {count} ]", timeout=120)
             return said(prefix)[count - 1]
 
-        def cursor():
-            return json.loads(machine.succeed("journalctl -u puppetroid -n 1 -o json"))["__CURSOR"]
-
-        def owner_since(start):
-            return machine.succeed(f"journalctl -u puppetroid --after-cursor='{start}' -o cat")
-
-        def linked(start):
-            machine.wait_until_succeeds(f"journalctl -u puppetroid --after-cursor='{start}' -o cat | grep -q 'phone: companion link up'", timeout=60)
-
         machine.fail(f"{adb} reverse --list | grep -q localabstract:puppetroid")
 
         start = cursor()
@@ -391,6 +404,31 @@ testers.runNixOSTest {
         post("posed", "posed-2")
         machine.wait_until_succeeds(f"[ $({received('posed-2')}) -ge 1 ]", timeout=60)
         assert machine.succeed(received("posed by an app")).strip() == "0"
+
+    with subtest("a link that the companion drops is seen closed at once"):
+        start = cursor()
+        dropped = now()
+        machine.succeed(f"{adb} shell am broadcast -n puppetroid.companion/.TokenReceiver --es token dropped --es address localabstract:nowhere")
+        took = closed_after(start, "the companion closed the link", dropped)
+        print(f"the owner saw the dropped link after {took:.3f} s")
+        assert took < 2, took
+        linked(start)
+
+    with subtest("a phone that stops answering is seen closed within the silence of the heartbeat"):
+        start = cursor()
+        paused = now()
+        machine.succeed(f"{adb} emu avd pause")
+        try:
+            took = closed_after(start, "no line from the companion in 6 s", paused)
+        finally:
+            machine.succeed(f"{adb} emu avd resume")
+        print(f"the owner saw the silent link after {took:.3f} s")
+        assert 4 <= took <= 8, took
+        silent = "select(.kind == \"link\" and .why == \"no line from the companion in 6 s\")"
+        machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -e '{silent}'")
+        linked(start)
+        post("awake", "awake-1")
+        machine.wait_until_succeeds(f"[ $({received('awake-1')}) -ge 1 ]", timeout=60)
 
     with subtest("100 notifications reach the adapter, 95% within 1 second"):
         machine.succeed(

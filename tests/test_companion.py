@@ -113,11 +113,11 @@ class Link(OwnerSocket):
         second = await self.companion.phone()
         self.assertNotEqual(first.token, second.token)
 
-    async def test_a_companion_that_sends_no_media_is_refused(self):
+    async def test_a_companion_without_the_heartbeat_is_refused(self):
         phone = await self.companion.phone()
-        phone.hello(version=2)
+        phone.hello(version=4)
         self.assertTrue(await phone.closed())
-        self.assertIn("unsupported version 2", self.log.getvalue())
+        self.assertIn("unsupported version 4", self.log.getvalue())
 
     async def test_an_unknown_message_closes_the_link(self):
         phone = await self.up()
@@ -140,6 +140,46 @@ class Link(OwnerSocket):
         text = "x" * (companion.MAX_LINE - bare)
         phone.send(type="posted", seq=1, package=MSG, key="k", text=text)
         self.assertEqual((await messenger.event())["text"], text)
+
+
+class Heartbeat(OwnerSocket):
+    async def asyncSetUp(self):
+        self.enterContext(mock.patch.object(companion, "PERIOD", 0.05))
+        self.enterContext(mock.patch.object(companion, "SILENCE", 0.3))
+        await super().asyncSetUp()
+
+    async def test_a_companion_that_answers_each_ping_keeps_the_link(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        for _ in range(20):
+            self.assertEqual(await phone.ping(), {"type": "ping"})
+            phone.send(type="pong")
+        phone.post(MSG, "still linked")
+        self.assertEqual((await messenger.event())["text"], "still linked")
+
+    async def test_a_companion_that_sends_other_lines_keeps_the_link(self):
+        messenger = await self.subscribed()
+        phone = await self.up()
+        for n in range(20):
+            await phone.ping()
+            phone.post(UNREAD, f"line {n}")
+        phone.post(MSG, "still linked")
+        self.assertEqual((await messenger.event())["text"], "still linked")
+
+    async def test_a_silent_companion_loses_the_link(self):
+        phone = await self.up()
+        self.assertTrue(await phone.closed())
+        self.assertIn(
+            "phone: companion link closed: no line from the companion in 0.3 s",
+            self.log.getvalue(),
+        )
+
+    async def test_a_companion_that_stops_answering_loses_the_link(self):
+        phone = await self.up()
+        for _ in range(3):
+            await phone.ping()
+            phone.send(type="pong")
+        self.assertTrue(await phone.closed())
 
 
 class Subscribe(OwnerSocket):

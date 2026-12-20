@@ -7,6 +7,7 @@
     }
   },
   "max_line": 262144,
+  "heartbeat": { "period": 2, "silence": 6 },
   "free_form": ["extras"],
   "owner": [
     { "type": "limits", "file": 16777216, "total": 67108864 },
@@ -25,14 +26,15 @@
       "after": { "sms": 0, "mms": 0 },
       "limit": 100
     },
-    { "type": "send", "id": "t1", "address": "5550100", "text": "hi" }
+    { "type": "send", "id": "t1", "address": "5550100", "text": "hi" },
+    { "type": "ping" }
   ],
   "companion": [
     {
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 4,
+      "version": 5,
       "dropped": 0
     },
     { "type": "piece", "stream": "m1", "data": "aGk=" },
@@ -166,6 +168,7 @@
       "outcome": "failed",
       "reason": "generic_failure",
       "detail": "IllegalArgumentException"
-    }
+    },
+    { "type": "pong" }
   ]
 }
