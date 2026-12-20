@@ -2059,7 +2059,34 @@ cuts that line off, logs how many bytes it dropped, and goes on from the
 record before it, so a lost power supply does not keep the phone's adapters
 down. Root on the host can still
 reach the adb server's socket and stop the owner, and the records show such
-an act only as a gap.
+an act only as a gap. [What the host's operator adds](#what-the-hosts-operator-adds)
+says what closes that gap from outside.
+
+#### What the host's operator adds
+
+The owner records what goes through it and writes the record to two places on
+the host. It does not decide where a record goes from there, how long it
+stays, or who reads it, and it cannot see what does not go through it. A host
+keeps the audit's promises only when its operator adds these:
+
+- **A copy on another host.** Root on the phone's host can rewrite the files
+  and the chain with them, since the chain has no key. Ship the journal, at
+  least the lines with `SYSLOG_IDENTIFIER=puppetroid-audit`, to a log store on
+  another host that root on the phone's host cannot change, and keep it as
+  long as the audit must answer for. Match the owner's unit as well as the
+  identifier: any process on the host may log under that identifier, and only
+  the unit, which journald sets, tells the owner's lines apart.
+- **The hash key.** Without `puppetroid.audit.hashKeyFile`, the owner picks a
+  new key at each start, so a number's hash before a restart does not match
+  its hash after, and `audit find` finds only records since the last start.
+- **The paths around the owner.** Root's logins and sudo, and any use of the
+  adb server's socket by root, never reach the owner. The host's own logs of
+  logins and sudo are the record of them; keep them with the audit's copy.
+  Give the people who look at the phone the operators' role, so their work
+  goes through the owner and needs no root.
+- **Watching the record itself.** A host that keeps the copy can tell when the
+  owner runs but writes nothing, since each reconcile run writes two records,
+  and when ids are missing from the copy.
 
 #### Checking the audit
 

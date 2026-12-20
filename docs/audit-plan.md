@@ -247,9 +247,10 @@ notifications or take replies.
       `unpack_json`. Any process on the host may write to journald under that
       identifier, so the query also matches the unit; which field fluent-bit
       keeps for it is checked first.
-- [ ] Alerts: a login as root or a use of sudo on the phone's host, turned
-      on with H2, when root is used only to deploy; no record from the owner
-      while it should be running, or a gap in the ids.
+- [ ] Alerts: no record from the owner while it should be running, or a gap
+      in the ids. Root logins and sudo on the phone's host are listed on the
+      dashboard from the journal, not alerted on: root logs in on every
+      deploy, so an alert said nothing.
 - [ ] The phone declares wireless debugging off
       (`global.adb_wifi_enabled = "0"`), so reconcile reports and reverts it.
 - [ ] The rule that an agent on pint uses `puppetroid shell` and not
@@ -297,10 +298,9 @@ since root still deploys it. H2 removes what made root easy to reach.
       the operator's account; no key of a host that runs agents does. The
       operator's account leaves `wheel`, so it has no sudo, and joins
       `puppetroid.operators` and `systemd-journal`.
-- [ ] Builds: the A6 alerts on root sessions and sudo.
 - [ ] Result: a deploy works as before; the operator looks at the phone,
-      restarts an adapter and reads the audit and the logs without root; a
-      root login outside a deploy raises an alert.
+      restarts an adapter and reads the audit and the logs without root; each
+      root login is in the journal and on the dashboard.
 - [ ] One-time, by hand on the phone: revoke the USB debugging
       authorizations and accept only the host's key again, so no other
       computer the phone once trusted reaches it.
@@ -310,8 +310,8 @@ holding the phone. The deploy key asks for no touch, so any program running as
 the operator on the operator's machine, an agent included, can log in as root
 with it; requiring a touch would make every deploy wait for one, and the
 operator chose not to. An agent logs in as the operator's account and never as
-root. Each root login is in the log stack and raises an alert, so a root login
-outside a deploy shows.
+root. Each root login is in the journal, shipped to the log stack, where an
+audit finds a root login outside a deploy.
 
 ## Then: SMS
 
