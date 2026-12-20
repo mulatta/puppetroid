@@ -207,8 +207,8 @@ operator does this without root.
 - [ ] Builds: `phone.shell` with `device` and `argv`, accepted only from a
       CLI peer and refused to every adapter. Its record is a `maintenance`
       record with the whole command; the command is not private, because a
-      person typed it. Its output is not recorded. `puppetroid phone <device>
-      shell -- <argv>` calls it.
+      person typed it. Its output is not recorded. `puppetroid shell
+      [<device>] -- <argv>` calls it.
 - [ ] Builds: the same rule for the screen relay of a handoff when it lands:
       its start and end are records.
 - [ ] Result: `settings get`, `dumpsys`, `getprop` and `settings put` run
@@ -216,8 +216,8 @@ operator does this without root.
 - [ ] Unit: an adapter gets a refusal; a CLI peer gets the output and exit
       status; the record holds the command; a user in the operators group is a
       CLI peer and a user outside it is refused.
-- [ ] Live: in a VM, an operator who is not root runs `puppetroid phone
-      <device> shell -- getprop ro.build.version.sdk`, `puppetroid audit
+- [ ] Live: in a VM, an operator who is not root runs `puppetroid shell
+      -- getprop ro.build.version.sdk`, `puppetroid audit
       verify` and an adapter's `chats list`; the first leaves a `maintenance`
       record.
 - [ ] Perf: none.
@@ -255,7 +255,7 @@ notifications or take replies.
       running, or a gap in the ids.
 - [ ] The phone declares wireless debugging off
       (`global.adb_wifi_enabled = "0"`), so reconcile reports and reverts it.
-- [ ] The rule that an agent on pint uses `puppetroid phone … shell` and not
+- [ ] The rule that an agent on pint uses `puppetroid shell` and not
       the adb server: a line in the operator's instructions, proposed to the
       operator, not edited by the agent.
 - [ ] Live, after the operator deploys pint: the records appear in
@@ -281,7 +281,7 @@ owner also took more than two minutes to see a dead link.
 
 | Task that needs root today | Without root |
 | --- | --- |
-| Looking at the phone (`settings`, `dumpsys`) | `puppetroid phone <device> shell` as an operator (A4) |
+| Looking at the phone (`settings`, `dumpsys`) | `puppetroid shell` as an operator (A4) |
 | Checking and searching the audit | `puppetroid audit verify` and `find` as an operator (A3) |
 | Reading an adapter's store | the adapter's CLI as an operator (A4) |
 | Stopping, starting and restarting an adapter, `account reset` | `systemctl` and the adapter's CLI as an operator, allowed by a polkit rule |

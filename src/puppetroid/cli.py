@@ -183,11 +183,8 @@ def _exchange(
 
 
 def _shell(args: argparse.Namespace) -> int:
-    request = {
-        "id": 1,
-        "op": "phone.shell",
-        "args": {"device": args.device, "argv": args.argv},
-    }
+    device = {} if args.device is None else {"device": args.device}
+    request = {"id": 1, "op": "phone.shell", "args": device | {"argv": args.argv}}
     response = _exchange(args.socket, request)
     if not response["ok"]:
         print(f"puppetroid: {response['error']}", file=sys.stderr)
@@ -307,15 +304,16 @@ def _parser() -> argparse.ArgumentParser:
         "--adapters-group", help="the group whose members may open owner.sock"
     )
     serve_parser.set_defaults(run=_serve, direct=True)
-    phone = commands.add_parser("phone", help="work on a phone through the owner")
-    phone.add_argument("device")
-    actions = phone.add_subparsers(dest="action", required=True)
-    shell = actions.add_parser(
+    shell = commands.add_parser(
         "shell",
-        help="run one command in the phone's shell, recorded in the audit",
+        usage="puppetroid shell [--socket SOCKET] [device] -- argv ...",
+        help="run one command in the phone's shell through the owner,"
+        " recorded in the audit",
     )
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
-    shell.add_argument("argv", nargs="+", help="the command, after --")
+    shell.add_argument(
+        "device", nargs="?", help="the device; the owner's only one when left out"
+    )
     shell.set_defaults(run=_shell, direct=True)
     audit = commands.add_parser(
         "audit", help="check and search the audit through the owner"
@@ -353,7 +351,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    command: list[str] = []
+    if argv[:1] == ["shell"] and "--" in argv:
+        split = argv.index("--")
+        argv, command = argv[:split], argv[split + 1 :]
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.run is _shell:
+        if not command:
+            parser.error("shell: give the command after --")
+        args.argv = command
     if not args.direct:
         print(f"puppetroid: no owner at {OWNER_SOCKET}; pass --direct", file=sys.stderr)
         return ERROR

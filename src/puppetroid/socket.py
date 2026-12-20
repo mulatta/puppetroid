@@ -22,7 +22,7 @@ from .audit import (
     summary,
 )
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
-from .config import DAY
+from .config import DAY, ConfigError, only_device
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer
 from .phone import (
@@ -554,6 +554,11 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
     connection.cli_only("phone.shell")
+    if "device" not in args:
+        try:
+            args["device"] = only_device(connection.owner.devices)
+        except ConfigError as e:
+            raise RequestError(str(e)) from None
     device = _named(args, "device")
     if device not in connection.owner.devices:
         raise RequestError(f"device {device!r} is not declared")

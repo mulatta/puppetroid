@@ -1026,7 +1026,7 @@ command.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `phone.shell` | `device`: a declared device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
+| `phone.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
 
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
@@ -1034,7 +1034,12 @@ command.
   reconcile run, and reconcile puts back a declared item that it changed.
 - Output that is not UTF-8 is an error, and output longer than a response
   line is an error too. `dumpsys` without a service name is that long.
-- `puppetroid phone <device> shell -- <argv>` sends the op and exits with
+- Without `device`, the owner runs the command on its only device, and
+  the record names that device. With several devices, or none, it refuses
+  and its error names the declared devices. The owner picks the device and
+  not the CLI, because the owner's config is the one in force, and the CLI
+  then needs no config.
+- `puppetroid shell [<device>] -- <argv>` sends the op and exits with
   `status`.
 
 ### Phone ops
@@ -2183,7 +2188,7 @@ not know.
 | `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
-| `puppetroid phone <device> shell -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid shell [<device>] -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
@@ -2200,7 +2205,7 @@ The owner does not serve these commands yet. See
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
-`phone`, `audit verify`, and `audit find` take `--socket`. When no owner
+`shell`, `audit verify`, and `audit find` take `--socket`. When no owner
 answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 
