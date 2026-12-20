@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Any, Literal
 
 from .adb import connect
+from .audit import LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
 from .reconcile import CommandFailed
@@ -74,6 +75,12 @@ class Up:
 
 
 type Link = Down | Starting | Up
+
+
+def closed(error: BaseException) -> str:
+    if isinstance(error, asyncio.CancelledError):
+        return "the owner closed the link"
+    return str(error) or type(error).__name__
 
 
 def encode(message: Message) -> bytes:
@@ -272,9 +279,11 @@ class Companion:
         name: str,
         log: Callable[[str], None],
         changed: Callable[[], None] = lambda: None,
+        audit: Callable[[LinkRecord], None] = lambda record: None,
     ):
         self.name = name
         self.log = log
+        self.audit = audit
         self.link: Link = Down()
         self.feed = Feed(changed=changed)
         self.texters: AbstractSet[str] = frozenset()
@@ -293,7 +302,7 @@ class Companion:
                 TimeoutError,
                 ValueError,
             ) as e:
-                reason = str(e) or type(e).__name__
+                reason = closed(e)
                 if reason != self.failure:
                     self.log(f"{self.name}: companion link closed: {reason}")
                 self.failure = reason
@@ -320,6 +329,7 @@ class Companion:
             self.link = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
+            self.audit(LinkRecord(self.name, "up", session=up.session))
             self.feed.hello(up.session, total)
             up.send(self._limits())
             if up.session in self.feed.through:
@@ -327,6 +337,10 @@ class Companion:
             while (message := await read_message(reader)) is not None:
                 self._receive(up, message)
             raise LinkError("the companion closed the link")
+        except BaseException as e:
+            if isinstance(self.link, Up):
+                self.audit(LinkRecord(self.name, "closed", why=closed(e)))
+            raise
         finally:
             link, self.link = self.link, Down()
             if isinstance(link, Up):

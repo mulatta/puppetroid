@@ -11,6 +11,7 @@ from unittest import mock
 from credentials import credentials
 from fakecompanion import Adapter, FakeCompanion, Phone, Users
 from fakeserver import FakeServer
+from recorded import Recorded
 
 from puppetroid import companion
 from puppetroid import socket as socket_module
@@ -59,6 +60,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.companion = FakeCompanion()
+        self.recorded = Recorded()
         owner = Owner(
             config,
             root / "state",
@@ -67,8 +69,10 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
             server=FakeServer,
             boot=lambda name: None,
             uid_of=self.users.uid_of,
+            audit=self.recorded.audit,
         )
         owner.load()
+        self.owner = owner
         self.socket = root / "owner.sock"
         server = await listen(owner, self.socket)
         self.addAsyncCleanup(server.wait_closed)

@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -18,6 +19,7 @@ from typing import Any
 
 from . import credential
 from .adb import PhoneGone, connect, reached
+from .audit import Audit, Journal, LeaseRecord, Ledger, RunRecord
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
@@ -42,6 +44,7 @@ PANEL_CHECK = 10
 RETRY = 1
 SELECTORS = ("model:", "product:", "device:", "usb:")
 ADB_KEY = "adb-key"
+HASH_KEY = "audit-hash-key"
 
 
 def log(message: str) -> None:
@@ -146,6 +149,7 @@ class Owner:
         launch: Launch = start_app,
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
+        audit: Audit | None = None,
     ):
         self.config = config
         self.state = state
@@ -157,6 +161,7 @@ class Owner:
         self.launch = launch
         self.boot = boot
         self.uid_of = uid_of
+        self.audit = audit or Audit(secrets.token_bytes(32))
         self.peers = Peers(os.getuid(), {})
         self.panel_failed: set[str] = set()
         self.reverts: dict[str, Reverts] = {}
@@ -202,7 +207,9 @@ class Owner:
         self.reverts.clear()
         self.companions = {
             name: self.companions.get(name)
-            or Companion(name, log, partial(self._status_changed, name))
+            or Companion(
+                name, log, partial(self._status_changed, name), self.audit.record
+            )
             for name, desired in self.devices.items()
             if desired.notifications or desired.sms
         }
@@ -314,6 +321,11 @@ class Owner:
             longest = self.lease_timeouts.get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
+            self.audit.record(
+                LeaseRecord(
+                    f"adapter:{party.adapter}", name, "opened", timeout=party.timeout
+                )
+            )
             party.expires = time.monotonic() + party.timeout
             party.timer = asyncio.get_running_loop().call_later(
                 party.timeout, self.end_lease, party, TIMED_OUT
@@ -355,6 +367,8 @@ class Owner:
         name = lease.device
         if self.turns[name].end(lease, why):
             log(f"{name}: lease of {lease.adapter} ended: {why}")
+            peer = f"adapter:{lease.adapter}"
+            self.audit.record(LeaseRecord(peer, name, "ended", why=why))
             self._hold(name, self._drain(lease))
 
     async def op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
@@ -482,10 +496,18 @@ class Owner:
     async def _reconcile(self, name: str) -> None:
         if name not in self.devices:
             return
-        with contextlib.suppress(Stopping):
-            ran = await self._run_once(name)
-            if ran is not None:
-                self._record(name, *ran)
+        started = time.monotonic()
+        findings: int | None = None
+        self.audit.record(RunRecord(name, "start"))
+        try:
+            with contextlib.suppress(Stopping):
+                ran = await self._run_once(name)
+                if ran is not None:
+                    findings = len(ran[1])
+                    self._record(name, *ran)
+        finally:
+            ms = round((time.monotonic() - started) * 1000)
+            self.audit.record(RunRecord(name, "end", findings, ms))
 
     def _record(self, name: str, config_hash: str, findings: list[Finding]) -> None:
         now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -591,9 +613,19 @@ def adb_server_environment(
     return environment
 
 
+def open_audit(state: Path) -> Audit:
+    ledger = Ledger(state / "audit")
+    key = credential.read(HASH_KEY)
+    if key is None:
+        log("audit: no hash key, so a hash matches only records since this start")
+    secret = secrets.token_bytes(32) if key is None else key.encode()
+    return Audit(secret, [ledger.append, Journal().send], ledger.last(), log=log)
+
+
 async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     runtime = Path(os.environ["RUNTIME_DIRECTORY"])
-    owner = Owner(config, Path(os.environ["STATE_DIRECTORY"]))
+    state = Path(os.environ["STATE_DIRECTORY"])
+    owner = Owner(config, state, audit=open_audit(state))
     if not owner.load():
         return 1
     adapters = await listen(owner, runtime / "owner.sock")

@@ -16,6 +16,7 @@ from unittest import mock
 from credentials import credentials
 from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
+from recorded import Recorded
 
 from puppetroid import owner as owner_module
 from puppetroid import phone
@@ -71,6 +72,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
         self.phone = FakeServer("phone")
+        self.recorded = Recorded()
         self.reconciling = threading.Event()
         self.reconciling.set()
         self.owner = Owner(
@@ -82,6 +84,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
             launch=lambda name, package: self.phone.launch(package),
             boot=lambda name: self.phone.boot(),
             uid_of=self.users.uid_of,
+            audit=self.recorded.audit,
         )
         self.owner.load()
         self.socket = root / "owner.sock"

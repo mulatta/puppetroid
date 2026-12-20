@@ -1,10 +1,14 @@
 import calendar
+import contextlib
 import hashlib
+import io
 import json
 import socket
 import tempfile
 import unittest
 from pathlib import Path
+
+from credentials import credentials
 
 from puppetroid import audit
 from puppetroid import socket as socket_module
@@ -18,6 +22,7 @@ from puppetroid.audit import (
     RunRecord,
     verify,
 )
+from puppetroid.owner import open_audit
 
 KEY = b"a host secret"
 NUMBER = "+15550100123"
@@ -350,6 +355,24 @@ class Files(unittest.TestCase):
         recorder, _ = self.audit(at(2026, 12, 1))
         recorder.record(RunRecord("phone", "start"))
         self.assertEqual(self.file("2026-12").stat().st_mode & 0o777, 0o600)
+
+
+class HostKey(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+    def test_the_owner_hashes_with_the_key_of_the_host(self):
+        credentials(self, {"audit-hash-key": "a host secret\n"})
+        opened = open_audit(self.state)
+        self.assertEqual(opened.hash(NUMBER), Audit(KEY).hash(NUMBER))
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_without_a_key_each_start_hashes_differently_and_says_so(self):
+        credentials(self, {})
+        first, second = open_audit(self.state), open_audit(self.state)
+        self.assertNotEqual(first.hash(NUMBER), second.hash(NUMBER))
+        self.assertIn("no hash key", self.stderr.getvalue())
 
 
 class JournalSink(unittest.TestCase):
