@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import secrets
@@ -569,7 +570,8 @@ async def open_companion(name: str, token: str) -> socket.socket:
             connection, _ = await asyncio.get_running_loop().sock_accept(listener)
             return connection
         finally:
-            await asyncio.to_thread(phone.unreverse, address)
+            with contextlib.suppress(CommandFailed):
+                await asyncio.to_thread(phone.unreverse, address)
     finally:
         listener.close()
         path.unlink(missing_ok=True)

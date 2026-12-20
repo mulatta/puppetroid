@@ -12,6 +12,7 @@ from unittest import mock
 from fakecompanion import FakeCompanion, Phone
 
 from puppetroid import companion
+from puppetroid.adb import TimedOut
 from puppetroid.config import MediaLimits
 from puppetroid.reconcile import CommandFailed
 
@@ -168,6 +169,11 @@ class Squatted(FakeDevice):
         raise CommandFailed("adb: error: cannot bind listener: Address already in use")
 
 
+class Stuck(FakeDevice):
+    def unreverse(self, remote: str) -> None:
+        raise TimedOut("phone: adb reverse timed out")
+
+
 class Asleep(FakeDevice):
     def shell_stdin(self, *args: str) -> None:
         self.broadcast = args
@@ -221,6 +227,12 @@ class Broadcast(unittest.IsolatedAsyncioTestCase):
         (await companion.open_companion("phone", "t0ken")).close()
         assert device.reversed is not None
         self.assertEqual(device.unreversed, [device.reversed[0]])
+
+    async def test_a_name_that_cannot_be_removed_still_gives_the_link(self):
+        device = Stuck()
+        self.on(device)
+        accepted = await companion.open_companion("phone", "t0ken")
+        accepted.close()
 
     async def test_the_name_is_gone_when_the_companion_never_connects(self):
         device = Asleep()
