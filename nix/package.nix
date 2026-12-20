@@ -21,6 +21,7 @@ python3Packages.buildPythonApplication {
       lib.fileset.difference
         (lib.fileset.unions [
           ../wire
+          ../nix/commands.json
           ../pyproject.toml
           ../src
           ../tests

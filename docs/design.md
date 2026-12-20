@@ -266,6 +266,11 @@ adapter's user and its service. Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
 
+`<name>` is not one of the CLI's own commands, which `nix/commands.json`
+lists, or Nix evaluation fails, because `puppetroid <name>` runs the
+adapter's wrapper only for a name that is no command. A unit test checks
+that file against the CLI's parser.
+
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |

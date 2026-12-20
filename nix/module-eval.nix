@@ -374,4 +374,12 @@ assert expect "an operator who is an adapter's user"
   [
     "puppetroid.operators: puppetroid-texts is the user of adapter texts, and an adapter's user is no operator."
   ];
+assert expect "an adapter named like a command of the CLI"
+  (failed (machine {
+    adapters.shell.device = "phone1";
+    adapters.messages.device = "phone1";
+  }))
+  [
+    "puppetroid.adapters.shell: shell is a command of the puppetroid CLI, so `puppetroid shell` would not reach the adapter's CLI. Give the adapter another name."
+  ];
 runCommand "puppetroid-module-eval" { } "touch $out"

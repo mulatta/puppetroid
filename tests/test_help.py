@@ -1,7 +1,9 @@
 import argparse
+import json
 import re
 import stat
 import unittest
+from pathlib import Path
 
 from test_hosts import Forwarded
 
@@ -79,6 +81,11 @@ class Options(unittest.TestCase):
         for action in parser._actions:
             if not isinstance(action, argparse._SubParsersAction):
                 self.assertTrue(action.help, action)
+
+    def test_the_modules_list_of_commands_is_the_parsers(self):
+        listed = Path(__file__).parents[1] / "nix" / "commands.json"
+        _, builtins, _ = cli._parser()
+        self.assertEqual(sorted(builtins), json.loads(listed.read_text()))
 
     def test_direct_says_it_bypasses_the_audit_and_needs_the_owner_stopped(self):
         parser, _, _ = cli._parser()

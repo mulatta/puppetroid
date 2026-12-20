@@ -345,6 +345,8 @@ let
     )
   );
 
+  commands = lib.importJSON ./commands.json;
+
   adaptersGroup = "puppetroid-adapters";
   operatorsGroup = "puppetroid-operators";
 
@@ -484,10 +486,14 @@ in
         Users who work on the phones without root. The module adds them to
         the group `puppetroid-operators`, which may open the owner's socket
         and each chat adapter's CLI socket. The owner counts them as the
-        CLI: `puppetroid shell [<device>] -- <argv>` runs a command on the
-        phone and leaves an audit record, and `puppetroid-<name>` runs a chat
-        adapter's CLI as the adapter's user. An adapter's user is no
-        operator.
+        CLI, and its audit records each of their requests:
+        `puppetroid observe`, `plan`, and `apply` read the phone's state,
+        show what a run would change, and run reconcile now;
+        `puppetroid shell [<device>] -- <argv>` runs a command on the phone;
+        `puppetroid audit verify` and `audit find` check and search the
+        audit. `puppetroid <name>`, or `puppetroid-<name>`, runs a chat
+        adapter's CLI as the adapter's user, and the adapter's relay logs
+        each command. An adapter's user is no operator.
       '';
     };
     interval = mkOption {
@@ -585,6 +591,10 @@ in
       assertion = lib.elem cfg.accessPoint.device declared;
       message = "puppetroid.accessPoint.device: no device ${cfg.accessPoint.device} is declared on this machine.";
     }
+    ++ map (name: {
+      assertion = !lib.elem name commands;
+      message = "puppetroid.adapters.${name}: ${name} is a command of the puppetroid CLI, so `puppetroid ${name}` would not reach the adapter's CLI. Give the adapter another name.";
+    }) (lib.attrNames cfg.adapters)
     ++ lib.mapAttrsToList (name: a: {
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
