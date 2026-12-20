@@ -252,7 +252,7 @@ def _events_after(
     )
     events = sorted(
         [
-            (stored.seq, _sse("message", stored.seq, _message(api.app, stored)))
+            (stored.seq, _sse("message", stored.seq, message(api.app, stored)))
             for stored in messages
         ]
         + [(changed.seq, _item_event(changed)) for changed in items]
@@ -281,7 +281,7 @@ def find_messages(handler: Handler) -> None:
     handler.send_json(
         HTTPStatus.OK,
         {
-            "messages": [_message(handler.api.app, found) for found in page.messages],
+            "messages": [message(handler.api.app, found) for found in page.messages],
             "next": following,
         },
         {
@@ -519,21 +519,21 @@ def _file(stored: StoredMessage) -> Body | None:
     return None
 
 
-def _message(app: Adapter, stored: StoredMessage) -> Body:
-    message = stored.message
+def message(app: Adapter, stored: StoredMessage) -> Body:
+    said = stored.message
     return {
         "seq": stored.seq,
-        "chat_id": message.chat_id,
+        "chat_id": said.chat_id,
         "chat_alias": stored.chat_alias,
-        "chat_name": message.chat_name,
-        "chat_kind": _kind(message.is_group),
-        "message_id": message.message_id,
-        "sender": message.sender,
-        "sender_key": message.sender_key,
-        "text": message.text,
-        "message_kind": app.kind(message.text),
-        "truncated": app.truncated(message.text),
-        "time_ms": message.time_ms,
+        "chat_name": said.chat_name,
+        "chat_kind": _kind(said.is_group),
+        "message_id": said.message_id,
+        "sender": said.sender,
+        "sender_key": said.sender_key,
+        "text": said.text,
+        "message_kind": app.kind(said.text),
+        "truncated": app.truncated(said.text),
+        "time_ms": said.time_ms,
         "file": _file(stored),
     }
 

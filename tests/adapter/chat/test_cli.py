@@ -665,6 +665,15 @@ class Reported(unittest.TestCase):
             command(root, root.parse_args(["chats", "client", "5550100", "first"])),
             "chats client",
         )
+        self.assertEqual(
+            command(
+                root, root.parse_args(["messages", "--chat", "5550100", "-q", "x"])
+            ),
+            "messages",
+        )
+        self.assertEqual(
+            command(root, root.parse_args(["watch", "--sender", "abcdef12"])), "watch"
+        )
 
 
 if __name__ == "__main__":

@@ -363,7 +363,7 @@ class Store:
                 )
                 return Page(messages, more, messages[-1].seq if messages else after)
             case Newest(before=before):
-                position = self._position(scope) if before is None else before.position
+                position = self.position(scope) if before is None else before.position
                 where, given = ["m.seq <= :position"], {"position": position}
                 if before is not None:
                     where.append("(m.time_ms, m.seq) < (:before_ms, :before_seq)")
@@ -398,7 +398,7 @@ class Store:
             len(rows) > query.limit,
         )
 
-    def _position(self, scope: Scope) -> int:
+    def position(self, scope: Scope) -> int:
         match scope:
             case Operator():
                 return self.db.execute(POSITION).fetchone()[0]
@@ -496,6 +496,15 @@ class Store:
             )
             for row in self.db.execute(SENDERS, (chat_id,))
         ]
+
+    def sender_keys(self, start: str, chat_id: str | None = None) -> list[str]:
+        rows = self.db.execute(
+            "SELECT DISTINCT sender_key FROM messages"
+            " WHERE substr(sender_key, 1, length(:start)) = :start"
+            " AND (:chat IS NULL OR chat_id = :chat) ORDER BY sender_key",
+            {"start": start, "chat": chat_id},
+        )
+        return [row["sender_key"] for row in rows]
 
     def allowed(self, chat_id: str) -> bool:
         found = self.db.execute(f"{GRANTED} WHERE chat_id = ?", (chat_id,))
