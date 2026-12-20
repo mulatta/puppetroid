@@ -16,9 +16,10 @@ from fakephone import FakeApp, FakePhone
 from fakeserver import FakeServer
 from recorded import Recorded
 from test_lease import OnePhone
+from test_maintenance import Operated
 
 from puppetroid import companion
-from puppetroid.owner import Owner, press_home
+from puppetroid.owner import Owner, adb_shell, press_home
 from puppetroid.phone import start_app
 
 SERIAL = "TESTSERIAL01"
@@ -119,6 +120,24 @@ class Lease(OnePhone):
             ],
         )
         self.assertEqual(len(commands), len(by_op) + len(after))
+
+
+class Maintenance(Operated):
+    async def test_each_phone_shell_lists_its_own_command_on_its_record(self):
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.owner.shell = adb_shell
+        argv = ["getprop", "ro.build.version.sdk"]
+        for _ in range(2):
+            await self.shell_as("alice", device="phone", argv=argv)
+        commands = self.recorded.records("adb")
+        for record in self.maintenance():
+            mine = [r for r in commands if r["id"] in record["adb"]]
+            self.assertEqual(
+                [r["argv"] for r in mine], [["get-state"], ["shell", *argv]]
+            )
+            self.assertTrue(all("parent" not in r for r in mine))
+            self.assertTrue(all(r["id"] < record["id"] for r in mine))
+        self.assertEqual(len(commands), 4)
 
 
 class Wakes(FakeAdb):
