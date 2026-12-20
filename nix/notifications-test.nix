@@ -457,6 +457,6 @@ testers.runNixOSTest {
             lines = machine.succeed(f"jq -c 'select(.called) | .called' {events}").split()
             return Counter(json.loads(line) for line in lines)
 
-        check_audit(machine, "adapter:test", called, {"op", "link", "run"}, ["답장 확인"])
+        check_audit(machine, "adapter:test", called, {"op", "link", "run", "adb"}, ["답장 확인"])
   '';
 }

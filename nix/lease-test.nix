@@ -455,6 +455,29 @@ testers.runNixOSTest {
             return Counter(answer["op"] for answer in answered + later)
 
         typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글"]
-        check_audit(machine, "adapter:test", ran, {"op", "lease", "run"}, typed)
+        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "adb"}, typed)
+
+    with subtest("each adb command of the owner has a record under its run, op or lease"):
+        records = [json.loads(line) for line in machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()]
+        numbered = {record["id"]: record for record in records}
+        commands = [record for record in records if record["kind"] == "adb"]
+
+        def under(kind, event):
+            parents = [numbered.get(record.get("parent"), {}) for record in commands]
+            return [record["argv"] for record, parent in zip(commands, parents) if (parent.get("kind"), parent.get("event")) == (kind, event)]
+
+        in_runs = under("run", "start")
+        assert any(argv[:4] == ["install", "-r", "--user", "0"] for argv in in_runs), in_runs
+        assert ["shell", "settings", "--user", "0", "put", "global", "puppetroid_test", "declared"] in in_runs, in_runs
+        starts = [r for r in records if r.get("op") == "app.start" and not r["result"].startswith("error")]
+        assert starts and all(r.get("adb") for r in starts), starts
+        for op in starts:
+            for id in op["adb"]:
+                lease = numbered[numbered[id]["parent"]]
+                assert (lease["kind"], lease["event"], lease["peer"]) == ("lease", "opened", op["peer"]), (op, numbered[id])
+        assert ["shell", "input", "keyevent", "KEYCODE_HOME"] in under("lease", "ended")
+        assert all(isinstance(record["status"], int) or record["status"] == "started" for record in commands), commands
+        assert "emulator-5554" not in json.dumps(commands)
+        print(f"adb: {len(commands)} records, {len(in_runs)} under a run, {sum(len(op['adb']) for op in starts)} under app.start")
   '';
 }
