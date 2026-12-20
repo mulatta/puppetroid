@@ -36,6 +36,12 @@ treats it. An item is added here when it is found.
   it through the carrier. The host can turn mobile data off, and it cannot
   turn the radio's voice and message service off without losing the calls
   and messages it wants.
+- **RCS.** A phone's messaging app can send and receive RCS (Chat+ on
+  Korean carriers) in place of SMS. RCS messages travel over the app's own
+  connection and never reach the SMS store, so the [SMS ops](design.md#sms-ops)
+  do not see them. A phone that uses the SMS ops keeps RCS off in its
+  messaging app. That setting lives inside the app, so the host cannot
+  declare it.
 - **Push channels and vendor services.** Google and the phone's vendor keep
   their own connections for push delivery, remote configuration, remote lock
   and erase, and system updates. A declared setting can ask for no update
