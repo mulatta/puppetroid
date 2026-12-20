@@ -109,6 +109,10 @@
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
           };
+          sms = (androidPkgsFor system).callPackage ./nix/sms-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid-adapter;
+          };
           lock = (androidPkgsFor system).callPackage ./nix/lock-test.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
