@@ -28,8 +28,7 @@ This plan follows [audit-plan.md](audit-plan.md). S6 and S7 of
   (`app.start`, `input.tap`); the client functions are named the way
   [uiautomator2](https://github.com/openatx/uiautomator2)'s client is
   (`d.app_start`, `d(text=...).click()`) and translate. The two layers do not
-  need the same names. `phone.shell` becomes `device.shell`, with the old name
-  accepted for a while.
+  need the same names. `phone.shell` becomes `device.shell`.
 - **uiautomator2's client is not used.** It reaches the phone through adb and
   its server's shell method, outside the owner and its lease. Its device-side
   server is already the one the owner drives.
@@ -63,7 +62,7 @@ R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
       owner is stopped.
 - [x] A reconcile asked for and the periodic one never run at once on a
       device.
-- [x] `phone.shell` renamed `device.shell`, the old name accepted.
+- [x] `phone.shell` renamed `device.shell`.
 - [x] Help for every command and option; `adapter-cli` hidden; adapter
       wrappers found on `PATH` listed; an adapter named like a built-in command
       refused by the module.

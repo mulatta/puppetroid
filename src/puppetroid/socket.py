@@ -57,7 +57,6 @@ MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
-ALIASES: dict[str, str] = OWNER["aliases"]
 MAX_STDIN = 16384
 
 
@@ -210,9 +209,6 @@ class Connection:
         task.add_done_callback(self.tasks.discard)
 
     async def handle(self, request: Message) -> None:
-        op = request.get("op")
-        if isinstance(op, str) and op in ALIASES:
-            request = request | {"op": ALIASES[op]}
         started = time.monotonic()
         ran: list[int] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))

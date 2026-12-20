@@ -72,7 +72,7 @@ Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 [socket section](../docs/design.md#the-socket) says what each op does and
 returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
-version, its aliases and the audit rules of its arguments from there.
+version and the audit rules of its arguments from there.
 
 `version` is the protocol of the socket. An adapter names it in `hello`,
 and the CLI sends it as `protocol` with each request. A CLI request without
@@ -84,9 +84,6 @@ refused or misread: an op or an argument that goes away or is renamed, a
 kind that changes, an argument that becomes required, or a peer that may no
 longer call an op. A new op, a new optional argument, or a new peer of an op
 keeps it.
-
-`aliases` maps an old name of an op to the op. The owner runs the op and
-records the request under the op's name.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 

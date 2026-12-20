@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "aliases": { "phone.shell": "device.shell" },
   "ops": {
     "hello": {
       "peers": ["hello"],

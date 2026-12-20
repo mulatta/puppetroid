@@ -234,8 +234,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
 
     async def leased(self, op: str, peer: str) -> Adapter:
         connection = await self.connect(peer)
-        named = CONTRACT["aliases"].get(op, op)
-        if OPS[named]["turn"] == "lease" and allowed("lease.open", peer):
+        if OPS[op]["turn"] == "lease" and allowed("lease.open", peer):
             await connection.call("lease.open")
         return connection
 
@@ -275,14 +274,6 @@ class Contract(Owned):
             await before.call("hello", adapter="plain", protocol=CONTRACT["version"]),
             {"device": "phone", "protocol": CONTRACT["version"]},
         )
-
-    async def test_an_alias_runs_its_op_and_is_recorded_under_it(self):
-        for alias, op in CONTRACT["aliases"].items():
-            with self.subTest(alias=alias):
-                response = await self.ask(alias, permitted(op), EXAMPLES[op][0])
-                self.assertTrue(response["ok"], response)
-                self.assertEqual(self.records(alias), [])
-                self.assertTrue(self.records(op))
 
     async def test_each_op_answers_the_peers_it_names_and_refuses_the_rest(self):
         for op, examples in EXAMPLES.items():

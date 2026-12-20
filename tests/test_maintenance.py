@@ -173,21 +173,6 @@ class Shell(Operated):
                 self.assertFalse(response["ok"])
         self.assertEqual(self.ran, [])
 
-    async def test_the_old_name_runs_the_same_op_and_is_recorded_as_the_new(self):
-        old = await self.peer("alice")
-        response = await old.request("phone.shell", device="phone", argv=SDK)
-        self.assertEqual(
-            response, await self.shell_as("alice", device="phone", argv=SDK)
-        )
-        await self.owner.settle()
-        self.assertEqual(self.ran, [("phone", SDK, None)] * 2)
-        records = self.maintenance()
-        self.assertEqual([r["op"] for r in records], ["device.shell"] * 2)
-        self.assertEqual(records[0]["args"], records[1]["args"])
-        texts = await self.peer("texts", "texts")
-        refused = await texts.request("phone.shell", device="phone", argv=SDK)
-        self.assertIn("CLI", refused["error"])
-
     async def test_without_a_device_the_owner_runs_it_on_its_only_device(self):
         response = await self.shell_as("alice", argv=SDK)
         self.assertTrue(response["ok"], response)

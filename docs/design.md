@@ -1051,11 +1051,8 @@ command.
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
 - The op was named `phone.shell` before it joined the other `device.` ops.
-  The owner still takes that name, so a CLI from before the rename keeps
-  working during a deploy, and records the request as `device.shell`.
-  Records written before the rename keep the old name, and `audit find` and
-  `audit verify` read them as any other line. Drop the alias once no host
-  runs an older CLI.
+  The owner no longer takes that name. Records written before the rename
+  keep it, and `audit find` and `audit verify` read them as any other line.
 - The command takes the device's [write turn](#the-write-turn), as
   `lease.open` does. It waits while a lease, a reconcile run, or the return
   to `idleScreen` holds the turn, and a lease or a run asked for meanwhile
