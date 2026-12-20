@@ -1786,8 +1786,11 @@ a caller saw always has its record. It writes the record to two places:
 A line that is removed or changed breaks the chain at the record after it.
 The last line of the newest file has no record after it, so its removal does
 not show. A record that cannot be written to one place is still written to the
-other, and the owner logs the failure. The owner refuses to start when the
-newest file ends in a line that is not a record. Root on the host can still
+other, and the owner logs the failure. A power loss can cut the last record
+short. When the newest file ends in a line that is not a record, the owner
+cuts that line off, logs how many bytes it dropped, and goes on from the
+record before it, so a lost power supply does not keep the phone's adapters
+down. Root on the host can still
 reach the adb server's socket and stop the owner, and the records show such
 an act only as a gap.
 

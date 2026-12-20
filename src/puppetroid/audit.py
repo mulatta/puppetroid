@@ -247,9 +247,10 @@ def _last_line(path: Path) -> bytes:
 
 
 class Ledger:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, log: Callable[[str], None] = _stderr):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.directory = directory
+        self.log = log
         self.month: str | None = None
         self.fd: int | None = None
 
@@ -268,8 +269,20 @@ class Ledger:
             try:
                 return json.loads(line)["id"], chained(line)
             except (ValueError, KeyError, TypeError):
-                raise ValueError(f"{path} ends in a line that is no record") from None
+                self._drop_last_line(path)
+                return self.last()
         return 0, None
+
+    def _drop_last_line(self, path: Path) -> None:
+        whole = path.read_bytes()
+        keep = whole.rstrip(b"\n").rfind(b"\n") + 1
+        with path.open("r+b") as file:
+            file.truncate(keep)
+            os.fsync(file.fileno())
+        self.log(
+            f"audit: dropped {len(whole) - keep} bytes at the end of {path}, "
+            "a record that was not written whole"
+        )
 
     def append(self, line: str, at: float) -> None:
         month = _month(at)

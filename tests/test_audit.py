@@ -314,6 +314,26 @@ class Files(unittest.TestCase):
         self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
         self.assertIsNone(verify(lines))
 
+    def test_a_record_cut_by_a_power_loss_is_dropped_and_the_chain_goes_on(self):
+        first, ledger = self.audit(at(2026, 12, 3))
+        first.record(RunRecord("phone", "start"))
+        first.record(RunRecord("phone", "end"))
+        ledger.close()
+        whole = self.file("2026-12").read_bytes()
+        self.file("2026-12").write_bytes(whole + b'{"id": 3, "ti')
+        said: list[str] = []
+        ledger = Ledger(self.directory, log=said.append)
+        self.addCleanup(ledger.close)
+        second = Audit(
+            KEY, [ledger.append], ledger.last(), clock=Clock(at(2026, 12, 4))
+        )
+        self.assertEqual(len(said), 1)
+        self.assertIn("13 bytes", said[0])
+        second.record(RunRecord("phone", "start"))
+        lines = self.file("2026-12").read_bytes().splitlines()
+        self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
+        self.assertIsNone(verify(lines))
+
     def test_the_id_continues_from_last_month_when_this_month_has_no_file(self):
         first, ledger = self.audit(at(2026, 11, 20))
         first.record(RunRecord("phone", "start"))
