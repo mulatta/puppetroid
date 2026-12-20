@@ -3,7 +3,7 @@
     "receiver": "puppetroid.companion/.TokenReceiver",
     "extras": {
       "token": "token",
-      "address": "localabstract:puppetroid"
+      "address": "localabstract:name"
     }
   },
   "max_line": 262144,

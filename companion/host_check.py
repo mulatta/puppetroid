@@ -177,12 +177,11 @@ class Peer:
 
 
 class Host:
-    def __init__(self, address: str) -> None:
+    def __init__(self) -> None:
         self.server = socket.create_server(("127.0.0.1", 0))
         port = self.server.getsockname()[1]
-        kind, _, name = address.partition(":")
-        adb("reverse", f"{kind}:{name}", f"tcp:{port}")
-        self.address = address
+        self.address = f"localabstract:puppetroid-{secrets.token_hex(16)}"
+        adb("reverse", self.address, f"tcp:{port}")
 
     def accept(self, timeout: float) -> Peer | None:
         self.server.settimeout(timeout)
@@ -193,7 +192,10 @@ class Host:
         return Peer(conn)
 
     def broadcast(self, token: str) -> None:
-        extras = CONTRACT["broadcast"]["extras"] | {"token": token}
+        extras = CONTRACT["broadcast"]["extras"] | {
+            "token": token,
+            "address": self.address,
+        }
         shell(
             f"am broadcast -n {RECEIVER} "
             + " ".join(f"--es {name} {value}" for name, value in extras.items())
@@ -256,8 +258,7 @@ def wait_for_log(line: str) -> None:
 
 
 def main() -> None:
-    address = CONTRACT["broadcast"]["extras"]["address"]
-    host = Host(address)
+    host = Host()
 
     print("a broadcast connects the companion, which says hello with the token")
     peer, hello = host.connect()
@@ -325,7 +326,7 @@ def main() -> None:
     print("a broadcast from an app without DUMP does not reach the companion")
     shell(
         f"am broadcast --include-stopped-packages -n {TEST_APP}/.Intrude "
-        f"--es token {secrets.token_hex(16)} --es address {address}"
+        f"--es token {secrets.token_hex(16)} --es address {host.address}"
     )
     assert host.accept(10) is None, "an app without DUMP connected the companion"
     assert "intruder sent" in test_app_log(), test_app_log()

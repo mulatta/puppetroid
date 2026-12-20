@@ -92,6 +92,9 @@ class Adb:
     def reverse(self, remote: str, local: str) -> None:
         self._check("reverse", remote, local)
 
+    def unreverse(self, remote: str) -> None:
+        self._run("reverse", "--remove", remote, timeout=UNFORWARD_TIMEOUT)
+
     def push(self, local: str, remote: str) -> None:
         self._check("push", local, remote)
 

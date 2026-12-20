@@ -147,11 +147,15 @@ class Owner(unittest.IsolatedAsyncioTestCase):
 class FakeDevice:
     def __init__(self) -> None:
         self.reversed: tuple[str, str] | None = None
+        self.unreversed: list[str] = []
         self.broadcast: tuple[str, ...] = ()
         self.client = socket.socket(socket.AF_UNIX)
 
     def reverse(self, remote: str, local: str) -> None:
         self.reversed = (remote, local)
+
+    def unreverse(self, remote: str) -> None:
+        self.unreversed.append(remote)
 
     def shell_stdin(self, *args: str) -> None:
         self.broadcast = args
@@ -162,6 +166,11 @@ class FakeDevice:
 class Squatted(FakeDevice):
     def reverse(self, remote: str, local: str) -> None:
         raise CommandFailed("adb: error: cannot bind listener: Address already in use")
+
+
+class Asleep(FakeDevice):
+    def shell_stdin(self, *args: str) -> None:
+        self.broadcast = args
 
 
 class Broadcast(unittest.IsolatedAsyncioTestCase):
@@ -189,7 +198,34 @@ class Broadcast(unittest.IsolatedAsyncioTestCase):
         )
         extras = dict(zip(rest[1::3], rest[2::3], strict=True))
         self.assertEqual(rest[::3], ("--es",) * len(extras))
-        expected = CONTRACT["broadcast"]["extras"]
-        self.assertEqual(extras, expected | {"token": "t0ken"})
         assert device.reversed is not None
-        self.assertEqual(device.reversed[0], expected["address"])
+        address = device.reversed[0]
+        expected = CONTRACT["broadcast"]["extras"]
+        self.assertEqual(extras, expected | {"token": "t0ken", "address": address})
+        self.assertTrue(address.startswith("localabstract:"), address)
+
+    async def test_each_link_reverses_a_name_of_its_own(self):
+        names = set()
+        for _ in range(2):
+            device = FakeDevice()
+            self.on(device)
+            (await companion.open_companion("phone", "t0ken")).close()
+            assert device.reversed is not None
+            names.add(device.reversed)
+        self.assertEqual(len({remote for remote, _ in names}), 2, names)
+        self.assertEqual(len({local for _, local in names}), 2, names)
+
+    async def test_the_name_is_gone_once_the_companion_connected(self):
+        device = FakeDevice()
+        self.on(device)
+        (await companion.open_companion("phone", "t0ken")).close()
+        assert device.reversed is not None
+        self.assertEqual(device.unreversed, [device.reversed[0]])
+
+    async def test_the_name_is_gone_when_the_companion_never_connects(self):
+        device = Asleep()
+        self.on(device)
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(companion.open_companion("phone", "t0ken"), 0.2)
+        assert device.reversed is not None
+        self.assertEqual(device.unreversed, [device.reversed[0]])

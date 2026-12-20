@@ -18,7 +18,7 @@ from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
-ADDRESS = "localabstract:puppetroid"
+NAME = "puppetroid-"
 VERSION = 4
 MAX_LINE = 262144
 START_TIMEOUT = 15
@@ -541,31 +541,35 @@ async def open_companion(name: str, token: str) -> socket.socket:
     phone = await asyncio.to_thread(connect, name)
     if isinstance(phone, Finding):
         raise LinkError(f"the phone is not ready: {phone.reason}")
+    secret = secrets.token_hex(16)
+    address = f"localabstract:{NAME}{secret}"
     directory = Path(os.environ["RUNTIME_DIRECTORY"]) / "companion"
     directory.mkdir(mode=0o700, exist_ok=True)
-    path = directory / f"{name}.sock"
-    path.unlink(missing_ok=True)
+    path = directory / f"{secret[:8]}.sock"
     listener = socket.socket(socket.AF_UNIX)
     try:
         listener.bind(str(path))
         listener.listen(1)
         listener.setblocking(False)
-        await asyncio.to_thread(phone.reverse, ADDRESS, f"localfilesystem:{path}")
-        await asyncio.to_thread(
-            phone.shell_stdin,
-            "am",
-            "broadcast",
-            "-n",
-            RECEIVER,
-            "--es",
-            "token",
-            token,
-            "--es",
-            "address",
-            ADDRESS,
-        )
-        connection, _ = await asyncio.get_running_loop().sock_accept(listener)
-        return connection
+        await asyncio.to_thread(phone.reverse, address, f"localfilesystem:{path}")
+        try:
+            await asyncio.to_thread(
+                phone.shell_stdin,
+                "am",
+                "broadcast",
+                "-n",
+                RECEIVER,
+                "--es",
+                "token",
+                token,
+                "--es",
+                "address",
+                address,
+            )
+            connection, _ = await asyncio.get_running_loop().sock_accept(listener)
+            return connection
+        finally:
+            await asyncio.to_thread(phone.unreverse, address)
     finally:
         listener.close()
         path.unlink(missing_ok=True)

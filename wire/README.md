@@ -13,7 +13,8 @@ one side fails a test until the other side and the file agree again.
 ## companion.json
 
 `broadcast` is the `am broadcast` the owner runs: the receiver and the string
-extras. The token is a placeholder. The address is the one the owner uses.
+extras. The token and the name in the address are placeholders. The owner
+makes both anew for each link, and the address is always `localabstract`.
 
 `max_line` is the longest line in bytes, without its newline, that either side
 reads. A longer line closes the link.
