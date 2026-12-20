@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
@@ -11,9 +12,11 @@ import unittest
 from pathlib import Path
 
 from fakeowner import SILENT, FakeOwner
+from test_store import ELEVENTH_CORE, layout
 
+from puppetroid.adapter import sms
 from puppetroid.adapter.chat.cli import database
-from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, chat_of
+from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, chat_of, cursor
 from puppetroid.adapter.chat.store import Store
 
 WAIT = 10
@@ -43,6 +46,37 @@ def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+ELEVENTH_LAYOUT = (
+    ELEVENTH_CORE
+    + """
+CREATE TABLE sms_cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    sms INTEGER NOT NULL,
+    mms INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM chat_clients
+    WHERE chat_id GLOB '[0-9+]*' AND substr(chat_id, 2) GLOB '[0-9]*'
+        AND substr(chat_id, 2) NOT GLOB '*[^0-9]*';
+INSERT INTO sms_cursor VALUES (1, 7, 3);
+"""
+)
+
+
+class EleventhLayout(unittest.TestCase):
+    def test_store_moves_to_this_version_with_the_layout_of_a_new_one(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        before = sqlite3.connect(root / "old")
+        before.executescript(ELEVENTH_LAYOUT)
+        before.close()
+        for name in ("old", "new"):
+            Store(root / name, SCHEMA).close()
+        self.assertEqual(layout(root / "new"), layout(root / "old"))
+        self.assertEqual(layout(root / "old")[0], (12,))
+        old = Store(root / "old", SCHEMA)
+        self.addCleanup(old.close)
+        self.assertEqual(cursor(old), sms.Cursor(7, 3))
 
 
 class Normalised(unittest.TestCase):

@@ -33,7 +33,7 @@ from puppetroid.adapter.chat.model import (
 type File = Kept | NotKept
 type Write = Callable[[sqlite3.Connection], None]
 
-VERSION = 11
+VERSION = 12
 
 SCHEMA = f"""
 CREATE TABLE account (
@@ -110,6 +110,21 @@ CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
 CREATE INDEX outbox_seq ON outbox (client, seq);
 """
 
+LOOKUP = """
+CREATE INDEX messages_time ON messages (time_ms, seq);
+CREATE INDEX messages_chat_time ON messages (chat_id, time_ms, seq);
+CREATE VIRTUAL TABLE messages_text USING fts5(
+    text, content = 'messages', content_rowid = 'seq', tokenize = 'trigram'
+);
+CREATE TRIGGER messages_text_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_text (rowid, text) VALUES (new.seq, new.text);
+END;
+CREATE TRIGGER messages_text_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_text (messages_text, rowid, text)
+        VALUES ('delete', old.seq, old.text);
+END;
+"""
+
 TO_10 = """
 ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX outbox_seq ON outbox (client, seq);
@@ -121,7 +136,12 @@ ALTER TABLE chats DROP COLUMN reply_key;
 ALTER TABLE chats DROP COLUMN reply_action;
 """
 
-UPGRADES = {9: TO_10, 10: TO_11}
+TO_12 = f"""
+{LOOKUP}
+INSERT INTO messages_text (messages_text) VALUES ('rebuild');
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12}
 
 
 MESSAGES = """
@@ -261,7 +281,7 @@ class Store:
             with self.transaction() as db:
                 found = self._version()
                 if found == 0:
-                    db.executescript(SCHEMA + schema.tables)
+                    db.executescript(SCHEMA + LOOKUP + schema.tables)
                 elif found not in UPGRADES:
                     raise UnknownVersion(path, found)
                 else:

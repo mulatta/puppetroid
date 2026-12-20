@@ -240,6 +240,108 @@ INSERT INTO outbox (
 """
 
 
+ELEVENTH_CORE = """
+CREATE TABLE account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_id TEXT NOT NULL,
+    mismatch INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE chats (
+    chat_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_group INTEGER NOT NULL,
+    alias TEXT
+) STRICT;
+CREATE UNIQUE INDEX chats_alias ON chats (alias);
+CREATE TABLE allowlist (
+    chat_id TEXT PRIMARY KEY,
+    since_seq INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL REFERENCES chats,
+    message_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_key TEXT,
+    text TEXT NOT NULL,
+    time_ms INTEGER NOT NULL,
+    UNIQUE (chat_id, message_id)
+) STRICT;
+CREATE INDEX messages_chat_seq ON messages (chat_id, seq);
+CREATE TABLE store (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    generation TEXT NOT NULL
+) STRICT;
+INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
+CREATE TABLE files (
+    seq INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    sha256 TEXT,
+    reason TEXT,
+    mime TEXT,
+    size INTEGER,
+    CHECK ((sha256 IS NULL) != (reason IS NULL)),
+    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+) STRICT;
+CREATE INDEX files_sha256 ON files (sha256);
+CREATE TABLE allowed_senders (
+    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+    sender_key TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, sender_key)
+) STRICT;
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY
+) STRICT;
+CREATE TABLE chat_clients (
+    chat_id TEXT PRIMARY KEY,
+    client TEXT NOT NULL,
+    since_seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'sending', 'executed', 'failed', 'unknown')),
+    reason TEXT,
+    sending_at_ms INTEGER,
+    expires_at_ms INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (client, client_key)
+) STRICT;
+CREATE INDEX outbox_state ON outbox (state, id);
+CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+CREATE INDEX outbox_seq ON outbox (client, seq);
+PRAGMA user_version = 11;
+"""
+
+ELEVENTH_LAYOUT = (
+    ELEVENTH_CORE
+    + """
+CREATE TABLE cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    session TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE notification_targets (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    key TEXT NOT NULL,
+    action INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+"""
+)
+
+ELEVENTH_ROWS = """
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000);
+INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
+"""
+
+
 def arrived(store, client, after=0, limit=100):
     found = store.find(Client(client), Query(Arrived(after), limit=limit))
     return list(found.messages)
@@ -275,24 +377,32 @@ def layout(path):
                 " WHERE type IN ('table', 'view') ORDER BY name"
             )
         ]
-        return db.execute("PRAGMA user_version").fetchone(), {
-            table: (
-                db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
-                db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
-                sorted(
-                    (
-                        index[1:],
-                        db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
-                    )
-                    for index in db.execute(f"PRAGMA index_list({table})")
-                ),
-                db.execute(
-                    "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
-                    (table,),
-                ).fetchone(),
-            )
-            for table in tables
-        }
+        written = db.execute(
+            "SELECT name, sql FROM sqlite_master"
+            " WHERE type IN ('trigger', 'view') ORDER BY name"
+        ).fetchall()
+        return (
+            db.execute("PRAGMA user_version").fetchone(),
+            written,
+            {
+                table: (
+                    db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
+                    db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
+                    sorted(
+                        (
+                            index[1:],
+                            db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
+                        )
+                        for index in db.execute(f"PRAGMA index_list({table})")
+                    ),
+                    db.execute(
+                        "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
+                        (table,),
+                    ).fetchone(),
+                )
+                for table in tables
+            },
+        )
     finally:
         db.close()
 
@@ -369,7 +479,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -411,7 +521,7 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
         self.assertEqual(
             targets(self.store),
             [
@@ -439,6 +549,31 @@ class TenthLayout(StoreCase):
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
+
+
+class EleventhLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(ELEVENTH_LAYOUT + ELEVENTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_store_moves_to_this_version_and_keeps_its_rows(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(self.ids(), ["3001"])
+        self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        new = self.path.with_name("new")
+        Store(new, SCHEMA).close()
+        self.assertEqual(layout(new), layout(self.path))
+
+    def test_upgraded_store_takes_and_forgets_messages(self):
+        self.store.record(event(message("3002")))
+        self.assertEqual(self.ids(), ["3001", "3002"])
+        self.store.reset()
+        self.assertEqual(self.ids(), [])
 
 
 class Generation(StoreCase):
