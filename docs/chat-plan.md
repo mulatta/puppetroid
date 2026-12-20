@@ -1,0 +1,267 @@
+# Plan: chats over notifications and SMS
+
+At the end, one host runs two chat adapters on one phone. The KakaoTalk
+adapter reads conversation notifications and answers through their reply
+action, as it does now, but on puppetroid's shared chat core instead of its own
+copy. An SMS adapter reads the phone's SMS store and sends through Android's
+SMS manager. Both open the same HTTP API to their clients, and neither knows
+the other.
+
+The shared core is renamed from `conversation` to `chat`, because Android
+already names conversation notifications, and the core must not depend on
+them. Notifications and SMS each get a library that knows nothing of chats,
+so that an adapter that is not a chat, such as one that records a bank's
+notifications, uses them without the chat core. A chat channel for each sits
+on top of its library.
+
+```text
+3  adapters      puppetroid-kakaotalk   puppetroid-sms   a non-chat adapter
+                 (a parser)             (no app code)        │
+2  chat          chat.notification      chat.sms             │
+                       │                    │                │
+1  libraries     adapter.notifications  adapter.sms ─────────┘
+                       └─────────┬──────────┘
+0  socket                adapter.Connection
+```
+
+A layer never imports a layer above it. `adapter.notifications` and
+`adapter.sms` do not import each other. The chat core imports neither: only
+its channels do.
+
+Calls, the MCP adapters and screen scripts are later plans. This plan leaves
+the owner's existing ops and the conversation API's wire format unchanged.
+
+## Order
+
+| ID | Repository | Change | Depends on |
+| --- | --- | --- | --- |
+| S1 | puppetroid | Rename the conversation core to `chat` | |
+| S2 | puppetroid | Split notifications into `adapter.notifications` and `chat.notification` | S1 |
+| S3 | puppetroid-adapters | Build KakaoTalk on the chat core | S2 |
+| S4 | dots | Run the thin KakaoTalk adapter on pint | S3 |
+| S5 | puppetroid | SMS ops in the companion and the owner, and `adapter.sms` | |
+| S6 | puppetroid | The SMS chat channel and `puppetroid-sms` | S2, S5 |
+| S7 | dots | Run the SMS adapter on pint | S4, S6 |
+
+S1, S2 and S5 branch from trunk. S5 waits for nothing and runs beside S1 to
+S4. S3 is the `thin-kakaotalk` branch rebuilt on S2; that branch has diverged
+from the adapters' main and is rebased, not merged. S4 and S7 change dots and
+are deployed by the operator.
+
+Files each may touch:
+
+| ID | Files |
+| --- | --- |
+| S1 | `src/puppetroid/adapter/conversation/` → `chat/`, `tests/adapter/conversation/` → `chat/`, `nix/conversation*.nix`, `nix/module.nix`, `nix/module-eval.nix`, `nix/adapter.nix`, `nix/package.nix`, `flake.nix`, `docs/conversation.md` → `docs/chat.md`, `docs/design.md` |
+| S2 | `src/puppetroid/adapter/notifications.py`, `src/puppetroid/adapter/chat/`, `tests/adapter/`, `docs/chat.md`, `docs/design.md` |
+| S3 | the adapters' `kakaotalk/`, `nix/`, `hermes/` only if a test needs it, `flake.lock` |
+| S4 | dots `machines/pint/modules/puppetroid.nix`, `flake.lock` |
+| S5 | `companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
+| S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/package.nix`, `nix/`, `docs/chat.md` |
+| S7 | dots `machines/pint/modules/puppetroid.nix`, `machines/citra/` if a client is added |
+
+## S1: rename the conversation core to `chat`
+
+- [ ] Depends on: nothing.
+- [ ] Edits: the files listed above. No behavior change.
+- [ ] Builds: `puppetroid.adapter.chat`, `adapters.<n>.chat.*` options, the
+      flake check `chat` in place of `conversation`. The old option path gets
+      `mkRenamedOptionModule`, so dots keeps evaluating until S4.
+- [ ] Result: a grep for `conversation` in `src/` and `nix/` finds only
+      Android's own term in `chat.notification` docs.
+- [ ] Unit: the adapter suite and the root suite pass unchanged apart from
+      imports; ruff and ty pass.
+- [ ] Live: the x86 `chat` VM test passes; pint's toplevel built from dots
+      with puppetroid overridden to this branch evaluates with a rename
+      warning and no other diff in `nix-diff` than the store paths of the
+      package.
+- [ ] Perf: none, the code does not change.
+
+## S2: split notifications into `adapter.notifications` and `chat.notification`
+
+`puppetroid.adapter.notifications` is the layer 1 library. It knows nothing of
+chats:
+
+- It subscribes, reconnects, and keeps the owner's `session` and `seq`.
+- It runs the receive loop that acknowledges an event only after the caller
+  stored it.
+- It turns `posted`, `removed` and loss events into typed values.
+- It reads what puppetroid defines in an event: the reply target, the
+  actions, and the offered media. `reply_target` and `offered_file` move here
+  from the conversation core.
+- It wraps `notifications.reply`, `notifications.act` and
+  `notifications.media`.
+
+The code comes out of the core's `service.py` and `notification.py`, which
+hold it today.
+
+The core keeps chats, messages, senders, the allowlist, aliases, clients, the
+outbox, the API and the CLI. It asks a channel for two things:
+
+```python
+class Channel(Protocol):
+    async def receive(self, store: Store) -> AsyncIterator[Batch]: ...
+    def send(self, chat_id: str, text: str) -> SendResult: ...
+```
+
+A `Batch` holds parsed messages and the channel's own cursor, which the core
+commits in the same transaction as the messages. `SendResult` is the outcome
+the outbox already records: `executed`, `failed` with a reason, or
+`unknown`, plus `retry` for a send the channel could not attempt yet.
+
+`chat.notification` is the layer 2 glue on top of the library. It takes what
+ties notifications to chats:
+
+- The cursor table, which stores the library's `session` and `seq` with the
+  messages.
+- The reply target in `chats.reply_session`, `reply_key` and `reply_action`,
+  moved into a `notification_targets` table that the channel owns.
+- `no_reply_target`, `session_ended`, the requeue on `NotSent`, and forgetting
+  a target when its notification is removed. Waiting for a reply target is a
+  `retry` the channel returns, so the outbox has no state that only a
+  notification channel uses.
+- The `App` with `parse`, `kind` and `truncated`.
+- The account check, because it reads the account from the parser.
+
+- [ ] Depends on: S1.
+- [ ] Edits: `src/puppetroid/adapter/chat/`, its tests, `docs/chat.md`.
+- [ ] Builds: `adapter.notifications`, the `Channel` protocol,
+      `chat.notification`, and a store
+      upgrade that moves the reply target columns into the channel's table
+      without losing a target.
+- [ ] Result: `chat/` outside `notification.py` imports nothing that names a
+      notification, a session or a reply target, and `adapter.notifications`
+      imports nothing from `chat`. A test fails if either does.
+- [ ] Unit: the existing service, outbox, API, store and CLI tests pass with
+      the test app's parser; a new store test upgrades a v10 file with reply
+      targets and finds them in the new table; the outbox model in
+      `spec/outbox.qnt` is checked against the renamed states if any state
+      changes, and none should.
+- [ ] Live: the x86 `chat` VM test with the test app: a notification arrives,
+      a reply runs, a removal forgets the target, a reply after the companion
+      restarts requeues.
+- [ ] Perf: `test_performance` and `test_stream_performance` on trunk first,
+      then on the branch. A slowdown above 10 % in either fails the PR.
+
+## S3: build KakaoTalk on the chat core
+
+- [ ] Depends on: S2 merged, the adapters' lock on it.
+- [ ] Edits: the adapters' `kakaotalk/` down to the parser, `kind`,
+      `truncated` and the entry point, `nix/`, `flake.lock`.
+- [ ] Builds: `thin-kakaotalk` rebuilt on the adapters' main and on S2.
+- [ ] Result: the KakaoTalk package holds no store, outbox, API or CLI of its
+      own.
+- [ ] Unit: the parser tests and `test_app` pass; the Hermes plugin's tests
+      pass against the new adapter's API, with named events.
+- [ ] Live: a copy of pint's KakaoTalk store, made on pint and never moved
+      off it, opens under the new adapter: the store upgrades from the thick
+      adapter's version, the chat count, message count, allowlist and aliases
+      match before and after, compared as counts only. The x86 `module-vm`
+      check passes.
+- [ ] Perf: ingest of the parser test fixtures on the thick adapter first,
+      then on the thin one; a slowdown above 10 % fails.
+
+The thick adapter's store format must be one the core can upgrade. If it is
+not, S3 adds the upgrade to the core in S2's place and says so.
+
+## S4: run the thin KakaoTalk adapter on pint
+
+- [ ] Depends on: S3 merged.
+- [ ] Edits: dots `flake.lock`, the option rename in
+      `machines/pint/modules/puppetroid.nix`.
+- [ ] Builds: pint and citra toplevels.
+- [ ] Result: the deployed adapter is the thin one, and its API sends named
+      events, `409` on a reused key, and outbox items.
+- [ ] Live, after the operator deploys pint and citra together: the adapter's
+      store upgraded with the same counts as before; Hermes's connection is
+      up; a direct message to the owner's chat reaches Hermes and its answer
+      arrives in KakaoTalk, which the operator confirms.
+- [ ] Perf: none beyond S3.
+
+This PR changes how a live interaction runs and waits for the operator's
+review before merge.
+
+## S5: SMS ops in the companion and the owner
+
+The companion gains `READ_SMS`, `RECEIVE_SMS` and `SEND_SMS` in its manifest.
+The owner grants them only on a device whose declaration, or an adapter's
+`requires`, sets `sms = true`, and revokes them otherwise. Installs through
+`adb install` already exempt the restricted SMS permissions.
+
+| Op | Parameters | Result |
+| --- | --- | --- |
+| `sms.read` | `after`: `{"sms": id, "mms": id}`, `limit` | The rows after each id, oldest first, each with `table`, `id`, `thread_id`, `address`, `date`, `type` (inbox or sent), `body`, and for MMS the text parts and the media parts as [media of a message](design.md#media-of-a-message) |
+| `sms.subscribe` | none | An event each time the companion sees a new row, carrying only `table` and `id`, so the adapter reads it with `sms.read` |
+| `sms.send` | `address`, `text` | `outcome`: `executed` when the radio accepted every part, `failed` with `no_service`, `radio_off`, `generic_failure` or `null_pdu`, `unknown` when no result came within 60 seconds |
+
+Long text goes out as a multipart SMS. Sending MMS is not part of S5.
+
+`puppetroid.adapter.sms` is the layer 1 library over these ops, the
+counterpart of `adapter.notifications`: typed rows, a read loop that resumes
+from a pair of ids, and `send`. It knows nothing of chats, so an adapter that
+only reads a verification code uses it alone.
+
+- [ ] Depends on: nothing.
+- [ ] Edits: the files listed above, and `wire/companion.json` for the new
+      link messages.
+- [ ] Builds: the three ops, the device option `sms`, the owner's check that
+      only adapters that require `sms` may call them, and `adapter.sms`.
+- [ ] Result: an adapter without `requires.sms` gets `not_allowed` from every
+      SMS op.
+- [ ] Unit: fakecompanion tests for each op and each send outcome; the wire
+      checks on both sides; a module eval test that `sms = false` revokes;
+      `adapter.sms` against a fake owner, and a test that it imports nothing
+      from `chat`.
+- [ ] Live on pint's phone, with the operator's approval for the send:
+      `sms.read` returns rows, shown as counts per table and type only;
+      `sms.subscribe` fires when the operator sends one SMS to the phone;
+      `sms.send` to the operator's own number returns `executed`, and the
+      sent row appears in the next `sms.read`; a 200-character Korean text
+      arrives as one message or as parts, which is recorded as the carrier's
+      behaviour.
+- [ ] Perf: `sms.read` of 1000 rows under 2 seconds on the phone, measured
+      on trunk's nearest op first.
+
+## S6: the SMS chat channel and `puppetroid-sms`
+
+`chat.sms` is layer 2 glue on `adapter.sms`. A chat is the SMS store's `thread_id`. A sender key is the address in
+E.164. A message ID is `sms:<id>` or `mms:<id>`. The channel's cursor is the
+pair of last ids, kept in its own table. A send goes to the thread's address;
+a thread with more than one address is read-only in this plan. The channel
+backfills the store from the oldest row on first start, so nothing that the
+phone keeps is lost while the adapter was down.
+
+- [ ] Depends on: S2 and S5.
+- [ ] Edits: `chat/sms.py`, its tests, `nix/package.nix` for a `puppetroid-sms`
+      output, `docs/chat.md`.
+- [ ] Builds: the channel and the entry point. The adapter has no app code,
+      so it lives in this repository.
+- [ ] Result: `puppetroid-sms` serves the same API as the KakaoTalk adapter.
+- [ ] Unit: the channel against fakecompanion: backfill, a new row, a send
+      that is `executed`, `failed` and `unknown`, a restart that resumes from
+      the cursor without duplicates.
+- [ ] Live on pint's phone: the adapter backfills, counts match `sms.read`;
+      a client sends to the operator's number with approval and the message
+      arrives; an SMS from the operator arrives on the event stream.
+- [ ] Perf: backfill of the phone's whole store, timed; ingest of a new row
+      until it is on the stream, under 2 seconds.
+
+## S7: run the SMS adapter on pint
+
+- [ ] Depends on: S4 and S6.
+- [ ] Edits: dots `machines/pint/modules/puppetroid.nix` (the adapter, its
+      `requires.sms`, its clients), and a client on citra if Hermes uses it.
+- [ ] Builds: pint and citra toplevels.
+- [ ] Live, after the operator deploys: the adapter is up, its allowlist
+      admits only the chats the operator chose, and one round trip works.
+
+This PR changes a live interaction and waits for the operator's review.
+
+## Open
+
+- Group MMS threads are read-only. Sending to several addresses needs MMS
+  sending, which a later plan takes up.
+- `rcs_user_setting = 0` keeps Chat+ off on pint's phone. RCS messages never
+  reach the SMS store, so Chat+ must stay off for S6 to see every message.
+- Whether the carrier joins a multipart SMS into one message is measured in
+  S5, not assumed.
