@@ -227,6 +227,44 @@ testers.runNixOSTest {
         refused = machine.fail(as_user("mallory", "puppetroid observe --direct 2>&1"))
         assert "Permission denied" in refused, refused
 
+    with subtest("an operator observes, plans and applies through the running owner"):
+        adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+        notifications = "android.permission.POST_NOTIFICATIONS"
+        observed = json.loads(machine.succeed(as_user("alice", "puppetroid observe --package ${testPackage}")))
+        assert observed["permissions"]["${testPackage}"][notifications] == "grant", observed
+        machine.succeed(f"{adb} shell pm revoke ${testPackage} {notifications}")
+        status, planned = machine.execute(as_user("alice", "puppetroid plan"))
+        assert status == 2 and f"phone: grant permissions.${testPackage}.{notifications}" in planned, (status, planned)
+        status, applied = machine.execute(as_user("alice", "puppetroid apply"))
+        assert (status, applied) == (0, "phone: converged\n"), (status, applied)
+        status, planned = machine.execute(as_user("alice", "puppetroid plan phone"))
+        assert (status, planned) == (0, "phone: no changes\n"), (status, planned)
+
+        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        mine = [r for r in records if r["kind"] == "op" and r["peer"] == f"cli:{alice}" and r["op"].startswith("device.")]
+        assert [(r["op"], r["device"], r["result"], r.get("count")) for r in mine] == [
+            ("device.observe", "phone", "ok", None),
+            ("device.plan", "phone", "ok", 0),
+            ("device.reconcile", "phone", "ok", 0),
+            ("device.plan", "phone", "ok", 0),
+        ], mine
+        observe, plan, reconcile, _ = mine
+        assert observe["args"] == {"packages": ["${testPackage}"]}, observe
+        by_id = {r["id"]: r for r in records}
+        for read in (observe, plan):
+            assert read["adb"] and all(by_id[i]["kind"] == "adb" and "parent" not in by_id[i] for i in read["adb"]), read
+        start = by_id[reconcile["run"]]
+        assert (start["kind"], start["device"], start["event"]) == ("run", "phone", "start"), start
+        ends = [r for r in records if r["kind"] == "run" and r["event"] == "end" and start["id"] < r["id"] < reconcile["id"]]
+        assert ends and ends[0]["findings"] == 0, ends
+        grants = [r["argv"] for r in records if r["kind"] == "adb" and r.get("parent") == start["id"]]
+        assert ["shell", "pm", "grant", "--user", "0", "${testPackage}", notifications] in grants, grants
+
+        refused = machine.fail(as_user("mallory", "puppetroid plan 2>&1"))
+        assert "Permission denied" in refused, refused
+        refused = machine.fail(as_user("puppetroid-invented", "puppetroid apply 2>&1"))
+        assert "converged" not in refused, refused
+
     with subtest("an operator runs the adapter's CLI, and the store stays the adapter's"):
         machine.succeed(as_user("alice", "puppetroid-invented chats list"))
         machine.succeed(as_user("alice", "puppetroid-invented chats allow 5550100"))
