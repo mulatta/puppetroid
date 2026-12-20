@@ -75,22 +75,24 @@ spread over checks in their handlers (`bound`, `cli_only`, `listening`,
 `texting`). `wire/` holds contracts for the companion and the uiautomator
 server, not for `owner.sock`.
 
-- [ ] Builds: `wire/owner.json`, one entry per op: its arguments and types,
+- [x] Builds: `wire/owner.json`, one entry per op: its arguments and types,
       which peers may call it (adapter, adapter with a `requires` entry, CLI),
       whether it needs a lease or the device's write turn, and the audit rule of
       each argument. A test fails when the handlers, the `ARGS` table or the
       permission checks disagree with it.
-- [ ] Builds: a protocol version in the contract; `hello` already carries the
+- [x] Builds: a protocol version in the contract; `hello` already carries the
       adapter's. A CLI request carries it too, so an old CLI against a new
       owner fails with a message, not with a missing op.
-- [ ] Builds: `spec/write_turn.qnt` grows to the peers of today and of R2:
+- [x] Builds: `spec/write_turn.qnt` grows to the peers of today and of R2:
       adapters with leases, the periodic and the requested reconcile,
       `device.shell`, and operator leases. The invariant stays "one write on a
       device at a time". The model reads the contract's table of which op needs
       the turn.
-- [ ] Result: the model decides whether `device.shell`, which today takes no
+- [x] Result: the model decides whether `device.shell`, which today takes no
       turn, may interleave with a lease's taps. If not, it takes the turn.
-- [ ] Unit: contract and code agree; a new op without an entry fails.
+      It may not: the model found a shell beside a lease's op, a run and a
+      restore, so `device.shell` now waits for the turn.
+- [x] Unit: contract and code agree; a new op without an entry fails.
 
 ## R2: operator leases and `puppetroid run`
 
