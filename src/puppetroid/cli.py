@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import IO, Any
 
+from .adapter import COMMAND_FD
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
 from .model import (
@@ -32,9 +34,11 @@ from .reconcile import (
     read_settings,
     reconcile,
 )
+from .socket import peer_uid
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
+COMMAND = re.compile(r"[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*")
 
 
 def _config_path(arg: str | None) -> Path:
@@ -177,26 +181,45 @@ def _shell(args: argparse.Namespace) -> int:
     return _ran(response["result"])
 
 
-def relay(program: list[str], requests: IO[str], answers: IO[str]) -> None:
+def relay(
+    program: list[str], requests: IO[str], answers: IO[str], uid: int, log: IO[str]
+) -> None:
     argv = json.loads(requests.readline() or "null")
+    reported = None
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
         result = {"status": ERROR, "stdout": "", "stderr": "puppetroid: bad request\n"}
     else:
-        ran = subprocess.run(
-            [*program, *argv],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as reports:
+            try:
+                ran = subprocess.run(
+                    [*program, *argv],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                    pass_fds=(write,),
+                    env=os.environ | {COMMAND_FD: str(write)},
+                )
+            finally:
+                os.close(write)
+            name = reports.read(256).decode("ascii", "replace")
+        reported = name if COMMAND.fullmatch(name) else None
         result = {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+    print(
+        json.dumps({"uid": uid, "command": reported, "status": result["status"]}),
+        file=log,
+        flush=True,
+    )
     answers.write(json.dumps(result) + "\n")
     answers.flush()
 
 
 def _relay(args: argparse.Namespace) -> int:
-    relay(args.program, sys.stdin, sys.stdout)
+    with socket.socket(fileno=os.dup(sys.stdin.fileno())) as caller:
+        uid = peer_uid(caller)
+    relay(args.program, sys.stdin, sys.stdout, uid, sys.stderr)
     return NO_DIFF
 
 

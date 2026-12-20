@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import fcntl
 import logging
+import os
 import signal
 import sys
 import threading
@@ -11,7 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from puppetroid.adapter import SOCKET
+from puppetroid.adapter import COMMAND_FD, SOCKET
 from puppetroid.adapter.chat import api
 from puppetroid.adapter.chat.channel import Adapter, Link
 from puppetroid.adapter.chat.feed import Feed
@@ -195,9 +196,27 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     return root
 
 
+def command(root: argparse.ArgumentParser, args: argparse.Namespace) -> str:
+    names: list[str] = []
+    level = root
+    while found := [
+        action
+        for action in level._actions
+        if isinstance(action, argparse._SubParsersAction)
+    ]:
+        name = getattr(args, found[0].dest, None)
+        if not isinstance(name, str) or name not in found[0].choices:
+            break
+        names.append(name)
+        level = found[0].choices[name]
+    return " ".join(names)
+
+
 def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
     root = parser(app)
     args = root.parse_args(argv)
+    if COMMAND_FD in os.environ:
+        os.write(int(os.environ[COMMAND_FD]), command(root, args).encode())
     match args.command:
         case "serve":
             if args.max_file_bytes > args.max_total_bytes:

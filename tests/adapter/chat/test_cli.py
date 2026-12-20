@@ -1,13 +1,17 @@
+import argparse
 import contextlib
 import io
+import os
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from fakeowner import APP, ingest, parse, posted
 
-from puppetroid.adapter.chat.cli import database, files, main, parser
+from puppetroid.adapter import COMMAND_FD
+from puppetroid.adapter.chat.cli import command, database, files, main, parser
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
     Item,
@@ -561,6 +565,58 @@ class Defaults(unittest.TestCase):
                     ["serve", "--listen", listen, "--client", FIRST]
                 )
                 self.assertEqual(args.listen, address)
+
+
+class Reported(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def reported(self, *words):
+        read, write = os.pipe()
+        with (
+            os.fdopen(read) as reader,
+            mock.patch.dict(os.environ, {COMMAND_FD: str(write)}),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            main(APP, ["--state-dir", str(self.state), *words])
+            os.close(write)
+            return reader.read()
+
+    def test_the_command_goes_to_the_named_fd_without_its_arguments(self):
+        self.assertEqual(self.reported("chats", "allow", "5550100"), "chats allow")
+        self.assertEqual(
+            self.reported("chats", "deny", "5550100", "--sender", "abcdef12"),
+            "chats deny",
+        )
+        self.assertEqual(self.reported("chats", "list"), "chats list")
+        self.assertEqual(self.reported("account", "reset"), "account reset")
+
+    def test_a_command_is_only_names_of_subcommands(self):
+        root = argparse.ArgumentParser()
+        root.add_argument("chat_id")
+        commands = root.add_subparsers(dest="command")
+        actions = commands.add_parser("chats").add_subparsers(dest="action")
+        actions.add_parser("list")
+        actions.add_parser("allow").add_argument("action")
+        self.assertEqual(
+            command(root, root.parse_args(["5550100", "chats", "list"])), "chats list"
+        )
+        self.assertEqual(
+            command(root, root.parse_args(["5550101", "chats", "allow", "5550102"])),
+            "chats",
+        )
+
+    def test_the_real_parser_reports_each_command_by_its_names(self):
+        root = parser(APP)
+        self.assertEqual(
+            command(root, root.parse_args(["chats", "alias", "5550100", "home"])),
+            "chats alias",
+        )
+        self.assertEqual(
+            command(root, root.parse_args(["chats", "client", "5550100", "first"])),
+            "chats client",
+        )
 
 
 if __name__ == "__main__":

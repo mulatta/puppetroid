@@ -11,6 +11,7 @@ PROTOCOL = 1
 SOCKET = Path("/run/puppetroid/owner.sock")
 MAX_REQUEST = 262144
 MAX_LINE = 524288
+COMMAND_FD = "PUPPETROID_COMMAND_FD"
 
 type Message = dict[str, Any]
 

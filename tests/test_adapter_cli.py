@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import socket
 import sys
 import tempfile
@@ -8,11 +9,19 @@ import unittest
 from pathlib import Path
 
 from puppetroid import cli
+from puppetroid.adapter import COMMAND_FD
 
 ECHO = (
     "import sys; print(' '.join(sys.argv[1:])); print('to stderr', file=sys.stderr);"
     " raise SystemExit(len(sys.argv) - 1)"
 )
+
+
+def reporting(command: str) -> str:
+    return (
+        f"import os; os.write(int(os.environ[{COMMAND_FD!r}]), {command.encode()!r});"
+        " raise SystemExit(3)"
+    )
 
 
 class AdapterCli(unittest.TestCase):
@@ -26,10 +35,12 @@ class AdapterCli(unittest.TestCase):
         self.listener.settimeout(5)
 
     def serve_once(self, *program: str) -> threading.Thread:
+        self.log = io.StringIO()
+
         def serve() -> None:
             connection, _ = self.listener.accept()
             with connection, connection.makefile("rw") as stream:
-                cli.relay(list(program), stream, stream)
+                cli.relay(list(program), stream, stream, 1000, self.log)
 
         thread = threading.Thread(target=serve)
         thread.start()
@@ -57,6 +68,42 @@ class AdapterCli(unittest.TestCase):
             answer = raw.makefile().readline()
         self.assertIn('"status": 1', answer)
         self.assertNotIn("chats", answer)
+
+    def logged(self, thread: threading.Thread) -> list[dict]:
+        thread.join()
+        return [json.loads(line) for line in self.log.getvalue().splitlines()]
+
+    def test_the_log_names_the_caller_the_command_and_the_status(self):
+        thread = self.serve_once(sys.executable, "-c", reporting("chats allow"))
+        self.call("chats", "allow", "5550100")
+        self.assertEqual(
+            self.logged(thread), [{"uid": 1000, "command": "chats allow", "status": 3}]
+        )
+        self.assertNotIn("5550100", self.log.getvalue())
+
+    def test_a_program_that_reports_no_command_is_logged_without_one(self):
+        thread = self.serve_once(sys.executable, "-c", ECHO)
+        self.call("chats", "allow", "5550100")
+        self.assertEqual(
+            self.logged(thread), [{"uid": 1000, "command": None, "status": 3}]
+        )
+
+    def test_a_reported_command_that_is_no_names_is_not_logged(self):
+        thread = self.serve_once(sys.executable, "-c", reporting("chats 5550100"))
+        self.call("chats", "allow", "5550100")
+        self.assertEqual(
+            self.logged(thread), [{"uid": 1000, "command": None, "status": 3}]
+        )
+
+    def test_a_bad_request_is_logged_as_status_1(self):
+        thread = self.serve_once(sys.executable, "-c", ECHO)
+        with socket.socket(socket.AF_UNIX) as raw:
+            raw.connect(str(self.path))
+            raw.sendall(b'["chats", 5550100]\n')
+            raw.makefile().readline()
+        self.assertEqual(
+            self.logged(thread), [{"uid": 1000, "command": None, "status": 1}]
+        )
 
     def test_a_socket_that_refuses_is_one_line_and_exit_1(self):
         self.listener.close()
