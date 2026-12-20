@@ -306,7 +306,12 @@ since root still deploys it. H2 removes what made root easy to reach.
       computer the phone once trusted reaches it.
 
 What is left: whoever holds the deploy key, and someone at the console or
-holding the phone. Each root login is in the log stack.
+holding the phone. The deploy key asks for no touch, so any program running as
+the operator on the operator's machine, an agent included, can log in as root
+with it; requiring a touch would make every deploy wait for one, and the
+operator chose not to. An agent logs in as the operator's account and never as
+root. Each root login is in the log stack and raises an alert, so a root login
+outside a deploy shows.
 
 ## Then: SMS
 
