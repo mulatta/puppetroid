@@ -1390,8 +1390,8 @@ runs `adb reverse localabstract:<name> ...`, and sends
 `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
 Each broadcast drops the companion's current link and connects once. The
 companion never reconnects on its own, so the owner sends a new broadcast with
-a new token after a link breaks. The address may also be `tcp:<port>` on the
-phone's loopback.
+a new token after a link breaks. The companion takes only a `localabstract`
+address.
 
 Every app may connect to the `localabstract` socket that `adb reverse`
 creates, and may bind its name while no reverse holds it.

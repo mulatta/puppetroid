@@ -6,13 +6,9 @@ import android.net.LocalSocketAddress;
 import android.util.Log;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.LinkedBlockingQueue;
 import org.json.JSONException;
@@ -22,6 +18,7 @@ final class Link {
     static final String TAG = "puppetroid";
     static final int MAX_LINE = 262144;
     private static final Outgoing END = out -> {};
+    private static final String ABSTRACT = "localabstract:";
 
     enum State { CONNECTING, UP, IDLE }
 
@@ -34,7 +31,7 @@ final class Link {
     private final String address;
     private final LinkedBlockingQueue<Outgoing> outbox = new LinkedBlockingQueue<>();
     private volatile State state = State.CONNECTING;
-    private Closeable socket;
+    private LocalSocket socket;
 
     Link(Store store, String token, String address) {
         this.store = store;
@@ -68,7 +65,7 @@ final class Link {
     }
 
     void close() {
-        Closeable current;
+        LocalSocket current;
         synchronized (this) {
             state = State.IDLE;
             current = socket;
@@ -84,30 +81,18 @@ final class Link {
 
     private void run() {
         try {
-            InputStream in;
-            OutputStream out;
-            if (address.startsWith("localabstract:")) {
-                LocalSocket local = new LocalSocket();
-                if (!attach(local)) {
-                    return;
-                }
-                local.connect(new LocalSocketAddress(
-                        address.substring("localabstract:".length()), LocalSocketAddress.Namespace.ABSTRACT));
-                in = local.getInputStream();
-                out = local.getOutputStream();
-            } else if (address.startsWith("tcp:")) {
-                Socket tcp = new Socket();
-                if (!attach(tcp)) {
-                    return;
-                }
-                tcp.connect(new InetSocketAddress(
-                        InetAddress.getLoopbackAddress(), Integer.parseInt(address.substring("tcp:".length()))));
-                in = tcp.getInputStream();
-                out = tcp.getOutputStream();
-            } else {
+            if (!address.startsWith(ABSTRACT)) {
                 Log.w(TAG, "unknown address " + address);
                 return;
             }
+            LocalSocket local = new LocalSocket();
+            if (!attach(local)) {
+                return;
+            }
+            local.connect(new LocalSocketAddress(
+                    address.substring(ABSTRACT.length()), LocalSocketAddress.Namespace.ABSTRACT));
+            InputStream in = local.getInputStream();
+            OutputStream out = local.getOutputStream();
             Log.i(TAG, "connected to " + address);
             if (!store.opened(this)) {
                 return;
@@ -122,7 +107,7 @@ final class Link {
         }
     }
 
-    private synchronized boolean attach(Closeable opened) {
+    private synchronized boolean attach(LocalSocket opened) {
         if (state == State.IDLE) {
             return false;
         }
