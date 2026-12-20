@@ -24,6 +24,7 @@ from puppetroid import socket as socket_module
 from puppetroid.adb import PhoneGone
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Owner
+from puppetroid.peer import AdapterUser
 from puppetroid.phone import Point, Unknown
 from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.socket import Role, listen
@@ -33,6 +34,7 @@ from puppetroid.uiautomator import Uiautomator
 SERIAL = "TESTSERIAL01"
 PLUGGED = {SERIAL: "device"}
 ADAPTER = frozenset({Role.ADAPTER})
+TEST = AdapterUser("test")
 
 
 def config(**device: Any) -> str:
@@ -528,13 +530,13 @@ class End(OnePhone):
             uid_of=self.users.uid_of,
         )
         owner.load()
-        lease = Lease("phone", "test", 5)
+        lease = Lease("phone", TEST, 5)
         await owner.open_lease(lease, 0)
         owner.close_lease(lease)
         await asyncio.wait_for(owner.settle(), 1)
 
     async def test_an_op_past_the_timeout_is_not_sent_before_the_timer_runs(self):
-        lease = Lease("phone", "test", 1)
+        lease = Lease("phone", TEST, 1)
         await self.owner.open_lease(lease, 0)
         await self.owner.op(lease, calls("tap"))
         late = asyncio.create_task(self.owner.op(lease, calls("type")))
@@ -546,7 +548,7 @@ class End(OnePhone):
         self.assertNotIn("type", self.phone.log)
 
     async def test_an_ended_lease_is_not_kept_until_its_timeout(self):
-        lease = Lease("phone", "test", 60)
+        lease = Lease("phone", TEST, 60)
         await self.owner.open_lease(lease, 0)
         self.owner.close_lease(lease)
         await self.owner.settle()
@@ -747,7 +749,7 @@ class Drain(OnePhone):
 
 class SeveralCalls(OnePhone):
     async def test_the_calls_of_one_op_run_before_the_next_op(self):
-        lease = Lease("phone", "test", 5)
+        lease = Lease("phone", TEST, 5)
         await self.owner.open_lease(lease, 0)
         self.phone.hold("read")
         first = asyncio.create_task(self.owner.op(lease, calls("read", "tap")))
@@ -761,7 +763,7 @@ class SeveralCalls(OnePhone):
     async def test_a_write_with_an_unknown_outcome_stops_the_server_before_the_next_op(
         self,
     ):
-        lease = Lease("phone", "test", 5)
+        lease = Lease("phone", TEST, 5)
         await self.owner.open_lease(lease, 0)
         self.phone.fails = {"click"}
         outcome = await self.owner.op(
@@ -781,7 +783,7 @@ class Unconfirmed(OnePhone):
         self.assertEqual(self.phone.log, ["start", "swipe", "stop", "start", "tap"])
 
     async def test_an_op_that_breaks_stops_the_server_before_the_next_op(self):
-        lease = Lease("phone", "test", 5)
+        lease = Lease("phone", TEST, 5)
         await self.owner.open_lease(lease, 0)
         self.phone.breaks = {"swipe"}
         with self.assertRaises(RuntimeError):

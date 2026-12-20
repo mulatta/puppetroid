@@ -1,10 +1,11 @@
 import unittest
 
+from puppetroid.peer import AdapterUser
 from puppetroid.turn import RECONCILE, DeviceTurn, Lease, LeaseError, State
 
 
 def lease() -> Lease:
-    return Lease("phone", "test", 60)
+    return Lease("phone", AdapterUser("test"), 60)
 
 
 class Order(unittest.TestCase):

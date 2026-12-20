@@ -75,21 +75,22 @@
       }
     },
     "lease.open": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "takes",
       "args": {
+        "device": { "kind": "string", "audit": "device" },
         "timeout": { "kind": "integer", "audit": "plain" },
         "wait": { "kind": "integer", "audit": "plain" }
       }
     },
-    "lease.close": { "peers": ["adapter"], "turn": "lease", "args": {} },
+    "lease.close": { "peers": ["adapter", "cli"], "turn": "lease", "args": {} },
     "app.start": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": { "package": { "kind": "string", "audit": "plain" } }
     },
     "screen.read": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": {
         "within": { "kind": "selector", "audit": "selector" },
@@ -97,7 +98,7 @@
       }
     },
     "screen.wait": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
@@ -106,7 +107,7 @@
       }
     },
     "input.tap": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
@@ -116,7 +117,7 @@
       }
     },
     "input.text": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
@@ -124,12 +125,12 @@
       }
     },
     "input.key": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": { "key": { "kind": "string", "audit": "plain" } }
     },
     "input.swipe": {
-      "peers": ["adapter"],
+      "peers": ["adapter", "cli"],
       "turn": "lease",
       "args": {
         "from": { "kind": "point", "audit": "plain" },

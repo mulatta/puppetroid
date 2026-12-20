@@ -75,15 +75,15 @@ class Identify(unittest.TestCase):
         self.peers = Peers(OWN, {2001: "a", 2002: "b"}, frozenset({3001}))
 
     def test_root_and_the_owner_are_the_cli(self):
-        self.assertEqual(self.peers.identify(0), Cli())
-        self.assertEqual(self.peers.identify(OWN), Cli())
+        self.assertEqual(self.peers.identify(0), Cli(0))
+        self.assertEqual(self.peers.identify(OWN), Cli(OWN))
 
     def test_the_user_of_an_adapter_is_that_adapter(self):
         self.assertEqual(self.peers.identify(2001), AdapterUser("a"))
         self.assertEqual(self.peers.identify(2002), AdapterUser("b"))
 
     def test_an_operator_is_the_cli(self):
-        self.assertEqual(self.peers.identify(3001), Cli())
+        self.assertEqual(self.peers.identify(3001), Cli(3001))
 
     def test_anyone_else_is_nobody(self):
         self.assertIsNone(self.peers.identify(2003))

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
+from .peer import Peer
+
 
 class LeaseError(Exception):
     pass
@@ -30,7 +32,7 @@ class Server(StrEnum):
 @dataclass(eq=False)
 class Lease:
     device: str
-    adapter: str
+    holder: Peer
     timeout: int
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     ops: asyncio.Lock = field(default_factory=asyncio.Lock)

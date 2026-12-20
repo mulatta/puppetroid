@@ -11,7 +11,7 @@ type Lookup = Callable[[str], int]
 
 @dataclass(frozen=True)
 class Cli:
-    pass
+    uid: int
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,14 @@ class AdapterUser:
 type Peer = Cli | AdapterUser
 
 
+def label(peer: Peer) -> str:
+    match peer:
+        case Cli(uid):
+            return f"cli:{uid}"
+        case AdapterUser(adapter):
+            return f"adapter:{adapter}"
+
+
 @dataclass(frozen=True)
 class Peers:
     own: int
@@ -30,7 +38,7 @@ class Peers:
 
     def identify(self, uid: int) -> Peer | None:
         if uid in (ROOT, self.own) or uid in self.operators:
-            return Cli()
+            return Cli(uid)
         adapter = self.adapters.get(uid)
         return None if adapter is None else AdapterUser(adapter)
 

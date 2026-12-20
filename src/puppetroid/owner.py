@@ -31,7 +31,7 @@ from .audit import SCOPE, Audit, Journal, LeaseRecord, Ledger, RunRecord, Scope
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
-from .peer import Lookup, Peers, resolve, uid_of
+from .peer import AdapterUser, Cli, Lookup, Peers, label, resolve, uid_of
 from .phone import Launch, Unknown, start_app
 from .reconcile import (
     CommandFailed,
@@ -174,6 +174,11 @@ def unwritten_status_logged(name: str) -> Generator[None]:
         log(f"{name}: status.json was not written: {e}")
 
 
+def _who(lease: Lease) -> str:
+    holder = lease.holder
+    return holder.adapter if isinstance(holder, AdapterUser) else label(holder)
+
+
 class Stopping(LeaseError):
     pass
 
@@ -304,10 +309,15 @@ class Owner:
     def _end_unregistered(self) -> None:
         for name, turn in self.turns.items():
             for lease in turn.leases():
-                adapter = self.adapters.get(lease.adapter)
-                if adapter is None or adapter.device != name:
-                    why = f"adapter {lease.adapter!r} is no longer registered"
-                    self.end_lease(lease, why)
+                match lease.holder:
+                    case AdapterUser(adapter):
+                        spec = self.adapters.get(adapter)
+                        if spec is None or spec.device != name:
+                            why = f"adapter {adapter!r} is no longer registered"
+                            self.end_lease(lease, why)
+                    case Cli(uid):
+                        if self.peers.identify(uid) != lease.holder:
+                            self.end_lease(lease, f"uid {uid} is no longer an operator")
 
     def _touch(self) -> None:
         self.changed.set()
@@ -374,11 +384,9 @@ class Owner:
         if isinstance(party, Lease):
             longest = self.lease_timeouts.get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
-            log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
+            log(f"{name}: lease opened by {_who(party)} for {party.timeout} s")
             party.opened = self.audit.record(
-                LeaseRecord(
-                    f"adapter:{party.adapter}", name, "opened", timeout=party.timeout
-                )
+                LeaseRecord(label(party.holder), name, "opened", timeout=party.timeout)
             )
             party.expires = time.monotonic() + party.timeout
             party.timer = asyncio.get_running_loop().call_later(
@@ -422,9 +430,10 @@ class Owner:
     def end_lease(self, lease: Lease, why: str) -> None:
         name = lease.device
         if self.turns[name].end(lease, why):
-            log(f"{name}: lease of {lease.adapter} ended: {why}")
-            peer = f"adapter:{lease.adapter}"
-            ended = self.audit.record(LeaseRecord(peer, name, "ended", why=why))
+            log(f"{name}: lease of {_who(lease)} ended: {why}")
+            ended = self.audit.record(
+                LeaseRecord(label(lease.holder), name, "ended", why=why)
+            )
             self._hold(name, self._drain(lease, ended))
 
     async def op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:

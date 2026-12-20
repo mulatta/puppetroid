@@ -76,7 +76,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
     "sms.subscribe": [{}],
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
-    "lease.open": [{"timeout": 5, "wait": 5}],
+    "lease.open": [{"timeout": 5, "wait": 5}, {"device": "phone"}],
     "lease.close": [{}],
     "app.start": [{"package": PACKAGE}],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
@@ -299,11 +299,14 @@ class Contract(Owned):
         for op, entry in OPS.items():
             if entry["turn"] != "lease":
                 continue
-            with self.subTest(op=op):
-                connection = await self.connect(permitted(op))
-                response = await connection.request(op, **EXAMPLES[op][0])
-                self.assertFalse(response["ok"])
-                self.assertIn("lease.open", response["error"])
+            for peer in PEERS:
+                if not allowed(op, peer):
+                    continue
+                with self.subTest(op=op, peer=peer):
+                    connection = await self.connect(peer)
+                    response = await connection.request(op, **EXAMPLES[op][0])
+                    self.assertFalse(response["ok"])
+                    self.assertIn("lease.open", response["error"])
         self.assertEqual(self.server.calls, [])
 
     async def test_an_op_that_takes_the_turn_waits_for_a_run_and_others_do_not(self):

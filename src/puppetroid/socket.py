@@ -26,7 +26,7 @@ from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY, ConfigError, only_device
 from .contract import OWNER
 from .model import Finding, Reason
-from .peer import AdapterUser, Cli, Peer
+from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
     ATTRIBUTES,
     Done,
@@ -73,6 +73,7 @@ PEERS: dict[object, frozenset[Role]] = {
     op: frozenset(Role(peer) for peer in entry["peers"])
     for op, entry in OWNER["ops"].items()
 }
+LEASED = frozenset(op for op, entry in OWNER["ops"].items() if entry["turn"] == "lease")
 
 
 class RequestError(Exception):
@@ -247,9 +248,8 @@ class Connection:
     async def answer(self, request: Message) -> Message:
         id = request.get("id")
         try:
-            spoken = request.get(
-                "protocol", FIRST if self.peer() == Cli() else PROTOCOL
-            )
+            first = FIRST if isinstance(self.peer(), Cli) else PROTOCOL
+            spoken = request.get("protocol", first)
             if type(spoken) is not int or spoken != PROTOCOL:
                 raise RequestError(_unknown_protocol(spoken))
             op = OPS.get(request.get("op"))
@@ -282,7 +282,7 @@ class Connection:
         self.owner.audit.record(
             kind(
                 peer=self.peer_name(),
-                device=self.device(args),
+                device=self.device(name, args),
                 op=name if known else None,
                 args=self.owner.audit.args(name, args)
                 if known and isinstance(args, dict)
@@ -301,18 +301,15 @@ class Connection:
         self.send({"id": id, "ok": False, "error": error})
 
     def peer_name(self) -> str:
-        match self.peer():
-            case Cli():
-                return f"cli:{self.uid}"
-            case AdapterUser(adapter):
-                return f"adapter:{adapter}"
-            case None:
-                return f"uid:{self.uid}"
+        peer = self.peer()
+        return f"uid:{self.uid}" if peer is None else label(peer)
 
-    def device(self, args: object) -> str | None:
+    def device(self, op: object, args: object) -> str | None:
         peer = self.peer()
         if isinstance(peer, AdapterUser) and peer.adapter in self.owner.adapters:
             return self.owner.adapters[peer.adapter].device
+        if isinstance(peer, Cli) and op in LEASED and self.lease is not None:
+            return self.lease.device
         if isinstance(peer, Cli) and isinstance(args, dict):
             device = args.get("device")
             return device if isinstance(device, str) else None
@@ -506,9 +503,15 @@ async def sms_send(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
-    name = connection.bound()
     owner = connection.owner
-    device = owner.adapters[name].device
+    holder = connection.peer()
+    if isinstance(holder, Cli):
+        device = _device(connection, args)
+    else:
+        holder = AdapterUser(connection.bound())
+        if args.get("device") is not None:
+            raise RequestError("device is for the CLI only")
+        device = owner.adapters[holder.adapter].device
     longest = owner.lease_timeouts[device]
     timeout = _seconds(args, "timeout", 1) or longest
     if timeout > longest:
@@ -516,7 +519,7 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     wait = _seconds(args, "wait", 0)
     if connection.lease is not None and connection.lease.ended is None:
         raise RequestError("this connection already holds or awaits a lease")
-    connection.lease = Lease(device, name, timeout)
+    connection.lease = Lease(device, holder, timeout)
     await owner.open_lease(connection.lease, wait)
     return {"timeout": connection.lease.timeout}
 
