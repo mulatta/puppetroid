@@ -144,7 +144,12 @@ testers.runNixOSTest {
             (f"cli:{alice}", "phone", "phone.shell", {"argv": sdk}, "exit 0"),
             (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
         ], shells
-        assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms"} for r in shells), shells
+        assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms", "adb"} for r in shells), shells
+        commands = {r["id"]: r for r in records if r["kind"] == "adb"}
+        for shell in shells:
+            ran = [commands[i] for i in shell["adb"]]
+            assert [r["argv"] for r in ran] == [["get-state"], ["shell", *shell["args"]["argv"]]], ran
+            assert all("parent" not in r and r["id"] < shell["id"] for r in ran), ran
 
     with subtest("a user who is no operator and an adapter's user get no shell"):
         refused = machine.fail(as_user("mallory", "puppetroid phone phone shell -- id 2>&1"))
