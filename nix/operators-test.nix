@@ -93,7 +93,9 @@ testers.runNixOSTest {
       users.users = {
         alice.isNormalUser = true;
         mallory.isNormalUser = true;
+        carol.isNormalUser = true;
       };
+      services.openssh.enable = true;
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -136,10 +138,16 @@ testers.runNixOSTest {
   testScript = ''
     ${builtins.readFile ./audit-check.py}
 
+    import shlex
+
     sdk = ["getprop", "ro.build.version.sdk"]
+    script = 'getprop ro.build.version.sdk\necho "args: $#"\n'
 
     def as_user(user, command):
         return f"runuser -u {user} -- {command}"
+
+    def with_script(user, command):
+        return as_user(user, f"sh -c {shlex.quote(command + chr(10) + script + 'EOF')}")
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -156,6 +164,12 @@ testers.runNixOSTest {
         status, _ = machine.execute(as_user("alice", "puppetroid shell phone -- sh -c 'exit 3'"))
         assert status == 3, status
 
+    with subtest("an operator runs a script from a here-document"):
+        output = machine.succeed(with_script("alice", "puppetroid shell <<'EOF'"))
+        assert output == "34\nargs: 0\n", output
+        output = machine.succeed(with_script("alice", "puppetroid shell -- sh -s one two <<'EOF'"))
+        assert output == "34\nargs: 2\n", output
+
     with subtest("the command leaves a maintenance record without its output"):
         check_audit(machine, f"cli:{alice}", lambda: Counter(), {"maintenance"}, [])
         records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
@@ -163,6 +177,8 @@ testers.runNixOSTest {
         assert [(r["peer"], r["device"], r["op"], r["args"], r["result"]) for r in shells] == [
             (f"cli:{alice}", "phone", "phone.shell", {"argv": sdk}, "exit 0"),
             (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
+            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh"], "stdin": script}, "exit 0"),
+            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-s", "one", "two"], "stdin": script}, "exit 0"),
         ], shells
         assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms", "adb"} for r in shells), shells
         commands = {r["id"]: r for r in records if r["kind"] == "adb"}
@@ -175,6 +191,34 @@ testers.runNixOSTest {
         refused = machine.fail(as_user("mallory", "puppetroid shell -- id 2>&1"))
         assert "Permission denied" in refused, refused
         machine.fail(as_user("puppetroid-invented", "puppetroid shell -- id"))
+
+    with subtest("a user whose hosts.json names an operator's ssh runs the shell as that operator"):
+        machine.wait_for_unit("sshd.service")
+        machine.succeed(
+            as_user("carol", "mkdir -p /home/carol/.ssh /home/carol/.config/puppetroid"),
+            as_user("carol", 'ssh-keygen -q -t ed25519 -N "" -f /home/carol/.ssh/id_ed25519'),
+            "install -d -m 0700 -o alice -g users /home/alice/.ssh",
+            "install -m 0600 -o alice -g users /home/carol/.ssh/id_ed25519.pub /home/alice/.ssh/authorized_keys",
+            "ssh-keyscan -t ed25519 localhost > /home/carol/.ssh/known_hosts",
+            "chown carol /home/carol/.ssh/known_hosts",
+        )
+        hosts = {"default": "phone-host", "hosts": {"phone-host": {"ssh": "alice@localhost"}}}
+        machine.succeed(f"echo {shlex.quote(json.dumps(hosts))} | runuser -u carol -- tee /home/carol/.config/puppetroid/hosts.json")
+        output = machine.succeed(as_user("carol", "puppetroid shell -- getprop ro.build.version.sdk"))
+        assert output.strip() == "34", output
+        output = machine.succeed(with_script("carol", "puppetroid shell <<'EOF'"))
+        assert output == "34\nargs: 0\n", output
+        status, _ = machine.execute(as_user("carol", "puppetroid shell -- sh -c 'exit 3'"))
+        assert status == 3, status
+        refused = machine.fail(as_user("carol", "puppetroid --local shell -- id 2>&1"))
+        assert "Permission denied" in refused, refused
+        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        shells = [r for r in records if r["kind"] == "maintenance"][-3:]
+        assert [(r["peer"], r["args"], r["result"]) for r in shells] == [
+            (f"cli:{alice}", {"argv": sdk}, "exit 0"),
+            (f"cli:{alice}", {"argv": ["sh"], "stdin": script}, "exit 0"),
+            (f"cli:{alice}", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
+        ], shells
 
     with subtest("--direct is refused while the owner runs"):
         for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
