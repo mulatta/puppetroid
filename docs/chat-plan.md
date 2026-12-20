@@ -28,8 +28,10 @@ A layer never imports a layer above it. `adapter.notifications` and
 `adapter.sms` do not import each other. The chat core imports neither: only
 its channels do.
 
-Calls, the MCP adapters and screen scripts are later plans. This plan leaves
-the owner's existing ops and the conversation API's wire format unchanged.
+Calls, the MCP adapters and screen scripts are later plans. S1 to S7 leave
+the owner's existing ops and the conversation API's wire format unchanged;
+S8 to S10 then change the API so that a client and the operator can look up
+what the store holds, not only follow it.
 
 ## Order
 
@@ -42,11 +44,15 @@ the owner's existing ops and the conversation API's wire format unchanged.
 | S5 | puppetroid | SMS ops in the companion and the owner, and `adapter.sms` | |
 | S6 | puppetroid | The SMS chat channel and `puppetroid-sms` | S2, S5, A1–A4 |
 | S7 | dots | Run the SMS adapter on pint | S4, S6 |
+| S8 | puppetroid | Look up messages; sends move to `/v1/outbox`; CLI `messages`, `watch` and `send` | S6 |
+| S9 | puppetroid-adapters | Hermes sends through `/v1/outbox` | S8 |
+| S10 | dots | Lock S8 and S9 together on pint and citra | S9 |
 
 S1, S2 and S5 branch from trunk. S5 waits for nothing and runs beside S1 to
 S4. S3 is the `thin-kakaotalk` branch rebuilt on S2; that branch has diverged
-from the adapters' main and is rebased, not merged. S4 and S7 change dots and
-are deployed by the operator.
+from the adapters' main and is rebased, not merged. S4, S7 and S10 change dots and
+are deployed by the operator. S8 removes the old send path, so S9 and S10
+follow it before either lock moves on its own.
 
 Files each may touch:
 
@@ -59,6 +65,9 @@ Files each may touch:
 | S5 | `companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
 | S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/package.nix`, `nix/`, `docs/chat.md` |
 | S7 | dots `machines/pint/modules/puppetroid.nix`, `machines/citra/` if a client is added |
+| S8 | `src/puppetroid/adapter/chat/`, `tests/adapter/chat/`, `nix/` checks of the chat API, `docs/chat.md` |
+| S9 | the adapters' `hermes/`, `nix/module-test.nix`, `flake.lock` |
+| S10 | dots `flake.lock` |
 
 ## S1: rename the conversation core to `chat`
 
@@ -260,6 +269,85 @@ sends are audited from the first.
 
 This PR changes a live interaction and waits for the operator's review.
 
+## S8: look up messages, and one shape for sends and the stream
+
+Today the API serves one client, which follows the store: the only read is
+`GET /v1/events`, everything after a `seq`. A client cannot ask for a chat's
+last messages, and the operator's CLI shows none on purpose. `/v1/messages`
+names the send queue, not the messages, so the messages have no resource of
+their own. S8 makes the API what it would have been with lookups from the
+first day.
+
+| Use | Request | Answer |
+| --- | --- | --- |
+| Look up | `GET /v1/messages?chat=&sender=&since=&until=&q=&limit=&cursor=` | `{"messages": [...], "next": <cursor or null>}`, newest first, with a `Feed-Position` header |
+| Send | `POST /v1/outbox` with `{chat_id, text, client_key}`, as today | 202 and the item `{id, state}`; the same `client_key` gives the same item |
+| Follow a send | `GET /v1/outbox/<id>` | `queued`, `sending`, `executed`, `failed` or `unknown` |
+| Follow the store | `GET /v1/events?after=<seq>&chat=&sender=` | server-sent `message` and `item` events, as today |
+| Chats and files | `GET /v1/chats`, `/v1/chats/<id>`, `/v1/files/<id>` | unchanged |
+
+Decisions:
+
+- **Two orders, two cursors.** The stream is in the order messages reached
+  the store (`seq`), so a backfilled old message is not missed. A lookup is in
+  the order they were written (`time_ms`, then `seq`), behind a cursor the
+  client does not read. Neither order serves the other's use.
+- **A lookup tells where the stream stands.** `Feed-Position` is the last
+  `seq` when the lookup ran. A client reads the history and opens the stream
+  `after` that position, with no gap and no duplicate.
+- **One message shape.** A lookup and a `message` event carry the same JSON.
+- **One query in the store.** `Store.find(scope, Query) -> Page` serves the
+  API, the CLI and a later MCP adapter. A client's scope is its allowed chats
+  and senders. The operator's scope is every chat: the allowlist bounds what a
+  client may see, and the operator owns the phone.
+- **Text search.** `q` uses an FTS5 table with the trigram tokenizer. A query
+  shorter than three characters, such as a two-syllable Korean word, falls back
+  to a scan inside the other filters.
+- **Each lookup is logged.** The adapter writes one journal line per lookup:
+  who, which chats, how many messages. Not the text, and not `q`.
+- **`executed` means the phone's app took the send.** It does not mean the
+  other party received it. The sent message then appears as `sender: "me"`.
+- **The operator may send.** `send` goes through the outbox like a client's
+  reply, so its audit record names `peer cli` and `ref: outbox:<id>`.
+
+CLI, the same for every chat adapter:
+
+- `messages [--chat C] [--sender K] [--since T] [--until T] [-q TEXT] [--limit N] [--json]`
+- `watch [--chat C] [--sender K] [--json]`, which follows the stream
+- `send --chat C TEXT`, or the text on standard input
+
+- [ ] Depends on: S6.
+- [ ] Builds: the outbox at `/v1/outbox`; `POST /v1/messages` and
+      `GET /v1/messages/<id>` removed in the same change.
+- [ ] Builds: `GET /v1/messages`, `Feed-Position`, and the stream's `chat`
+      and `sender` filters, all over `Store.find`.
+- [ ] Builds: the FTS5 table, filled for the messages the store already holds.
+- [ ] Builds: CLI `messages`, `watch` and `send`.
+- [ ] Unit: a client sees only its chats and senders in a lookup and in the
+      stream; the operator sees all; history then stream from `Feed-Position`
+      gives every message once; a cursor walks a chat whose messages arrived
+      out of order; `q` finds a two- and a three-character Korean word; a
+      lookup's journal line has no text; `send` from the CLI is audited with
+      its outbox item.
+- [ ] Perf: a lookup with and without `q` on a store the size of pint's,
+      timed.
+
+## S9: Hermes sends through `/v1/outbox`
+
+- [ ] Depends on: S8.
+- [ ] Edits: the adapters' Hermes client and `nix/module-test.nix`, and the
+      lock of puppetroid.
+- [ ] Unit and VM: the client's send and its state, through the new path.
+
+This PR is pushed with the operator's approval.
+
+## S10: lock S8 and S9 together
+
+- [ ] Depends on: S9.
+- [ ] Edits: dots `flake.lock`, both inputs in one commit.
+- [ ] Live, after the operator deploys: Hermes's reply reaches KakaoTalk; the
+      operator's `messages` lists the chat it answered.
+
 ## Open
 
 - Group MMS threads are read-only. Sending to several addresses needs MMS
@@ -268,3 +356,5 @@ This PR changes a live interaction and waits for the operator's review.
   reach the SMS store, so Chat+ must stay off for S6 to see every message.
 - Whether the carrier joins a multipart SMS into one message is measured in
   S5, not assumed.
+- Whether an outbox item can name the message its send became. The phone
+  would have to report the sent message's ID; S8 leaves the item without it.
