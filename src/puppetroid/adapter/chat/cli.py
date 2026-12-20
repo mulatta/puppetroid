@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import secrets
 import signal
 import sys
 import threading
@@ -24,14 +25,16 @@ from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
     CLIENT,
+    OPERATOR,
     Access,
     Arrived,
     ChatSender,
+    Item,
     Operator,
     Query,
     StoredMessage,
 )
-from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, held
+from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, enqueue, held
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
@@ -245,8 +248,24 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
             help="print each message as the store takes it, until interrupted",
         )
     )
+    send = commands.add_parser(
+        "send",
+        help="queue a text for a chat in the outbox, as a client's reply is, and"
+        " print the item's ID and state",
+    )
+    send.add_argument(
+        "--chat",
+        type=_chat,
+        required=True,
+        metavar="CHAT",
+        help="the chat, named by its ID or its alias. It needs no client and"
+        " need not be allowed",
+    )
+    send.add_argument(
+        "text", nargs="?", help="the text. Without it, standard input is the text"
+    )
     commands.add_parser(
-        "outbox", help="read the replies that the clients queued"
+        "outbox", help="read the replies that the clients and the operator queued"
     ).add_subparsers(dest="action", required=True).add_parser(
         "show",
         help="print an item's ID, chat, client, state, reason, and text, such as"
@@ -324,6 +343,8 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                 return _messages(app, store, args)
             case "watch":
                 return _watch(app, store, args)
+            case "send":
+                return _send(store, args.chat, args.text)
             case "list":
                 _list(store)
             case "senders":
@@ -475,14 +496,20 @@ def _sender_keys(
     return sender_keys
 
 
+def _named(store: Store, chat: str) -> str | None:
+    chat_id = store.resolve(chat)
+    if CHAT_ID.fullmatch(chat_id):
+        return chat_id
+    print(
+        f"no chat has the alias {chat}. `chats list` prints the alias of each chat.",
+        file=sys.stderr,
+    )
+    return None
+
+
 def _read(store: Store, args: argparse.Namespace) -> Query | None:
-    chat = None if args.chat is None else store.resolve(args.chat)
-    if chat is not None and not CHAT_ID.fullmatch(chat):
-        print(
-            f"no chat has the alias {chat}. `chats list` prints the alias of"
-            " each chat.",
-            file=sys.stderr,
-        )
+    chat = None if args.chat is None else _named(store, args.chat)
+    if args.chat is not None and chat is None:
         return None
     if args.sender is None:
         return Query(chat=chat)
@@ -547,6 +574,38 @@ def _watch(app: Adapter, store: Store, args: argparse.Namespace) -> int:
 
 def _drop_output() -> None:
     os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def _send(store: Store, chat: str, given: str | None) -> int:
+    chat_id = _named(store, chat)
+    if chat_id is None:
+        return 1
+    text = sys.stdin.read().removesuffix("\n") if given is None else given
+    if not text:
+        print(
+            "a send needs a text, as an argument or on standard input",
+            file=sys.stderr,
+        )
+        return 1
+    queued = enqueue(
+        store,
+        OPERATOR,
+        chat_id,
+        text,
+        secrets.token_hex(16),
+        clock_ms(),
+        LIFETIME_S * 1000,
+    )
+    assert isinstance(queued, Item)
+    print(queued.id, queued.state.value, sep="\t")
+    if queued.reason is not None:
+        print(
+            f"this chat cannot take a send now ({queued.reason}), so the item"
+            f" waits for up to {LIFETIME_S} seconds. `outbox show {queued.id}`"
+            " prints its state.",
+            file=sys.stderr,
+        )
+    return 0
 
 
 def _shown(app: Adapter, stored: StoredMessage, as_json: bool) -> str:

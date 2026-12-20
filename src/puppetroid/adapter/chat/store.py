@@ -10,6 +10,7 @@ from types import MappingProxyType
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_NOT_ALLOWED,
+    OPERATOR,
     Access,
     AccountMismatch,
     AllowedChat,
@@ -215,7 +216,7 @@ SERVED_FILES = f"FROM files f CROSS JOIN messages m USING (seq) WHERE {SERVED_TO
 
 UNSERVED_QUEUED = f"""
 SELECT o.id FROM outbox o
-WHERE o.state = '{State.QUEUED.value}' AND NOT EXISTS (
+WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}' AND NOT EXISTS (
     SELECT 1 FROM chat_clients c
     WHERE c.chat_id = o.chat_id AND c.client = o.client AND c.chat_id IN ({GRANTED})
 )

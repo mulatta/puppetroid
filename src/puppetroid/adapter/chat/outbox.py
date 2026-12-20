@@ -11,6 +11,7 @@ from puppetroid.adapter.chat.channel import (
 )
 from puppetroid.adapter.chat.model import (
     EXPIRED,
+    OPERATOR,
     TRANSITIONS,
     Item,
     ReusedKey,
@@ -43,9 +44,14 @@ NEXT = f"""
 SELECT o.id, o.chat_id, o.text
 FROM outbox o
 WHERE o.state = :queued
-    AND o.chat_id IN ({GRANTED})
     AND o.chat_id IN (SELECT chat_id FROM sendable)
-    AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
+    AND (
+        o.client = '{OPERATOR}'
+        OR (
+            o.chat_id IN ({GRANTED})
+            AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
+        )
+    )
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
         WHERE earlier.chat_id = o.chat_id

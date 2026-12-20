@@ -674,6 +674,10 @@ class Reported(unittest.TestCase):
         self.assertEqual(
             command(root, root.parse_args(["watch", "--sender", "abcdef12"])), "watch"
         )
+        self.assertEqual(
+            command(root, root.parse_args(["send", "--chat", "5550100", "invented"])),
+            "send",
+        )
 
 
 if __name__ == "__main__":
