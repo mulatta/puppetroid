@@ -209,7 +209,7 @@ class FakeSource:
     async def report(self, findings):
         pass
 
-    async def reply(self, target, text):
+    async def reply(self, target, text, ref):
         self.calls.append((target, text))
         answer = self.answers.pop(0) if self.answers else EXECUTED
         if isinstance(answer, BaseException):

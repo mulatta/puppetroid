@@ -194,7 +194,9 @@ class Sender:
             if row is None:
                 return None
             _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
-        result = self._channel.send(self._store, row["chat_id"], row["text"])
+        result = self._channel.send(
+            self._store, row["chat_id"], row["text"], f"outbox:{row['id']}"
+        )
         state, reason = _settled(result)
         with self._store.transaction() as db:
             _move(db, row["id"], State.SENDING, state, reason=reason)

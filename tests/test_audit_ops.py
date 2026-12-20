@@ -5,6 +5,7 @@ from typing import Any
 from test_phone_ops import Ops
 from test_sms_ops import OwnerSocket
 
+from puppetroid.adapter import sms
 from puppetroid.audit import MAX_REF
 
 NUMBER = "+15550100123"
@@ -153,6 +154,18 @@ class Companion(OwnerSocket):
         sends = [r for r in self.recorded.records("op") if r.get("op") == "sms.send"]
         self.assertEqual(sends[0]["result"], "executed")
         self.assertEqual(sends[0]["args"]["text_len"], len(TEXT))
+
+    async def test_the_library_sends_the_ref_of_an_sms_to_the_record(self):
+        texts = await self.adapter()
+        phone = await self.up()
+        sending = asyncio.create_task(
+            sms.send(texts.connection, NUMBER, TEXT, ref="outbox:57")
+        )
+        request = await self.asked(phone, "send")
+        phone.send(type="sent", id=request["id"], outcome="executed")
+        await sending
+        [record] = [r for r in self.recorded.records("op") if r.get("op") == "sms.send"]
+        self.assertEqual(record["ref"], "outbox:57")
 
     async def test_a_refused_sms_op_is_recorded_with_its_error(self):
         messenger = await self.adapter("messenger")

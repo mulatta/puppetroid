@@ -44,6 +44,7 @@ class FakeOwner:
         self.unacknowledged: list[Message] = []
         self.acks: list[tuple[str, int]] = []
         self.replies: list[Message] = []
+        self.refs: list[str | None] = []
         self.acts: list[Message] = []
         self.answers: list[Message | asyncio.Event | None] = []
         self.health: list[Message] | None = None
@@ -175,6 +176,7 @@ class FakeOwner:
                     )
             case "notifications.reply":
                 self.replies.append(args)
+                self.refs.append(request.get("ref"))
                 answer = self.answers.pop(0) if self.answers else EXECUTED
                 if isinstance(answer, asyncio.Event):
                     await answer.wait()

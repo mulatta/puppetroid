@@ -44,7 +44,7 @@ class Owner:
     def __init__(self):
         self.texts = []
 
-    def send(self, store, chat_id, text):
+    def send(self, store, chat_id, text, ref):
         self.texts.append(text)
         return Executed()
 
@@ -1237,7 +1237,7 @@ class ItemEvents(ApiCase):
 
 
 class FailingOwner:
-    def send(self, store, chat_id, text):
+    def send(self, store, chat_id, text, ref):
         return Failed("rejected")
 
 

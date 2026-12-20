@@ -153,10 +153,13 @@ class Notifications:
     async def report(self, findings: list[dict[str, str]]) -> None:
         await self._tell("health.report", findings=findings)
 
-    async def reply(self, target: ReplyTarget, text: str) -> Outcome:
+    async def reply(
+        self, target: ReplyTarget, text: str, ref: str | None = None
+    ) -> Outcome:
         return _outcome(
             await self._live().call(
                 "notifications.reply",
+                ref,
                 session=target.session,
                 key=target.key,
                 action=target.action,

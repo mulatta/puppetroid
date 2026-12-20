@@ -42,7 +42,7 @@ class FakeChannel:
         self.answers = list(answers)
         self.calls = []
 
-    def send(self, store, chat_id, text):
+    def send(self, store, chat_id, text, ref):
         self.calls.append((chat_id, text))
         answer = self.answers.pop(0) if self.answers else EXECUTED
         if isinstance(answer, BaseException):
@@ -145,7 +145,7 @@ class Sending(OutboxCase):
         seen = []
 
         class Owner:
-            def send(_, store, chat_id, text):
+            def send(_, store, chat_id, text, ref):
                 other = Store(self.path, SCHEMA)
                 found = item(other, queued.id)
                 other.close()
@@ -607,7 +607,7 @@ class Unserved(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
 
         class Owner:
-            def send(_, store, chat_id, text):
+            def send(_, store, chat_id, text, ref):
                 store.assign("2002", OTHER)
                 return EXECUTED
 
@@ -619,7 +619,7 @@ class Unserved(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
 
         class Owner:
-            def send(_, store, chat_id, text):
+            def send(_, store, chat_id, text, ref):
                 store.assign("2002", OTHER)
                 return NOT_CONNECTED
 

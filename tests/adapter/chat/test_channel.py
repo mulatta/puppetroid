@@ -106,7 +106,7 @@ class FakeChannel:
     async def report(self, findings):
         self.reports.append(findings)
 
-    def send(self, store, chat_id, text):
+    def send(self, store, chat_id, text, ref):
         address = store.db.execute(
             "SELECT address FROM routes WHERE chat_id = ?", (chat_id,)
         ).fetchone()["address"]

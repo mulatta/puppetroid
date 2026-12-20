@@ -386,6 +386,15 @@ class Results(LiveCase):
             [reply["text"] for reply in self.owner.replies], ["invented answer"]
         )
 
+    async def test_a_reply_names_its_outbox_item_to_the_owner(self):
+        async with asyncio.timeout(WAIT):
+            await self.start_adapter()
+            queued = await self.answer("invented answer", "key-1")
+            self.owner.post(posted(1, 3001))
+            while not self.owner.refs:
+                await asyncio.sleep(0.01)
+        self.assertEqual(self.owner.refs, [f"outbox:{queued['id']}"])
+
 
 if __name__ == "__main__":
     unittest.main()

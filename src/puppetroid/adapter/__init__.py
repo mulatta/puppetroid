@@ -77,9 +77,11 @@ class Connection:
             )
         self.device = result["device"]
 
-    async def call(self, op: str, **args: Any) -> Any:
+    async def call(self, op: str, /, ref: str | None = None, **args: Any) -> Any:
         id = next(self._ids)
         request = {"id": id, "op": op, "args": args}
+        if ref is not None:
+            request["ref"] = ref
         line = json.dumps(request, ensure_ascii=False).encode()
         if len(line) > MAX_REQUEST:
             raise ValueError(

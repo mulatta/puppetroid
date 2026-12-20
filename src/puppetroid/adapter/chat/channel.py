@@ -82,7 +82,7 @@ type SendResult = Executed | Failed | Unknown | Retry
 
 
 class Sends(Protocol):
-    def send(self, store: Store, chat_id: str, text: str) -> SendResult: ...
+    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult: ...
 
 
 class Channel(Sends, Protocol):

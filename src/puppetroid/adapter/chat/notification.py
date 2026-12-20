@@ -104,7 +104,7 @@ class Source(Protocol):
 
     async def report(self, findings: list[Finding]) -> None: ...
 
-    async def reply(self, target: ReplyTarget, text: str) -> Outcome: ...
+    async def reply(self, target: ReplyTarget, text: str, ref: str) -> Outcome: ...
 
     async def media(self, posted: Posted, media: Media) -> bytes: ...
 
@@ -164,7 +164,7 @@ class NotificationChannel:
     async def report(self, findings: list[Finding]) -> None:
         await self._source.report(findings)
 
-    def send(self, store: Store, chat_id: str, text: str) -> SendResult:
+    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
         row = store.db.execute(
             "SELECT session, key, action FROM notification_targets WHERE chat_id = ?",
             (chat_id,),
@@ -174,7 +174,7 @@ class NotificationChannel:
         if self._loop is None:
             return Retry(NOT_CONNECTED)
         target = ReplyTarget(row["session"], row["key"], row["action"])
-        call = self._source.reply(target, text)
+        call = self._source.reply(target, text, ref)
         try:
             outcome = asyncio.run_coroutine_threadsafe(call, self._loop).result()
         except NotSent:

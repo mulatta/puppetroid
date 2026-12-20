@@ -369,7 +369,7 @@ class OldLayout(StoreCase):
         calls = []
 
         class Channel:
-            def send(_, store, chat_id, text):
+            def send(_, store, chat_id, text, ref):
                 calls.append((chat_id, text))
                 return Executed()
 

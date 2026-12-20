@@ -118,8 +118,10 @@ async def follow(connection: Connection, after: Cursor) -> AsyncIterator[Batch]:
             await new_row(connection)
 
 
-async def send(connection: Connection, address: str, text: str) -> Outcome:
-    result = await connection.call("sms.send", address=address, text=text)
+async def send(
+    connection: Connection, address: str, text: str, ref: str | None = None
+) -> Outcome:
+    result = await connection.call("sms.send", ref, address=address, text=text)
     match result["outcome"]:
         case "executed":
             return Executed()
