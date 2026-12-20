@@ -5,7 +5,7 @@
   jdk17_headless,
   zip,
   pname ? "puppetroid-companion",
-  app ? ../../companion,
+  app ? ../../android/companion,
   testKeystore ? null,
 }:
 let

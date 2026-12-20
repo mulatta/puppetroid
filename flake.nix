@@ -52,8 +52,8 @@
           companion = (androidPkgsFor system).callPackage ./nix/packages/companion.nix { };
           companion-test = (androidPkgsFor system).callPackage ./nix/packages/companion.nix {
             pname = "puppetroid-companion-test";
-            app = ./companion/testapp;
-            testKeystore = ./companion/test.keystore;
+            app = ./android/companion/testapp;
+            testKeystore = ./android/companion/test.keystore;
           };
           uiautomator = (androidPkgsFor system).callPackage ./nix/packages/uiautomator/default.nix { };
         }

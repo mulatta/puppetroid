@@ -520,9 +520,9 @@ Android refuses an update that another key signed. A new key therefore means
 uninstalling the companion from each phone, after which the owner installs the
 newly signed one. Keep the key in the secret manager's backup.
 
-`companion/test.keystore` is a key for the emulator checks only. Its password
-is `android` and it is public, so a phone must never run a companion that it
-signed.
+`android/companion/test.keystore` is a key for the emulator checks only. Its
+password is `android` and it is public, so a phone must never run a companion
+that it signed.
 
 ## Library
 
@@ -1489,9 +1489,9 @@ failed, because the messenger could not read it.
 ### The companion
 
 adb cannot run a notification's reply action with a text, so a small app on the
-phone does it. The companion is an Android app in `companion/`. It holds a
-notification listener and knows no specific app. It also reads the SMS store
-and sends SMS for the [SMS ops](#sms-ops).
+phone does it. The companion is an Android app in `android/companion/`. It
+holds a notification listener and knows no specific app. It also reads the SMS
+store and sends SMS for the [SMS ops](#sms-ops).
 
 `adb reverse` connects the companion to the owner. For each link the owner
 creates a token and a name, runs `adb reverse localabstract:<name> ...`, and

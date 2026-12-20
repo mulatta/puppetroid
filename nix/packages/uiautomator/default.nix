@@ -36,7 +36,7 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   postPatch = ''
-    cp -r --no-preserve=mode ${../../../uiautomator/src}/. app/src/main/java/
+    cp -r --no-preserve=mode ${../../../android/uiautomator/src}/. app/src/main/java/
   '';
 
   nativeBuildInputs = [

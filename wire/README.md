@@ -7,8 +7,8 @@ one side fails a test until the other side and the file agree again.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_wire_companion.py` for the owner, `companion/host_check.py` in the flake check `companion` for the companion |
-| `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_wire_uiautomator.py` for the owner, `uiautomator/check_wire.py` in the flake check `uiautomator-wire` for the server |
+| `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_wire_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
+| `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_wire_uiautomator.py` for the owner, `android/uiautomator/check_wire.py` in the flake check `uiautomator-wire` for the server |
 
 ## companion.json
 
