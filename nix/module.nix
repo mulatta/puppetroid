@@ -359,6 +359,7 @@ let
 
   credentials =
     lib.optional (cfg.adbKeyFile != null) "adb-key:${cfg.adbKeyFile}"
+    ++ lib.optional (cfg.audit.hashKeyFile != null) "audit-hash-key:${cfg.audit.hashKeyFile}"
     ++ lib.optionals signsCompanion [
       "companion-keystore:${cfg.companion.keystoreFile}"
       "companion-keystore-password:${cfg.companion.keystorePasswordFile}"
@@ -459,6 +460,18 @@ in
         authorized for USB debugging, as `adb keygen` writes it. The owner's
         unit gets it as a credential and names it to the adb server alone.
         With `null`, adb makes a key of its own in the owner's home.
+      '';
+    };
+    audit.hashKeyFile = mkOption {
+      type = types.nullOr secretFile;
+      default = null;
+      example = "/run/secrets/puppetroid-audit-hash-key";
+      description = ''
+        A file outside the store that holds the key with which the owner
+        hashes a number or a text in an audit record. The owner's unit gets it
+        as the credential `audit-hash-key`. With `null`, the owner picks a
+        random key each time it starts, so a hash matches only records since
+        that start.
       '';
     };
     interval = mkOption {

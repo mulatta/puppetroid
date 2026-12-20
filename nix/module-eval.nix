@@ -282,4 +282,13 @@ assert expect "an adapter that still sets conversation"
     warned = [ true ];
   };
 assert expect "an adapter that sets chat" (renameWarnings served) [ ];
+assert expect "the owner's hash key"
+  (map (config: config.systemd.services.puppetroid.serviceConfig.LoadCredential) [
+    plain
+    (machine { audit.hashKeyFile = "/run/secrets/audit-hash-key"; })
+  ])
+  [
+    [ ]
+    [ "audit-hash-key:/run/secrets/audit-hash-key" ]
+  ];
 runCommand "puppetroid-module-eval" { } "touch $out"
