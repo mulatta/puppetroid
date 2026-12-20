@@ -76,7 +76,10 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
     "sms.subscribe": [{}],
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
-    "lease.open": [{"timeout": 5, "wait": 5}, {"device": "phone"}],
+    "lease.open": [
+        {"timeout": 5, "wait": 5},
+        {"device": "phone", "script": "d.press('home')\n"},
+    ],
     "lease.close": [{}],
     "app.start": [{"package": PACKAGE}],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],

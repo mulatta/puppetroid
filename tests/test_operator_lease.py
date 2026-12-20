@@ -7,8 +7,11 @@ from fakecompanion import Adapter
 from fakescreen import DUMP, NOTES, PACKAGE
 from test_lease import OnePhone, config
 
+from puppetroid.socket import MAX_STDIN
+
 OPERATED = json.loads(config()) | {"operators": ["alice"]}
 TAP = {"selector": {"text": "우유"}}
+SCRIPT = 'd(text="우유").click()\nd.press("home")\n'
 
 
 class Operated(OnePhone):
@@ -120,6 +123,65 @@ class Lease(Operated):
         adapter = await self.adapter()
         self.assertIn("CLI", await self.error(adapter, "lease.open", device="phone"))
         await adapter.call("lease.open")
+
+
+class Script(Operated):
+    async def test_a_lease_with_a_script_is_a_maintenance_record_that_it_names(self):
+        alice = await self.operator()
+        opened = await alice.call("lease.open", script=SCRIPT)
+        [record] = self.recorded.records("maintenance")
+        self.assertEqual(opened, {"timeout": 60, "record": record["id"]})
+        self.assertEqual(
+            {name: record.get(name) for name in ("peer", "device", "op", "result")},
+            {
+                "peer": f"cli:{self.users.uids['alice']}",
+                "device": "phone",
+                "op": "lease.open",
+                "result": "ok",
+            },
+        )
+        self.assertEqual(record["args"], {"script": SCRIPT})
+
+    async def test_an_op_of_the_run_carries_the_ref_that_names_the_record(self):
+        alice = await self.operator()
+        opened = await alice.call("lease.open", script=SCRIPT)
+        ref = f"run:{opened['record']}"
+        await alice.connection.call("input.tap", ref=ref, **TAP)
+        await alice.connection.call("lease.close", ref=ref)
+        self.assertEqual(
+            [(r["op"], r["ref"]) for r in self.recorded.records("op")],
+            [("input.tap", ref), ("lease.close", ref)],
+        )
+
+    async def test_a_lease_without_a_script_is_an_op_record_and_names_none(self):
+        alice = await self.operator()
+        self.assertEqual(await alice.call("lease.open"), {"timeout": 60})
+        self.assertEqual(self.recorded.records("maintenance"), [])
+        self.assertEqual([r["op"] for r in self.recorded.records("op")], ["lease.open"])
+
+    async def test_a_refused_lease_still_records_its_script(self):
+        await self.leased()
+        alice = await self.operator()
+        refused = await self.error(alice, "lease.open", script=SCRIPT, wait=0)
+        [record] = self.recorded.records("maintenance")
+        self.assertEqual(record["args"], {"script": SCRIPT, "wait": 0})
+        self.assertEqual(record["result"], f"error: {refused}")
+
+    async def test_a_script_up_to_16_kib_is_taken_and_more_is_refused(self):
+        alice = await self.operator()
+        whole = "#" * MAX_STDIN
+        self.assertIn(
+            f"{MAX_STDIN} bytes",
+            await self.error(alice, "lease.open", script=whole + "#"),
+        )
+        self.assertIn("text", await self.error(alice, "lease.open", script=["d"]))
+        self.assertEqual(self.leases(), [])
+        await alice.call("lease.open", script=whole)
+
+    async def test_an_adapter_names_no_script(self):
+        adapter = await self.adapter()
+        self.assertIn("CLI", await self.error(adapter, "lease.open", script=SCRIPT))
+        self.assertEqual(self.leases(), [])
 
 
 class Turn(Operated):

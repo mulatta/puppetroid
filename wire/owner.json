@@ -79,6 +79,7 @@
       "turn": "takes",
       "args": {
         "device": { "kind": "string", "audit": "device" },
+        "script": { "kind": "string", "audit": "plain" },
         "timeout": { "kind": "integer", "audit": "plain" },
         "wait": { "kind": "integer", "audit": "plain" }
       }

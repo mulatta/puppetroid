@@ -134,6 +134,24 @@ def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
     return choices[value]
 
 
+def _typed(args: dict[str, Any], name: str) -> str | None:
+    value = args.get(name)
+    if value is not None and (
+        not isinstance(value, str) or len(value.encode()) > MAX_STDIN
+    ):
+        raise RequestError(f"{name} is not a text of at most {MAX_STDIN} bytes")
+    return value
+
+
+def _scripted(request: Message) -> bool:
+    args = request.get("args")
+    return (
+        request.get("op") == "lease.open"
+        and isinstance(args, dict)
+        and args.get("script") is not None
+    )
+
+
 def _unknown_protocol(protocol: object) -> str:
     return f"protocol {protocol!r} is not known, the owner speaks {PROTOCOL}"
 
@@ -242,7 +260,10 @@ class Connection:
             line = encode(response)
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
-        self.record(request, *summary(response), started, ran, run)
+        written = self.record(request, *summary(response), started, ran, run)
+        if isinstance(result, dict) and _scripted(request):
+            result["record"] = written
+            line = encode(response)
         self.writer.write(line)
 
     async def answer(self, request: Message) -> Message:
@@ -274,12 +295,13 @@ class Connection:
         started: float,
         ran: list[int] | None = None,
         run: int | None = None,
-    ) -> None:
+    ) -> int:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
         args = request.get("args")
-        kind = MaintenanceRecord if name in MAINTENANCE else OpRecord
-        self.owner.audit.record(
+        typed = name in MAINTENANCE or _scripted(request)
+        kind = MaintenanceRecord if typed else OpRecord
+        return self.owner.audit.record(
             kind(
                 peer=self.peer_name(),
                 device=self.device(name, args),
@@ -507,10 +529,12 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     holder = connection.peer()
     if isinstance(holder, Cli):
         device = _device(connection, args)
+        _typed(args, "script")
     else:
         holder = AdapterUser(connection.bound())
-        if args.get("device") is not None:
-            raise RequestError("device is for the CLI only")
+        for name in ("device", "script"):
+            if args.get(name) is not None:
+                raise RequestError(f"{name} is for the CLI only")
         device = owner.adapters[holder.adapter].device
     longest = owner.lease_timeouts[device]
     timeout = _seconds(args, "timeout", 1) or longest
@@ -642,12 +666,7 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
         or not all(isinstance(arg, str) for arg in argv)
     ):
         raise RequestError("argv is not a list of strings")
-    stdin = args.get("stdin")
-    if stdin is not None and (
-        not isinstance(stdin, str) or len(stdin.encode()) > MAX_STDIN
-    ):
-        raise RequestError(f"stdin is not a text of at most {MAX_STDIN} bytes")
-    return await connection.owner.run_shell(device, argv, stdin)
+    return await connection.owner.run_shell(device, argv, _typed(args, "stdin"))
 
 
 async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
