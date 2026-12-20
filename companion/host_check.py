@@ -144,6 +144,13 @@ class Peer:
             messages.append(message)
         return messages
 
+    def ends(self, seconds: float) -> bool:
+        try:
+            self.drain(seconds)
+        except EOFError:
+            return True
+        return False
+
     def write(self, message: dict) -> None:
         self.conn.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
 
@@ -295,6 +302,7 @@ def main() -> None:
     host.broadcast(secrets.token_hex(16))
     rejected = host.accept(30)
     assert rejected is not None
+    assert peer.ends(3), "the broadcast left the old link open"
     hello = rejected.read()
     assert hello is not None and hello["token"] != expected, hello
     rejected.close()
@@ -549,12 +557,7 @@ def main() -> None:
     peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE))
     peer.run("c2", type="act", key="0|none", action=0)
     peer.conn.sendall(padded(example("owner", "ack"), MAX_LINE + 1))
-    try:
-        peer.drain(10)
-    except EOFError:
-        pass
-    else:
-        raise AssertionError("a line over the limit did not close the link")
+    assert peer.ends(10), "a line over the limit did not close the link"
 
     print("the companion sends what the contract lists")
     sent, listed = shapes(SENT), shapes(CONTRACT["companion"])
