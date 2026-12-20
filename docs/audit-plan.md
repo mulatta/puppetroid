@@ -270,6 +270,7 @@ owner also took more than two minutes to see a dead link.
 | Looking at the phone (`settings`, `dumpsys`) | `puppetroid phone <device> shell` as an operator (A4) |
 | Reading the audit | `puppetroid audit` as an operator (A3) |
 | Reading an adapter's store | the adapter's CLI as an operator (A4) |
+| Stopping, starting and restarting an adapter, `account reset` | `systemctl` and the adapter's CLI as an operator, allowed by a polkit rule |
 | Reading the logs | the `systemd-journal` group, or the log stack |
 | Deploying, rolling back | a unit that switches only to a signed system (H1) |
 | Anything else | the console |

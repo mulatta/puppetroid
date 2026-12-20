@@ -311,9 +311,34 @@ starts one instance of the template, which runs `puppetroid adapter-cli
 serve` with the program. That command reads one line, a JSON list of the
 arguments, runs the program with them, and writes one line,
 `{"status", "stdout", "stderr"}`. `puppetroid adapter-cli call` is the other
-end, and it prints what came back and exits with `status`. journald logs each
-instance with the peer's uid in its name. Nothing logs the arguments, because
-a chat ID can be a phone number.
+end, and it prints what came back and exits with `status`.
+
+The relay logs one JSON line for each connection to the journal, with the
+identifier `puppetroid-<name>-cli`:
+
+```json
+{"uid": 1000, "command": "chats allow", "status": 0}
+```
+
+`uid` is the caller's, from `SO_PEERCRED`, and `status` is the program's exit
+status, or 1 for a request that is no list of strings. Nothing logs the
+arguments, because a chat ID can be a phone number. The relay does not take
+the first words of the arguments as the command, because a word that follows
+an option or a positional is an argument. The program names the command
+itself: the relay opens a pipe, passes its end as the file descriptor in
+`PUPPETROID_COMMAND_FD`, and the core's `main` writes the command there once
+its parser accepted the arguments. The command is the names of the
+subcommands that the parser chose, read from the parsed namespace and kept
+only while each one is a name that its parser offers, so a positional that
+shares the `dest` of a subcommand ends the command and is not logged. The
+relay keeps what came back only when it is lower-case words, and logs `null`
+otherwise, for arguments that the parser refused, and for a program that
+names no command.
+
+`journalctl -t puppetroid-<name>-cli` shows these lines. The line goes to the
+journal and not to [the audit](#the-audit), because the audit records the ops
+on the owner's socket and the adapter's CLI changes the adapter's store, which
+the owner never sees.
 
 An operator reaches the adapter's store through this socket and not through
 the group of the store, for these reasons:
@@ -328,8 +353,26 @@ the group of the store, for these reasons:
   in it. Through the socket an operator gets only what the CLI prints, and
   the store stays readable by the adapter's user alone.
 
-`account reset` refuses through the socket as it does for root, because the
-service holds the store's lock. Stopping the service still needs root.
+With `operators` set, the module also turns on polkit and adds a rule that
+lets the group `puppetroid-operators` start, stop and restart each
+`puppetroid-<name>.service` with `systemctl`. The rule names each chat
+adapter's service and the three verbs, so an operator cannot stop the owner,
+another unit, or the CLI socket, and cannot `kill` the adapter. An operator
+resets an account without root:
+
+```sh
+systemctl stop puppetroid-<name>.service
+puppetroid-<name> account reset
+systemctl start puppetroid-<name>.service
+```
+
+`account reset` refuses while the service runs, because the service holds
+the store's lock. The reset runs through the socket in the instance of the
+template, which takes the lock once the service has stopped. systemd asks
+polkit whether a caller who is not root may manage a unit, so a polkit rule is
+the smallest grant. A sudo rule would also
+work, but it hands the operator a command that runs as root, and a host
+without sudo would not have it.
 
 The check `chat` runs such an adapter in a VM, and `module-eval`
 holds its unit and assertions.
@@ -2060,7 +2103,8 @@ Every command prints for people by default and prints JSON with `--json`.
 | `puppetroid-<name>.service` | Runs a chat adapter as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
-| `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter and the unit that serves one connection as the adapter's user. See [Adapter options](#adapter-options) |
+| `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
+| polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order
