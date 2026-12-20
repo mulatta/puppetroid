@@ -105,8 +105,8 @@ treats it. An item is added here when it is found.
   The owner gives the link only to a peer whose `hello` carries the token of
   that connection. The token reaches the companion in a broadcast to a
   receiver that requires `android.permission.DUMP`, which the adb shell holds
-  and apps cannot get. The `notifications` check runs an app without
-  permissions that tries three things:
+  and apps cannot get. In the `notifications` check, the test app, an
+  ordinary app, tries three things:
 
   | The app | What happens |
   | --- | --- |
@@ -115,9 +115,9 @@ treats it. An item is added here when it is found.
   | Binds `puppetroid` while no reverse exists, as after an unplug or a restart of the adb server | `adb reverse` fails with `Address already in use`. The owner sends no token, so the companion never connects to the app. The link stays down until the app lets go |
 
   An app can keep the link down. It cannot hold the link, so no line it
-  sends reaches an adapter and no reply or SMS reaches it. While the link is
-  down, the companion keeps notifications, and a reply or an SMS send fails
-  with `not_connected`.
+  sends reaches an adapter, and no reply or SMS send of an adapter reaches it.
+  While the link is down, the companion keeps notifications, and a reply or
+  an SMS send fails with `not_connected`.
 
 ### People and content
 
