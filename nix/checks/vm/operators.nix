@@ -146,8 +146,11 @@ testers.runNixOSTest {
     def as_user(user, command):
         return f"runuser -u {user} -- {command}"
 
-    def with_script(user, command):
-        return as_user(user, f"sh -c {shlex.quote(command + chr(10) + script + 'EOF')}")
+    def kept():
+        return [json.loads(line) for line in machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()]
+
+    def with_script(user, command, typed=script):
+        return as_user(user, f"sh -c {shlex.quote(command + chr(10) + typed + 'EOF')}")
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -219,6 +222,66 @@ testers.runNixOSTest {
             (f"cli:{alice}", {"argv": ["sh"], "stdin": script}, "exit 0"),
             (f"cli:{alice}", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
         ], shells
+
+    with subtest("an operator's run opens the app, waits, taps and reads inside one lease"):
+        ids = "${testPackage}:id"
+        one_line = f'd.app_start("${testPackage}"); send = d(resourceId="{ids}/send"); print(send.wait(timeout=20)); send.click(); print(send.get_text())'
+        typed = "\n".join([
+            'd.app_start("${testPackage}")',
+            f'send = d(resourceId="{ids}/send")',
+            "assert send.wait(timeout=20)",
+            f'd(resourceId="{ids}/field").set_text("달걀")',
+            "send.click()",
+            f'shown = d(resourceId="{ids}/shown", text="달걀")',
+            "print(shown.wait(timeout=20), shown.get_text())",
+            "print(len(d.nodes()))",
+            "",
+        ])
+        output = machine.succeed(as_user("alice", f"puppetroid run -c {shlex.quote(one_line)}"))
+        assert output == "True\n보내기\n", output
+        said, count = machine.succeed(with_script("alice", "puppetroid run phone <<'EOF'", typed)).splitlines()
+        assert said == "True 달걀" and int(count) > 0, (said, count)
+
+        records = kept()
+        runs = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"]
+        assert [(r["peer"], r["device"], r["args"], r["result"]) for r in runs] == [
+            (f"cli:{alice}", "phone", {"script": one_line}, "ok"),
+            (f"cli:{alice}", "phone", {"script": typed}, "ok"),
+        ], runs
+        tap, wait, close = "input.tap", "screen.wait", "lease.close"
+        sent = [[r["op"] for r in records if r.get("ref") == f"run:{run['id']}"] for run in runs]
+        assert sent == [
+            ["app.start", wait, tap, wait, close],
+            ["app.start", wait, "input.text", tap, wait, wait, "screen.read", close],
+        ], sent
+        screen = [r for r in records if r["kind"] == "op" and r["peer"] == f"cli:{alice}" and r["op"].split(".")[0] in ("lease", "app", "screen", "input")]
+        assert all(r["device"] == "phone" and r["ref"] in [f"run:{run['id']}" for run in runs] for r in screen), screen
+        assert "달걀" not in json.dumps(screen, ensure_ascii=False), screen
+
+    with subtest("a run that fails midway closes its lease, and the next run gets the turn"):
+        failing = 'd(text="없는 글").click(); d.press("home")'
+        status, output = machine.execute(as_user("alice", f"puppetroid run -c {shlex.quote(failing)} 2>&1"))
+        assert status == 1 and "input.tap failed: no_match" in output, (status, output)
+        machine.succeed(as_user("alice", "puppetroid run -c 'd.press(\"home\")'"))
+        records = kept()
+        failed, home = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-2:]
+        assert failed["args"] == {"script": failing}, failed
+        sent = [[(r["op"], r["result"]) for r in records if r.get("ref") == f"run:{run['id']}"] for run in (failed, home)]
+        assert sent == [
+            [("input.tap", "failed: no_match"), ("lease.close", "ok")],
+            [("input.key", "done"), ("lease.close", "ok")],
+        ], sent
+        leases = [(r["event"], r.get("why")) for r in records if r["kind"] == "lease" and r["peer"] == f"cli:{alice}"]
+        assert leases == [("opened", None), ("ended", "the lease was closed")] * 4, leases
+
+    with subtest("a run through hosts.json travels to the host and runs as the operator there"):
+        output = machine.succeed(as_user("carol", "puppetroid run -c 'print(len(d.nodes()) > 0)'"))
+        assert output == "True\n", output
+        refused = machine.fail(as_user("carol", "puppetroid --local run -c 'd.press(\"home\")' 2>&1"))
+        assert "Permission denied" in refused, refused
+        records = kept()
+        last = [r for r in records if r["kind"] == "maintenance"][-1]
+        assert (last["peer"], last["op"], last["result"]) == (f"cli:{alice}", "lease.open", "ok"), last
 
     with subtest("--direct is refused while the owner runs"):
         for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
