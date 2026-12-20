@@ -164,6 +164,21 @@ class Direct(unittest.TestCase):
         self.assertIn("the owner runs", err)
         connect.assert_not_called()
 
+    def test_is_refused_while_an_owner_accepts_on_the_socket_given(self):
+        other = self.socket.with_name("other")
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(str(other))
+        server.listen()
+        err = io.StringIO()
+        with (
+            mock.patch.object(cli, "connect") as connect,
+            contextlib.redirect_stderr(err),
+        ):
+            status = cli.main(["observe", "--direct", "--socket", str(other), "p"])
+        self.assertEqual(status, cli.ERROR)
+        self.assertIn(f"the owner runs at {other}", err.getvalue())
+        connect.assert_not_called()
+
     def test_is_refused_before_a_config_it_cannot_read(self):
         self.owner()
         for command in ("observe", "plan", "apply"):

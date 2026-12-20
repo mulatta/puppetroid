@@ -2238,7 +2238,7 @@ not know.
 | --- | --- |
 | `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
-| `puppetroid apply [<device>]` | Runs reconcile once |
+| `puppetroid apply [<device>]` | Asks the owner for a reconcile run now, waits for it, and prints its findings. Exits 0 when it converged, 2 when findings are left, and 1 on error |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Standard input that is not a terminal goes to the command, and without a command `sh` runs it as a script. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
@@ -2249,31 +2249,34 @@ not know.
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
-`observe`, `plan`, and `apply` without `<device>` work on the one device
-that the config declares. With several devices they stop and name them, and
-with none they say so.
+`observe`, `plan`, and `apply` send [device ops](#device-ops-for-the-cli) to
+the owner, which reads its own config and records each request in the audit.
+Without `<device>` they work on the one device that the owner declares. With
+several devices they stop and name them, and with none they say so.
 
-The owner does not serve `observe`, `plan`, `apply`, and `status` yet. See
-[Open decisions](#open-decisions). Without `--direct`, these commands stop.
 With `--direct`, the CLI talks to the phone itself through the adb server on
-adb's default port, which adb starts if none runs, and nothing reaches the
-audit. Direct mode is for macOS, for development, and for repairing the
-owner, so it runs only while the owner is stopped:
+adb's default port, which adb starts if none runs, reads the config itself,
+and nothing reaches the audit. Direct mode is for macOS, for development, and
+for repairing the owner, so it runs only while the owner is stopped:
 
-- Before it reads the config or opens adb, the CLI connects to
-  `/run/puppetroid/owner.sock`. It goes on only when the socket is missing
-  or refuses the connection, which means that no process listens on it.
-- When the connection succeeds, it stops and points to `puppetroid shell`,
-  whose commands the audit records. When the connection fails another way,
-  such as a permission the user lacks, it stops and names the error.
+- Before it reads the config or opens adb, the CLI connects to the owner's
+  socket, `/run/puppetroid/owner.sock` or the one `--socket` names. It goes
+  on only when the socket is missing or refuses the connection, which means
+  that no process listens on it.
+- When the connection succeeds, it stops and says to leave out `--direct`.
+  When the connection fails another way, such as a permission the user
+  lacks, it stops and names the error.
 - Only the owner's user and root can create or remove a file in
   `/run/puppetroid`, so a user without those rights cannot make a running
   owner look stopped. A lock the owner holds would tell the same, but the
   owner holds none, and the socket needs no new state.
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
+`observe`, `plan`, and `apply` take it only with `--direct`, because the
+owner reads its own.
 
-`shell`, `audit verify`, and `audit find` take `--socket`. When no owner
+`observe`, `plan`, `apply`, `shell`, `audit verify`, and `audit find` take
+`--socket`. When no owner
 answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 

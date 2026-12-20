@@ -27,6 +27,10 @@ COMMAND = re.compile(r"[a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*")
 ADAPTER = re.compile(r"[a-z][a-z0-9-]*")
 
 
+class Refused(Exception):
+    pass
+
+
 def _config_path(arg: str | None) -> Path:
     return Path(
         arg or os.environ.get("PUPPETROID_CONFIG") or "/etc/puppetroid/config.json"
@@ -45,10 +49,7 @@ def _desired(args: argparse.Namespace) -> tuple[str, Desired]:
     return device, devices[device]
 
 
-def _print_findings(device: str, findings: list[dict[str, Any]], as_json: bool) -> None:
-    if as_json:
-        print(json.dumps({"device": device, "findings": findings}))
-        return
+def _print_findings(device: str, findings: list[dict[str, Any]]) -> None:
     for f in findings:
         values = (
             f" ({f['current']!r} -> {f['desired']!r})"
@@ -59,65 +60,106 @@ def _print_findings(device: str, findings: list[dict[str, Any]], as_json: bool) 
         print(f"{device}: {f['reason']} {f['path'] or 'device'}{values}{detail}")
 
 
-def _owner_stopped() -> None:
+def _owner_stopped(path: Path) -> None:
     with socket.socket(socket.AF_UNIX) as probe:
         probe.settimeout(1)
         try:
-            probe.connect(str(OWNER_SOCKET))
+            probe.connect(str(path))
         except (FileNotFoundError, ConnectionRefusedError):
             return
         except OSError as e:
             raise OSError(
-                f"--direct runs only while the owner is stopped, and {OWNER_SOCKET}"
+                f"--direct runs only while the owner is stopped, and {path}"
                 f" does not tell: {e.strerror or e}"
             ) from None
     raise OSError(
-        f"the owner runs at {OWNER_SOCKET}, and --direct would leave no audit"
-        " record; use puppetroid shell, or stop the owner to repair it"
+        f"the owner runs at {path}, and --direct would leave no audit record;"
+        " leave out --direct to go through the owner, or stop the owner to"
+        " repair it"
     )
 
 
 def _phone(device: str, as_json: bool) -> Adb:
     phone = connect(device)
     if isinstance(phone, Finding):
-        _print_findings(device, [asdict(phone)], as_json)
+        findings = [asdict(phone)]
+        if as_json:
+            print(json.dumps({"device": device, "findings": findings}))
+        else:
+            _print_findings(device, findings)
         raise SystemExit(ERROR)
     return phone
 
 
+def _ask(args: argparse.Namespace, op: str, **given: Any) -> dict[str, Any]:
+    device = {} if args.device is None else {"device": args.device}
+    response = _exchange(args.socket, {"id": 1, "op": op, "args": device | given})
+    if not response["ok"]:
+        raise Refused(response["error"])
+    return response["result"]
+
+
 def _observe(args: argparse.Namespace) -> int:
-    _owner_stopped()
-    phone = _phone(args.device or only_device(_declared(args)), args.json)
-    print(json.dumps(snapshot(phone, args.package), indent=None if args.json else 2))
+    if args.direct:
+        _owner_stopped(args.socket)
+        phone = _phone(args.device or only_device(_declared(args)), args.json)
+        state = snapshot(phone, args.package)
+    else:
+        state = _ask(
+            args,
+            "device.observe",
+            **({"packages": args.package} if args.package else {}),
+        )
+    print(json.dumps(state, indent=None if args.json else 2))
     return NO_DIFF
 
 
 def _plan(args: argparse.Namespace) -> int:
-    _owner_stopped()
-    device, desired = _desired(args)
-    planned = plan(_phone(device, args.json), desired)
-    actions, findings = planned["actions"], planned["findings"]
+    if args.direct:
+        _owner_stopped(args.socket)
+        device, desired = _desired(args)
+        planned: dict[str, Any] = {"device": device} | plan(
+            _phone(device, args.json), desired
+        )
+    else:
+        planned = _ask(args, "device.plan")
+    device, actions, findings = (
+        planned["device"],
+        planned["actions"],
+        planned["findings"],
+    )
     if args.json:
-        print(json.dumps({"device": device} | planned))
+        print(json.dumps(planned))
     else:
         for a in actions:
             print(
                 f"{device}: {a['action']} {a['path']} {a['current']!r}"
                 f" -> {a['desired']!r}"
             )
-        _print_findings(device, findings, as_json=False)
+        _print_findings(device, findings)
         if not actions and not findings:
             print(f"{device}: no changes")
     return DIFFERS if actions or findings else NO_DIFF
 
 
 def _apply(args: argparse.Namespace) -> int:
-    _owner_stopped()
-    device, desired = _desired(args)
-    findings = [asdict(f) for f in reconcile(_phone(device, args.json), desired)]
-    _print_findings(device, findings, args.json)
-    if not findings and not args.json:
-        print(f"{device}: converged")
+    if args.direct:
+        _owner_stopped(args.socket)
+        device, desired = _desired(args)
+        ran = reconcile(_phone(device, args.json), desired)
+        result: dict[str, Any] = {
+            "device": device,
+            "findings": [asdict(f) for f in ran],
+        }
+    else:
+        result = _ask(args, "device.reconcile")
+    device, findings = result["device"], result["findings"]
+    if args.json:
+        print(json.dumps(result))
+    else:
+        _print_findings(device, findings)
+        if not findings:
+            print(f"{device}: converged")
     return DIFFERS if findings else NO_DIFF
 
 
@@ -176,16 +218,14 @@ def _shell(args: argparse.Namespace) -> int:
     }
     response = _exchange(args.socket, request)
     if not response["ok"]:
-        print(f"puppetroid: {response['error']}", file=sys.stderr)
-        return ERROR
+        raise Refused(response["error"])
     return _ran(response["result"])
 
 
 def _verify(args: argparse.Namespace) -> int:
     response = _exchange(args.socket, {"id": 1, "op": "audit.verify"})
     if not response["ok"]:
-        print(f"puppetroid: {response['error']}", file=sys.stderr)
-        return ERROR
+        raise Refused(response["error"])
     result = response["result"]
     if args.json:
         print(json.dumps(result))
@@ -217,8 +257,7 @@ def _find(args: argparse.Namespace) -> int:
     request = {"id": 1, "op": "audit.find", "args": {"value": args.value}}
     response = _exchange(args.socket, request, lambda event: print(event["line"]))
     if not response["ok"]:
-        print(f"puppetroid: {response['error']}", file=sys.stderr)
-        return ERROR
+        raise Refused(response["error"])
     result = response["result"]
     print(
         f"audit: records that name {result['hash']}: {result['found']}", file=sys.stderr
@@ -277,6 +316,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     common.add_argument("--config")
     common.add_argument("--json", action="store_true")
     common.add_argument("--direct", action="store_true")
+    common.add_argument("--socket", type=Path, default=OWNER_SOCKET)
     parser = argparse.ArgumentParser(
         prog="puppetroid",
         epilog="puppetroid NAME ARGS ... runs the adapter's CLI puppetroid-NAME",
@@ -310,7 +350,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     serve_parser.add_argument(
         "--adapters-group", help="the group whose members may open owner.sock"
     )
-    serve_parser.set_defaults(run=_serve, direct=True, here=True)
+    serve_parser.set_defaults(run=_serve, here=True)
     shell = commands.add_parser(
         "shell",
         usage="puppetroid shell [--socket SOCKET] [device] [-- argv ...]",
@@ -322,7 +362,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     shell.add_argument(
         "device", nargs="?", help="the device; the owner's only one when left out"
     )
-    shell.set_defaults(run=_shell, direct=True)
+    shell.set_defaults(run=_shell)
     audit = commands.add_parser(
         "audit", help="check and search the audit through the owner"
     ).add_subparsers(dest="action", required=True)
@@ -338,7 +378,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
     )
     for sub, run in ((verify, _verify), (find, _find)):
         sub.add_argument("--socket", type=Path, default=OWNER_SOCKET)
-        sub.set_defaults(run=run, direct=True)
+        sub.set_defaults(run=run)
     adapter_cli = commands.add_parser(
         "adapter-cli", help="run an adapter's CLI as its user for an operator"
     ).add_subparsers(dest="action", required=True)
@@ -348,13 +388,13 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str]]:
         " write its output and exit status to stdout",
     )
     serve_cli.add_argument("program", nargs="+")
-    serve_cli.set_defaults(run=_relay, direct=True, here=True)
+    serve_cli.set_defaults(run=_relay, here=True)
     call = adapter_cli.add_parser(
         "call", help="send the arguments to the socket and print what comes back"
     )
     call.add_argument("socket", type=Path)
     call.add_argument("argv", nargs="+", help="the arguments, after --")
-    call.set_defaults(run=_call, direct=True, here=True)
+    call.set_defaults(run=_call, here=True)
     return parser, frozenset(commands.choices)
 
 
@@ -403,13 +443,10 @@ def main(argv: list[str] | None = None) -> int:
         split = argv.index("--")
         head, command = argv[:split], argv[split + 1 :]
     args = parser.parse_args(head)
-    if not args.direct:
-        print(
-            f"puppetroid: {args.command} reaches the phone only with --direct,"
-            " which runs only while the owner is stopped",
-            file=sys.stderr,
+    if args.run in (_observe, _plan, _apply) and args.config and not args.direct:
+        parser.error(
+            f"{args.command}: --config goes with --direct; the owner reads its own"
         )
-        return ERROR
     try:
         given = None
         if args.run is _shell:
@@ -427,6 +464,6 @@ def main(argv: list[str] | None = None) -> int:
         if host is not None and not args.here:
             return _forward(host, argv, given)
         return args.run(args)
-    except (ConfigError, CommandFailed, OSError, ValueError) as e:
+    except (ConfigError, CommandFailed, OSError, ValueError, Refused) as e:
         print(f"puppetroid: {e}", file=sys.stderr)
         return ERROR

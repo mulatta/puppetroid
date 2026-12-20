@@ -1,4 +1,7 @@
 import asyncio
+import contextlib
+import io
+import json
 import subprocess
 import threading
 import unittest
@@ -9,6 +12,7 @@ from fakeadb import FakeAdb
 from fakephone import FakeApp, FakePhone
 from test_maintenance import CONFIG, Operated
 
+from puppetroid import cli
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Reverts, run_device
 from puppetroid.reconcile import Outcome
@@ -290,6 +294,83 @@ class Defaults(Operated):
                 response = await alice.request(op, **args)
                 self.assertFalse(response["ok"])
                 self.assertIn("phone, tablet", response["error"])
+
+
+class Command(Declared):
+    async def command(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        self.users.connect_as("alice")
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = await asyncio.to_thread(
+                cli.main, [*argv, "--socket", str(self.socket)]
+            )
+        await self.owner.settle()
+        return status, out.getvalue(), err.getvalue()
+
+    async def test_observe_prints_the_state_that_the_owner_read(self):
+        status, out, _ = await self.command("observe", "--package", APP)
+        self.assertEqual(status, cli.NO_DIFF)
+        state = json.loads(out)
+        self.assertEqual(state["settings"]["global"], {"k": "0"})
+        self.assertEqual(state["permissions"], {APP: {CAMERA: "deny"}})
+        [record] = self.ops()
+        self.assertEqual(
+            (record["op"], record["args"]), ("device.observe", {"packages": [APP]})
+        )
+
+    async def test_plan_prints_the_owners_plan_and_exits_2_when_it_differs(self):
+        status, out, _ = await self.command("plan", "phone")
+        self.assertEqual(
+            (status, out),
+            (cli.DIFFERS, "phone: put_setting settings.global.k '0' -> '1'\n"),
+        )
+        status, out, _ = await self.command("plan", "--json")
+        self.assertEqual(status, cli.DIFFERS)
+        self.assertEqual(json.loads(out)["actions"][0]["path"], "settings.global.k")
+        self.assertEqual(self.phone.settings["global"]["k"], "0")
+
+    async def test_apply_runs_reconcile_in_the_owner_and_leaves_its_records(self):
+        self.owner.run = run_device
+        status, out, _ = await self.command("apply")
+        self.assertEqual((status, out), (cli.NO_DIFF, "phone: converged\n"))
+        self.assertEqual(self.phone.settings["global"]["k"], "1")
+        start, _ = self.recorded.records("run")
+        [record] = self.ops()
+        self.assertEqual(
+            (record["op"], record["run"]), ("device.reconcile", start["id"])
+        )
+        status, out, _ = await self.command("plan")
+        self.assertEqual((status, out), (cli.NO_DIFF, "phone: no changes\n"))
+
+    async def test_apply_prints_the_findings_and_exits_2(self):
+        self.owner.run = lambda name, desired, hold: Outcome([LEFT])
+        status, out, _ = await self.command("apply")
+        self.assertEqual(
+            (status, out), (cli.DIFFERS, f"phone: NOT_INSTALLABLE {LEFT.path}\n")
+        )
+
+    async def test_a_refusal_is_one_line_and_exit_1(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, out, err = await self.command(command, "other")
+                self.assertEqual((status, out), (cli.ERROR, ""))
+                self.assertRegex(err, r"\Apuppetroid: .*'other' is not declared\n\Z")
+        self.assertEqual(self.adb.ran, [])
+
+    async def test_config_goes_only_with_direct(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command), self.assertRaises(SystemExit) as exited:
+                await self.command(command, "--config", "/etc/puppetroid/config.json")
+            self.assertEqual(exited.exception.code, 2)
+        self.assertEqual(self.ops(), [])
+
+    async def test_without_an_owner_it_says_so(self):
+        self.socket = self.socket.with_name("missing.sock")
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, _, err = await self.command(command)
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("the owner is not running", err)
 
 
 if __name__ == "__main__":
