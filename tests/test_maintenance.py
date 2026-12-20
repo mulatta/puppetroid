@@ -79,7 +79,7 @@ class Operated(unittest.IsolatedAsyncioTestCase):
 
     async def shell_as(self, user: str, **args: Any) -> dict[str, Any]:
         peer = await self.peer(user)
-        return await peer.request("phone.shell", **args)
+        return await peer.request("device.shell", **args)
 
     def maintenance(self) -> list[dict[str, Any]]:
         return self.recorded.records("maintenance")
@@ -100,7 +100,7 @@ class Shell(Operated):
 
     async def test_an_adapter_is_refused(self):
         texts = await self.peer("texts", "texts")
-        response = await texts.request("phone.shell", device="phone", argv=SDK)
+        response = await texts.request("device.shell", device="phone", argv=SDK)
         self.assertFalse(response["ok"])
         self.assertIn("CLI", response["error"])
         self.assertEqual(self.ran, [])
@@ -123,7 +123,7 @@ class Shell(Operated):
             {
                 "peer": f"cli:{self.users.uids['alice']}",
                 "device": "phone",
-                "op": "phone.shell",
+                "op": "device.shell",
                 "args": {"argv": SDK},
                 "result": "exit 0",
             },
@@ -133,7 +133,7 @@ class Shell(Operated):
 
     async def test_a_refused_shell_is_a_maintenance_record_with_its_error(self):
         texts = await self.peer("texts", "texts")
-        await texts.request("phone.shell", device="phone", argv=SDK)
+        await texts.request("device.shell", device="phone", argv=SDK)
         await self.owner.settle()
         [record] = self.maintenance()
         self.assertEqual(record["peer"], "adapter:texts")
@@ -171,6 +171,21 @@ class Shell(Operated):
                 response = await self.shell_as("alice", argv=["sh"], stdin=stdin)
                 self.assertFalse(response["ok"])
         self.assertEqual(self.ran, [])
+
+    async def test_the_old_name_runs_the_same_op_and_is_recorded_as_the_new(self):
+        old = await self.peer("alice")
+        response = await old.request("phone.shell", device="phone", argv=SDK)
+        self.assertEqual(
+            response, await self.shell_as("alice", device="phone", argv=SDK)
+        )
+        await self.owner.settle()
+        self.assertEqual(self.ran, [("phone", SDK, None)] * 2)
+        records = self.maintenance()
+        self.assertEqual([r["op"] for r in records], ["device.shell"] * 2)
+        self.assertEqual(records[0]["args"], records[1]["args"])
+        texts = await self.peer("texts", "texts")
+        refused = await texts.request("phone.shell", device="phone", argv=SDK)
+        self.assertIn("CLI", refused["error"])
 
     async def test_without_a_device_the_owner_runs_it_on_its_only_device(self):
         response = await self.shell_as("alice", argv=SDK)

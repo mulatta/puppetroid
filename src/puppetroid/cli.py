@@ -213,7 +213,7 @@ def _shell(args: argparse.Namespace) -> int:
     stdin = {} if args.stdin is None else {"stdin": args.stdin}
     request = {
         "id": 1,
-        "op": "phone.shell",
+        "op": "device.shell",
         "args": device | {"argv": args.argv} | stdin,
     }
     response = _exchange(args.socket, request)

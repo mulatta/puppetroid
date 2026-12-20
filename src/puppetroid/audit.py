@@ -68,7 +68,7 @@ ARGS: dict[str, dict[str, Arg]] = {
     "device.observe": {"packages": PLAIN},
     "device.plan": {},
     "device.reconcile": {},
-    "phone.shell": {"argv": PLAIN, "stdin": PLAIN},
+    "device.shell": {"argv": PLAIN, "stdin": PLAIN},
     "audit.verify": {},
     "audit.find": {"value": PRIVATE},
 }

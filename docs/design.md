@@ -907,7 +907,7 @@ joins.
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
-| `phone.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
+| `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
@@ -1028,10 +1028,16 @@ command.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `phone.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings. `stdin`: optional text of at most 16 KiB in UTF-8, which the command reads on its standard input | `status`: the exit status. `stdout`, `stderr`: the output as text |
+| `device.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings. `stdin`: optional text of at most 16 KiB in UTF-8, which the command reads on its standard input | `status`: the exit status. `stdout`, `stderr`: the output as text |
 
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
+- The op was named `phone.shell` before it joined the other `device.` ops.
+  The owner still takes that name, so a CLI from before the rename keeps
+  working during a deploy, and records the request as `device.shell`.
+  Records written before the rename keep the old name, and `audit find` and
+  `audit verify` read them as any other line. Drop the alias once no host
+  runs an older CLI.
 - The command does not take the write turn. It can run during a lease or a
   reconcile run, and reconcile puts back a declared item that it changed.
 - Output that is not UTF-8 is an error, and output longer than a response
@@ -1067,11 +1073,11 @@ who asked.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `device.observe` | `device`, as in `phone.shell`. `packages`: optional names of packages whose runtime permissions to read | The state in the shape of a declaration, as [the CLI](#cli) prints it for `observe` |
+| `device.observe` | `device`, as in `device.shell`. `packages`: optional names of packages whose runtime permissions to read | The state in the shape of a declaration, as [the CLI](#cli) prints it for `observe` |
 | `device.plan` | `device` | `device`. `actions`: each with `action`, `path`, `current`, and `desired`. `findings`: each with `path`, `reason`, `current`, `desired`, and `detail` |
 | `device.reconcile` | `device` | `device`. `run`: the id of the run's `start` record in the audit. `findings`: what the run left, in the shape of `device.plan` |
 
-- Only a CLI peer gets an answer, as with `phone.shell`. Without `device`,
+- Only a CLI peer gets an answer, as with `device.shell`. Without `device`,
   the owner picks its only device.
 - `device.observe` and `device.plan` only read the phone. They do not take
   the write turn, so they can run during a lease or a run. Their `op` record
@@ -1930,7 +1936,7 @@ The fields of an `op` record:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
-  | Plain | The value as given | Every argument not below, such as the `argv` of `phone.shell`, which a person typed |
+  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell`, which a person typed |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, and the `address` of `sms.send` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
@@ -1939,14 +1945,14 @@ The fields of an `op` record:
   A test fails when an op of the socket has no row.
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
-  `not met`, `phone.shell` gives `exit` and the status, and an op without an
+  `not met`, `device.shell` gives `exit` and the status, and an op without an
   outcome gives `ok`. A refusal is `error:`
   and the error that the caller got. A request whose connection closed before
   its answer is `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`
   and `device.reconcile`. What a read returned is never recorded, and
-  neither is the output of `phone.shell`.
+  neither is the output of `device.shell`.
 - `ms` is the time from the request to its answer.
 - `adb` lists the ids of the `adb` records of the commands that the op ran,
   such as the start of the uiautomator server or the commands of
@@ -1962,7 +1968,7 @@ The fields of an `adb` record:
   them into one line for the phone's shell, and a command that the owner
   writes to the shell's standard input, which keeps a Wi-Fi passphrase out of
   the host's process list, is recorded the same way. The input of
-  `phone.shell` is not a command line but the operator's script, which the
+  `device.shell` is not a command line but the operator's script, which the
   op's `maintenance` record holds, so the `adb` record of `run_shell` leaves
   it out.
 - `status` is the exit status. A command that ran past its timeout gives
@@ -1974,8 +1980,8 @@ The fields of an `adb` record:
   `start` of its reconcile run, the `opened` record of the lease whose op ran
   it, or the `ended` record of the lease whose end stopped the uiautomator
   server and pressed home. A command that opens the companion link, checks
-  the panel between runs, or runs for `phone.shell` has no parent. The
-  `maintenance` record of a `phone.shell` lists its commands in `adb`, and
+  the panel between runs, or runs for `device.shell` has no parent. The
+  `maintenance` record of a `device.shell` lists its commands in `adb`, and
   they are never counted as repeats.
 
   Which words of a shell command are private is in `COMMANDS` of
@@ -1989,7 +1995,7 @@ The fields of an `adb` record:
   | `am broadcast` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
 
   `ADB` names each method of `Adb` that runs a command, `run_shell` of
-  `phone.shell` among them, and says whether its words are plain, looked up
+  `device.shell` among them, and says whether its words are plain, looked up
   in `COMMANDS`, or private by position. `reverse` and `unreverse` record the
   link's address as its keyed hash, the same hash as in the broadcast, so a
   reverse can be tied to its link. A test fails when a method has no row.

@@ -54,7 +54,8 @@ MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
-MAINTENANCE = frozenset({"phone.shell"})
+MAINTENANCE = frozenset({"device.shell"})
+ALIASES = {"phone.shell": "device.shell"}
 MAX_STDIN = 16384
 
 
@@ -203,6 +204,9 @@ class Connection:
         task.add_done_callback(self.tasks.discard)
 
     async def handle(self, request: Message) -> None:
+        op = request.get("op")
+        if isinstance(op, str) and op in ALIASES:
+            request = request | {"op": ALIASES[op]}
         started = time.monotonic()
         ran: list[int] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))
@@ -595,8 +599,8 @@ async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Mess
     }
 
 
-async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
-    device = _cli_device(connection, "phone.shell", args)
+async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _cli_device(connection, "device.shell", args)
     argv = args.get("argv")
     if (
         not isinstance(argv, list)
@@ -654,7 +658,7 @@ OPS: dict[object, Op] = {
     "device.observe": device_observe,
     "device.plan": device_plan,
     "device.reconcile": device_reconcile,
-    "phone.shell": phone_shell,
+    "device.shell": device_shell,
     "audit.verify": audit_verify,
     "audit.find": audit_find,
 }

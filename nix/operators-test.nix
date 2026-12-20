@@ -175,10 +175,10 @@ testers.runNixOSTest {
         records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
         shells = [r for r in records if r["kind"] == "maintenance"]
         assert [(r["peer"], r["device"], r["op"], r["args"], r["result"]) for r in shells] == [
-            (f"cli:{alice}", "phone", "phone.shell", {"argv": sdk}, "exit 0"),
-            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
-            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh"], "stdin": script}, "exit 0"),
-            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-s", "one", "two"], "stdin": script}, "exit 0"),
+            (f"cli:{alice}", "phone", "device.shell", {"argv": sdk}, "exit 0"),
+            (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
+            (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh"], "stdin": script}, "exit 0"),
+            (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh", "-s", "one", "two"], "stdin": script}, "exit 0"),
         ], shells
         assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms", "adb"} for r in shells), shells
         commands = {r["id"]: r for r in records if r["kind"] == "adb"}

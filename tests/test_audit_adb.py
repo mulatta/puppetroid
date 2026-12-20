@@ -124,7 +124,7 @@ class Lease(OnePhone):
 
 
 class Maintenance(Operated):
-    async def test_each_phone_shell_lists_its_own_command_on_its_record(self):
+    async def test_each_device_shell_lists_its_own_command_on_its_record(self):
         self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
         self.owner.shell = adb_shell
         argv = ["getprop", "ro.build.version.sdk"]
