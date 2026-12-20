@@ -2,8 +2,8 @@
 
 At the end, an operator drives a phone from a script on their own machine, and
 an agent drives it through MCP, and both go through the owner's ops as an
-adapter does: each call is one op, one audit record, inside a lease. The owner
-runs no one's code. The ops are a written contract with a version, and a model
+adapter does: each call is one op and one audit record, inside a lease or
+against the screen it read. The owner runs no one's code. The ops are a written contract with a version, and a model
 checks that writes to one device never overlap, whoever sends them.
 
 ```text
@@ -137,19 +137,55 @@ shell. Each lands only when a script needs it.
 
 ## R4: an MCP adapter
 
+An agent thinks for seconds between two tool calls, while a model answers.
+A lease held across that time would hold every other writer of the device
+with it, such as a chat adapter that replies through the screen. So the MCP
+adapter holds no lease. Each tool call that writes takes the device's turn
+for its one op, as `device.shell` does, and names the screen it acted on.
+The owner refuses the op when another writer acted since, and the agent reads
+again. This is the check an HTTP `If-Match` makes, on the device's writes.
+
+- **The version.** Each device counts the writes it ran: every op that holds
+  or takes the turn adds one. `screen.read` and `screen.wait` return the count
+  as `version`. The count is the owner's, so it moves only for writes through
+  the owner. A change the phone makes on its own, such as a new message or a
+  dialog, does not move it. A selector, which the owner resolves against the
+  window at the time of the op, covers that case. An agent acts by selector
+  and uses points only on a screen it just read.
+- **A write outside a lease.** `app.start` and the `input.*` ops take `seen`,
+  a version, in place of a lease. The owner waits for the turn, compares
+  `seen` with the count, and refuses with `stale` and the current count when
+  they differ. Otherwise it runs the op and gives the turn back. An op with
+  neither a lease nor `seen` is refused as today.
+- **Who may.** Only an adapter whose `requires` names the screen calls a
+  write with `seen`. R2's `run` keeps its lease: a script runs its ops one
+  after another without a model between them, and holds the turn for
+  seconds, not for a conversation.
+
+- [ ] Builds: the count per device, `version` in `screen.read` and
+      `screen.wait`, and `seen` on `app.start` and the `input.*` ops, in the
+      contract and the handlers.
+- [ ] Builds: `spec/write_turn.qnt` adds a party that takes the turn for one
+      op with `seen`. The invariant stays one writer at a time, and a new one:
+      an op with `seen` runs only when no write ran since that version.
 - [ ] Builds: an adapter, with its own user and `requires`, that serves R2's
-      functions as MCP tools under the same names. It holds a lease per agent
-      task, not per tool call, and gives it back when the task ends or goes
-      quiet.
+      functions as MCP tools under the same names. It holds no lease. A tool
+      that writes passes the version of the agent's last read; a `stale`
+      answer tells the agent to read the screen again.
 - [ ] Builds: its records are `adapter:<name>`; the agent's request id rides in
       `ref`.
 - [ ] Builds: screen reads in the form R2 chose.
+- [ ] Unit: a write with a current `seen` runs; one after another writer's
+      op is refused with `stale`; a write with `seen` waits while a lease
+      holds the turn and runs after it; neither a lease nor `seen` is refused.
 - [ ] Live: an agent reads, taps and types in the emulator through MCP; the
       records show each tool call; the agent cannot reach `device.shell`.
+- [ ] Live: while the agent waits for a model's answer, a chat adapter's
+      lease opens and closes without waiting for the agent; the agent's next
+      tap is refused with `stale` and succeeds after it reads again.
 
 ## Open
 
 - Whether the operator may also call `notifications.reply` and `sms.send`
   from a run, and how a script asks the person before it sends.
-- How long an MCP task may hold a lease while a chat adapter waits to reply.
 - Whether `run` scripts are Python only.
