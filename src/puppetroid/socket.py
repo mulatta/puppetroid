@@ -4,12 +4,14 @@ import json
 import socket
 import struct
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
+from .audit import MAX_REF, OpRecord, summary
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY
 from .model import Finding, Reason
@@ -103,6 +105,11 @@ def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
     return choices[value]
 
 
+def _ref(request: Message) -> str | None:
+    ref = request.get("ref")
+    return ref if isinstance(ref, str) and 0 < len(ref) <= MAX_REF else None
+
+
 def _point(value: object, name: str) -> Point:
     if not isinstance(value, dict):
         raise RequestError(f"{name} is not a point")
@@ -185,11 +192,29 @@ class Connection:
         task.add_done_callback(self.tasks.discard)
 
     async def handle(self, request: Message) -> None:
+        started = time.monotonic()
+        try:
+            response = await self.answer(request)
+        except BaseException as e:
+            gone = "cancelled" if isinstance(e, asyncio.CancelledError) else None
+            self.record(request, gone or f"error: {type(e).__name__}", None, started)
+            raise
+        line = encode(response)
+        if len(line) > MAX_RESPONSE:
+            error = f"the result is over the {MAX_RESPONSE} bytes of a line"
+            response = {"id": response["id"], "ok": False, "error": error}
+            line = encode(response)
+        self.record(request, *summary(response), started)
+        self.writer.write(line)
+
+    async def answer(self, request: Message) -> Message:
         id = request.get("id")
         try:
             op = OPS.get(request.get("op"))
             if op is None:
                 raise RequestError(f"unknown op {request.get('op')!r}")
+            if request.get("ref") is not None and _ref(request) is None:
+                raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
             if op is not hello and self.peer() != Cli():
                 self.bound()
             args = request.get("args", {})
@@ -197,13 +222,48 @@ class Connection:
                 raise RequestError("args is not an object")
             result = await op(self, args)
         except (RequestError, LeaseError, CommandFailed, OSError) as e:
-            self.send({"id": id, "ok": False, "error": str(e)})
-            return
-        response = encode({"id": id, "ok": True, "result": result})
-        if len(response) > MAX_RESPONSE:
-            error = f"the result is over the {MAX_RESPONSE} bytes of a line"
-            response = encode({"id": id, "ok": False, "error": error})
-        self.writer.write(response)
+            return {"id": id, "ok": False, "error": str(e)}
+        return {"id": id, "ok": True, "result": result}
+
+    def record(
+        self, request: Message, result: str, count: int | None, started: float
+    ) -> None:
+        name = request.get("op")
+        known = isinstance(name, str) and name in OPS
+        args = request.get("args")
+        self.owner.audit.record(
+            OpRecord(
+                peer=self.peer_name(),
+                device=self.device(),
+                op=name if known else None,
+                args=self.owner.audit.args(name, args)
+                if known and isinstance(args, dict)
+                else {},
+                ref=_ref(request),
+                result=result if known or name is None else "error: unknown op",
+                ms=round((time.monotonic() - started) * 1000),
+                count=count,
+            )
+        )
+
+    def refuse(self, id: object, error: str) -> None:
+        self.record({}, f"error: {error}", None, time.monotonic())
+        self.send({"id": id, "ok": False, "error": error})
+
+    def peer_name(self) -> str:
+        match self.peer():
+            case Cli():
+                return f"cli:{self.uid}"
+            case AdapterUser(adapter):
+                return f"adapter:{adapter}"
+            case None:
+                return f"uid:{self.uid}"
+
+    def device(self) -> str | None:
+        peer = self.peer()
+        if isinstance(peer, AdapterUser) and peer.adapter in self.owner.adapters:
+            return self.owner.adapters[peer.adapter].device
+        return None
 
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
@@ -505,18 +565,15 @@ async def _serve(
             except ValueError:
                 request = None
             if not isinstance(request, dict):
-                connection.send({"id": None, "ok": False, "error": "not a JSON object"})
+                connection.refuse(None, "not a JSON object")
                 continue
             try:
                 encode(request)
             except UnicodeEncodeError:
                 id = request.get("id")
-                connection.send(
-                    {
-                        "id": id if isinstance(id, int) else None,
-                        "ok": False,
-                        "error": "a string is not valid Unicode",
-                    }
+                connection.refuse(
+                    id if isinstance(id, int) else None,
+                    "a string is not valid Unicode",
                 )
                 continue
             connection.spawn(connection.handle(request))

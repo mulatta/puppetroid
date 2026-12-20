@@ -1,0 +1,163 @@
+import asyncio
+import json
+from typing import Any
+
+from test_phone_ops import Ops
+from test_sms_ops import OwnerSocket
+
+from puppetroid.audit import MAX_REF
+
+NUMBER = "+15550100123"
+TEXT = "meet me at the north gate"
+
+
+def what(records: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    return [(r.get("op"), r["result"]) for r in records]
+
+
+class LeaseOps(Ops):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.before = len(self.recorded.lines)
+
+    def records(self, kind: str) -> list[dict[str, Any]]:
+        fresh = self.recorded.records()[self.before :]
+        return [r for r in fresh if r["kind"] == kind]
+
+    async def raw(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        reader, writer = await asyncio.open_unix_connection(self.socket)
+        self.addCleanup(writer.close)
+        return reader, writer
+
+    async def ask(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        line: bytes,
+    ) -> dict[str, Any]:
+        writer.write(line + b"\n")
+        return json.loads(await asyncio.wait_for(reader.readline(), 5))
+
+    async def test_each_request_granted_or_refused_leaves_one_op_record(self):
+        adapter = await self.adapter()
+        await self.error(adapter, "input.key", key="back")
+        await adapter.call("lease.open")
+        await adapter.call("input.key", key="back")
+        await adapter.call("screen.read")
+        await adapter.call("lease.close")
+        await self.error(adapter, "no.such.op", text=TEXT)
+        await self.owner.settle()
+        ops = self.records("op")
+        self.assertEqual(
+            what(ops),
+            [
+                ("hello", "ok"),
+                ("input.key", "error: this op needs lease.open first"),
+                ("lease.open", "ok"),
+                ("input.key", "done"),
+                ("screen.read", "ok"),
+                ("lease.close", "ok"),
+                (None, "error: unknown op"),
+            ],
+        )
+        self.assertEqual(
+            {(r["peer"], r["device"]) for r in ops}, {("adapter:test", "phone")}
+        )
+        self.assertGreater(ops[4]["count"], 0)
+        self.assertTrue(all(isinstance(r["ms"], int) for r in ops))
+        self.assertEqual(ops[3]["args"], {"key": "back"})
+
+    async def test_a_malformed_line_is_recorded_as_a_refused_request(self):
+        reader, writer = await self.raw()
+        response = await self.ask(reader, writer, b"[1, 2]")
+        self.assertFalse(response["ok"])
+        self.assertEqual(what(self.records("op")), [(None, "error: not a JSON object")])
+
+    async def test_a_ref_is_recorded_as_given(self):
+        reader, writer = await self.raw()
+        hello = {"adapter": "test", "protocol": 1}
+        request = {"id": 1, "op": "hello", "args": hello, "ref": "outbox:57"}
+        response = await self.ask(reader, writer, json.dumps(request).encode())
+        self.assertTrue(response["ok"], response)
+        [record] = self.records("op")
+        self.assertEqual(record["ref"], "outbox:57")
+
+    async def test_a_ref_that_is_too_long_or_no_string_is_refused_and_recorded(self):
+        reader, writer = await self.raw()
+        for n, ref in enumerate(("x" * (MAX_REF + 1), 57, "")):
+            request = {"id": n, "op": "device.wait_ready", "ref": ref}
+            response = await self.ask(reader, writer, json.dumps(request).encode())
+            self.assertFalse(response["ok"])
+            self.assertIn("ref", response["error"])
+        refs = [r.get("ref") for r in self.records("op")]
+        self.assertEqual(refs, [None, None, None])
+        long = {"id": 9, "op": "device.wait_ready", "ref": "x" * MAX_REF}
+        writer.write(json.dumps(long).encode() + b"\n")
+        await self.until(lambda: len(self.records("op")) == 4)
+        self.assertEqual(self.records("op")[3]["ref"], "x" * MAX_REF)
+
+    async def test_a_waiting_lease_whose_connection_closes_is_recorded(self):
+        holder = await self.leased()
+        waiter = await self.adapter()
+        self.start(waiter, "lease.open")
+        await self.until(lambda: bool(self.owner.turns["phone"].waiting))
+        await waiter.close()
+        await self.until(lambda: len(self.records("op")) == 4)
+        self.assertEqual(what(self.records("op")[3:]), [("lease.open", "cancelled")])
+        await holder.call("lease.close")
+
+    async def test_typed_text_reaches_neither_sink(self):
+        written = self.recorded.to_real_sinks(self)
+        adapter = await self.leased()
+        await adapter.call(
+            "input.text", selector={"desc": NUMBER, "index": 0}, text=TEXT
+        )
+        await adapter.call(
+            "screen.wait", selector={"text": TEXT}, until="absent", timeout=0
+        )
+        await adapter.call("lease.close")
+        await self.owner.settle()
+        data = written()
+        self.assertIn(b'"op":"input.text"', data)
+        self.assertNotIn(NUMBER.encode(), data)
+        self.assertNotIn(TEXT.encode(), data)
+
+
+class Companion(OwnerSocket):
+    async def test_a_sent_number_and_text_reach_neither_sink(self):
+        written = self.recorded.to_real_sinks(self)
+        texts = await self.adapter()
+        messenger = await self.adapter("messenger")
+        phone = await self.up()
+        sending = asyncio.create_task(texts.call("sms.send", address=NUMBER, text=TEXT))
+        request = await self.asked(phone, "send")
+        phone.send(type="sent", id=request["id"], outcome="executed")
+        self.assertEqual(await sending, {"outcome": "executed"})
+        replying = asyncio.create_task(
+            messenger.call(
+                "notifications.reply",
+                session="s1",
+                key=f"0|sms|{NUMBER}",
+                action=0,
+                text=TEXT,
+            )
+        )
+        request = await self.asked(phone, "reply")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        await replying
+        data = written()
+        self.assertIn(b'"op":"sms.send"', data)
+        self.assertIn(b'"op":"notifications.reply"', data)
+        self.assertNotIn(NUMBER.encode(), data)
+        self.assertNotIn(TEXT.encode(), data)
+        sends = [r for r in self.recorded.records("op") if r.get("op") == "sms.send"]
+        self.assertEqual(sends[0]["result"], "executed")
+        self.assertEqual(sends[0]["args"]["text_len"], len(TEXT))
+
+    async def test_a_refused_sms_op_is_recorded_with_its_error(self):
+        messenger = await self.adapter("messenger")
+        response = await messenger.request("sms.send", address=NUMBER, text=TEXT)
+        self.assertFalse(response["ok"])
+        [record] = [r for r in self.recorded.records("op") if r.get("op") == "sms.send"]
+        self.assertEqual(record["peer"], "adapter:messenger")
+        self.assertEqual(record["result"], f"error: {response['error']}")
