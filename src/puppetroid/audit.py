@@ -1,0 +1,309 @@
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import re
+import socket
+import sys
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any, ClassVar, Literal
+
+IDENTIFIER = "puppetroid-audit"
+JOURNAL = Path("/run/systemd/journal/socket")
+KEPT_MONTHS = 3
+MAX_REF = 128
+FILE = re.compile(r"metadata-(\d{4})-(\d{2})\.jsonl")
+TAIL = 4096
+
+
+class Arg(Enum):
+    PLAIN = "plain"
+    PRIVATE = "private"
+    TEXT = "text"
+    SELECTOR = "selector"
+    COUNT = "count"
+
+
+PLAIN, PRIVATE, TEXT, SELECTOR, COUNT = Arg
+
+ARGS: dict[str, dict[str, Arg]] = {
+    "hello": {"adapter": PLAIN, "protocol": PLAIN},
+    "device.wait_ready": {},
+    "health.report": {"findings": COUNT},
+    "notifications.subscribe": {},
+    "notifications.ack": {"session": PLAIN, "seq": PLAIN},
+    "notifications.reply": {
+        "session": PLAIN,
+        "key": PRIVATE,
+        "action": PLAIN,
+        "text": TEXT,
+    },
+    "notifications.act": {"session": PLAIN, "key": PRIVATE, "action": PLAIN},
+    "notifications.media": {
+        "session": PLAIN,
+        "seq": PLAIN,
+        "media": PLAIN,
+        "offset": PLAIN,
+    },
+    "sms.read": {"after": PLAIN, "limit": PLAIN},
+    "sms.subscribe": {},
+    "sms.send": {"address": PRIVATE, "text": TEXT},
+    "lease.open": {"timeout": PLAIN, "wait": PLAIN},
+    "lease.close": {},
+    "app.start": {"package": PLAIN},
+    "screen.read": {"within": SELECTOR, "all": PLAIN},
+    "screen.wait": {"selector": SELECTOR, "until": PLAIN, "timeout": PLAIN},
+    "input.tap": {"selector": SELECTOR, "x": PLAIN, "y": PLAIN, "long": PLAIN},
+    "input.text": {"selector": SELECTOR, "text": TEXT},
+    "input.key": {"key": PLAIN},
+    "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
+}
+
+SHOWN = frozenset({"res_id", "class", "package", "index"})
+HIDDEN = frozenset({"text", "desc"})
+
+
+@dataclass(frozen=True)
+class OpRecord:
+    kind: ClassVar[str] = "op"
+    peer: str
+    device: str | None
+    op: str | None
+    args: Mapping[str, Any]
+    ref: str | None
+    result: str
+    ms: int
+    count: int | None = None
+
+
+@dataclass(frozen=True)
+class LeaseRecord:
+    kind: ClassVar[str] = "lease"
+    peer: str
+    device: str
+    event: Literal["opened", "ended"]
+    timeout: int | None = None
+    why: str | None = None
+
+
+@dataclass(frozen=True)
+class LinkRecord:
+    kind: ClassVar[str] = "link"
+    device: str
+    event: Literal["up", "closed"]
+    session: str | None = None
+    why: str | None = None
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    kind: ClassVar[str] = "run"
+    device: str
+    event: Literal["start", "end"]
+    findings: int | None = None
+    ms: int | None = None
+
+
+type Record = OpRecord | LeaseRecord | LinkRecord | RunRecord
+type Sink = Callable[[str, float], None]
+type Last = tuple[int, str | None]
+
+
+def chained(line: bytes) -> str:
+    return "sha256:" + hashlib.sha256(line).hexdigest()
+
+
+def verify(lines: Iterable[bytes]) -> int | None:
+    prev: str | None = None
+    for line in lines:
+        record = json.loads(line)
+        if prev is not None and record.get("prev") != prev:
+            return record.get("id")
+        prev = chained(line)
+    return None
+
+
+def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
+    if not response["ok"]:
+        return f"error: {response['error']}", None
+    result = response["result"]
+    counted = next(
+        (len(result[many]) for many in ("nodes", "rows") if many in result), None
+    )
+    if "outcome" in result:
+        reason = result.get("reason")
+        outcome = (
+            result["outcome"] if reason is None else f"{result['outcome']}: {reason}"
+        )
+        return outcome, counted
+    if "met" in result:
+        return ("met" if result["met"] else "not met"), counted
+    return "ok", counted
+
+
+def _stderr(message: str) -> None:
+    with contextlib.suppress(OSError):
+        print(message, file=sys.stderr, flush=True)
+
+
+class Audit:
+    def __init__(
+        self,
+        key: bytes,
+        sinks: Sequence[Sink] = (),
+        last: Last = (0, None),
+        clock: Callable[[], float] = time.time,
+        log: Callable[[str], None] = _stderr,
+    ):
+        self.key = key
+        self.sinks = sinks
+        self.id, self.prev = last
+        self.clock = clock
+        self.log = log
+
+    def hash(self, value: object) -> str:
+        data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+        digest = hmac.new(self.key, data.encode(errors="surrogatepass"), "sha256")
+        return "h:" + digest.hexdigest()[:32]
+
+    def args(self, op: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        kept: dict[str, Any] = {}
+        for name, rule in ARGS.get(op, {}).items():
+            if name not in given:
+                continue
+            value = given[name]
+            match rule:
+                case Arg.PLAIN:
+                    kept[name] = value
+                case Arg.PRIVATE:
+                    kept[name] = self.hash(value)
+                case Arg.TEXT:
+                    kept[name] = self.hash(value)
+                    if isinstance(value, str):
+                        kept[f"{name}_len"] = len(value)
+                case Arg.SELECTOR:
+                    kept[name] = self._selector(value)
+                case Arg.COUNT:
+                    kept[name] = len(value) if isinstance(value, list) else None
+        return kept
+
+    def _selector(self, value: object) -> object:
+        steps: list[dict[str, Any]] = []
+        while isinstance(value, dict):
+            steps.append(
+                {field: v for field, v in value.items() if field in SHOWN}
+                | {field: self.hash(v) for field, v in value.items() if field in HIDDEN}
+            )
+            value = value.get("within")
+        inner = None if value is None else self.hash(value)
+        for step in reversed(steps):
+            if inner is not None:
+                step["within"] = inner
+            inner = step
+        return inner
+
+    def record(self, record: Record) -> None:
+        now = round(self.clock(), 3)
+        self.id += 1
+        fields = {k: v for k, v in asdict(record).items() if v is not None}
+        line = json.dumps(
+            {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
+            | fields,
+            separators=(",", ":"),
+        )
+        self.prev = chained(line.encode())
+        for sink in self.sinks:
+            try:
+                sink(line, now)
+            except OSError as e:
+                self.log(f"audit record {self.id} was not written: {e}")
+
+
+def _month(at: float) -> str:
+    return time.strftime("%Y-%m", time.gmtime(at))
+
+
+def _index(month: str) -> int:
+    year, number = month.split("-")
+    return int(year) * 12 + int(number) - 1
+
+
+def _last_line(path: Path) -> bytes:
+    with path.open("rb") as file:
+        end = file.seek(0, os.SEEK_END)
+        size = TAIL
+        while True:
+            start = max(0, end - size)
+            file.seek(start)
+            lines = file.read(end - start).rstrip(b"\n").split(b"\n")
+            if len(lines) > 1 or start == 0:
+                return lines[-1]
+            size *= 2
+
+
+class Ledger:
+    def __init__(self, directory: Path):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.directory = directory
+        self.month: str | None = None
+        self.fd: int | None = None
+
+    def _files(self) -> list[tuple[str, Path]]:
+        return sorted(
+            (f"{found[1]}-{found[2]}", path)
+            for path in self.directory.iterdir()
+            if (found := FILE.fullmatch(path.name))
+        )
+
+    def last(self) -> Last:
+        for _, path in reversed(self._files()):
+            line = _last_line(path)
+            if not line:
+                continue
+            try:
+                return json.loads(line)["id"], chained(line)
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(f"{path} ends in a line that is no record") from None
+        return 0, None
+
+    def append(self, line: str, at: float) -> None:
+        month = _month(at)
+        if month != self.month:
+            path = self.directory / f"metadata-{month}.jsonl"
+            new = not path.exists()
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            self.close()
+            self.fd, self.month = fd, month
+            if new:
+                self._expire(month)
+        assert self.fd is not None
+        os.write(self.fd, (line + "\n").encode())
+        os.fsync(self.fd)
+
+    def _expire(self, month: str) -> None:
+        for kept, path in self._files():
+            if _index(kept) < _index(month) - KEPT_MONTHS:
+                path.unlink(missing_ok=True)
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd, self.month = None, None
+
+
+class Journal:
+    def __init__(self, path: Path = JOURNAL):
+        self.path = str(path)
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def send(self, line: str, at: float) -> None:
+        fields = f"SYSLOG_IDENTIFIER={IDENTIFIER}\nPRIORITY=6\nMESSAGE={line}\n"
+        self.socket.sendto(fields.encode(), self.path)
+
+    def close(self) -> None:
+        self.socket.close()
