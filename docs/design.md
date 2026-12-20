@@ -98,7 +98,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -1715,10 +1715,15 @@ notifications and an SMS adapter that can write to any number share no useful
 send operation.
 
 No adapter lives in this repository. An adapter's repository holds its own
-design and its parser for its app. An adapter for an app that posts
-conversation notifications and answers through their reply action can take its
-store, its API, and its CLI from [the chat core](chat.md) in
-`puppetroid-adapter`.
+design and its parser for its app. `puppetroid-adapter` gives it the
+library `puppetroid.adapter.notifications`, which subscribes to the
+notifications of its packages, connects again after a lost link, and
+acknowledges a notification when the adapter says it stored it. The library
+knows nothing of chats, so an adapter that only records notifications uses it
+alone. An adapter for an app that posts conversation notifications and
+answers through their reply action can take its store, its API, and its CLI
+from [the chat core](chat.md), whose notification channel sits on the
+library.
 
 ### Handoff
 

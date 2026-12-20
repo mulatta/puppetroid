@@ -1,16 +1,30 @@
 # The chat core
 
-`puppetroid.adapter.chat` is the part of an adapter that does not
-depend on the app, for an app that posts conversation notifications. A
-conversation notification uses `MessagingStyle` and is tied to a conversation
-shortcut. It carries the recent messages of one chat and a reply action whose
-`RemoteInput` takes text. The core ships in the `puppetroid-adapter` package
-beside `puppetroid.adapter`. An adapter gives it an `App` and gets a service,
-an HTTP API for its clients, a store, and a CLI.
+`puppetroid.adapter.chat` is the part of a chat adapter that does not depend
+on the app or on where its messages come from. It keeps chats, messages,
+senders, the allowlist, aliases, clients and the outbox, and it serves an
+HTTP API and a CLI. It reads and sends through a channel. The core ships in
+the `puppetroid-adapter` package beside `puppetroid.adapter`.
 
-The core reads each message from the notification that the owner forwards when
-it arrives, and it answers through that notification's reply action. It never
-uses the screen. Sending through an app's share intent is a different path,
+```text
+3  adapter       an App with a parser       a non-chat adapter
+2  chat          chat.notification                 │
+1  library       adapter.notifications ────────────┘
+0  socket        adapter.Connection
+```
+
+A layer never imports a layer above it. The core outside
+`chat.notification` imports nothing that names a notification, a session or
+a reply target, and `adapter.notifications` imports nothing from the core.
+A test fails when either does.
+
+`chat.notification` is the channel for an app that posts conversation
+notifications. A conversation notification uses `MessagingStyle` and is tied
+to a conversation shortcut. It carries the recent messages of one chat and a
+reply action whose `RemoteInput` takes text. The channel reads each message
+from the notification that the owner forwards when it arrives, and it
+answers through that notification's reply action. It never uses the screen.
+Sending through an app's share intent is a different path,
 [C6](contract-plan.md#c6-files-and-shares), and the core does not use it.
 
 ```text
@@ -20,7 +34,7 @@ client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
 ## What an app supplies
 
 ```python
-App(name, title, parse, kind, truncated)
+puppetroid.adapter.chat.notification.App(name, title, parse, kind, truncated)
 ```
 
 | Field | Is |
@@ -32,17 +46,19 @@ App(name, title, parse, kind, truncated)
 | `truncated` | Tells whether the app cut a message's text. The API sends it as `truncated` |
 
 `Parsed` holds the messages of one notification in the order in which they
-are stored, the reply target, the entries that the parser left out by reason,
-and the files that the entries offer, by message ID. Each `Message` carries a
-chat ID, an account ID or none, a message ID, a sender, a sender key or none,
-the text, the time in milliseconds, whether the chat is a group, and the
-chat's name. IDs are strings.
+are stored, the entries that the parser left out by reason, and the files
+that the entries offer, by message ID. Each `Message` carries a chat ID, an
+account ID or none, a message ID, a sender, a sender key or none, the text,
+the time in milliseconds, whether the chat is a group, and the chat's name.
+IDs are strings.
 
-`puppetroid.adapter.chat.notification` reads the parts of a `posted` event that
-puppetroid defines and the app does not: `reply_target` finds the action that
-takes free-form text, and `offered_file` reads the `media` of an entry. The
-app's parser decides which fields name the chat, the account, and the
-message.
+The parser decides which fields name the chat, the account, and the
+message. The parts of a `posted` event that puppetroid defines are read by
+`puppetroid.adapter.notifications`: `reply_target` finds the action that
+takes free-form text, `actions` lists the actions, and `offered_file` reads
+the `media` of an entry. `chat.notification.offered_file` gives the same
+file in the core's terms, for `Parsed.files`. The channel finds the reply
+target itself, so a parser does not return it.
 
 An adapter's entry point is one line:
 
@@ -84,18 +100,20 @@ adapter's own NixOS module, when it has one, only sets `package` and
 ## The service
 
 `puppetroid-<name> serve` runs three things in one process. The service
-connects to the owner, waits for the device, subscribes to notifications,
-and stores each `posted` event before it acknowledges it. A thread sends the
-outbox through the owner's `notifications.reply`. The API serves the clients.
+reads what its channel receives and stores it. A thread sends the outbox
+through the channel. The API serves the clients. With `chat.notification`,
+the channel connects to the owner, waits for the device, subscribes to
+notifications, and sends through the owner's `notifications.reply`.
 
 - A message is stored once per `(chat ID, message ID)`, and a store `seq`
   numbers the stored messages.
-- The first account ID that a notification carries is the store's account.
-  A notification with another one stops storing and sending, and the service
+- The first account ID that a message carries is the store's account. A
+  message with another one stops storing and sending, and the service
   reports it with `health.report` until `account reset`.
 - A notification that cannot be read, entries that were left out, and events
   that the owner dropped are counted and reported with `health.report`
   without their text or IDs.
+- The channel acknowledges a notification only after the core committed it.
 - A `removed` event for the notification that a chat's replies go through
   takes that reply target away, so replies to the chat wait with
   `no_reply_target` until its next notification instead of going to a
@@ -105,6 +123,70 @@ outbox through the owner's `notifications.reply`. The API serves the clients.
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over
   `--max-total-bytes` the oldest files go and their messages say `evicted`.
+
+## Channels
+
+The core takes an `Adapter`: the `name`, `title`, `kind` and `truncated` of
+[What an app supplies](#what-an-app-supplies), the channel's `schema`, and
+`channel(link)`, which makes the channel for the owner's socket and the
+adapter's name. `chat.notification.App` is one.
+
+```python
+class Channel(Protocol):
+    def receive(self, store: Store) -> AsyncGenerator[News]: ...
+    async def committed(self, store: Store) -> None: ...
+    async def report(self, findings: list[Finding]) -> None: ...
+    def send(self, store: Store, chat_id: str, text: str) -> SendResult: ...
+```
+
+`receive` yields what the channel heard, one value at a time:
+
+| Value | The core |
+| --- | --- |
+| `Connected` | Marks the owner link up |
+| `Ready` | Marks the device ready and reports its findings with `report`, before the channel subscribes |
+| `Open(lost)` | Starts the thread that sends, until the channel sets `lost` |
+| `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither |
+| `Changed(write)` | Runs the channel's `write` in a transaction, with no message |
+| `Lost(count)` | Counts messages that the channel's source lost |
+| `Disconnected` | Stops the thread that sends and marks the owner link down |
+
+After it stored a `Batch`, `Changed` or `Lost`, the core calls `committed`,
+and `chat.notification` acknowledges its cursor to the owner there.
+
+`send` returns the outcome that the outbox records:
+
+| Result | Item |
+| --- | --- |
+| `Executed()` | `executed` |
+| `Failed(reason)` | `failed` with the reason |
+| `Unknown()` | `unknown` |
+| `Retry(reason)` | `queued` again with the reason, tried again later |
+
+`chat.notification` returns `Retry` with `not_connected` when the owner
+connection had already ended, with `session_ended` when the companion
+restarted, after it forgot every target of that session, and with
+`no_reply_target` when the chat lost its target after the reply left the
+queue.
+
+A `Schema` holds the channel's tables for a new store, its part of each
+store upgrade, and the reason that a queued reply shows while its chat
+cannot take one. The channel's tables define the view `sendable`, the chats
+that can take a reply now. The outbox sends only to those, and the API's
+`can_reply` is whether a chat is one of them.
+
+## The notifications library
+
+`puppetroid.adapter.notifications` knows nothing of chats, so an adapter
+that only records notifications uses it alone. `Notifications(adapter,
+socket)` connects to the owner and connects again when the link breaks.
+`events()` yields `Connected`, `Ready` once the device is, `Subscribed`,
+`Posted`, `Removed`, `Dropped`, and `Disconnected` with the reason. The
+caller reports its findings with `report` between `Ready` and the
+subscription, and calls `ack(session, seq)` once it stored a notification.
+The library sends each place once per connection. `reply`, `act` and
+`media` wrap the owner's ops of the same names. They raise `NotSent` when no
+connection is up, so the caller decides what a lost link means for it.
 
 ## Chats, senders, aliases, and clients
 
@@ -230,10 +312,16 @@ version is refused. A lock file beside it keeps a second `serve` or a `reset` ou
 | `store` | The generation, which `account reset` changes |
 | `account` | The account ID and whether another one was seen |
 | `chats` | Each chat's name, kind, and alias |
-| `notification_targets` | The notification whose reply action answers each chat |
 | `messages` | Each message by `seq` |
 | `files` | Each message's file: a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
 | `clients`, `chat_clients` | The clients that `serve` declared, and each chat's client with its `seq` |
 | `outbox` | Each reply, its client, key, state, and expiry |
+
+`chat.notification` adds its own tables:
+
+| Table | Holds |
+| --- | --- |
 | `cursor` | The last notification `seq` of the owner's session that is stored |
+| `notification_targets` | The notification whose reply action answers each chat |
+| `sendable` | A view of the chats in `notification_targets` |
