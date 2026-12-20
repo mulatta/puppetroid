@@ -7,7 +7,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   chmod -R u+w spec
   cd spec
   export HOME=$TMPDIR
-  for m in no_wait no_persist no_confirm chosen; do
+  for m in no_wait no_persist no_confirm chosen as_today; do
     quint test write_turn_test.qnt --main $m
   done
   quint run write_turn.qnt --main write_turn_2x2 --max-samples 2000 --max-steps 40 \

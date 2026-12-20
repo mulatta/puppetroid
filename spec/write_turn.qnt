@@ -1,29 +1,34 @@
 module write_turn {
   type Device = str
   type Adapter = str
+  type Holder = str
 
   const DEVICES: Set[Device]
   const ADAPTER_DEVICE: Adapter -> Device
+  const OPERATORS: Set[Holder]
+  const TURN_OPS: Set[str]
   const WAIT_FOR_OPS: bool
   const PERSIST_RETURNING: bool
   const CONFIRM_STOP: bool
 
   pure val ADAPTERS: Set[Adapter] = ADAPTER_DEVICE.keys()
+  pure val HOLDERS: Set[Holder] = ADAPTERS.union(OPERATORS)
 
   type AfterLease = ToIdle | ToHandoff
 
   type Turn =
     | Idle
     | Reconciling
-    | Leased(Adapter)
-    | Draining({ adapter: Adapter, then: AfterLease })
+    | Leased(Holder)
+    | Draining({ adapter: Holder, then: AfterLease })
+    | Shell
     | Handoff
     | Returning
 
   type DeviceState = {
     turn: Turn,
     connected: bool,
-    awaited: Set[Adapter],
+    awaited: Set[Holder],
     onPhone: int,
     unconfirmed: bool,
     restoreOp: bool,
@@ -31,6 +36,8 @@ module write_turn {
     reconcileOp: bool,
     operatorAttached: bool,
     owesReconcile: bool,
+    shellOp: bool,
+    outside: int,
   }
 
   var devices: Device -> DeviceState
@@ -46,9 +53,11 @@ module write_turn {
     reconcileOp: false,
     operatorAttached: false,
     owesReconcile: false,
+    shellOp: false,
+    outside: 0,
   }
 
-  pure def holder(t: Turn): Set[Adapter] = match t {
+  pure def holder(t: Turn): Set[Holder] = match t {
     | Leased(a) => Set(a)
     | Draining(x) => Set(x.adapter)
     | _ => Set()
@@ -59,10 +68,12 @@ module write_turn {
       + (if (s.restoreOp) 1 else 0)
       + (if (s.reconcileOp) 1 else 0)
       + (if (s.operatorAttached) 1 else 0)
+      + (if (s.shellOp) 1 else 0)
+      + s.outside
 
   pure def canWrite(s: DeviceState): bool = s.connected and not(s.unconfirmed)
 
-  pure def leaving(s: DeviceState, a: Adapter, after: AfterLease, wait: bool): DeviceState =
+  pure def leaving(s: DeviceState, a: Holder, after: AfterLease, wait: bool): DeviceState =
     if (wait) {
       { ...s, turn: Draining({ adapter: a, then: after }), owesRestore: after == ToIdle }
     }
@@ -82,25 +93,36 @@ module write_turn {
     else if (s.turn == Reconciling) { ...s, turn: Idle, reconcileOp: false }
     else { ...s, reconcileOp: false }
 
-  pure def canLeaseOpen(s: DeviceState): bool = s.turn == Idle
-  pure def applyLeaseOpen(s: DeviceState, a: Adapter): DeviceState = { ...s, turn: Leased(a) }
+  pure def mayLease(h: Holder, d: Device): bool =
+    if (ADAPTERS.contains(h)) ADAPTER_DEVICE.get(h) == d else OPERATORS.contains(h)
 
-  pure def canOpStart(s: DeviceState, a: Adapter): bool =
+  pure def canLeaseOpen(s: DeviceState): bool = s.turn == Idle
+  pure def applyLeaseOpen(s: DeviceState, a: Holder): DeviceState = { ...s, turn: Leased(a) }
+
+  pure def canOpStart(s: DeviceState, a: Holder): bool =
     s.turn == Leased(a) and s.canWrite() and not(s.awaited.contains(a))
-  pure def applyOpStart(s: DeviceState, a: Adapter): DeviceState =
+  pure def applyOpStart(s: DeviceState, a: Holder): DeviceState =
     { ...s, awaited: s.awaited.union(Set(a)), onPhone: s.onPhone + 1 }
 
-  pure def canOpEnd(s: DeviceState, a: Adapter): bool =
+  pure def canOpEnd(s: DeviceState, a: Holder): bool =
     s.awaited.contains(a) and s.connected
-  pure def applyOpEnd(s: DeviceState, a: Adapter): DeviceState =
+  pure def applyOpEnd(s: DeviceState, a: Holder): DeviceState =
     { ...s, awaited: s.awaited.exclude(Set(a)), onPhone: if (s.onPhone > 0) s.onPhone - 1 else 0 }
 
-  pure def canOpAbandon(s: DeviceState, a: Adapter): bool = s.awaited.contains(a)
-  pure def applyOpAbandon(s: DeviceState, a: Adapter, confirm: bool): DeviceState =
+  pure def canOpAbandon(s: DeviceState, a: Holder): bool = s.awaited.contains(a)
+  pure def applyOpAbandon(s: DeviceState, a: Holder, confirm: bool): DeviceState =
     { ...s, awaited: s.awaited.exclude(Set(a)), unconfirmed: confirm }
+
+  pure def canShellStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
+  pure def applyShellStart(s: DeviceState): DeviceState = { ...s, turn: Shell, shellOp: true }
+
+  pure def canShellEnd(s: DeviceState): bool = s.shellOp
+  pure def applyShellEnd(s: DeviceState): DeviceState =
+    { ...s, turn: if (s.turn == Shell) Idle else s.turn, shellOp: false }
 
   pure def canStopServer(s: DeviceState): bool =
     s.unconfirmed and s.connected and s.awaited == Set() and not(s.restoreOp) and not(s.reconcileOp)
+      and not(s.shellOp)
   pure def applyStopServer(s: DeviceState): DeviceState =
     { ...s, awaited: Set(), onPhone: 0, unconfirmed: false }
 
@@ -183,6 +205,8 @@ module write_turn {
       owesRestore: false,
       reconcileOp: false,
       operatorAttached: false,
+      shellOp: false,
+      outside: 0,
     }
   }
 
@@ -205,36 +229,55 @@ module write_turn {
     update(d, applyReconcileEnd(devices.get(d))),
   }
 
-  action leaseOpen(a: Adapter): bool = {
-    val d = ADAPTER_DEVICE.get(a)
-    all {
-      canLeaseOpen(devices.get(d)),
-      update(d, applyLeaseOpen(devices.get(d), a)),
-    }
+  action requestedRun(d: Device): bool =
+    if (TURN_OPS.contains("device.reconcile")) reconcileStart(d) else outsideStart(d)
+
+  action leaseOpenOn(h: Holder, d: Device): bool = all {
+    mayLease(h, d),
+    canLeaseOpen(devices.get(d)),
+    update(d, applyLeaseOpen(devices.get(d), h)),
   }
 
-  action opStart(a: Adapter): bool = {
-    val d = ADAPTER_DEVICE.get(a)
-    all {
-      canOpStart(devices.get(d), a),
-      update(d, applyOpStart(devices.get(d), a)),
-    }
+  action opStartOn(h: Holder, d: Device): bool = all {
+    canOpStart(devices.get(d), h),
+    update(d, applyOpStart(devices.get(d), h)),
   }
 
-  action opEnd(a: Adapter): bool = {
-    val d = ADAPTER_DEVICE.get(a)
-    all {
-      canOpEnd(devices.get(d), a),
-      update(d, applyOpEnd(devices.get(d), a)),
-    }
+  action opEndOn(h: Holder, d: Device): bool = all {
+    canOpEnd(devices.get(d), h),
+    update(d, applyOpEnd(devices.get(d), h)),
   }
 
-  action opAbandon(a: Adapter): bool = {
-    val d = ADAPTER_DEVICE.get(a)
-    all {
-      canOpAbandon(devices.get(d), a),
-      update(d, applyOpAbandon(devices.get(d), a, CONFIRM_STOP)),
+  action opAbandonOn(h: Holder, d: Device): bool = all {
+    canOpAbandon(devices.get(d), h),
+    update(d, applyOpAbandon(devices.get(d), h, CONFIRM_STOP)),
+  }
+
+  action leaseOpen(a: Adapter): bool = leaseOpenOn(a, ADAPTER_DEVICE.get(a))
+  action opStart(a: Adapter): bool = opStartOn(a, ADAPTER_DEVICE.get(a))
+  action opEnd(a: Adapter): bool = opEndOn(a, ADAPTER_DEVICE.get(a))
+  action opAbandon(a: Adapter): bool = opAbandonOn(a, ADAPTER_DEVICE.get(a))
+
+  action shellStart(d: Device): bool =
+    if (TURN_OPS.contains("device.shell")) all {
+      canShellStart(devices.get(d)),
+      update(d, applyShellStart(devices.get(d))),
     }
+    else outsideStart(d)
+
+  action shellEnd(d: Device): bool = all {
+    canShellEnd(devices.get(d)),
+    update(d, applyShellEnd(devices.get(d))),
+  }
+
+  action outsideStart(d: Device): bool = all {
+    devices.get(d).connected,
+    update(d, { ...devices.get(d), outside: devices.get(d).outside + 1 }),
+  }
+
+  action outsideEnd(d: Device): bool = all {
+    devices.get(d).outside > 0,
+    update(d, { ...devices.get(d), outside: devices.get(d).outside - 1 }),
   }
 
   action phoneFinishes(d: Device): bool = {
@@ -329,14 +372,19 @@ module write_turn {
   action step: bool = {
     nondet d = DEVICES.oneOf()
     nondet a = ADAPTERS.oneOf()
+    nondet h = HOLDERS.oneOf()
     any {
       reconcileStart(d),
+      requestedRun(d),
       returnRun(d),
       reconcileEnd(d),
-      leaseOpen(a),
-      opStart(a),
-      opEnd(a),
-      opAbandon(a),
+      leaseOpenOn(h, d),
+      opStartOn(h, d),
+      opEndOn(h, d),
+      opAbandonOn(h, d),
+      shellStart(d),
+      shellEnd(d),
+      outsideEnd(d),
       phoneFinishes(d),
       stopServer(d),
       restoreStart(d),
@@ -366,6 +414,8 @@ module write_turn {
       s.restoreOp implies s.turn.holder() != Set(),
       s.reconcileOp implies (s.turn == Reconciling or s.turn == Returning),
       s.operatorAttached implies s.turn == Handoff,
+      s.shellOp implies s.turn == Shell,
+      s.outside == 0,
     }
   })
 
@@ -385,9 +435,10 @@ module write_turn {
       strongFair(restoreEndConnected(d), devices),
       strongFair(drainDone(d), devices),
       strongFair(handoffEnd(d), devices),
+      strongFair(shellEnd(d), devices),
       weakFair(plug(d), devices),
+      HOLDERS.forall(h => strongFair(opAbandonOn(h, d), devices)),
     }),
-    ADAPTERS.forall(a => strongFair(opAbandon(a), devices)),
   }
 
   temporal returnsToIdle = progress implies DEVICES.forall(d =>
@@ -408,15 +459,22 @@ module write_turn {
     devices.get(d).onPhone > 0 and devices.get(d).awaited == Set()
   )
   val reachedRestore: bool = DEVICES.exists(d => devices.get(d).restoreOp)
+  val reachedOperatorWriteInLease: bool = DEVICES.exists(d =>
+    OPERATORS.exists(o => devices.get(d).turn == Leased(o) and devices.get(d).awaited.contains(o))
+  )
+  val reachedShell: bool = DEVICES.exists(d => devices.get(d).shellOp)
   val reachedUnpluggedHandoff: bool = DEVICES.exists(d =>
     devices.get(d).turn == Handoff and not(devices.get(d).connected)
   )
 }
 
 module write_turn_2x2 {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1", "d2"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
     CONFIRM_STOP = true,
@@ -424,9 +482,12 @@ module write_turn_2x2 {
 }
 
 module write_turn_1x2 {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
     CONFIRM_STOP = true,

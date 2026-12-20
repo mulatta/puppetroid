@@ -1,7 +1,10 @@
 module no_wait {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = false,
     PERSIST_RETURNING = true,
     CONFIRM_STOP = true,
@@ -25,9 +28,12 @@ module no_wait {
 }
 
 module no_persist {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = false,
     CONFIRM_STOP = true,
@@ -43,9 +49,12 @@ module no_persist {
 }
 
 module no_confirm {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
     CONFIRM_STOP = false,
@@ -69,6 +78,17 @@ module no_confirm {
       .then(opStart("a1"))
       .expect(not(oneWriter))
 
+  run abandonedOpMeetsShellTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreFail("d1"))
+      .then(drainDone("d1"))
+      .then(shellStart("d1"))
+      .expect(not(oneWriter))
+
   run abandonedOpMeetsRestoreTest =
     init
       .then(leaseOpen("a1"))
@@ -88,9 +108,12 @@ module no_confirm {
 }
 
 module chosen {
+  import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
     CONFIRM_STOP = true,
@@ -254,4 +277,124 @@ module chosen {
       .then(plug("d1"))
       .then(stopServer("d1"))
       .fail()
+
+  run shellEndsInIdleTest =
+    init
+      .then(shellStart("d1"))
+      .then(shellEnd("d1"))
+      .expect(devices.get("d1").turn == Idle)
+
+  run operatorWritesInItsLeaseTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(opStartOn("o1", "d1"))
+      .expect(oneWriter and writersHoldTurn)
+
+  run shellWaitsForLeaseTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(shellStart("d1"))
+      .fail()
+
+  run shellWaitsForRunTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(shellStart("d1"))
+      .fail()
+
+  run leaseWaitsForShellTest =
+    init
+      .then(shellStart("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .fail()
+
+  run shellWaitsForStopTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreFail("d1"))
+      .then(drainDone("d1"))
+      .then(shellStart("d1"))
+      .fail()
+
+  run shellAfterStopTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreFail("d1"))
+      .then(drainDone("d1"))
+      .then(stopServer("d1"))
+      .then(shellStart("d1"))
+      .expect(oneWriter)
+
+  run requestedRunWaitsForLeaseTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(requestedRun("d1"))
+      .fail()
+
+  run operatorLeaseWaitsForAdapterTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .fail()
+
+  run adapterLeaseWaitsForOperatorTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(opStartOn("o1", "d1"))
+      .then(leaseOpen("a1"))
+      .fail()
+
+  run operatorLeaseRestoresLikeAnAdaptersTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(opStartOn("o1", "d1"))
+      .then(leaseClose("d1"))
+      .then(drainDone("d1"))
+      .fail()
+}
+
+module as_today {
+  import write_turn(
+    DEVICES = Set("d1"),
+    ADAPTER_DEVICE = Map("a1" -> "d1"),
+    OPERATORS = Set("o1"),
+    TURN_OPS = Set("device.reconcile", "lease.open"),
+    WAIT_FOR_OPS = true,
+    PERSIST_RETURNING = true,
+    CONFIRM_STOP = true,
+  ).* from "./write_turn"
+
+  run shellBesideLeaseOpTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(shellStart("d1"))
+      .expect(not(oneWriter))
+
+  run shellBesideOperatorLeaseOpTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(opStartOn("o1", "d1"))
+      .then(shellStart("d1"))
+      .expect(not(oneWriter))
+
+  run shellBesideRunTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(shellStart("d1"))
+      .expect(not(oneWriter))
+
+  run shellBesideRestoreTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(shellStart("d1"))
+      .expect(not(oneWriter))
 }
