@@ -318,8 +318,10 @@ assert expect "operators"
         StandardInput
         StandardOutput
         StateDirectory
+        SyslogIdentifier
         ;
     };
+    polkit = operated.security.polkit.enable;
   }
   {
     config = [ "alice" ];
@@ -342,7 +344,9 @@ assert expect "operators"
       StandardInput = "socket";
       StandardOutput = "socket";
       StateDirectory = "puppetroid-invented";
+      SyslogIdentifier = "puppetroid-invented-cli";
     };
+    polkit = true;
   };
 assert expect "no operators"
   {
@@ -350,12 +354,14 @@ assert expect "no operators"
     units = lib.filter (lib.hasSuffix "-cli@") (lib.attrNames served.systemd.services);
     sockets = lib.filter (lib.hasPrefix "puppetroid") (lib.attrNames served.systemd.sockets);
     acl = served.systemd.services.puppetroid.serviceConfig ? ExecStartPost;
+    polkit = served.security.polkit.enable;
   }
   {
     config = [ ];
     units = [ ];
     sockets = [ ];
     acl = false;
+    polkit = false;
   };
 assert expect "an operator who is an adapter's user"
   (failed (machine {

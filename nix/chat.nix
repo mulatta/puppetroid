@@ -275,6 +275,7 @@ in
                 StandardInput = "socket";
                 StandardOutput = "socket";
                 StandardError = "journal";
+                SyslogIdentifier = "puppetroid-${name}-cli";
                 User = a.user;
                 Group = a.user;
                 StateDirectory = "puppetroid-${name}";
@@ -285,6 +286,24 @@ in
             }
           ) adapters
         );
+
+      security.polkit =
+        let
+          units = lib.mapAttrsToList (name: _: "puppetroid-${name}.service") adapters;
+        in
+        lib.mkIf (cfg.operators != [ ]) {
+          enable = true;
+          extraConfig = ''
+            polkit.addRule(function (action, subject) {
+              if (action.id == "org.freedesktop.systemd1.manage-units" &&
+                  subject.isInGroup("puppetroid-operators") &&
+                  ${builtins.toJSON units}.indexOf(action.lookup("unit")) >= 0 &&
+                  ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
+                return polkit.Result.YES;
+              }
+            });
+          '';
+        };
 
       systemd.sockets = lib.mkIf (cfg.operators != [ ]) (
         lib.mapAttrs' (

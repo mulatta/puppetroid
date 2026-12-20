@@ -153,13 +153,50 @@ testers.runNixOSTest {
 
     with subtest("an operator runs the adapter's CLI, and the store stays the adapter's"):
         machine.succeed(as_user("alice", "puppetroid-invented chats list"))
-        machine.succeed(as_user("alice", "puppetroid-invented chats allow 1"))
+        machine.succeed(as_user("alice", "puppetroid-invented chats allow 5550100"))
         listed = machine.succeed(as_user("alice", "puppetroid-invented chats list"))
-        assert listed.split("\t")[:2] == ["1", "allowed"], listed
+        assert listed.split("\t")[:2] == ["5550100", "allowed"], listed
         owner = machine.succeed("stat -c '%U %a' /var/lib/puppetroid-invented/state.db").strip()
         assert owner == "puppetroid-invented 600", owner
         machine.fail(as_user("alice", "cat /var/lib/puppetroid-invented/state.db"))
         refused = machine.fail(as_user("mallory", "puppetroid-invented chats list 2>&1"))
         assert "puppetroid.operators" in refused, refused
+
+    with subtest("an operator restarts the adapter and resets its account"):
+        refused = machine.fail(as_user("alice", "puppetroid-invented account reset 2>&1"))
+        assert "Stop it" in refused, refused
+        machine.succeed(as_user("alice", "systemctl restart puppetroid-invented.service"))
+        machine.wait_for_unit("puppetroid-invented.service")
+        machine.succeed(as_user("alice", "systemctl stop puppetroid-invented.service"))
+        reset = machine.succeed(as_user("alice", "puppetroid-invented account reset"))
+        assert reset.split() == ["5550100"], reset
+        listed = machine.succeed(as_user("alice", "puppetroid-invented chats list"))
+        assert listed == "", listed
+        machine.succeed(as_user("alice", "systemctl start puppetroid-invented.service"))
+        machine.wait_for_unit("puppetroid-invented.service")
+
+    with subtest("an operator controls no other unit, and a user who is no operator not the adapter"):
+        for unit in ["puppetroid.service", "emulator.service", "puppetroid-invented-cli.socket"]:
+            refused = machine.fail(as_user("alice", f"systemctl --no-ask-password stop {unit} 2>&1"))
+            assert "Access denied" in refused or "authentication required" in refused, refused
+        machine.fail(as_user("alice", "systemctl --no-ask-password kill puppetroid-invented.service"))
+        machine.fail(as_user("mallory", "systemctl --no-ask-password stop puppetroid-invented.service"))
+        machine.succeed("systemctl is-active puppetroid.service emulator.service puppetroid-invented.service puppetroid-invented-cli.socket")
+
+    with subtest("the relay logs each command of an operator without its arguments"):
+        logged = "journalctl -t puppetroid-invented-cli -o cat"
+        machine.wait_until_succeeds(f"test $({logged} | wc -l) -ge 6")
+        records = [json.loads(line) for line in machine.succeed(logged).splitlines()]
+        uid = int(alice)
+        assert records == [
+            {"uid": uid, "command": "chats list", "status": 0},
+            {"uid": uid, "command": "chats allow", "status": 0},
+            {"uid": uid, "command": "chats list", "status": 0},
+            {"uid": uid, "command": "account reset", "status": 1},
+            {"uid": uid, "command": "account reset", "status": 0},
+            {"uid": uid, "command": "chats list", "status": 0},
+        ], records
+        units = machine.succeed("journalctl -u 'puppetroid-invented-cli*' -o cat")
+        assert "5550100" not in units, units
   '';
 }
