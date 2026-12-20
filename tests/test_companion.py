@@ -96,6 +96,17 @@ class Link(OwnerSocket):
         phone.hello(token="wrong")
         self.assertTrue(await phone.closed())
 
+    async def test_a_peer_without_the_token_feeds_no_adapter(self):
+        messenger = await self.subscribed()
+        phone = await self.companion.phone()
+        phone.hello(token="guessed")
+        phone.post(MSG, "posed")
+        self.assertTrue(await phone.closed())
+        real = await self.up()
+        real.post(MSG, "real")
+        self.assertEqual((await messenger.event())["text"], "real")
+        self.assertEqual(messenger.pending(), 0)
+
     async def test_each_connection_gets_a_new_token(self):
         first = await self.companion.phone()
         first.hello(token="wrong")

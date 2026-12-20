@@ -13,6 +13,7 @@ from fakecompanion import FakeCompanion, Phone
 
 from puppetroid import companion
 from puppetroid.config import MediaLimits
+from puppetroid.reconcile import CommandFailed
 
 CONTRACT = json.loads(
     (Path(__file__).resolve().parents[1] / "wire" / "companion.json").read_text()
@@ -158,13 +159,28 @@ class FakeDevice:
         self.client.connect(self.reversed[1].removeprefix("localfilesystem:"))
 
 
+class Squatted(FakeDevice):
+    def reverse(self, remote: str, local: str) -> None:
+        raise CommandFailed("adb: error: cannot bind listener: Address already in use")
+
+
 class Broadcast(unittest.IsolatedAsyncioTestCase):
-    async def test_the_owner_wakes_the_companion_as_the_contract_says(self):
-        device = FakeDevice()
+    def on(self, device: FakeDevice) -> None:
         self.addCleanup(device.client.close)
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
         self.enterContext(mock.patch.object(companion, "connect", lambda name: device))
+
+    async def test_a_reverse_that_fails_sends_no_token(self):
+        device = Squatted()
+        self.on(device)
+        with self.assertRaises(CommandFailed):
+            await companion.open_companion("phone", "t0ken")
+        self.assertEqual(device.broadcast, ())
+
+    async def test_the_owner_wakes_the_companion_as_the_contract_says(self):
+        device = FakeDevice()
+        self.on(device)
         accepted = await companion.open_companion("phone", "t0ken")
         accepted.close()
         command, rest = device.broadcast[:4], device.broadcast[4:]
