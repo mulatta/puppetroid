@@ -26,6 +26,7 @@ SERIAL = "TESTSERIAL01"
 APP = "org.example.app"
 CAMERA = "android.permission.CAMERA"
 TOKEN = "a-token-made-for-this-test"
+SECRET = "fedcba9876543210fedcba9876543210"
 WAIT_BOOTED = 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
 
 
@@ -158,9 +159,12 @@ class Wakes(FakeAdb):
 
 
 class Link(unittest.IsolatedAsyncioTestCase):
-    async def test_the_token_that_wakes_the_companion_reaches_neither_sink(self):
+    async def test_the_token_and_the_address_of_a_link_reach_neither_sink(self):
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
+        self.enterContext(
+            mock.patch.object(companion.secrets, "token_hex", return_value=SECRET)
+        )
         credentials(self, {"serial-phone": SERIAL})
         client = socket.socket(socket.AF_UNIX)
         self.addCleanup(client.close)
@@ -174,11 +178,15 @@ class Link(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [argv[0] for argv in commands], ["get-state", "reverse", "shell", "reverse"]
         )
+        hidden = recorded.audit.hash(f"localabstract:puppetroid-{SECRET}")
+        self.assertEqual(commands[1][1], hidden)
         self.assertIn(recorded.audit.hash(TOKEN), commands[2])
+        self.assertIn(hidden, commands[2])
+        self.assertEqual(commands[3], ["reverse", "--remove", hidden])
         data = written()
         self.assertIn(b"broadcast", data)
-        self.assertNotIn(TOKEN.encode(), data)
-        self.assertNotIn(SERIAL.encode(), data)
+        for value in (TOKEN, SECRET, SERIAL):
+            self.assertNotIn(value.encode(), data)
 
 
 if __name__ == "__main__":

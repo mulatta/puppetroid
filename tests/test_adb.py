@@ -60,6 +60,7 @@ class AdbCommands(unittest.TestCase):
 
     def test_each_entry_point_records_each_command_once(self):
         output = self.enterContext(tempfile.TemporaryFile())
+        hidden = self.recorded.audit.hash("localabstract:a")
         for entry, call, argv, status in (
             (
                 "shell",
@@ -89,13 +90,13 @@ class AdbCommands(unittest.TestCase):
             (
                 "reverse",
                 lambda: self.adb.reverse("localabstract:a", "localfilesystem:/r/a"),
-                ["reverse", "localabstract:a", "localfilesystem:/r/a"],
+                ["reverse", hidden, "localfilesystem:/r/a"],
                 0,
             ),
             (
                 "unreverse",
                 lambda: self.adb.unreverse("localabstract:a"),
-                ["reverse", "--remove", "localabstract:a"],
+                ["reverse", "--remove", hidden],
                 0,
             ),
             (

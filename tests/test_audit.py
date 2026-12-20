@@ -30,6 +30,9 @@ from puppetroid.owner import open_audit
 KEY = b"a host secret"
 NUMBER = "+15550100123"
 TEXT = "meet me at the north gate"
+TOKEN = "a-token-made-for-this-test"
+ADDRESS = "localabstract:puppetroid-0123456789abcdef0123456789abcdef"
+RECEIVER = "org.example.companion/.Receiver"
 
 
 def at(year: int, month: int, day: int = 1) -> float:
@@ -401,6 +404,58 @@ class PrivateArgs(unittest.TestCase):
             if callable(value) and not name.startswith("_")
         }
         self.assertEqual(entries, set(audit.ADB))
+
+    def test_a_broadcast_hides_its_token_and_address_in_any_order(self):
+        hidden = self.audit.command(
+            "shell_stdin",
+            [
+                "shell",
+                "am",
+                "broadcast",
+                "--es",
+                "address",
+                ADDRESS,
+                "-n",
+                RECEIVER,
+                "--es",
+                "note",
+                "token",
+                "--es",
+                "token",
+                TOKEN,
+            ],
+        )
+        self.assertEqual(
+            hidden,
+            [
+                "shell",
+                "am",
+                "broadcast",
+                "--es",
+                "address",
+                self.audit.hash(ADDRESS),
+                "-n",
+                RECEIVER,
+                "--es",
+                "note",
+                "token",
+                "--es",
+                "token",
+                self.audit.hash(TOKEN),
+            ],
+        )
+
+    def test_the_reverse_of_a_link_hides_its_address(self):
+        local = "localfilesystem:/run/companion/0123.sock"
+        hidden = self.audit.hash(ADDRESS)
+        self.assertEqual(
+            self.audit.command("reverse", ["reverse", ADDRESS, local]),
+            ["reverse", hidden, local],
+        )
+        self.assertEqual(
+            self.audit.command("unreverse", ["reverse", "--remove", ADDRESS]),
+            ["reverse", "--remove", hidden],
+        )
 
     def test_a_private_value_is_a_keyed_hash_that_names_it_alone(self):
         args = self.audit.args("sms.send", {"address": NUMBER, "text": TEXT})

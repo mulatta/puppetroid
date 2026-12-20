@@ -68,15 +68,17 @@ ARGS: dict[str, dict[str, Arg]] = {
     "phone.shell": {"argv": PLAIN},
 }
 
-ADB: dict[str, Arg] = {
+type Rules = tuple[Arg, ...] | dict[str, Arg]
+
+ADB: dict[str, Arg | tuple[Arg, ...]] = {
     "shell": COMMAND,
     "run_shell": COMMAND,
     "shell_stdin": COMMAND,
     "spawn": COMMAND,
     "install": PLAIN,
     "wait_booted": PLAIN,
-    "reverse": PLAIN,
-    "unreverse": PLAIN,
+    "reverse": (PRIVATE, PLAIN),
+    "unreverse": (PLAIN, PRIVATE),
     "push": PLAIN,
     "forward": PLAIN,
     "unforward": PLAIN,
@@ -84,10 +86,10 @@ ADB: dict[str, Arg] = {
     "problem": PLAIN,
 }
 
-COMMANDS: dict[tuple[str, ...], tuple[Arg, ...]] = {
+COMMANDS: dict[tuple[str, ...], Rules] = {
     ("cmd", "wifi", "add-suggestion"): (PRIVATE, PLAIN, PRIVATE),
     ("cmd", "wifi", "remove-suggestion"): (PRIVATE,),
-    ("am", "broadcast", "-n"): (PLAIN, PLAIN, PLAIN, PRIVATE),
+    ("am", "broadcast"): {"token": PRIVATE, "address": PRIVATE},
 }
 
 SHOWN = frozenset({"res_id", "class", "package", "index"})
@@ -273,19 +275,28 @@ class Audit:
         return kept
 
     def command(self, entry: str, argv: Sequence[str]) -> list[str]:
-        if ADB[entry] is PLAIN:
-            return list(argv)
+        rule = ADB[entry]
         verb, *words = argv
+        if isinstance(rule, tuple):
+            return [verb, *self._words(rule, words)]
+        if rule is PLAIN:
+            return list(argv)
         for size in range(len(words), 0, -1):
             rules = COMMANDS.get(tuple(words[:size]))
             if rules is not None:
-                rest = words[size:]
-                kept = [
-                    self.hash(word) if n < len(rules) and rules[n] is PRIVATE else word
-                    for n, word in enumerate(rest)
-                ]
-                return [verb, *words[:size], *kept]
+                return [verb, *words[:size], *self._words(rules, words[size:])]
         return list(argv)
+
+    def _words(self, rules: Rules, words: Sequence[str]) -> list[str]:
+        if isinstance(rules, dict):
+            private = {
+                n + 2
+                for n in range(len(words) - 2)
+                if words[n] == "--es" and rules.get(words[n + 1]) is PRIVATE
+            }
+        else:
+            private = {n for n, rule in enumerate(rules) if rule is PRIVATE}
+        return [self.hash(w) if n in private else w for n, w in enumerate(words)]
 
     def _selector(self, value: object) -> object:
         steps: list[dict[str, Any]] = []
