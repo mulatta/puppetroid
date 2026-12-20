@@ -27,7 +27,7 @@ from typing import Any
 
 from . import credential
 from .adb import PhoneGone, connect, reached
-from .audit import Audit, Journal, LeaseRecord, Ledger, RunRecord
+from .audit import SCOPE, Audit, Journal, LeaseRecord, Ledger, RunRecord, Scope
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Reason, paths
@@ -340,7 +340,7 @@ class Owner:
             longest = self.lease_timeouts.get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {party.adapter} for {party.timeout} s")
-            self.audit.record(
+            party.opened = self.audit.record(
                 LeaseRecord(
                     f"adapter:{party.adapter}", name, "opened", timeout=party.timeout
                 )
@@ -387,8 +387,8 @@ class Owner:
         if self.turns[name].end(lease, why):
             log(f"{name}: lease of {lease.adapter} ended: {why}")
             peer = f"adapter:{lease.adapter}"
-            self.audit.record(LeaseRecord(peer, name, "ended", why=why))
-            self._hold(name, self._drain(lease))
+            ended = self.audit.record(LeaseRecord(peer, name, "ended", why=why))
+            self._hold(name, self._drain(lease, ended))
 
     async def op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
         op = asyncio.create_task(self._op(lease, work))
@@ -399,6 +399,8 @@ class Owner:
     async def _op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
         turn = self.turns[lease.device]
         server = self.servers[lease.device]
+        scope = SCOPE.get()
+        SCOPE.set(Scope(self.audit, lease.opened, None if scope is None else scope.ids))
         async with lease.ops:
             turn.require(lease)
             while not turn.serving:
@@ -444,7 +446,8 @@ class Owner:
             await self._write(self.servers[name].stop)
             turn.server_stopped(connection)
 
-    async def _drain(self, lease: Lease) -> None:
+    async def _drain(self, lease: Lease, ended: int) -> None:
+        SCOPE.set(Scope(self.audit, ended))
         name = lease.device
         turn = self.turns[name]
         async with lease.ops:
@@ -521,7 +524,7 @@ class Owner:
             return
         started = time.monotonic()
         findings: int | None = None
-        self.audit.record(RunRecord(name, "start"))
+        SCOPE.set(Scope(self.audit, self.audit.record(RunRecord(name, "start"))))
         try:
             with contextlib.suppress(Stopping):
                 ran = await self._run_once(name)
@@ -649,6 +652,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     runtime = Path(os.environ["RUNTIME_DIRECTORY"])
     state = Path(os.environ["STATE_DIRECTORY"])
     owner = Owner(config, state, audit=open_audit(state))
+    SCOPE.set(Scope(owner.audit))
     if not owner.load():
         return 1
     adapters = await listen(owner, runtime / "owner.sock")

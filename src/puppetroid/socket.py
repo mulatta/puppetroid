@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
-from .audit import MAX_REF, MaintenanceRecord, OpRecord, summary
+from .audit import MAX_REF, SCOPE, MaintenanceRecord, OpRecord, Scope, summary
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY
 from .model import Finding, Reason
@@ -194,18 +194,21 @@ class Connection:
 
     async def handle(self, request: Message) -> None:
         started = time.monotonic()
+        ran: list[int] = []
+        SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
             response = await self.answer(request)
         except BaseException as e:
             gone = "cancelled" if isinstance(e, asyncio.CancelledError) else None
-            self.record(request, gone or f"error: {type(e).__name__}", None, started)
+            failed = gone or f"error: {type(e).__name__}"
+            self.record(request, failed, None, started, ran)
             raise
         line = encode(response)
         if len(line) > MAX_RESPONSE:
             error = f"the result is over the {MAX_RESPONSE} bytes of a line"
             response = {"id": response["id"], "ok": False, "error": error}
             line = encode(response)
-        self.record(request, *summary(response), started)
+        self.record(request, *summary(response), started, ran)
         self.writer.write(line)
 
     async def answer(self, request: Message) -> Message:
@@ -227,7 +230,12 @@ class Connection:
         return {"id": id, "ok": True, "result": result}
 
     def record(
-        self, request: Message, result: str, count: int | None, started: float
+        self,
+        request: Message,
+        result: str,
+        count: int | None,
+        started: float,
+        ran: list[int] | None = None,
     ) -> None:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
@@ -245,6 +253,7 @@ class Connection:
                 result=result if known or name is None else "error: unknown op",
                 ms=round((time.monotonic() - started) * 1000),
                 count=count,
+                adb=tuple(ran) if ran else None,
             )
         )
 

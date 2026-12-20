@@ -35,6 +35,7 @@ class Lease:
     used: bool = False
     expires: float = math.inf
     timer: asyncio.TimerHandle | None = None
+    opened: int | None = None
 
 
 TIMED_OUT = "the lease timed out"

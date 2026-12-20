@@ -6,8 +6,10 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
@@ -27,9 +29,10 @@ class Arg(Enum):
     TEXT = "text"
     SELECTOR = "selector"
     COUNT = "count"
+    COMMAND = "command"
 
 
-PLAIN, PRIVATE, TEXT, SELECTOR, COUNT = Arg
+PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, COMMAND = Arg
 
 ARGS: dict[str, dict[str, Arg]] = {
     "hello": {"adapter": PLAIN, "protocol": PLAIN},
@@ -65,6 +68,28 @@ ARGS: dict[str, dict[str, Arg]] = {
     "phone.shell": {"argv": PLAIN},
 }
 
+ADB: dict[str, Arg] = {
+    "shell": COMMAND,
+    "run_shell": COMMAND,
+    "shell_stdin": COMMAND,
+    "spawn": COMMAND,
+    "install": PLAIN,
+    "wait_booted": PLAIN,
+    "reverse": PLAIN,
+    "unreverse": PLAIN,
+    "push": PLAIN,
+    "forward": PLAIN,
+    "unforward": PLAIN,
+    "set_panel": PLAIN,
+    "problem": PLAIN,
+}
+
+COMMANDS: dict[tuple[str, ...], tuple[Arg, ...]] = {
+    ("cmd", "wifi", "add-suggestion"): (PRIVATE, PLAIN, PRIVATE),
+    ("cmd", "wifi", "remove-suggestion"): (PRIVATE,),
+    ("am", "broadcast", "-n"): (PLAIN, PLAIN, PLAIN, PRIVATE),
+}
+
 SHOWN = frozenset({"res_id", "class", "package", "index"})
 HIDDEN = frozenset({"text", "desc"})
 
@@ -80,6 +105,7 @@ class OpRecord:
     result: str
     ms: int
     count: int | None = None
+    adb: Sequence[int] | None = None
 
 
 @dataclass(frozen=True)
@@ -115,7 +141,17 @@ class RunRecord:
     ms: int | None = None
 
 
-type Record = OpRecord | LeaseRecord | LinkRecord | RunRecord
+@dataclass(frozen=True)
+class AdbRecord:
+    kind: ClassVar[str] = "adb"
+    device: str
+    argv: Sequence[str]
+    status: int | str
+    ms: int
+    parent: int | None = None
+
+
+type Record = OpRecord | LeaseRecord | LinkRecord | RunRecord | AdbRecord
 type Sink = Callable[[str, float], None]
 type Last = tuple[int, str | None]
 
@@ -173,6 +209,7 @@ class Audit:
         self.id, self.prev = last
         self.clock = clock
         self.log = log
+        self.lock = threading.Lock()
 
     def hash(self, value: object) -> str:
         data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
@@ -200,6 +237,21 @@ class Audit:
                     kept[name] = len(value) if isinstance(value, list) else None
         return kept
 
+    def command(self, entry: str, argv: Sequence[str]) -> list[str]:
+        if ADB[entry] is PLAIN:
+            return list(argv)
+        verb, *words = argv
+        for size in range(len(words), 0, -1):
+            rules = COMMANDS.get(tuple(words[:size]))
+            if rules is not None:
+                rest = words[size:]
+                kept = [
+                    self.hash(word) if n < len(rules) and rules[n] is PRIVATE else word
+                    for n, word in enumerate(rest)
+                ]
+                return [verb, *words[:size], *kept]
+        return list(argv)
+
     def _selector(self, value: object) -> object:
         steps: list[dict[str, Any]] = []
         while isinstance(value, dict):
@@ -215,21 +267,45 @@ class Audit:
             inner = step
         return inner
 
-    def record(self, record: Record) -> None:
-        now = round(self.clock(), 3)
-        self.id += 1
+    def record(self, record: Record) -> int:
         fields = {k: v for k, v in asdict(record).items() if v is not None}
-        line = json.dumps(
-            {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
-            | fields,
-            separators=(",", ":"),
-        )
-        self.prev = chained(line.encode())
-        for sink in self.sinks:
-            try:
-                sink(line, now)
-            except OSError as e:
-                self.log(f"audit record {self.id} was not written: {e}")
+        with self.lock:
+            now = round(self.clock(), 3)
+            self.id += 1
+            line = json.dumps(
+                {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
+                | fields,
+                separators=(",", ":"),
+            )
+            self.prev = chained(line.encode())
+            for sink in self.sinks:
+                try:
+                    sink(line, now)
+                except OSError as e:
+                    self.log(f"audit record {self.id} was not written: {e}")
+            return self.id
+
+
+@dataclass(frozen=True)
+class Scope:
+    audit: Audit
+    parent: int | None = None
+    ids: list[int] | None = None
+
+
+SCOPE: ContextVar[Scope | None] = ContextVar("SCOPE", default=None)
+
+
+def ran(
+    device: str, entry: str, argv: Sequence[str], status: int | str, ms: int
+) -> None:
+    scope = SCOPE.get()
+    if scope is None:
+        return
+    argv = scope.audit.command(entry, argv)
+    id = scope.audit.record(AdbRecord(device, argv, status, ms, scope.parent))
+    if scope.ids is not None:
+        scope.ids.append(id)
 
 
 def _month(at: float) -> str:

@@ -1,0 +1,137 @@
+import contextlib
+import io
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from credentials import credentials
+from fakeadb import FakeAdb
+from fakephone import FakeApp, FakePhone
+from fakeserver import FakeServer
+from recorded import Recorded
+from test_lease import OnePhone
+
+from puppetroid import companion
+from puppetroid.owner import Owner, press_home
+from puppetroid.phone import start_app
+
+SERIAL = "TESTSERIAL01"
+APP = "org.example.app"
+CAMERA = "android.permission.CAMERA"
+TOKEN = "a-token-made-for-this-test"
+WAIT_BOOTED = 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+
+
+class Run(unittest.IsolatedAsyncioTestCase):
+    async def test_a_grant_is_recorded_with_its_package_and_permission_in_its_run(
+        self,
+    ):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config.json"
+        device = {"permissions": {APP: {CAMERA: "grant"}}}
+        config.write_text(json.dumps({"version": 1, "devices": {"phone": device}}))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        credentials(self, {"serial-phone": SERIAL})
+        phone = FakePhone(apps={APP: FakeApp(3, runtime={CAMERA: False})})
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(phone)))
+        recorded = Recorded()
+        owner = Owner(
+            config,
+            root / "state",
+            server=FakeServer,
+            boot=lambda name: None,
+            audit=recorded.audit,
+        )
+        owner.load()
+        owner.on_devices({SERIAL: "device"})
+        await owner.settle()
+        start, end = recorded.records("run")
+        commands = recorded.records("adb")
+        grant = ["shell", "pm", "grant", "--user", "0", APP, CAMERA]
+        [granted] = [r for r in commands if r["argv"] == grant]
+        self.assertEqual((granted["device"], granted["status"]), ("phone", 0))
+        self.assertEqual({r["parent"] for r in commands}, {start["id"]})
+        self.assertTrue(all(start["id"] < r["id"] < end["id"] for r in commands))
+        self.assertTrue(phone.apps[APP].runtime[CAMERA])
+
+
+class Lease(OnePhone):
+    async def test_an_op_and_the_end_of_its_lease_record_their_commands(self):
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.owner.launch = start_app
+        self.owner.home = press_home
+        adapter = await self.leased()
+        await adapter.call("app.start", package=APP)
+        await adapter.call("lease.close")
+        await self.owner.settle()
+        opened, ended = self.recorded.records("lease")
+        [op] = [r for r in self.recorded.records("op") if r.get("op") == "app.start"]
+        commands = self.recorded.records("adb")
+        by_op = [r for r in commands if r["id"] in op["adb"]]
+        self.assertEqual(
+            [r["argv"][:4] for r in by_op],
+            [["get-state"], ["shell", "cmd", "package", "resolve-activity"]],
+        )
+        self.assertEqual({r["parent"] for r in by_op}, {opened["id"]})
+        self.assertTrue(all(r["id"] < op["id"] for r in by_op))
+        after = [r["argv"] for r in commands if r.get("parent") == ended["id"]]
+        self.assertEqual(
+            after,
+            [
+                ["get-state"],
+                ["shell", WAIT_BOOTED],
+                ["shell", "input", "keyevent", "KEYCODE_HOME"],
+            ],
+        )
+        self.assertEqual(len(commands), len(by_op) + len(after))
+
+
+class Wakes(FakeAdb):
+    def __init__(self, client: socket.socket):
+        super().__init__()
+        self.client = client
+        self.local = ""
+
+    def __call__(
+        self, argv: list[str], *, input: str | None = None, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        args = argv[3:]
+        if args[0] == "reverse":
+            self.local = args[2].removeprefix("localfilesystem:")
+        if args == ["shell"]:
+            self.client.connect(self.local)
+        return super().__call__(argv, input=input, **kwargs)
+
+
+class Link(unittest.IsolatedAsyncioTestCase):
+    async def test_the_token_that_wakes_the_companion_reaches_neither_sink(self):
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
+        credentials(self, {"serial-phone": SERIAL})
+        client = socket.socket(socket.AF_UNIX)
+        self.addCleanup(client.close)
+        self.enterContext(mock.patch.object(subprocess, "run", Wakes(client)))
+        recorded = Recorded()
+        written = recorded.to_real_sinks(self)
+        with recorded.under():
+            accepted = await companion.open_companion("phone", TOKEN)
+        accepted.close()
+        commands = [r["argv"] for r in recorded.records("adb")]
+        self.assertEqual(
+            [argv[0] for argv in commands], ["get-state", "reverse", "shell", "reverse"]
+        )
+        self.assertIn(recorded.audit.hash(TOKEN), commands[2])
+        data = written()
+        self.assertIn(b"broadcast", data)
+        self.assertNotIn(TOKEN.encode(), data)
+        self.assertNotIn(SERIAL.encode(), data)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -283,7 +283,7 @@ class Companion:
         name: str,
         log: Callable[[str], None],
         changed: Callable[[], None] = lambda: None,
-        audit: Callable[[LinkRecord], None] = lambda record: None,
+        audit: Callable[[LinkRecord], object] = lambda record: None,
     ):
         self.name = name
         self.log = log

@@ -5,6 +5,8 @@ import io
 import json
 import socket
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from credentials import credentials
 
 from puppetroid import audit
 from puppetroid import socket as socket_module
+from puppetroid.adb import Adb
 from puppetroid.audit import (
     Audit,
     Journal,
@@ -162,6 +165,31 @@ class Chain(unittest.TestCase):
             recorder.record(RunRecord("phone", "start"))
         return [line.encode() for line in lines]
 
+    def test_records_from_many_threads_keep_one_chain(self):
+        lines: list[bytes] = []
+
+        def sink(line: str, at: float) -> None:
+            time.sleep(0.0001)
+            lines.append(line.encode())
+
+        recording = Audit(KEY, [sink])
+        together = threading.Barrier(8)
+
+        def record() -> None:
+            together.wait()
+            for _ in range(50):
+                recording.record(RunRecord("phone", "start"))
+
+        threads = [threading.Thread(target=record) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(
+            [json.loads(line)["id"] for line in lines], list(range(1, 401))
+        )
+        self.assertIsNone(verify(lines))
+
     def test_an_unchanged_chain_verifies(self):
         self.assertIsNone(verify(self.lines(5)))
 
@@ -183,6 +211,14 @@ class PrivateArgs(unittest.TestCase):
     def test_every_socket_op_has_a_row(self):
         missing = set(socket_module.OPS) - set(audit.ARGS)
         self.assertEqual(missing, set())
+
+    def test_every_adb_entry_point_has_a_row(self):
+        entries = {
+            name
+            for name, value in vars(Adb).items()
+            if callable(value) and not name.startswith("_")
+        }
+        self.assertEqual(entries, set(audit.ADB))
 
     def test_a_private_value_is_a_keyed_hash_that_names_it_alone(self):
         args = self.audit.args("sms.send", {"address": NUMBER, "text": TEXT})

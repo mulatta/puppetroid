@@ -13,13 +13,17 @@ from pathlib import Path
 from unittest import mock
 
 from fakephone import FakePhone
+from recorded import Recorded
 
 from puppetroid import adb as adb_module
 from puppetroid.adb import Adb, TimedOut
-from puppetroid.model import Desired, Finding
-from puppetroid.reconcile import CommandFailed, reconcile
+from puppetroid.model import AddWifi, Desired, Finding, RemoveWifi, WifiNetwork
+from puppetroid.reconcile import CommandFailed, apply, reconcile
 
 SERIAL = "TESTSERIAL01"
+SSID = "test-network"
+PASSPHRASE = "correct horse battery"
+WAIT_BOOTED = 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
 
 FAKE_ADB = """\
 import json
@@ -46,6 +50,142 @@ class AdbCommands(unittest.TestCase):
         path = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
         self.enterContext(mock.patch.dict(os.environ, {"PATH": path}))
         self.adb = Adb("phone", SERIAL)
+        self.recorded = Recorded()
+
+    def adb_records(self) -> list[dict]:
+        return [
+            {k: v for k, v in r.items() if k not in ("id", "time", "prev", "ms")}
+            for r in self.recorded.records("adb")
+        ]
+
+    def test_each_entry_point_records_each_command_once(self):
+        output = self.enterContext(tempfile.TemporaryFile())
+        for entry, call, argv, status in (
+            (
+                "shell",
+                lambda: self.adb.shell("pm", "grant", "--user", "0", "a.b", "a.B"),
+                ["shell", "pm", "grant", "--user", "0", "a.b", "a.B"],
+                0,
+            ),
+            (
+                "run_shell",
+                lambda: self.adb.run_shell(["sh", "-c", "exit 3"]),
+                ["shell", "sh", "-c", "exit 3"],
+                0,
+            ),
+            (
+                "shell_stdin",
+                lambda: self.adb.shell_stdin("cmd", "wifi", "list-suggestions"),
+                ["shell", "cmd", "wifi", "list-suggestions"],
+                0,
+            ),
+            (
+                "install",
+                lambda: self.adb.install(Path("/apks/app.apk")),
+                ["install", "-r", "--user", "0", "/apks/app.apk"],
+                0,
+            ),
+            ("wait_booted", self.adb.wait_booted, ["shell", WAIT_BOOTED], 0),
+            (
+                "reverse",
+                lambda: self.adb.reverse("localabstract:a", "localfilesystem:/r/a"),
+                ["reverse", "localabstract:a", "localfilesystem:/r/a"],
+                0,
+            ),
+            (
+                "unreverse",
+                lambda: self.adb.unreverse("localabstract:a"),
+                ["reverse", "--remove", "localabstract:a"],
+                0,
+            ),
+            (
+                "push",
+                lambda: self.adb.push("/apks/app.apk", "/data/local/tmp/app.apk"),
+                ["push", "/apks/app.apk", "/data/local/tmp/app.apk"],
+                0,
+            ),
+            (
+                "forward",
+                lambda: self.adb.forward("/r/f.sock", "localabstract:f"),
+                ["forward", "localfilesystem:/r/f.sock", "localabstract:f"],
+                0,
+            ),
+            (
+                "unforward",
+                lambda: self.adb.unforward("/r/f.sock"),
+                ["forward", "--remove", "localfilesystem:/r/f.sock"],
+                0,
+            ),
+            (
+                "spawn",
+                lambda: self.addCleanup(self.adb.spawn("echo started", output).wait),
+                ["shell", "echo started"],
+                "started",
+            ),
+            ("problem", self.adb.problem, ["get-state"], 0),
+        ):
+            with self.subTest(entry=entry):
+                self.recorded.lines.clear()
+                with self.recorded.under(parent=7):
+                    call()
+                self.assertEqual(
+                    self.adb_records(),
+                    [
+                        {
+                            "kind": "adb",
+                            "device": "phone",
+                            "argv": argv,
+                            "status": status,
+                            "parent": 7,
+                        }
+                    ],
+                )
+                self.assertIsInstance(self.recorded.records()[0]["ms"], int)
+
+    def test_a_failed_command_is_recorded_with_its_exit_status(self):
+        with self.recorded.under(), self.assertRaises(CommandFailed):
+            self.adb.shell("missing")
+        self.assertEqual(
+            self.adb_records(),
+            [
+                {
+                    "kind": "adb",
+                    "device": "phone",
+                    "argv": ["shell", "missing"],
+                    "status": 1,
+                }
+            ],
+        )
+
+    def test_a_wifi_network_reaches_neither_sink(self):
+        written = self.recorded.to_real_sinks(self)
+        network = WifiNetwork("wpa2", SSID, PASSPHRASE)
+        with self.recorded.under():
+            apply(self.adb, AddWifi("home", network))
+            apply(self.adb, RemoveWifi(SSID))
+        added, removed = (r["argv"] for r in self.recorded.records("adb"))
+        hidden = self.recorded.audit.hash(SSID)
+        self.assertEqual(
+            added,
+            [
+                "shell",
+                "cmd",
+                "wifi",
+                "add-suggestion",
+                hidden,
+                "wpa2",
+                self.recorded.audit.hash(PASSPHRASE),
+            ],
+        )
+        self.assertEqual(removed, ["shell", "cmd", "wifi", "remove-suggestion", hidden])
+        data = written()
+        self.assertIn(b"add-suggestion", data)
+        for value in (SSID, PASSPHRASE, SERIAL):
+            self.assertNotIn(value.encode(), data)
+
+    def test_without_an_audit_a_command_runs_and_leaves_no_record(self):
+        self.assertEqual(json.loads(self.adb.shell("true"))[2:], ["shell", "true"])
+        self.assertEqual(self.recorded.lines, [])
 
     def test_shell_arguments_survive_the_device_shell(self):
         value = "a b'c; $x"
@@ -70,8 +210,11 @@ class AdbCommands(unittest.TestCase):
     def test_a_command_past_its_timeout_fails_and_stops(self):
         self.enterContext(mock.patch.object(adb_module, "TIMEOUT", 0.5))
         started = time.monotonic()
-        with self.assertRaises(TimedOut) as raised:
+        with self.recorded.under(), self.assertRaises(TimedOut) as raised:
             self.adb.shell("slow")
+        [record] = self.recorded.records("adb")
+        self.assertEqual(record["status"], "timed out")
+        self.assertLess(record["ms"], 2000)
         self.assertGreater(time.monotonic() - started, 2.5)
         self.assertLess(time.monotonic() - started, 5)
         self.assertIn("timed out", str(raised.exception))
@@ -175,8 +318,18 @@ class Panel(unittest.TestCase):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
     def test_sends_the_display_power_message_and_leaves_no_forward(self):
-        Adb("phone", SERIAL).set_panel(False)
+        recorded = Recorded()
+        with recorded.under(parent=7):
+            Adb("phone", SERIAL).set_panel(False)
         entries = self.entries()
+        commands = [entry for entry in entries if isinstance(entry[0], str)]
+        records = recorded.records("adb")
+        self.assertEqual(
+            sorted(json.dumps(r["argv"]) for r in records),
+            sorted(json.dumps(command) for command in commands),
+        )
+        self.assertEqual([r["status"] for r in records], [0, "started", 0, 0])
+        self.assertEqual({r["parent"] for r in records}, {7})
         self.assertEqual(
             entries[0], ["push", str(self.jar), "/data/local/tmp/puppetroid-panel.jar"]
         )

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from . import credential
+from . import audit, credential
 from .model import Finding, Reason
 from .reconcile import USER, CommandFailed
 
@@ -40,16 +40,27 @@ def _left(deadline: float) -> float:
     return max(deadline - time.monotonic(), 0)
 
 
+def _ms(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
+
+
 @dataclass(frozen=True)
 class Adb:
     name: str
     serial: str
 
     def _run(
-        self, *args: str, timeout: float | None = None, stdin: str | None = None
+        self,
+        entry: str,
+        args: Sequence[str],
+        shown: Sequence[str] | None = None,
+        timeout: float | None = None,
+        stdin: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        shown = args if shown is None else shown
+        started = time.monotonic()
         try:
-            return subprocess.run(
+            result = subprocess.run(
                 ["adb", "-s", self.serial, *args],
                 check=False,
                 capture_output=True,
@@ -58,64 +69,102 @@ class Adb:
                 timeout=TIMEOUT if timeout is None else timeout,
             )
         except subprocess.TimeoutExpired as e:
+            audit.ran(self.name, entry, shown, "timed out", _ms(started))
             time.sleep(GRACE)
             raise TimedOut(f"{self.name}: adb {args[0]} timed out") from e
+        except BaseException as e:
+            audit.ran(
+                self.name, entry, shown, f"error: {type(e).__name__}", _ms(started)
+            )
+            raise
+        audit.ran(self.name, entry, shown, result.returncode, _ms(started))
+        return result
 
     def _check(
-        self, *args: str, timeout: float | None = None, stdin: str | None = None
+        self,
+        entry: str,
+        args: Sequence[str],
+        shown: Sequence[str] | None = None,
+        timeout: float | None = None,
+        stdin: str | None = None,
     ) -> str:
-        result = self._run(*args, timeout=timeout, stdin=stdin)
+        result = self._run(entry, args, shown, timeout, stdin)
         if result.returncode != 0:
             message = (result.stderr or result.stdout).strip()
             raise CommandFailed(message.replace(self.serial, self.name))
         return result.stdout
 
+    def _start(
+        self, entry: str, command: str, output: IO[bytes] | int
+    ) -> subprocess.Popen[bytes]:
+        argv = ("shell", command)
+        started = time.monotonic()
+        try:
+            process = subprocess.Popen(
+                ["adb", "-s", self.serial, *argv],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        except BaseException as e:
+            audit.ran(
+                self.name, entry, argv, f"error: {type(e).__name__}", _ms(started)
+            )
+            raise
+        audit.ran(self.name, entry, argv, "started", _ms(started))
+        return process
+
     def shell(self, *args: str) -> str:
-        return self._check("shell", shlex.join(args))
+        return self._check("shell", ("shell", shlex.join(args)), ("shell", *args))
 
     def run_shell(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        return self._run("shell", shlex.join(argv))
+        return self._run("run_shell", ("shell", shlex.join(argv)), ("shell", *argv))
 
     def shell_stdin(self, *args: str) -> str:
-        return self._check("shell", stdin=shlex.join(args) + "\n")
+        return self._check(
+            "shell_stdin", ("shell",), ("shell", *args), stdin=shlex.join(args) + "\n"
+        )
 
     def install(self, apk: Path) -> None:
-        self._check("install", "-r", "--user", USER, str(apk), timeout=INSTALL_TIMEOUT)
+        self._check(
+            "install",
+            ("install", "-r", "--user", USER, str(apk)),
+            timeout=INSTALL_TIMEOUT,
+        )
 
     def wait_booted(self) -> None:
         self._check(
-            "shell",
-            'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done',
+            "wait_booted",
+            (
+                "shell",
+                'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done',
+            ),
             timeout=INSTALL_TIMEOUT,
         )
 
     def reverse(self, remote: str, local: str) -> None:
-        self._check("reverse", remote, local)
+        self._check("reverse", ("reverse", remote, local))
 
     def unreverse(self, remote: str) -> None:
-        self._run("reverse", "--remove", remote, timeout=UNFORWARD_TIMEOUT)
+        self._run(
+            "unreverse", ("reverse", "--remove", remote), timeout=UNFORWARD_TIMEOUT
+        )
 
     def push(self, local: str, remote: str) -> None:
-        self._check("push", local, remote)
+        self._check("push", ("push", local, remote))
 
     def forward(self, path: str, remote: str) -> None:
-        self._check("forward", f"localfilesystem:{path}", remote)
+        self._check("forward", ("forward", f"localfilesystem:{path}", remote))
 
     def unforward(self, path: str) -> None:
         self._run(
-            "forward",
-            "--remove",
-            f"localfilesystem:{path}",
+            "unforward",
+            ("forward", "--remove", f"localfilesystem:{path}"),
             timeout=UNFORWARD_TIMEOUT,
         )
 
     def spawn(self, command: str, output: IO[bytes]) -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
-            ["adb", "-s", self.serial, "shell", command],
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-        )
+        return self._start("spawn", command, output)
 
     def set_panel(self, on: bool) -> None:
         jar = os.environ.get("PUPPETROID_SCRCPY_SERVER")
@@ -123,7 +172,7 @@ class Adb:
         if not jar or not version:
             raise CommandFailed("PUPPETROID_SCRCPY_SERVER and _VERSION are not set")
         deadline = time.monotonic() + PANEL_TIMEOUT
-        self._check("push", jar, PANEL_JAR, timeout=_left(deadline))
+        self._check("set_panel", ("push", jar, PANEL_JAR), timeout=_left(deadline))
         scid = f"{secrets.randbelow(1 << 31):08x}"
         command = shlex.join(
             [
@@ -145,12 +194,7 @@ class Adb:
         )
         with tempfile.TemporaryDirectory() as directory:
             path = f"{directory}/panel.sock"
-            server = subprocess.Popen(
-                ["adb", "-s", self.serial, "shell", command],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            server = self._start("set_panel", command, subprocess.DEVNULL)
             try:
                 with self._forwarded(path, f"localabstract:scrcpy_{scid}", deadline):
                     with self._control(path, deadline) as control:
@@ -176,13 +220,15 @@ class Adb:
         local = f"localfilesystem:{path}"
         remove = ("forward", "--remove", local)
         try:
-            self._check("forward", local, remote, timeout=_left(deadline))
+            self._check(
+                "set_panel", ("forward", local, remote), timeout=_left(deadline)
+            )
             yield
         except BaseException:
             with contextlib.suppress(CommandFailed, ValueError, OSError):
-                self._run(*remove, timeout=UNFORWARD_TIMEOUT)
+                self._run("set_panel", remove, timeout=UNFORWARD_TIMEOUT)
             raise
-        self._run(*remove, timeout=UNFORWARD_TIMEOUT)
+        self._run("set_panel", remove, timeout=UNFORWARD_TIMEOUT)
 
     def _control(self, path: str, deadline: float) -> socket.socket:
         while _left(deadline) > 0:
@@ -201,7 +247,7 @@ class Adb:
 
     def problem(self) -> Finding | None:
         try:
-            result = self._run("get-state")
+            result = self._run("problem", ("get-state",))
         except CommandFailed as e:
             return Finding("", Reason.DEVICE_GONE, detail=str(e))
         if result.returncode == 0 and result.stdout.strip() == "device":

@@ -1,12 +1,13 @@
+import contextlib
 import json
 import socket
 import tempfile
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
-from puppetroid.audit import Audit, Journal, Ledger
+from puppetroid.audit import SCOPE, Audit, Journal, Ledger, Scope
 
 KEY = b"a test host secret"
 
@@ -22,6 +23,14 @@ class Recorded:
     def records(self, kind: str | None = None) -> list[dict[str, Any]]:
         records = [json.loads(line) for line in self.lines]
         return [r for r in records if kind is None or r["kind"] == kind]
+
+    @contextlib.contextmanager
+    def under(self, parent: int | None = None) -> Generator[None]:
+        token = SCOPE.set(Scope(self.audit, parent))
+        try:
+            yield
+        finally:
+            SCOPE.reset(token)
 
     def to_real_sinks(self, case: unittest.TestCase) -> Callable[[], bytes]:
         directory = Path(case.enterContext(tempfile.TemporaryDirectory()))
