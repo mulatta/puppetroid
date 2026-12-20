@@ -2,9 +2,10 @@
 
 At the end, an operator drives a phone from a script on their own machine, and
 an agent drives it through MCP, and both go through the owner's ops as an
-adapter does: each call is one op and one audit record, inside a lease or against the screen it read. The owner
-runs no one's code. The ops are a written contract with a version, and a model
-checks that writes to one device never overlap, whoever sends them.
+adapter does: each call is one op and one audit record, inside a lease or
+against the screen it read. The owner runs no one's code. The ops are a
+written contract with a version, and a model checks that writes to one device
+never overlap, whoever sends them.
 
 ```text
  operator: puppetroid run ──┐
