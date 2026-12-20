@@ -846,8 +846,8 @@ and does these things:
   declares `notifications`, or that declares `sms`, and opens it again after
   it breaks.
 - Writes each device's `status.json`.
-- Records each request on its socket, each lease, each companion link, and
-  each reconcile run. See [The audit](#the-audit).
+- Records each request on its socket, each lease, each companion link, each
+  reconcile run, and each adb command it runs. See [The audit](#the-audit).
 
 ### The socket
 
@@ -1847,17 +1847,18 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, or `run` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `run`, or `adb` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
 | Kind | When | Fields |
 | --- | --- | --- |
-| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count` |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb` |
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops) | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
+| `adb` | An adb command that the owner ran ends, or a long-running one starts | `device`, `argv`, `status`, `ms`, `parent` |
 
 The fields of an `op` record:
 
@@ -1892,6 +1893,43 @@ The fields of an `op` record:
   number of rows of `sms.read`. What a read returned is never recorded, and
   neither is the output of `phone.shell`.
 - `ms` is the time from the request to its answer.
+- `adb` lists the ids of the `adb` records of the commands that the op ran,
+  such as the start of the uiautomator server or the commands of
+  `app.start`. The op record comes after them, because it is written when
+  the op ends.
+
+The fields of an `adb` record:
+
+- `argv` is the command after `adb -s <serial>`, so the serial is never
+  recorded. A shell command is recorded as its words before the owner joins
+  them into one line for the phone's shell, and a command that the owner
+  writes to the shell's standard input, which keeps a Wi-Fi passphrase out of
+  the host's process list, is recorded the same way.
+- `status` is the exit status. A command that ran past its timeout gives
+  `timed out`, one that adb could not start gives `error:` and the error, and
+  one that keeps running, such as the uiautomator server or the panel's
+  scrcpy server, gives `started` when it starts.
+- `ms` is the time the command took, or the time it took to start.
+- `parent` is the id of the earlier record that the command ran under: the
+  `start` of its reconcile run, the `opened` record of the lease whose op ran
+  it, or the `ended` record of the lease whose end stopped the uiautomator
+  server and pressed home. A command that opens the companion link or checks
+  the panel between runs has no parent.
+
+  Which words of a command are private is in `COMMANDS` of
+  `src/puppetroid/audit.py`, by the words the command starts with. A private
+  word is recorded as its keyed hash:
+
+  | Command | Private words |
+  | --- | --- |
+  | `cmd wifi add-suggestion` | The network's name and passphrase |
+  | `cmd wifi remove-suggestion` | The network's name |
+  | `am broadcast -n` | The token that the companion answers with |
+
+  `ADB` names each method of `Adb` that runs a command and says whether its
+  words are looked up in `COMMANDS`. A test fails when a method has no row.
+  The owner never types text with `input text`, so no command carries a
+  message.
 
 A keyed hash is the first 32 hex digits of the HMAC-SHA256 of the value with
 the host's key. The same number gives the same hash on one host, so an
@@ -1901,7 +1939,9 @@ the key cannot hash a list of numbers to find one. With no
 that a hash matches only records since that start.
 
 The owner writes each record before it answers the request, so an answer that
-a caller saw always has its record. It writes the record to two places:
+a caller saw always has its record. The adb commands run in threads, so the
+owner numbers, chains and writes one record at a time. It writes the record to
+two places:
 
 - `/var/lib/puppetroid/audit/metadata-YYYY-MM.jsonl`, by the month of
   `time` in UTC. Only the owner's user can read it. The owner calls `fsync`
