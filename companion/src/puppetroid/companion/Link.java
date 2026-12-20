@@ -1,5 +1,6 @@
 package puppetroid.companion;
 
+import android.content.Context;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.util.Log;
@@ -158,6 +159,33 @@ final class Link {
                 send(store.act(message.getString("id"), message.getString("key"), message.getInt("action")));
             } else if (type.equals("limits")) {
                 store.limits(message.getLong("file"), message.getLong("total"));
+            } else if (type.equals("read")) {
+                String id = message.getString("id");
+                JSONObject after = message.getJSONObject("after");
+                long sms = after.getLong("sms");
+                long mms = after.getLong("mms");
+                int limit = message.getInt("limit");
+                Context context = store.context();
+                Sms.watch(context);
+                Sms.run(() -> {
+                    try {
+                        send(Sms.read(context, id, sms, mms, limit));
+                    } catch (JSONException e) {
+                        Log.w(TAG, "cannot encode the rows of " + id + ": " + e);
+                    }
+                });
+            } else if (type.equals("send")) {
+                String id = message.getString("id");
+                String address = message.getString("address");
+                String text = message.getString("text");
+                Context context = store.context();
+                Sms.run(() -> {
+                    try {
+                        Sms.send(context, id, address, text);
+                    } catch (JSONException e) {
+                        Log.w(TAG, "cannot encode the outcome of " + id + ": " + e);
+                    }
+                });
             } else {
                 throw new JSONException("unknown message type " + type);
             }

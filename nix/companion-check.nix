@@ -65,9 +65,12 @@ testers.runNixOSTest {
         ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
         ANDROID_USER_HOME = "/var/lib/emulator";
         ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+        HOME = "/var/lib/emulator";
       };
       serviceConfig.StateDirectory = "emulator";
       script = ''
+        # An empty token lets adb emu use the console without authentication.
+        : > $HOME/.emulator_console_auth_token
         mkdir -p $ANDROID_AVD_HOME/phone.avd
         cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
         cat > $ANDROID_AVD_HOME/phone.ini <<EOF

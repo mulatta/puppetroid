@@ -22,6 +22,11 @@ PICTURES = "content://puppetroid.testapp.pictures"
 MAX_LINE = CONTRACT["max_line"]
 PIECE = 180000
 READ_TIMEOUT = 10
+COMPANION = "puppetroid.companion"
+SMS_PERMISSIONS = ("READ_SMS", "RECEIVE_SMS", "SEND_SMS")
+SENDER = "5550100"
+LONG_TEXT = "가나다라마바사아자차" * 20
+EVERYTHING = {"sms": 0, "mms": 0}
 SENT: list[dict] = []
 
 
@@ -145,6 +150,20 @@ class Peer:
     def run(self, id: str, **request: object) -> dict:
         self.write({"id": id} | request)
         return self.until(lambda m: m["type"] == "result" and m["id"] == id)
+
+    def ask(self, id: str, **request: object) -> dict:
+        self.write({"id": id} | request)
+        return self.until(lambda m: m["type"] in ("rows", "sent") and m["id"] == id)
+
+    def rows(self, id: str, after: dict, limit: int = 1000) -> list[dict]:
+        answer = self.ask(id, type="read", after=after, limit=limit)
+        assert "rows" in answer, answer
+        return answer["rows"]
+
+    def new_row(self, table: str, after: int) -> dict:
+        return self.until(
+            lambda m: m["type"] == "row" and m["table"] == table and m["id"] > after
+        )
 
     def close(self) -> None:
         self.conn.close()
@@ -424,6 +443,102 @@ def main() -> None:
     post_pictures(994)
     after = peer.until(picture_after(slow["seq"]))
     assert pictures(after) == [ready(pictures(after)[0]["id"], 994)], after
+
+    print("a read without READ_SMS says why")
+    answer = peer.ask("s0", type="read", after=EVERYTHING, limit=10)
+    assert answer == {"type": "rows", "id": "s0", "error": "SecurityException"}, answer
+
+    print("with the SMS permissions a read sees the store")
+    for permission in SMS_PERMISSIONS:
+        shell(f"pm grant {COMPANION} android.permission.{permission}")
+    before = peer.rows("s1", EVERYTHING)
+    newest = {
+        table: max((r["id"] for r in before if r["table"] == table), default=0)
+        for table in EVERYTHING
+    }
+
+    print("an SMS that arrives is announced as a row")
+    adb("emu", "sms", "send", SENDER, "puppetroid one")
+    first = peer.new_row("sms", newest["sms"])
+    adb("emu", "sms", "send", SENDER, "puppetroid two")
+    peer.new_row("sms", first["id"])
+
+    print("a read returns rows oldest first and resumes from a pair of ids")
+    (one,) = peer.rows("s2", newest, limit=1)
+    assert {k: one[k] for k in ("table", "address", "type", "body", "media")} == {
+        "table": "sms",
+        "address": SENDER,
+        "type": "inbox",
+        "body": "puppetroid one",
+        "media": [],
+    }, one
+    (two,) = peer.rows("s3", newest | {"sms": one["id"]})
+    assert (two["body"], two["thread_id"]) == ("puppetroid two", one["thread_id"]), two
+    assert two["date"] >= one["date"], (one, two)
+
+    print("an MMS in the store is a row with its text and its media parts")
+    shell("cmd appops set com.android.shell WRITE_SMS allow")
+    shell(
+        "content insert --uri content://mms --bind msg_box:i:1 --bind m_type:i:132"
+        f" --bind date:l:{int(time.time())} --bind thread_id:l:{one['thread_id']}"
+    )
+    mms = peer.new_row("mms", newest["mms"])["id"]
+    shell(
+        f"content insert --uri content://mms/{mms}/addr --bind address:s:{SENDER}"
+        " --bind type:i:137 --bind charset:i:106"
+    )
+    for seq, part in enumerate(
+        (
+            "--bind ct:s:application/smil --bind text:s:smil",
+            "--bind ct:s:text/plain --bind text:s:'puppetroid picture'",
+            "--bind ct:s:image/jpeg --bind name:s:picture.jpg",
+        )
+    ):
+        shell(
+            f"content insert --uri content://mms/{mms}/part --bind seq:i:{seq} {part}"
+        )
+    (picture,) = peer.rows("s4", {"sms": two["id"], "mms": mms - 1})
+    (media,) = picture["media"]
+    assert {k: picture[k] for k in ("table", "id", "address", "type", "body")} == {
+        "table": "mms",
+        "id": mms,
+        "address": SENDER,
+        "type": "inbox",
+        "body": "puppetroid picture",
+    }, picture
+    assert (media["mime"], media["name"]) == ("image/jpeg", "picture.jpg"), media
+    assert isinstance(media["part"], int), media
+
+    print("a long text leaves in parts and is executed once every part is")
+    sent = peer.ask("t1", type="send", address=SENDER, text=LONG_TEXT)
+    assert sent == {"type": "sent", "id": "t1", "outcome": "executed"}, sent
+    deadline = time.monotonic() + 30
+    while not any(
+        (r["type"], r["body"]) == ("sent", LONG_TEXT)
+        for r in peer.rows("s5", {"sms": two["id"], "mms": mms})
+    ):
+        assert time.monotonic() < deadline, "the sent SMS never reached the store"
+        time.sleep(1)
+
+    print("a send without service fails")
+    for registration in ("voice", "data"):
+        adb("emu", "gsm", registration, "unregistered")
+    time.sleep(5)
+    sent = peer.ask("t2", type="send", address=SENDER, text="puppetroid off")
+    for registration in ("voice", "data"):
+        adb("emu", "gsm", registration, "home")
+    print(f"without service: {sent}")
+    assert sent["outcome"] == "failed" and sent["detail"], sent
+
+    print("a send that Android refuses fails with the exception")
+    sent = peer.ask("t3", type="send", address="", text="puppetroid")
+    assert sent == {
+        "type": "sent",
+        "id": "t3",
+        "outcome": "failed",
+        "reason": "generic_failure",
+        "detail": "IllegalArgumentException",
+    }, sent
 
     print("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:

@@ -1,5 +1,6 @@
 package puppetroid.companion;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
@@ -9,6 +10,7 @@ import android.os.Bundle;
 import java.io.File;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +32,7 @@ final class Store {
                     return size() > LIMIT;
                 }
             };
+    private final Map<String, Integer> sending = new HashMap<>();
     private long seq;
     private long dropped;
     private long mediaSeq;
@@ -66,13 +69,43 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 3)
+                .put("version", 4)
                 .put("dropped", dropped));
         for (Held entry : held) {
             send(opened, entry);
         }
         opened.up();
+        Sms.watch(context);
         return true;
+    }
+
+    Context context() {
+        return context;
+    }
+
+    synchronized void row(String table, long id) throws JSONException {
+        if (link != null && link.isUp()) {
+            link.send(new JSONObject().put("type", "row").put("table", table).put("id", id));
+        }
+    }
+
+    synchronized void sending(String id, int parts) {
+        sending.put(id, parts);
+    }
+
+    synchronized void sent(String id, int code, String detail) throws JSONException {
+        Integer left = sending.get(id);
+        if (left == null) {
+            return;
+        }
+        if (code == Activity.RESULT_OK && left > 1) {
+            sending.put(id, left - 1);
+            return;
+        }
+        sending.remove(id);
+        if (link != null && link.isUp()) {
+            link.send(Sms.outcome(id, code, detail));
+        }
     }
 
     synchronized void post(

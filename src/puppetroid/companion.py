@@ -18,15 +18,19 @@ from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 ADDRESS = "localabstract:puppetroid"
-VERSION = 3
+VERSION = 4
 MAX_LINE = 262144
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
+SEND_TIMEOUT = 60
 RETRY = 5
 LIMIT = 500
 OUTCOMES = ("executed", "failed")
 REMOVAL_REASONS = ("app", "user", "other")
+SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
+TABLES = ("sms", "mms")
 UNKNOWN = {"outcome": "unknown"}
+NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
 IMAGES = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -44,6 +48,10 @@ class LinkError(Exception):
     pass
 
 
+class Unanswered(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class Down:
     pass
@@ -58,7 +66,7 @@ class Starting:
 class Up:
     session: str
     writer: asyncio.StreamWriter
-    replies: dict[str, asyncio.Future[Outcome]] = field(default_factory=dict)
+    replies: dict[str, asyncio.Future[Message | None]] = field(default_factory=dict)
     streams: dict[str, Stream] = field(default_factory=dict)
 
     def send(self, message: Message) -> None:
@@ -269,6 +277,8 @@ class Companion:
         self.log = log
         self.link: Link = Down()
         self.feed = Feed(changed=changed)
+        self.texters: AbstractSet[str] = frozenset()
+        self.watchers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.failure = ""
 
     async def run(self, open: Opener) -> None:
@@ -322,7 +332,7 @@ class Companion:
             if isinstance(link, Up):
                 for future in link.replies.values():
                     if not future.done():
-                        future.set_result(UNKNOWN)
+                        future.set_result(None)
             if writer is not None:
                 writer.close()
 
@@ -360,16 +370,43 @@ class Companion:
                 outcome = _field(message, "outcome", str)
                 if outcome not in OUTCOMES:
                     raise LinkError(f"result: unknown outcome {outcome!r}")
-                future = up.replies.get(_field(message, "id", str))
-                if future is not None and not future.done():
-                    result = {"outcome": outcome}
-                    if outcome == "failed":
-                        result["reason"] = "rejected"
-                        if isinstance(detail := message.get("reason"), str):
-                            result["detail"] = detail
-                    future.set_result(result)
+                self._answer(up, message)
+            case "sent":
+                outcome = _field(message, "outcome", str)
+                if outcome not in OUTCOMES:
+                    raise LinkError(f"sent: unknown outcome {outcome!r}")
+                if outcome == "failed":
+                    reason = _field(message, "reason", str)
+                    if reason not in SEND_REASONS:
+                        raise LinkError(f"sent: unknown reason {reason!r}")
+                self._answer(up, message)
+            case "rows":
+                if "error" in message:
+                    _field(message, "error", str)
+                elif not all(
+                    isinstance(row, dict) for row in _field(message, "rows", list)
+                ):
+                    raise LinkError("rows: a row is not an object")
+                self._answer(up, message)
+            case "row":
+                table = _field(message, "table", str)
+                if table not in TABLES:
+                    raise LinkError(f"row: unknown table {table!r}")
+                event = {
+                    "event": "row",
+                    "table": table,
+                    "id": _field(message, "id", int),
+                }
+                for adapter in self.texters:
+                    for queue in self.watchers.get(adapter, ()):
+                        queue.put_nowait(event)
             case other:
                 raise LinkError(f"unknown message type {other!r}")
+
+    def _answer(self, up: Up, message: Message) -> None:
+        future = up.replies.get(_field(message, "id", str))
+        if future is not None and not future.done():
+            future.set_result(message)
 
     def _claim(self, up: Up, posted: Message) -> dict[str, Kept]:
         kept: dict[str, Kept] = {}
@@ -426,20 +463,61 @@ class Companion:
     async def _run(self, session: str, request: Message) -> Outcome:
         link = self.link
         if not isinstance(link, Up):
-            return {"outcome": "failed", "reason": "not_connected"}
+            return NOT_CONNECTED
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
-        id = secrets.token_hex(8)
-        line = encode(request | {"id": id})
-        future = asyncio.get_running_loop().create_future()
-        link.replies[id] = future
-        link.writer.write(line)
-        try:
-            return await asyncio.wait_for(future, REPLY_TIMEOUT)
-        except TimeoutError:
+        answer = await _ask(link, request, REPLY_TIMEOUT)
+        if answer is None:
             return UNKNOWN
-        finally:
-            link.replies.pop(id, None)
+        if answer["outcome"] == "executed":
+            return {"outcome": "executed"}
+        result = {"outcome": "failed", "reason": "rejected"}
+        if isinstance(detail := answer.get("reason"), str):
+            result["detail"] = detail
+        return result
+
+    async def read_sms(self, after: Mapping[str, int], limit: int) -> list[Message]:
+        link = self.link
+        if not isinstance(link, Up):
+            raise Unanswered("the companion link is down")
+        request = {"type": "read", "after": dict(after), "limit": limit}
+        answer = await _ask(link, request, REPLY_TIMEOUT)
+        if answer is None:
+            raise Unanswered(f"the companion did not answer within {REPLY_TIMEOUT} s")
+        if "error" in answer:
+            raise Unanswered(f"the companion could not read: {answer['error']}")
+        return answer["rows"]
+
+    async def send_sms(self, address: str, text: str) -> Outcome:
+        link = self.link
+        if not isinstance(link, Up):
+            return NOT_CONNECTED
+        request = {"type": "send", "address": address, "text": text}
+        answer = await _ask(link, request, SEND_TIMEOUT)
+        if answer is None:
+            return UNKNOWN
+        return {k: answer[k] for k in ("outcome", "reason", "detail") if k in answer}
+
+    def watch(self, adapter: str) -> asyncio.Queue[Message]:
+        queue: asyncio.Queue[Message] = asyncio.Queue()
+        self.watchers.setdefault(adapter, set()).add(queue)
+        return queue
+
+    def unwatch(self, adapter: str, queue: asyncio.Queue[Message]) -> None:
+        self.watchers.get(adapter, set()).discard(queue)
+
+
+async def _ask(link: Up, request: Message, timeout: float) -> Message | None:
+    id = secrets.token_hex(8)
+    future: asyncio.Future[Message | None] = asyncio.get_running_loop().create_future()
+    link.replies[id] = future
+    link.send(request | {"id": id})
+    try:
+        return await asyncio.wait_for(future, timeout)
+    except TimeoutError:
+        return None
+    finally:
+        link.replies.pop(id, None)
 
 
 async def open_companion(name: str, token: str) -> socket.socket:

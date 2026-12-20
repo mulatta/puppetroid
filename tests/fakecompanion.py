@@ -70,7 +70,7 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 3,
+        version: int = 4,
     ) -> None:
         self.send(
             type="hello",

@@ -1,0 +1,250 @@
+package puppetroid.companion;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.database.ContentObserver;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.telephony.SmsManager;
+import android.util.Log;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class Sms {
+    static final String[] TABLES = {"sms", "mms"};
+    private static final int MAX_TEXT = 30000;
+    private static final int MAX_ROWS = Link.MAX_LINE - 256;
+    private static final int MMS_FROM = 137;
+    private static final int MMS_TO = 151;
+    private static final long HINT_DELAY_MS = 1000;
+    private static final Handler HANDLER = start();
+    private static final AtomicInteger REQUESTS = new AtomicInteger();
+    private static final long[] SEEN = {-1, -1};
+    private static boolean watching;
+
+    private Sms() {}
+
+    private static Handler start() {
+        HandlerThread thread = new HandlerThread("sms");
+        thread.start();
+        return new Handler(thread.getLooper());
+    }
+
+    static void run(Runnable work) {
+        HANDLER.post(work);
+    }
+
+    static void hint(Context context) {
+        HANDLER.postDelayed(() -> {
+            watch(context);
+            check(context, true);
+        }, HINT_DELAY_MS);
+    }
+
+    static void watch(Context context) {
+        HANDLER.post(() -> {
+            if (!watching) {
+                ContentObserver observer = new ContentObserver(HANDLER) {
+                    @Override
+                    public void onChange(boolean self) {
+                        check(context, false);
+                    }
+                };
+                ContentResolver resolver = context.getContentResolver();
+                try {
+                    for (String table : TABLES) {
+                        resolver.registerContentObserver(Uri.parse("content://" + table), true, observer);
+                    }
+                } catch (SecurityException e) {
+                    resolver.unregisterContentObserver(observer);
+                    Log.w(Link.TAG, "cannot watch the SMS store: " + e);
+                    return;
+                }
+                watching = true;
+            }
+            check(context, false);
+        });
+    }
+
+    private static void check(Context context, boolean hinted) {
+        for (int i = 0; i < TABLES.length; i++) {
+            long last;
+            try (Cursor cursor = context.getContentResolver().query(
+                    Uri.parse("content://" + TABLES[i]), new String[] {"_id"}, null, null, "_id DESC")) {
+                last = cursor != null && cursor.moveToFirst() ? cursor.getLong(0) : 0;
+            } catch (RuntimeException e) {
+                Log.w(Link.TAG, "cannot read the newest " + TABLES[i] + " row: " + e);
+                continue;
+            }
+            if (last > 0 && last > SEEN[i] && (SEEN[i] >= 0 || hinted)) {
+                try {
+                    Store.INSTANCE.row(TABLES[i], last);
+                } catch (JSONException e) {
+                    Log.w(Link.TAG, "cannot encode a new row: " + e);
+                }
+            }
+            SEEN[i] = Math.max(SEEN[i], last);
+        }
+    }
+
+    static JSONObject read(Context context, String id, long afterSms, long afterMms, int limit)
+            throws JSONException {
+        JSONObject answer = new JSONObject().put("type", "rows").put("id", id);
+        JSONArray rows = new JSONArray();
+        int size = 0;
+        ContentResolver resolver = context.getContentResolver();
+        try (Cursor sms = resolver.query(
+                        Uri.parse("content://sms"),
+                        new String[] {"_id", "thread_id", "address", "date", "type", "body"},
+                        "_id > ? AND type IN (1, 2)",
+                        new String[] {Long.toString(afterSms)},
+                        "_id");
+                Cursor mms = resolver.query(
+                        Uri.parse("content://mms"),
+                        new String[] {"_id", "thread_id", "date", "msg_box"},
+                        "_id > ? AND msg_box IN (1, 2) AND m_type IN (128, 132)",
+                        new String[] {Long.toString(afterMms)},
+                        "_id")) {
+            boolean moreSms = sms != null && sms.moveToFirst();
+            boolean moreMms = mms != null && mms.moveToFirst();
+            while (rows.length() < limit && (moreSms || moreMms)) {
+                boolean fromSms = moreSms && (!moreMms || sms.getLong(3) <= mms.getLong(2) * 1000);
+                JSONObject row = fromSms ? smsRow(sms) : mmsRow(resolver, mms);
+                int bytes = row.toString().getBytes(StandardCharsets.UTF_8).length + 1;
+                if (rows.length() > 0 && size + bytes > MAX_ROWS) {
+                    break;
+                }
+                size += bytes;
+                rows.put(row);
+                if (fromSms) {
+                    moreSms = sms.moveToNext();
+                } else {
+                    moreMms = mms.moveToNext();
+                }
+            }
+        } catch (RuntimeException e) {
+            return answer.put("error", e.getClass().getSimpleName());
+        }
+        return answer.put("rows", rows);
+    }
+
+    private static JSONObject smsRow(Cursor sms) throws JSONException {
+        return row("sms", sms.getLong(0), sms.getLong(1), sms.getString(2), sms.getLong(3), sms.getInt(4))
+                .put("body", text(sms.getString(5)))
+                .put("media", new JSONArray());
+    }
+
+    private static JSONObject mmsRow(ContentResolver resolver, Cursor mms) throws JSONException {
+        long id = mms.getLong(0);
+        int box = mms.getInt(3);
+        JSONObject row = row("mms", id, mms.getLong(1), address(resolver, id, box), mms.getLong(2) * 1000, box);
+        StringBuilder body = null;
+        JSONArray media = new JSONArray();
+        try (Cursor parts = resolver.query(
+                Uri.parse("content://mms/" + id + "/part"),
+                new String[] {"_id", "ct", "name", "text"},
+                null,
+                null,
+                "seq")) {
+            while (parts != null && parts.moveToNext()) {
+                String type = parts.getString(1);
+                if ("application/smil".equals(type)) {
+                    continue;
+                }
+                if ("text/plain".equals(type)) {
+                    String text = parts.getString(3);
+                    if (text != null) {
+                        body = body == null ? new StringBuilder(text) : body.append('\n').append(text);
+                    }
+                    continue;
+                }
+                media.put(new JSONObject()
+                        .put("part", parts.getLong(0))
+                        .put("mime", type == null ? JSONObject.NULL : type)
+                        .put("name", parts.isNull(2) ? JSONObject.NULL : text(parts.getString(2))));
+            }
+        }
+        return row.put("body", body == null ? JSONObject.NULL : text(body.toString())).put("media", media);
+    }
+
+    private static Object address(ContentResolver resolver, long id, int box) {
+        int wanted = box == 1 ? MMS_FROM : MMS_TO;
+        try (Cursor addresses = resolver.query(
+                Uri.parse("content://mms/" + id + "/addr"),
+                new String[] {"address"},
+                "type = ?",
+                new String[] {Integer.toString(wanted)},
+                "_id")) {
+            if (addresses != null && addresses.moveToFirst() && !addresses.isNull(0)) {
+                return addresses.getString(0);
+            }
+        }
+        return JSONObject.NULL;
+    }
+
+    private static JSONObject row(String table, long id, long thread, Object address, long date, int box)
+            throws JSONException {
+        return new JSONObject()
+                .put("table", table)
+                .put("id", id)
+                .put("thread_id", thread)
+                .put("address", address == null ? JSONObject.NULL : address)
+                .put("date", date)
+                .put("type", box == 1 ? "inbox" : "sent");
+    }
+
+    private static Object text(String value) {
+        if (value == null) {
+            return JSONObject.NULL;
+        }
+        return value.length() > MAX_TEXT ? value.substring(0, MAX_TEXT) : value;
+    }
+
+    static void send(Context context, String id, String address, String text) throws JSONException {
+        try {
+            SmsManager manager = SmsManager.getDefault();
+            ArrayList<String> parts = manager.divideMessage(text);
+            ArrayList<PendingIntent> sent = new ArrayList<>();
+            for (int part = 0; part < parts.size(); part++) {
+                Intent intent = new Intent(context, SentReceiver.class).putExtra("id", id);
+                sent.add(PendingIntent.getBroadcast(
+                        context,
+                        REQUESTS.incrementAndGet(),
+                        intent,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT));
+            }
+            Store.INSTANCE.sending(id, parts.size());
+            manager.sendMultipartTextMessage(address, null, parts, sent, null);
+        } catch (RuntimeException e) {
+            Log.w(Link.TAG, "send " + id + " failed", e);
+            Store.INSTANCE.sent(id, SmsManager.RESULT_ERROR_GENERIC_FAILURE, e.getClass().getSimpleName());
+        }
+    }
+
+    static JSONObject outcome(String id, int code, String detail) throws JSONException {
+        JSONObject sent = new JSONObject().put("type", "sent").put("id", id);
+        if (code == Activity.RESULT_OK) {
+            return sent.put("outcome", "executed");
+        }
+        sent.put("outcome", "failed").put("detail", detail == null ? "result " + code : detail);
+        switch (code) {
+            case SmsManager.RESULT_ERROR_RADIO_OFF:
+                return sent.put("reason", "radio_off");
+            case SmsManager.RESULT_ERROR_NULL_PDU:
+                return sent.put("reason", "null_pdu");
+            case SmsManager.RESULT_ERROR_NO_SERVICE:
+                return sent.put("reason", "no_service");
+            default:
+                return sent.put("reason", "generic_failure");
+        }
+    }
+}

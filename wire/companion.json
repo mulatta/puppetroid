@@ -18,14 +18,21 @@
       "action": 0,
       "text": "hi"
     },
-    { "type": "act", "id": "a1", "key": "0|none", "action": 0 }
+    { "type": "act", "id": "a1", "key": "0|none", "action": 0 },
+    {
+      "type": "read",
+      "id": "q1",
+      "after": { "sms": 0, "mms": 0 },
+      "limit": 100
+    },
+    { "type": "send", "id": "t1", "address": "5550100", "text": "hi" }
   ],
   "companion": [
     {
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 3,
+      "version": 4,
       "dropped": 0
     },
     { "type": "piece", "stream": "m1", "data": "aGk=" },
@@ -116,6 +123,49 @@
       "id": "a1",
       "outcome": "failed",
       "reason": "unknown key"
+    },
+    {
+      "type": "rows",
+      "id": "q1",
+      "rows": [
+        {
+          "table": "sms",
+          "id": 7,
+          "thread_id": 2,
+          "address": "5550100",
+          "date": 1000,
+          "type": "inbox",
+          "body": "hi",
+          "media": []
+        },
+        {
+          "table": "mms",
+          "id": 3,
+          "thread_id": 2,
+          "address": "5550100",
+          "date": 2000,
+          "type": "sent",
+          "body": "picture",
+          "media": [{ "part": 11, "mime": "image/jpeg", "name": "picture.jpg" }]
+        }
+      ]
+    },
+    { "type": "rows", "id": "q2", "error": "SecurityException" },
+    { "type": "row", "table": "sms", "id": 8 },
+    { "type": "sent", "id": "t1", "outcome": "executed" },
+    {
+      "type": "sent",
+      "id": "t2",
+      "outcome": "failed",
+      "reason": "radio_off",
+      "detail": "result 2"
+    },
+    {
+      "type": "sent",
+      "id": "t3",
+      "outcome": "failed",
+      "reason": "generic_failure",
+      "detail": "IllegalArgumentException"
     }
   ]
 }

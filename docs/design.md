@@ -1239,10 +1239,15 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `piece` | `stream`, `data`, and on the last one `last` and `sha256`. See below |
 | Phone to host | `result` | `id`, `outcome` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
+| Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
+| Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion saw |
+| Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
 | Host to phone | `act` | `id`, `key`, `action` |
 | Host to phone | `limits` | `file`, `total`: the device's `media.maxFileBytes` and `media.maxTotalBytes` |
+| Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
+| Host to phone | `send` | `id`, `address`, `text` |
 | Host to phone | `piece`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
@@ -1318,7 +1323,7 @@ the device's apps declares `notifications`:
 2. It sends a new random token through the shell's standard input, so the token
    is not in the host's process list:
    `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
-3. The first line must be `hello` with that token and `version` 3 within 15
+3. The first line must be `hello` with that token and `version` 4 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
