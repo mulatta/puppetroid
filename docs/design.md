@@ -98,7 +98,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -2125,6 +2125,22 @@ two places:
   neither a process per record, as `systemd-cat` would, nor a library. The
   owner does not wait for journald. A datagram that journald's queue has no
   room for is a record that could not be written there.
+
+The owner does not wait for journald with its log lines either, and neither
+does the service of a chat adapter. Each of them writes a log line to its
+standard error, which journald reads from a stream socket, in one `pwritev2`
+call with `RWF_NOWAIT`. A line that the socket has no room for is dropped.
+The next line that the socket takes follows a line that says how many lines
+were dropped. When the socket takes only a part of a line, the rest of that
+line goes out before any later line, and a line that arrives before then is
+dropped. Three kinds of output on the same standard error still wait for
+journald: a traceback that Python prints, an exception that asyncio reports
+because no code handled it, and the output of the adb server, which inherits
+the owner's standard error. Only a socket or a pipe is written without
+waiting. A regular file or a terminal gets a write that waits, since a file
+system may answer `RWF_NOWAIT` with "try again" for a write it would only
+delay, and the line would be lost. So does every file on a system without
+`RWF_NOWAIT`, such as macOS.
 
 A line that is removed or changed breaks the chain at the record after it.
 The last line of the newest file has no record after it, so only the owner,

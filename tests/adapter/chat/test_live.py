@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready
+from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready, unready
 
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import Kept
@@ -24,6 +24,7 @@ MESSAGES = 400
 BEFORE_KILL = 250
 KILL_AT = 100
 SENT_AGAIN = 20
+UNREAD = 50
 TOKEN = "invented-token"
 TOKEN_HASH = "sha256:" + hashlib.sha256(TOKEN.encode()).hexdigest()
 
@@ -175,6 +176,37 @@ class Journal(LiveCase):
             "INFO: lookup by client first: every chat, 1 message(s)",
         )
         self.assertNotIn("secret", said)
+
+
+class Unread(LiveCase):
+    @unittest.skipUnless(
+        sys.platform == "linux",
+        "a line waits for its reader where the system has no RWF_NOWAIT",
+    )
+    async def test_a_stderr_that_nobody_reads_does_not_stop_the_service(self):
+        ours, theirs = socket.socketpair()
+        theirs.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1)
+        with ours:
+            with theirs:
+                adapter = await self.start_adapter(stderr=theirs)
+            client = Client(self.port)
+            for number in range(1, UNREAD + 1):
+                self.owner.post(
+                    posted(number, 3000 + number, media=unready("unreadable"))
+                )
+            async with asyncio.timeout(WAIT):
+                while len(client.events) < UNREAD:
+                    await client.read(until=UNREAD)
+                    await asyncio.sleep(0.01)
+                ours.setblocking(False)
+                with contextlib.suppress(BlockingIOError):
+                    while ours.recv(65536):
+                        pass
+                adapter.terminate()
+                self.assertEqual(await adapter.wait(), 0)
+            ours.setblocking(True)
+            said = b"".join(iter(lambda: ours.recv(65536), b"")).decode()
+        self.assertRegex(said, r"^\d+ log line\(s\) were dropped.*\nINFO: stopped\n$")
 
 
 class Kill(LiveCase):
