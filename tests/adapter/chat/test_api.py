@@ -137,7 +137,7 @@ class ApiCase(unittest.TestCase):
         self, chat_id="2002", text="invented answer", client_key="key-1", token=TOKEN
     ):
         body = {"chat_id": chat_id, "text": text, "client_key": client_key}
-        return self.request("POST", "/v1/messages", body, token=token)
+        return self.request("POST", "/v1/outbox", body, token=token)
 
     def stream(self, after, token=TOKEN, last_event_id=None, **filters):
         connection = self.connect()
@@ -198,13 +198,13 @@ class Token(ApiCase):
             ("GET", "/v1/chats", None),
             ("GET", "/v1/health", None),
             ("GET", "/v1/chats/2002", None),
-            ("GET", "/v1/messages/1", None),
+            ("GET", "/v1/outbox/1", None),
             ("GET", "/v1/messages", None),
             ("GET", "/v1/files/1", None),
             ("GET", "/v1/unknown", None),
             (
                 "POST",
-                "/v1/messages",
+                "/v1/outbox",
                 {"chat_id": "2002", "text": "invented answer", "client_key": "key-1"},
             ),
         ]
@@ -267,7 +267,7 @@ class Allowed(ApiCase):
         _, queued = self.send()
         self.store.deny("2002")
         self.assertEqual(
-            self.request("GET", f"/v1/messages/{queued['id']}"),
+            self.request("GET", f"/v1/outbox/{queued['id']}"),
             (200, queued | {"state": "failed", "reason": "chat_not_allowed"}),
         )
 
@@ -333,7 +333,7 @@ class Clients(ApiCase):
                 ("invented-mine", "invented-other", "invented-denied", "invented"),
             ),
             ("/v1/files/{}", (mine.seq, other.seq, nobody.seq, denied.seq, 99)),
-            ("/v1/messages/{}", (queued["id"], waiting["id"], 99)),
+            ("/v1/outbox/{}", (queued["id"], waiting["id"], 99)),
         ):
             mine_status, *others = (
                 self.fetch(path.format(name))[::2] for name in found
@@ -353,7 +353,7 @@ class Clients(ApiCase):
                 status, answer = self.send(chat_id)
                 self.assertEqual((status, answer), (403, {"error": "chat_not_allowed"}))
         self.assertEqual(self.outbox(), 0)
-        self.assertEqual(self.send("2003", token=OTHER_TOKEN)[0], 200)
+        self.assertEqual(self.send("2003", token=OTHER_TOKEN)[0], 202)
 
     def test_moved_chat_is_the_chat_of_its_new_client_from_then_on(self):
         self.notify("2002", text="invented before")
@@ -393,17 +393,17 @@ class Clients(ApiCase):
         self.assertIsNone(Sender(self.store, owner).send_next(self.now_ms))
         self.assertEqual(owner.texts, [])
         self.assertEqual(
-            self.request("GET", f"/v1/messages/{waiting['id']}"),
+            self.request("GET", f"/v1/outbox/{waiting['id']}"),
             (200, waiting | {"state": "failed", "reason": "chat_not_allowed"}),
         )
         self.assertEqual(
-            self.request("GET", f"/v1/messages/{waiting['id']}", token=OTHER_TOKEN),
+            self.request("GET", f"/v1/outbox/{waiting['id']}", token=OTHER_TOKEN),
             (404, {"error": "not_found"}),
         )
         _, new = self.send(text="invented new", token=OTHER_TOKEN)
         Sender(self.store, owner).send_next(self.now_ms)
         self.assertEqual(owner.texts, ["invented new"])
-        _, sent = self.request("GET", f"/v1/messages/{new['id']}", token=OTHER_TOKEN)
+        _, sent = self.request("GET", f"/v1/outbox/{new['id']}", token=OTHER_TOKEN)
         self.assertEqual(sent["state"], "executed")
 
     def test_file_from_before_a_chat_moved_is_not_found_by_either_client(self):
@@ -464,8 +464,8 @@ class Senders(ApiCase):
 
     def test_message_to_a_restricted_chat_is_queued(self):
         status, queued = self.send()
-        self.assertEqual((status, queued["state"]), (200, "queued"))
-        status, _ = self.request("GET", f"/v1/messages/{queued['id']}")
+        self.assertEqual((status, queued["state"]), (202, "queued"))
+        status, _ = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual(status, 200)
 
     def test_chat_whose_last_sender_is_denied_is_not_found(self):
@@ -478,12 +478,12 @@ class Messages(ApiCase):
     def test_message_is_queued_and_sent(self):
         self.notify()
         status, queued = self.send()
-        self.assertEqual((status, queued["state"]), (200, "queued"))
+        self.assertEqual((status, queued["state"]), (202, "queued"))
         self.assertTrue(self.wake.is_set())
         owner = Owner()
         Sender(self.store, owner).send_next(0)
         self.assertEqual(owner.texts, ["invented answer"])
-        status, sent = self.request("GET", f"/v1/messages/{queued['id']}")
+        status, sent = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual(
             (status, sent),
             (
@@ -523,7 +523,7 @@ class Messages(ApiCase):
                     (409, {"error": "idempotency_conflict"}),
                 )
         self.assertEqual(self.outbox(), 1)
-        self.assertEqual(self.send("2002", "invented answer"), (200, first))
+        self.assertEqual(self.send("2002", "invented answer"), (202, first))
 
     def test_send_limit_leaves_the_eleventh_message_queued(self):
         self.notify()
@@ -533,7 +533,7 @@ class Messages(ApiCase):
         while sender.send_next(0) is not None:
             pass
         states = [
-            self.request("GET", f"/v1/messages/{queued['id']}")[1]["state"]
+            self.request("GET", f"/v1/outbox/{queued['id']}")[1]["state"]
             for queued in items
         ]
         self.assertEqual(states, ["executed"] * 10 + ["queued"])
@@ -550,19 +550,19 @@ class Messages(ApiCase):
         self.store.allow("2004")
         _, queued = self.send("2004")
         self.now_ms += LIFETIME_MS - 1
-        _, waiting = self.request("GET", f"/v1/messages/{queued['id']}")
+        _, waiting = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual(
             (waiting["state"], waiting["reason"]), ("queued", "no_reply_target")
         )
         self.now_ms += 1
-        _, expired = self.request("GET", f"/v1/messages/{queued['id']}")
+        _, expired = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual((expired["state"], expired["reason"]), ("failed", "expired"))
         _, again = self.send("2004")
         self.assertEqual(again, expired)
         self.assertEqual(self.outbox(), 1)
 
     def test_unknown_item_is_not_found(self):
-        status, answer = self.request("GET", "/v1/messages/404")
+        status, answer = self.request("GET", "/v1/outbox/404")
         self.assertEqual((status, answer), (404, {"error": "not_found"}))
 
     def test_request_that_is_no_message_is_refused(self):
@@ -575,9 +575,9 @@ class Messages(ApiCase):
         bodies += [whole | {"text": ""}, whole | {"chat_id": 2002}, ["invented"]]
         for body in bodies:
             with self.subTest(body=body):
-                status, answer = self.request("POST", "/v1/messages", body)
+                status, answer = self.request("POST", "/v1/outbox", body)
                 self.assertEqual((status, answer), (400, {"error": "invalid_request"}))
-        status, _ = self.request("POST", "/v1/messages", raw=b"{invented")
+        status, _ = self.request("POST", "/v1/outbox", raw=b"{invented")
         self.assertEqual(status, 400)
         self.assertEqual(self.outbox(), 0)
 
@@ -731,7 +731,7 @@ class Aliases(ApiCase):
     def test_message_to_an_alias_is_queued_for_its_chat(self):
         status, queued = self.send("invented-alias")
         self.assertEqual(
-            (status, queued["chat_id"], queued["state"]), (200, "2003", "queued")
+            (status, queued["chat_id"], queued["state"]), (202, "2003", "queued")
         )
         self.assertEqual(
             self.store.db.execute("SELECT chat_id FROM outbox").fetchone()[0], "2003"
@@ -977,8 +977,23 @@ class Routes(ApiCase):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path)[0], 404)
 
+    def test_send_and_its_item_are_gone_from_the_path_of_the_messages(self):
+        self.notify()
+        body = {"chat_id": "2002", "text": "invented answer", "client_key": "key-1"}
+        self.assertEqual(
+            self.request("POST", "/v1/messages", body),
+            (405, {"error": "method_not_allowed"}),
+        )
+        self.assertEqual(self.outbox(), 0)
+        _, queued = self.send()
+        self.assertEqual(
+            self.request("GET", f"/v1/messages/{queued['id']}"),
+            (404, {"error": "not_found"}),
+        )
+
     def test_wrong_method_is_refused(self):
-        self.assertEqual(self.request("POST", "/v1/files/1", {})[0], 405)
+        self.assertEqual(self.request("GET", "/v1/outbox")[0], 405)
+        self.assertEqual(self.request("POST", "/v1/outbox/1", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/events?after=0", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/chats", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/health", {})[0], 405)
@@ -989,7 +1004,7 @@ class Routes(ApiCase):
         with contextlib.redirect_stderr(io.StringIO()) as logged:
             self.request("GET", "/v1/chats/2002")
             self.request("GET", "/v1/chats/2003")
-            self.request("GET", "/v1/messages/1", token="another-token")
+            self.request("GET", "/v1/outbox/1", token="another-token")
             self.send()
         self.assertEqual(logged.getvalue(), "")
 

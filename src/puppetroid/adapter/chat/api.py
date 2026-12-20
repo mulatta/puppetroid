@@ -291,7 +291,7 @@ def find_messages(handler: Handler) -> None:
     )
 
 
-def send_message(handler: Handler) -> None:
+def queue_item(handler: Handler) -> None:
     try:
         body = json.loads(handler.body)
     except ValueError:
@@ -325,10 +325,10 @@ def send_message(handler: Handler) -> None:
         raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
     api.feed.publish(queued.seq)
     api.wake.set()
-    handler.send_json(HTTPStatus.OK, _item(queued))
+    handler.send_json(HTTPStatus.ACCEPTED, _item(queued))
 
 
-def show_message(handler: Handler, item_id: str) -> None:
+def show_item(handler: Handler, item_id: str) -> None:
     found = item(handler.store, handler.client, int(item_id), handler.api.now_ms())
     if found is None:
         raise NOT_FOUND
@@ -445,8 +445,8 @@ ROUTES: list[Route] = [
     ("GET", re.compile(r"/v1/health"), show_health),
     ("GET", re.compile(r"/v1/events"), stream_events),
     ("GET", re.compile(r"/v1/messages"), find_messages),
-    ("POST", re.compile(r"/v1/messages"), send_message),
-    ("GET", re.compile(r"/v1/messages/(\d{1,18})"), show_message),
+    ("POST", re.compile(r"/v1/outbox"), queue_item),
+    ("GET", re.compile(r"/v1/outbox/(\d{1,18})"), show_item),
     ("GET", re.compile(r"/v1/files/(\d{1,18})"), send_file),
     ("GET", re.compile(r"/v1/chats"), list_chats),
     ("GET", re.compile(rf"/v1/chats/({CHAT_ID.pattern}|{ALIAS.pattern})"), show_chat),

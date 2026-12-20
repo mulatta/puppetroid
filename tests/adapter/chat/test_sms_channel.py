@@ -191,12 +191,12 @@ class SmsCase(unittest.IsolatedAsyncioTestCase):
 
     async def send(self, chat_id, text="invented answer", key="key-1"):
         body = {"chat_id": chat_id, "text": text, "client_key": key}
-        return await self.call("POST", "/v1/messages", body)
+        return await self.call("POST", "/v1/outbox", body)
 
     async def settled(self, item):
         async with asyncio.timeout(WAIT):
             while True:
-                found = await self.call("GET", f"/v1/messages/{item['id']}")
+                found = await self.call("GET", f"/v1/outbox/{item['id']}")
                 if found["state"] != "queued" and found["state"] != "sending":
                     return found["state"], found["reason"]
                 await asyncio.sleep(0.02)
@@ -341,7 +341,7 @@ class Send(SmsCase):
         group = await self.send(GROUP, key="key-1")
         direct = await self.send(FIRST, key="key-2")
         self.assertEqual(await self.settled(direct), ("executed", None))
-        found = await self.call("GET", f"/v1/messages/{group['id']}")
+        found = await self.call("GET", f"/v1/outbox/{group['id']}")
         self.assertEqual((found["state"], found["reason"]), ("queued", "read_only"))
         self.assertEqual([sent["address"] for sent in self.owner.sends], [FIRST])
 

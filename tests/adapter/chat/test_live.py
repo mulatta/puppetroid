@@ -121,15 +121,13 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         body = {"chat_id": "2002", "text": text, "client_key": client_key}
         while True:
             try:
-                return await asyncio.to_thread(
-                    self.request, "POST", "/v1/messages", body
-                )
+                return await asyncio.to_thread(self.request, "POST", "/v1/outbox", body)
             except ConnectionRefusedError:
                 await asyncio.sleep(0.01)
 
     async def shown(self, queued):
         found = await asyncio.to_thread(
-            self.request, "GET", f"/v1/messages/{queued['id']}"
+            self.request, "GET", f"/v1/outbox/{queued['id']}"
         )
         return found["state"], found["reason"]
 

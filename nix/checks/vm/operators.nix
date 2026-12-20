@@ -327,8 +327,8 @@ testers.runNixOSTest {
         machine.succeed(as_user("alice", f"puppetroid-invented chats allow {chat}"))
         machine.succeed(as_user("alice", f"puppetroid-invented chats client {chat} first"))
         body = json.dumps({"chat_id": chat, "text": text, "client_key": "audit-1"})
-        queued = json.loads(machine.succeed(f"{api}/v1/messages -H 'Content-Type: application/json' -d '{body}'"))
-        machine.wait_until_succeeds(f"{api}/v1/messages/{queued['id']} | grep -q '\"state\": *\"executed\"'", timeout=60)
+        queued = json.loads(machine.succeed(f"{api}/v1/outbox -H 'Content-Type: application/json' -d '{body}'"))
+        machine.wait_until_succeeds(f"{api}/v1/outbox/{queued['id']} | grep -q '\"state\": *\"executed\"'", timeout=60)
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'reply: {text}'", timeout=30)
 
         found = machine.succeed(as_user("alice", f"sh -c 'printf %s \"{text}\" | puppetroid audit find'"))
