@@ -865,6 +865,8 @@ to 128 characters that the owner does not read and copies into the request's
 store that the request concerns, such as `outbox:57`. Any other `ref` is an
 error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
+[`puppetroid run`](#run) sends `run:<id>`, the id of the record that holds
+its script.
 
 A request may also carry `protocol`, the version of the socket's contract
 [`wire/owner.json`](../wire/owner.json). The CLI sends it with each request.
@@ -883,6 +885,13 @@ version that it does not know. Root and the owner's user are not an adapter's
 user, so they cannot say `hello` either. The connection can then act on that
 adapter's device only. A connection without `hello` is the CLI, and only root,
 the owner's user, and the operators may open one.
+
+One gate decides who may call an op. At each request the owner works out
+which peers of [`wire/owner.json`](../wire/owner.json) the connection is: a
+connection before its `hello`, an adapter, an adapter with `notifications` or
+with `sms`, or the CLI. It answers when the op's `peers` names one of them.
+No handler checks the peer again, so the file is the whole rule, and an op
+that the file does not list is refused to every peer.
 
 The owner turns each `user` and each operator into a uid when it reads the
 config. A user that the host lacks, an adapter's user that is root or the
@@ -914,11 +923,11 @@ joins.
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
 | `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout. See [The write turn](#the-write-turn) |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
+| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter or the CLI. See [Phone ops](#phone-ops) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -947,7 +956,7 @@ be that large, and reading `within` a selector makes it smaller.
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 | `notifications.act` | `session`, `key`, `action`: the `index` of an action whose `inputs` is empty | The same result as `notifications.reply` |
 | `notifications.media` | `session` and `seq` of the event. `media`: the `id` in the entry's `media`. `offset`: the byte to start at, from 0 to the file's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the file. An error when the owner holds no such file for the adapter |
-| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit | `timeout`: the seconds until the lease ends, counted from this response. An error when the turn was not free within `wait` |
+| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli) | `timeout`: the seconds until the lease ends, counted from this response. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
 | `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
 An event line has `event` and no `id`, so a client tells it from a response.
@@ -1092,6 +1101,40 @@ command.
   operator typed it. Its `adb` record holds only the command, such as
   `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
   so the script is recorded once.
+
+### A lease of the CLI
+
+An operator drives the screen through the same ops as an adapter. The CLI
+opens a lease and calls [the phone ops](#phone-ops) inside it.
+[`puppetroid run`](#run) does this for a script.
+
+- `lease.open` from the CLI takes `device`, as `device.shell` does: a
+  declared device, or none when the owner declares one device. An adapter's
+  lease is on its own device, so an adapter that names one is refused.
+- The lease waits for the [write turn](#the-write-turn) in the same queue as
+  an adapter's lease, a reconcile run, and a shell command, in the order in
+  which they asked. It has no priority.
+- It ends as an adapter's lease does: with `lease.close`, with its
+  connection, or at its timeout. The owner then stops the server and restores
+  `idleScreen`. A reload that drops the user from `operators` ends it too.
+- Its `lease` records name the peer `cli:<uid>`, and the record of each op
+  inside it names the lease's device.
+- `script` is the text of the script that the lease is for, at most 16 KiB
+  in UTF-8. A `lease.open` that brings one is written as a `maintenance`
+  record that holds the script as given, like the `stdin` of `device.shell`,
+  because the operator typed it. A script that types a message therefore
+  puts that text into the audit, while the `input.text` record of the same
+  text holds only its hash.
+- The answer names that record's id in `record`. The caller sends
+  `run:<id>` as the `ref` of each op that follows, so one value finds every
+  record of a run.
+- The owner does not run the script and does not check the ops against it.
+  The op records say what happened on the phone.
+- The CLI gets no notification op and no SMS op. Those ops read the
+  adapter's name, which owns the acknowledgements of the notification feed,
+  and its `requires`, which picks the packages. An operator has neither.
+  Whether a run may reply to a notification or send an SMS is open in
+  [the control plan](control-plan.md#open).
 
 ### Device ops for the CLI
 
@@ -1804,7 +1847,7 @@ or unplugged cable can leave a phone held forever.
 | --- | --- | --- | --- |
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | One adapter, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
+| `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
@@ -1814,7 +1857,7 @@ A request that the state does not allow waits for `idle`, up to its own
 limit, except `handoff.take`, which preempts a lease. The turn goes to the
 parties in the order in which they asked. An adapter that leases again at once
 therefore waits behind a reconcile run that was requested during its first
-lease.
+lease. [A lease of the CLI](#a-lease-of-the-cli) waits in the same order.
 
 A command that the owner stops waiting for may still run on the phone. Closing
 a request to [the uiautomator server](#the-uiautomator-server) does not stop
@@ -1950,7 +1993,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | Kind | When | Fields |
 | --- | --- | --- |
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run` |
-| `maintenance` | The same, for a [maintenance op](#maintenance-ops) | The fields of `op` |
+| `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
@@ -1962,7 +2005,8 @@ The fields of an `op` record:
   owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
   operator entry left the config while its connection was open.
 - `device` is the device of the peer's adapter. For a CLI peer it is the
-  request's `device` argument, and a request without one has none.
+  request's `device` argument, and a request without one has none. An op
+  inside [a lease of the CLI](#a-lease-of-the-cli) names the lease's device.
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
@@ -1972,7 +2016,7 @@ The fields of an `op` record:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
-  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell`, which a person typed |
+  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, and the `address` of `sms.send` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
@@ -2313,6 +2357,7 @@ not know.
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Standard input that is not a terminal goes to the command, and without a command `sh` runs it as a script. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid run [<device>] -c <code>`, `puppetroid run [<device>] -f <file>`, `puppetroid run [<device>] < <script>` | Runs a Python script whose functions drive the phone's screen through the owner, inside one lease. Exits 0 when the script ends, 1 when it fails, and with the script's own status when it exits. See [Run](#run) |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
@@ -2346,8 +2391,8 @@ for repairing the owner, so it runs only while the owner is stopped:
 `observe`, `plan`, and `apply` take it only with `--direct`, because the
 owner reads its own.
 
-`observe`, `plan`, `apply`, `shell`, `audit verify`, and `audit find` take
-`--socket`. When no owner
+`observe`, `plan`, `apply`, `shell`, `run`, `audit verify`, and `audit find`
+take `--socket`. When no owner
 answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 
@@ -2363,6 +2408,84 @@ the way `git help` lists external commands. It hides `adapter-cli`, which
 only units and wrappers run. Help reads no `hosts.json`, so it works when
 that file is broken. A name that is neither a command nor a wrapper on PATH
 stops with a message that lists the commands.
+
+### Run
+
+`puppetroid run` gives an operator the screen, as `shell` gives them the
+phone's shell. The script is Python. It runs in the CLI's process, as the
+operator, on the host of the owner. The owner runs no one's code: it gets one
+`lease.open` and then one op for each function that the script calls.
+
+```sh
+puppetroid run -c 'd.app_start("com.example.notes"); d(text="New").click()'
+puppetroid run phone -f tap.py
+puppetroid run <<'EOF'
+d.app_start("com.example.notes")
+if d(text="New").wait(timeout=5):
+    d(text="New").click()
+print(d(className="android.widget.EditText").get_text())
+EOF
+```
+
+- The script comes from `-c`, from the file of `-f`, or from standard input
+  when that is not a terminal. It is at most 16 KiB of UTF-8, the limit of a
+  `shell` script. Without a script the CLI stops with a hint, and a script
+  that does not parse stops before any lease.
+- One run holds [one lease](#a-lease-of-the-cli). It opens the lease with
+  the script, which the owner keeps in one `maintenance` record, and sends
+  each op with the `ref` `run:<id>` of that record. It closes the lease when
+  the script ends, raises, or exits. When the CLI dies, its connection
+  closes, and the owner ends the lease.
+- The run waits for the write turn without a limit, and an interrupt gives
+  up its place. The lease lasts the device's `leaseTimeout`. A run that
+  takes longer loses the lease, and its next function fails.
+- `d` is the phone. Its functions have the names of
+  [uiautomator2](https://github.com/openatx/uiautomator2)'s client, so a
+  script written for that client reads the same. The client itself is not
+  used, because it reaches the phone through adb, outside the owner.
+- Each function sends one op and waits for nothing first. uiautomator2's
+  `click` waits up to 20 seconds for its node, which would be two ops. A
+  script calls `wait` before a tap on a screen that still loads.
+- There is no `d.shell`. A function that would need a shell command is an
+  op that the owner lacks, and R3 of [the control plan](control-plan.md)
+  lists those.
+
+| Function | Op | Result |
+| --- | --- | --- |
+| `d.app_start(package_name)` | `app.start` | None |
+| `d.press(key)` | `input.key` | None. The keys are those of the op |
+| `d.click(x, y)`, `d.long_click(x, y)` | `input.tap` at a point in pixels, the second with `long` | None |
+| `d.swipe(fx, fy, tx, ty, duration=0.275)` | `input.swipe`, with `duration` in seconds | None |
+| `d.nodes(all=False)` | `screen.read` | The nodes, as the op returns them. uiautomator2's `dump_hierarchy` returns XML, so this function has a name of its own |
+| `d(...).click()`, `d(...).long_click()` | `input.tap` with the selector | None |
+| `d(...).set_text(text)` | `input.text` | None |
+| `d(...).wait(exists=True, timeout=10)`, `d(...).wait_gone(timeout=10)` | `screen.wait` until `present` or `absent` | Whether the condition was met. `timeout` is rounded up to whole seconds and is at most the lease's timeout |
+| `d(...).exists`, `d(...).exists(timeout=3)` | `screen.wait` until `present`, with a `timeout` of 0 unless one is given | True when a node matches |
+| `d(...).count`, `d(...).get_text()` | `screen.wait` until `present` with a `timeout` of 0 | The number of matches, and the text of the first one. `get_text` fails with `no_match` when there is none |
+| `d(...).nodes(all=False)` | `screen.read` with the selector as `within` | The nodes under the matches |
+| `d(...).child(...)` | None | A selector for a node under this one, which the op gets as `within` |
+
+`d(...)` takes the keys of uiautomator2 and sends the owner's:
+
+| Key of `d(...)` | Field of [a selector](#phone-ops) |
+| --- | --- |
+| `text` | `text` |
+| `description` | `desc` |
+| `resourceId` | `res_id` |
+| `className` | `class` |
+| `packageName` | `package` |
+| `instance` | `index` |
+
+Any other key, such as `textContains`, `clickable`, or uiautomator2's
+`index`, raises `puppetroid.script.Unsupported` with the key's name before
+any op is sent, because the ops match by none of them.
+
+A write whose outcome is not `done` raises `puppetroid.script.Failed`, with
+the reason in `reason` and the op's answer in `result`. A request that the
+owner refuses, such as a key that `input.key` does not know or an op after
+the lease timed out, raises `puppetroid.adapter.Refused`. A script may catch
+both. An exception that it does not catch ends the run: the CLI prints the
+traceback with the script's line, closes the lease, and exits 1.
 
 ### Hosts
 
@@ -2419,6 +2542,11 @@ host, and sends it on standard input:
 
 - `shell` sends the script, or nothing. A script over 16 KiB, and a
   terminal without a command, stop the CLI before `ssh` runs.
+- `run` reads the script here, from `-c`, from the file of `-f`, or from
+  standard input, and sends it on standard input, never as an argument. The
+  host runs it against its own owner, so the script reads no file of the
+  operator's machine. A script over 16 KiB, and a terminal without a
+  script, stop the CLI before `ssh` runs.
 - `audit find` reads the value here, without echo on a terminal, and sends
   it on standard input, never as an argument.
 - Every other command, and an adapter's name, passes standard input as it

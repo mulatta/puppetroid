@@ -95,28 +95,36 @@ server, not for `owner.sock`.
 
 ## R2: operator leases and `puppetroid run`
 
-- [ ] Builds: a CLI peer opens a lease and calls the screen and notification
-      ops inside it. An operator has no `requires`; `device.shell` already gives
-      more. An operator lease waits its turn like an adapter's and has no
-      priority.
-- [ ] Builds: `puppetroid run` with `-c`, standard input or a file, and the
-      functions over the adapter library's connection. A run opens one lease,
-      writes one `maintenance` record with the script as typed, sends each op
-      with `ref: run:<record id>`, and closes the lease when the script ends or
-      fails.
-- [ ] Builds: no `d.shell`. A function that needs a shell command is a missing
+- [x] Builds: a CLI peer opens a lease and calls the screen ops inside it.
+      One gate now reads who may call an op from the contract, so this was an
+      edit of `wire/owner.json`. An operator has no `requires`; `device.shell`
+      already gives more. An operator lease waits its turn like an adapter's
+      and has no priority. The notification and SMS ops stay with adapters,
+      and [Open](#open) says why.
+- [x] Builds: `puppetroid run` with `-c`, `-f` for a file, or standard
+      input, and the functions over the adapter library's connection. A run
+      opens one lease, writes one `maintenance` record with the script as
+      typed, sends each op with `ref: run:<record id>`, and closes the lease
+      when the script ends or fails. The record is the one of the run's
+      `lease.open`, which brings the script and answers with the record's id.
+- [x] Builds: no `d.shell`. A function that needs a shell command is a missing
       op.
-- [ ] Measure first, on the emulator: the time of one selector op, which reads
+- [x] Measure first, on the emulator: the time of one selector op, which reads
       the whole window before it acts, and how much of it the read takes. Then
       decide between leaving it, resolving the selector on the phone's server,
       and keeping the last read of a lease until the next write.
-- [ ] Measure: for the same screen, the bytes and tokens of `screen.read`
-      against uiautomator2's `dump_hierarchy`, and of a read without empty
-      fields and without bounds. The cheapest form that still lets a reader act
-      becomes the default, before R4 hands it to agents.
-- [ ] Live: in a VM, a one-line run and a heredoc run open an app, wait, tap
+      The read stays as it is, once for each op. A tap by selector took 170
+      to 185 ms, and the read was 4 to 15 percent of that, so a selector
+      resolved on the phone's server would save little. After a write, the
+      next selector op took about 520 ms, and about 485 ms of that was the
+      wait for the screen to come to rest, so a kept read would not shorten
+      it.
+- [x] Live: in a VM, a one-line run and a heredoc run open an app, wait, tap
       and read; every op carries the run's ref; a run that fails midway closes
-      its lease.
+      its lease. The flake check `operators` runs it.
+
+The measure of the bytes and tokens of a read moved to R4, which hands the
+read to agents.
 
 ## R3: the ops scripts miss
 
@@ -132,7 +140,16 @@ shell. Each lands only when a script needs it.
 | more keys for `input.key` | `press` | today home, back and enter |
 | `screen.scroll` to a selector | `scroll.to` | |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
-| ratios for points | `click(0.5, 0.5)` | the client may convert, no op change |
+| ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
+| the window's size | `window_size`, `info` | |
+| `input.tap` twice, and a drag | `double_click`, `drag`, `drag_to` | |
+| the length of a long press | `long_click(duration=...)` | today 1 second |
+| the states of a node in selectors | `clickable`, `checked`, `enabled`, `selected` | a node of `screen.read` already has them |
+| a node beside or by its place among its siblings | `sibling`, `index` | today only `within` |
+| an empty field | `clear_text` | whether `input.text` with an empty text clears is not checked |
+
+`run` has none of these functions today, and a selector key from this table
+raises before any op.
 
 `send_keys`, which types through an input method, is not a candidate while
 `input.text` covers the fields scripts fill.
@@ -176,7 +193,11 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       answer tells the agent to read the screen again.
 - [ ] Builds: its records are `adapter:<name>`; the agent's request id rides in
       `ref`.
-- [ ] Builds: screen reads in the form R2 chose.
+- [ ] Measure: for the same screen, the bytes and tokens of `screen.read`
+      against uiautomator2's `dump_hierarchy`, and of a read without empty
+      fields and without bounds. The cheapest form that still lets a reader
+      act becomes the form of the MCP tool.
+- [ ] Builds: screen reads in the form that measure chose.
 - [ ] Unit: a write with a current `seen` runs; one after another writer's
       op is refused with `stale`; a write with `seen` waits while a lease
       holds the turn and runs after it; neither a lease nor `seen` is refused.
@@ -189,5 +210,11 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
 ## Open
 
 - Whether the operator may also call `notifications.reply` and `sms.send`
-  from a run, and how a script asks the person before it sends.
-- Whether `run` scripts are Python only.
+  from a run, and how a script asks the person before it sends. R2 left them
+  with adapters: the notification ops go by the adapter's name, which owns
+  the acknowledgements of the feed, and by its `requires`, which picks the
+  packages, and an operator has neither.
+- Whether `run` scripts are Python only. They are Python today.
+- How long a run may hold the turn. Its lease lasts the device's
+  `leaseTimeout`, 60 seconds by default, and a script that takes longer
+  loses the lease midway.
