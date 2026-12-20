@@ -1858,7 +1858,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
-| `adb` | An adb command that the owner ran ends, or a long-running one starts | `device`, `argv`, `status`, `ms`, `parent` |
+| `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 
 The fields of an `op` record:
 
@@ -1930,6 +1930,24 @@ The fields of an `adb` record:
   words are looked up in `COMMANDS`. A test fails when a method has no row.
   The owner never types text with `input text`, so no command carries a
   message.
+- `count`, `first` and `last` are on a record of repeats. A command is a
+  repeat when the last command of the device with the same `argv` ran under
+  the same parent and gave the same `status`, and since then the device ran no
+  command under another parent outside an op. A repeat has no record of its
+  own. The owner counts the repeats and writes one record for them, with their
+  number in `count`, the time of the first and the last in `first` and `last`,
+  and the longest time one of them took in `ms`. Its `time` is when the owner
+  wrote it. So a record with no `count` stands for one command, and a record
+  of repeats for `count` of them. The owner writes the record of repeats when
+  the command gives another status, when a command of the device outside an op
+  runs under another parent, before the next `run` or `lease` record of the
+  device, an hour after the first repeat at the latest, and when it stops. The
+  first command is written at once, so a poll whose result changes shows the
+  change in the record after it, and every record of repeats follows a record
+  of the same command. The panel check every 10 seconds runs `get-state` and
+  `dumpsys` again and again this way, and so does the wait for the uiautomator
+  server to stop, which asks `ps` every 0.2 seconds. The commands of an op are
+  never counted, so each id in an op's `adb` names one command.
 
 A keyed hash is the first 32 hex digits of the HMAC-SHA256 of the value with
 the host's key. The same number gives the same hash on one host, so an

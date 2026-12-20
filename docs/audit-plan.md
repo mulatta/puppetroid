@@ -107,7 +107,8 @@ not wait for A7, H1 or H2.
 
 Record kinds: `op` (a socket request and its answer), `lease` (opened,
 ended and why), `link` (up, closed and why), `run` (a reconcile run's start and
-end with its findings), `adb` (one adb command the owner ran, from A2),
+end with its findings), `adb` (one adb command the owner ran, or the
+count of its repeats, from A2),
 `maintenance` (a CLI op from A4), `deploy` (a switch of the host from H1).
 
 ## A1: the metadata record
@@ -142,12 +143,19 @@ Every command the owner runs on a phone goes through `adb.py`. A2 records each
 one as an `adb` record with the command and its exit status, and the `op` or
 `run` record it belongs to. A credential that reaches a command, such as a
 Wi-Fi passphrase, is a private value.
+Every command is in the audit, but a command that repeats under the same
+parent with the same status, such as the panel check every 10 seconds, adds
+to a count on one record instead of a record each time.
 
 - [x] Depends on: A1.
 - [x] Result: a reconcile run that grants a permission leaves an `adb` record
       that names the package and the permission.
 - [x] Unit: each `adb.py` entry point records once; a Wi-Fi passphrase in a
       command shows only as a hash.
+- [x] Unit: 1,000 panel checks leave at most four records whose counts sum
+      to 1,000 of each command; a changed status is written at once; the
+      hourly and the stop flush write the count; ids and the chain stay
+      continuous; the commands of an op are never counted.
 - [x] Live: the `lease` VM check finds the `adb` records of its run.
 - [x] Perf: none beyond A1.
 
