@@ -46,6 +46,9 @@
           puppetroid = pkgsFor.${system}.callPackage ./nix/packages/puppetroid.nix { };
           default = puppetroid;
           puppetroid-adapter = pkgsFor.${system}.callPackage ./nix/packages/adapter.nix { };
+          puppetroid-sms = pkgsFor.${system}.callPackage ./nix/packages/sms.nix {
+            inherit puppetroid-adapter;
+          };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
         }
         // lib.optionalAttrs (lib.elem system apkSystems) {
@@ -78,12 +81,22 @@
           puppetroid.uiautomator.apk = lib.mkDefault packages.x86_64-linux.uiautomator;
         };
 
+      nixosModules.sms =
+        { pkgs, ... }:
+        {
+          puppetroid.adapters.sms = {
+            package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-sms;
+            requires.sms = true;
+          };
+        };
+
       checks = eachSystem (
         system:
         {
           devshell-default = devShells.${system}.default;
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
+          puppetroid-sms = packages.${system}.puppetroid-sms;
           formatting = formatter.${system}.check self;
           access-point-privileges = pkgsFor.${system}.callPackage ./nix/checks/access-point-privileges.nix {
             inherit (lib) nixosSystem;
@@ -111,6 +124,7 @@
           };
           sms = (androidPkgsFor system).callPackage ./nix/checks/vm/sms.nix {
             module = self.nixosModules.default;
+            smsModule = self.nixosModules.sms;
             inherit (packages.${system}) puppetroid-adapter;
           };
           lock = (androidPkgsFor system).callPackage ./nix/checks/vm/lock.nix {
