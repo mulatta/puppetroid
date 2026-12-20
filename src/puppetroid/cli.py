@@ -71,6 +71,24 @@ def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None
         print(f"{device}: {f.reason} {f.path or 'device'}{values}{detail}")
 
 
+def _owner_stopped() -> None:
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(OWNER_SOCKET))
+        except (FileNotFoundError, ConnectionRefusedError):
+            return
+        except OSError as e:
+            raise OSError(
+                f"--direct runs only while the owner is stopped, and {OWNER_SOCKET}"
+                f" does not tell: {e.strerror or e}"
+            ) from None
+    raise OSError(
+        f"the owner runs at {OWNER_SOCKET}, and --direct would leave no audit"
+        " record; use puppetroid shell, or stop the owner to repair it"
+    )
+
+
 def _phone(device: str, as_json: bool) -> Adb:
     phone = connect(device)
     if isinstance(phone, Finding):
@@ -80,6 +98,7 @@ def _phone(device: str, as_json: bool) -> Adb:
 
 
 def _observe(args: argparse.Namespace) -> int:
+    _owner_stopped()
     phone = _phone(args.device or only_device(_declared(args)), args.json)
     apps = {
         package: {"state": "installed" if state.enabled else "disabled"}
@@ -117,6 +136,7 @@ def _observe(args: argparse.Namespace) -> int:
 
 
 def _plan(args: argparse.Namespace) -> int:
+    _owner_stopped()
     device, desired = _desired(args)
     actions, findings = diff(desired, observe(_phone(device, args.json), desired))
     if args.json:
@@ -147,6 +167,7 @@ def _plan(args: argparse.Namespace) -> int:
 
 
 def _apply(args: argparse.Namespace) -> int:
+    _owner_stopped()
     device, desired = _desired(args)
     findings = reconcile(_phone(device, args.json), desired)
     _print_findings(device, findings, args.json)
@@ -371,7 +392,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("shell: give the command after --")
         args.argv = command
     if not args.direct:
-        print(f"puppetroid: no owner at {OWNER_SOCKET}; pass --direct", file=sys.stderr)
+        print(
+            f"puppetroid: {args.command} reaches the phone only with --direct,"
+            " which runs only while the owner is stopped",
+            file=sys.stderr,
+        )
         return ERROR
     try:
         return args.run(args)

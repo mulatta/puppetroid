@@ -2199,13 +2199,23 @@ not know.
 that the config declares. With several devices they stop and name them, and
 with none they say so.
 
-When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
-the command to the owner, so the phone still has one writer. With `--direct`,
-the CLI talks to the phone itself through the adb server on adb's default
-port, which adb starts if none runs. Direct mode is for
-macOS and for development, where no owner runs.
-The owner does not serve these commands yet. See
-[Open decisions](#open-decisions).
+The owner does not serve `observe`, `plan`, `apply`, and `status` yet. See
+[Open decisions](#open-decisions). Without `--direct`, these commands stop.
+With `--direct`, the CLI talks to the phone itself through the adb server on
+adb's default port, which adb starts if none runs, and nothing reaches the
+audit. Direct mode is for macOS, for development, and for repairing the
+owner, so it runs only while the owner is stopped:
+
+- Before it reads the config or opens adb, the CLI connects to
+  `/run/puppetroid/owner.sock`. It goes on only when the socket is missing
+  or refuses the connection, which means that no process listens on it.
+- When the connection succeeds, it stops and points to `puppetroid shell`,
+  whose commands the audit records. When the connection fails another way,
+  such as a permission the user lacks, it stops and names the error.
+- Only the owner's user and root can create or remove a file in
+  `/run/puppetroid`, so a user without those rights cannot make a running
+  owner look stopped. A lock the owner holds would tell the same, but the
+  owner holds none, and the socket needs no new state.
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
@@ -2279,5 +2289,5 @@ Every command prints for people by default and prints JSON with `--json`.
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
-| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, and the CLI without `--direct` stops. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
+| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, the CLI without `--direct` stops, and `--direct` refuses while the owner runs. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

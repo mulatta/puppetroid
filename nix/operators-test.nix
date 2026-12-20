@@ -176,6 +176,13 @@ testers.runNixOSTest {
         assert "Permission denied" in refused, refused
         machine.fail(as_user("puppetroid-invented", "puppetroid shell -- id"))
 
+    with subtest("--direct is refused while the owner runs"):
+        for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
+            refused = machine.fail(command)
+            assert "the owner runs" in refused, refused
+        refused = machine.fail(as_user("mallory", "puppetroid observe --direct 2>&1"))
+        assert "Permission denied" in refused, refused
+
     with subtest("an operator runs the adapter's CLI, and the store stays the adapter's"):
         machine.succeed(as_user("alice", "puppetroid-invented chats list"))
         machine.succeed(as_user("alice", "puppetroid-invented chats allow 5550100"))
@@ -261,5 +268,11 @@ testers.runNixOSTest {
         assert text not in records, records
         finds = [r for r in map(json.loads, records.splitlines()) if r.get("op") == "audit.find"]
         assert [r["peer"] for r in finds] == [f"cli:{alice}"] * 2, finds
+
+    with subtest("--direct reaches the only device once the owner is stopped"):
+        machine.succeed("systemctl stop puppetroid-invented.service puppetroid.service")
+        machine.succeed("install -D -m 0400 /etc/puppetroid-test/serial-phone /run/direct/serial-phone")
+        direct = "CREDENTIALS_DIRECTORY=/run/direct ADB_VENDOR_KEYS=/etc/puppetroid-test/adbkey puppetroid observe --direct"
+        machine.wait_until_succeeds(f"{direct} | grep -q '${testPackage}'", timeout=60)
   '';
 }
