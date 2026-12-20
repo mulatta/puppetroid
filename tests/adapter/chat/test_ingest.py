@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fakeowner import ingest, posted
 
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.model import (
     AccountMismatch,
     Cursor,
     FailureReason,
@@ -14,8 +14,8 @@ from puppetroid.adapter.conversation.model import (
     ReplyTarget,
     Stored,
 )
-from puppetroid.adapter.conversation.outbox import Sender, enqueue
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.outbox import Sender, enqueue
+from puppetroid.adapter.chat.store import Store
 
 
 class Ingest(unittest.TestCase):

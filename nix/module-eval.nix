@@ -56,13 +56,13 @@ let
 
   hash = digit: "sha256:${lib.strings.replicate 64 digit}";
 
-  conversation =
+  chat =
     settings:
     machine {
       adapters.invented = {
         device = "phone1";
         package = invented;
-        conversation = lib.mkMerge [
+        chat = lib.mkMerge [
           {
             enable = true;
             clients.first.tokenHash = hash "0";
@@ -72,12 +72,28 @@ let
       };
     };
 
-  served = conversation {
+  served = chat {
     listen = "10.0.0.1:7441";
     clients.second.tokenHash = hash "1";
   };
 
   unit = served.systemd.services.puppetroid-invented;
+
+  renamed = machine {
+    adapters.invented = {
+      device = "phone1";
+      package = invented;
+      conversation = {
+        enable = true;
+        listen = "10.0.0.1:7441";
+        clients.first.tokenHash = hash "0";
+        clients.second.tokenHash = hash "1";
+      };
+    };
+  };
+
+  renameWarnings =
+    config: lib.filter (lib.hasPrefix "puppetroid.adapters.invented: ") config.warnings;
 
   required = machine {
     adapters.messenger = {
@@ -145,7 +161,7 @@ assert lib.assertMsg (fails (machine {
 assert expect "an APK without a state" (failed (machine {
   devices.phone1.apps."com.example.listed".apk = ./module-eval.nix;
 })) [ "puppetroid.devices.phone1.apps.com.example.listed.apk: an APK needs a state." ];
-assert expect "a conversation adapter's user"
+assert expect "a chat adapter's user"
   {
     inherit (served.users.users.puppetroid-invented) isSystemUser group;
     adapters = lib.elem "puppetroid-invented" served.users.groups.puppetroid-adapters.members;
@@ -157,7 +173,7 @@ assert expect "a conversation adapter's user"
     adapters = true;
     registered = "puppetroid-invented";
   };
-assert expect "a conversation adapter's unit"
+assert expect "a chat adapter's unit"
   {
     inherit (unit) requires;
     after = lib.elem "puppetroid.service" unit.after;
@@ -194,7 +210,7 @@ assert expect "a conversation adapter's unit"
 assert expect "the command on the PATH" (lib.any (
   p: p.name == "puppetroid-invented"
 ) served.environment.systemPackages) true;
-assert expect "an adapter without conversation"
+assert expect "an adapter without chat"
   {
     units = lib.attrNames (
       lib.filterAttrs (n: _: lib.hasPrefix "puppetroid-" n) required.systemd.services
@@ -205,26 +221,38 @@ assert expect "an adapter without conversation"
     units = [ ];
     user = false;
   };
-assert expect "a conversation adapter with an empty, a bad, or a shared client"
+assert expect "a chat adapter with an empty, a bad, or a shared client"
   (map failed [
-    (conversation { clients = lib.mkForce { }; })
-    (conversation { clients.Second.tokenHash = hash "1"; })
-    (conversation { clients.second.tokenHash = hash "0"; })
-    (conversation {
+    (chat { clients = lib.mkForce { }; })
+    (chat { clients.Second.tokenHash = hash "1"; })
+    (chat { clients.second.tokenHash = hash "0"; })
+    (chat {
       maxFileBytes = 2;
       maxTotalBytes = 1;
     })
   ])
   [
-    [ "puppetroid.adapters.invented.conversation.clients is empty, so the adapter would not start." ]
+    [ "puppetroid.adapters.invented.chat.clients is empty, so the adapter would not start." ]
     [
-      "A name in puppetroid.adapters.invented.conversation.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
+      "A name in puppetroid.adapters.invented.chat.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
     ]
     [
-      "Two clients in puppetroid.adapters.invented.conversation.clients have the same tokenHash, so a token would not name one client."
+      "Two clients in puppetroid.adapters.invented.chat.clients have the same tokenHash, so a token would not name one client."
     ]
     [
-      "puppetroid.adapters.invented.conversation.maxFileBytes is above maxTotalBytes, so the adapter would not start."
+      "puppetroid.adapters.invented.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start."
     ]
   ];
+assert expect "an adapter that still sets conversation"
+  {
+    inherit (renamed.puppetroid.adapters.invented) chat;
+    inherit (renamed.systemd.services.puppetroid-invented.serviceConfig) ExecStart;
+    warned = map (lib.hasInfix "`conversation' defined in") (renameWarnings renamed);
+  }
+  {
+    inherit (served.puppetroid.adapters.invented) chat;
+    inherit (unit.serviceConfig) ExecStart;
+    warned = [ true ];
+  };
+assert expect "an adapter that sets chat" (renameWarnings served) [ ];
 runCommand "puppetroid-module-eval" { } "touch $out"

@@ -10,11 +10,11 @@ from pathlib import Path
 
 from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
-from puppetroid.adapter.conversation.api import Api, Server, read_token_hash
-from puppetroid.adapter.conversation.feed import Feed
-from puppetroid.adapter.conversation.files import Files
-from puppetroid.adapter.conversation.ingest import record
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.api import Api, Server, read_token_hash
+from puppetroid.adapter.chat.feed import Feed
+from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.ingest import record
+from puppetroid.adapter.chat.model import (
     FailureReason,
     Kept,
     Missing,
@@ -23,9 +23,9 @@ from puppetroid.adapter.conversation.model import (
     ReplyResult,
     Stored,
 )
-from puppetroid.adapter.conversation.outbox import Sender
-from puppetroid.adapter.conversation.status import Board, Down, Status, Up
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.outbox import Sender
+from puppetroid.adapter.chat.status import Board, Down, Status, Up
+from puppetroid.adapter.chat.store import Store
 
 WAIT = 5
 LIFETIME_MS = 90_000

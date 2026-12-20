@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_NOT_ALLOWED,
     Access,

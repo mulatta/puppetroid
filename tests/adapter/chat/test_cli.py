@@ -7,8 +7,8 @@ from pathlib import Path
 
 from fakeowner import APP, ingest, parse, posted
 
-from puppetroid.adapter.conversation.cli import database, files, main, parser
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.cli import database, files, main, parser
+from puppetroid.adapter.chat.model import (
     AccountMismatch,
     Cursor,
     Item,
@@ -16,8 +16,8 @@ from puppetroid.adapter.conversation.model import (
     ParseFailure,
     Stored,
 )
-from puppetroid.adapter.conversation.outbox import enqueue, item
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.outbox import enqueue, item
+from puppetroid.adapter.chat.store import Store
 
 
 class ChatsCase(unittest.TestCase):

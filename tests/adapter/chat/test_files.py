@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from puppetroid.adapter.conversation.files import Files, picture_type
+from puppetroid.adapter.chat.files import Files, picture_type
 
 JPEG = b"\xff\xd8\xff\xe0 invented picture"
 ONE, TWO = "a" * 64, "b" * 64

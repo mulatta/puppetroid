@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.model import (
     Access,
     AccountMismatch,
     Chat,
@@ -22,8 +22,8 @@ from puppetroid.adapter.conversation.model import (
     State,
     Stored,
 )
-from puppetroid.adapter.conversation.outbox import Sender, enqueue, item
-from puppetroid.adapter.conversation.store import FileCounts, Store, UnknownVersion
+from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.store import FileCounts, Store, UnknownVersion
 
 CLIENT = "first"
 OTHER = "second"

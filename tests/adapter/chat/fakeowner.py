@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from puppetroid.adapter import MAX_LINE, PROTOCOL
-from puppetroid.adapter.conversation.ingest import record
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.ingest import record
+from puppetroid.adapter.chat.model import (
     AccountMismatch,
     App,
     FailureReason,
@@ -16,16 +16,16 @@ from puppetroid.adapter.conversation.model import (
     ParseFailure,
     Stored,
 )
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.model import (
     Message as Said,
 )
-from puppetroid.adapter.conversation.notification import (
+from puppetroid.adapter.chat.notification import (
     mapping,
     offered_file,
     reply_target,
     whole,
 )
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.store import Store
 
 type Message = dict[str, Any]
 

@@ -8,10 +8,10 @@
 }:
 let
   sources = lib.fileset.toSource {
-    root = ../tests/adapter/conversation;
+    root = ../tests/adapter/chat;
     fileset = lib.fileset.unions [
-      ../tests/adapter/conversation/adapter.py
-      ../tests/adapter/conversation/fakeowner.py
+      ../tests/adapter/chat/adapter.py
+      ../tests/adapter/chat/fakeowner.py
     ];
   };
 
@@ -23,7 +23,7 @@ let
   };
 in
 testers.runNixOSTest {
-  name = "puppetroid-conversation";
+  name = "puppetroid-chat";
 
   nodes.machine =
     { pkgs, ... }:
@@ -37,7 +37,7 @@ testers.runNixOSTest {
         adapters.invented = {
           device = "phone1";
           package = invented;
-          conversation = {
+          chat = {
             enable = true;
             clients.first.tokenHash = "sha256:${lib.strings.replicate 64 "0"}";
           };

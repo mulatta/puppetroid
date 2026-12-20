@@ -27,26 +27,26 @@ from fakeowner import (
 )
 
 from puppetroid.adapter import connect
-from puppetroid.adapter.conversation.api import Api, Server
-from puppetroid.adapter.conversation.feed import Feed
-from puppetroid.adapter.conversation.files import Files
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.feed import Feed
+from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.model import (
     FailureReason,
     Kept,
     Missing,
     NotKept,
     State,
 )
-from puppetroid.adapter.conversation.outbox import clock_ms, enqueue, item
-from puppetroid.adapter.conversation.service import (
+from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
+from puppetroid.adapter.chat.service import (
     Limits,
     Link,
     Service,
     SocketOwner,
     send_until_lost,
 )
-from puppetroid.adapter.conversation.status import Board, Down, Status, Up
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.status import Board, Down, Status, Up
+from puppetroid.adapter.chat.store import Store
 
 WAIT = 5
 SESSION = "invented-session"
@@ -71,9 +71,9 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.wake = threading.Event()
         self.board = Board(Status(Down(STARTED_MS)))
         quiet = logging.NullHandler()
-        logging.getLogger("puppetroid.adapter.conversation").addHandler(quiet)
+        logging.getLogger("puppetroid.adapter.chat").addHandler(quiet)
         self.addCleanup(
-            logging.getLogger("puppetroid.adapter.conversation").removeHandler, quiet
+            logging.getLogger("puppetroid.adapter.chat").removeHandler, quiet
         )
 
     def serve(self, adapter="invented", limits=None):
@@ -455,7 +455,7 @@ class Pictures(ServiceCase):
         self.store.allow_senders("2002", ["invented-sender"])
         allowed = picture(fill=1)
         senders = {3002: "invented-other", 3003: None}
-        with self.assertNoLogs("puppetroid.adapter.conversation", level="WARNING"):
+        with self.assertNoLogs("puppetroid.adapter.chat", level="WARNING"):
             self.post(
                 2, {3002: picture(), 3003: allowed, 3004: allowed}, senders=senders
             )
@@ -888,7 +888,7 @@ class Healthz(ServiceCase):
 
 class Logs(ServiceCase):
     async def test_logs_hold_no_text_and_no_id(self):
-        with self.assertLogs("puppetroid.adapter.conversation", level="DEBUG") as logs:
+        with self.assertLogs("puppetroid.adapter.chat", level="DEBUG") as logs:
             self.serve()
             await self.live()
             self.owner.post(posted(2, None))
@@ -910,13 +910,13 @@ class Logs(ServiceCase):
         self.owner.post(event)
         event = posted(2, 3002, media=ready("invented-media-2", kept))
         self.owner.hold(event, {"invented-media-2": kept})
-        with self.assertLogs("puppetroid.adapter.conversation", level="DEBUG") as logs:
+        with self.assertLogs("puppetroid.adapter.chat", level="DEBUG") as logs:
             self.serve()
             self.owner.post(event)
             await self.eventually(lambda: (SESSION, 2) in self.owner.acks)
         self.assertEqual(
             [line for line in logs.output if "not kept" in line],
-            ["WARNING:puppetroid.adapter.conversation.service:" + NOT_KEPT + "gone"],
+            ["WARNING:puppetroid.adapter.chat.service:" + NOT_KEPT + "gone"],
         )
         hashes = [hashlib.sha256(data).hexdigest() for data in (kept, gone)]
         for line in logs.output:
