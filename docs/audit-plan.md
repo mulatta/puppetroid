@@ -143,13 +143,13 @@ one as an `adb` record with the command and its exit status, and the `op` or
 `run` record it belongs to. A credential that reaches a command, such as a
 Wi-Fi passphrase, is a private value.
 
-- [ ] Depends on: A1.
-- [ ] Result: a reconcile run that grants a permission leaves an `adb` record
+- [x] Depends on: A1.
+- [x] Result: a reconcile run that grants a permission leaves an `adb` record
       that names the package and the permission.
-- [ ] Unit: each `adb.py` entry point records once; a Wi-Fi passphrase in a
+- [x] Unit: each `adb.py` entry point records once; a Wi-Fi passphrase in a
       command shows only as a hash.
-- [ ] Live: the `lease` VM check finds the `adb` records of its run.
-- [ ] Perf: none beyond A1.
+- [x] Live: the `lease` VM check finds the `adb` records of its run.
+- [x] Perf: none beyond A1.
 
 ## A3: `puppetroid audit`, and `ref` from the chat core
 
