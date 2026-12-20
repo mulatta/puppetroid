@@ -41,8 +41,14 @@ public final class Pictures extends ContentProvider {
             throw new FileNotFoundException(name);
         }
         File file = new File(getContext().getCacheDir(), "picture-" + name);
-        try (OutputStream out = new FileOutputStream(file)) {
-            out.write(jpeg(Integer.parseInt(name)));
+        try {
+            File written = File.createTempFile("picture-" + name + "-", null, getContext().getCacheDir());
+            try (OutputStream out = new FileOutputStream(written)) {
+                out.write(jpeg(Integer.parseInt(name)));
+            }
+            if (!written.renameTo(file)) {
+                throw new IOException("cannot rename " + written);
+            }
         } catch (IOException e) {
             throw new FileNotFoundException(e.toString());
         }
