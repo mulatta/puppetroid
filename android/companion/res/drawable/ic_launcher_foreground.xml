@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <group android:pivotX="54" android:pivotY="52" android:scaleX="0.8" android:scaleY="0.8" android:translateY="2">
+    <path android:strokeColor="#CBD5E1" android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M32.2,22.9 L35.2,45.8 M75.8,29.1 L75,62.3 M54,26 L54,34" />
+    <path android:strokeColor="#E2B865" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M30.2,22.7 L77.8,29.3 M54.7,21 L53.4,30" />
+    <group android:translateY="-4">
+      <path android:fillColor="#3DDC84" android:fillType="evenOdd"
+          android:pathData="M40,52 A14,14 0 0 1 68,52 Z M46.3,46.5 a1.7,1.7 0 1 0 3.4,0 a1.7,1.7 0 1 0 -3.4,0 Z M58.3,46.5 a1.7,1.7 0 1 0 3.4,0 a1.7,1.7 0 1 0 -3.4,0 Z" />
+      <path android:fillColor="#3DDC84"
+          android:pathData="M40,55 H68 V71 A4,4 0 0 1 64,75 H44 A4,4 0 0 1 40,71 Z" />
+      <path android:strokeColor="#3DDC84" android:strokeWidth="1.8" android:strokeLineCap="round"
+          android:pathData="M46.5,41 L43.5,36 M61.5,41 L64.5,36" />
+      <path android:strokeColor="#3DDC84" android:strokeWidth="5" android:strokeLineCap="round"
+          android:pathData="M37.5,58.5 L35.2,49.8 M70.5,58.5 L75,66.3 M47.5,76.5 L48.3,84.5 M60.5,76.5 L64.3,83.6" />
+    </group>
+  </group>
+</vector>
