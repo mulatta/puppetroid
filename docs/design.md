@@ -2078,7 +2078,9 @@ two places:
   hosts' fluent-bit forwards `MESSAGE` and a few other fields, so the whole
   record must sit in `MESSAGE`. The owner writes one datagram to
   `/run/systemd/journal/socket` in journald's native protocol. That needs
-  neither a process per record, as `systemd-cat` would, nor a library.
+  neither a process per record, as `systemd-cat` would, nor a library. The
+  owner does not wait for journald. A datagram that journald's queue has no
+  room for is a record that could not be written there.
 
 A line that is removed or changed breaks the chain at the record after it.
 The last line of the newest file has no record after it, so only the owner,

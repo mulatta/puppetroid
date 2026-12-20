@@ -579,6 +579,7 @@ class Journal:
     def __init__(self, path: Path = JOURNAL):
         self.path = str(path)
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.socket.setblocking(False)
 
     def send(self, line: str, at: float) -> None:
         fields = f"SYSLOG_IDENTIFIER={IDENTIFIER}\nPRIORITY=6\nMESSAGE={line}\n"

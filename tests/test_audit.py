@@ -818,6 +818,33 @@ class JournalSink(unittest.TestCase):
         self.assertEqual(fields["SYSLOG_IDENTIFIER"], "puppetroid-audit")
         self.assertEqual(json.loads(fields["MESSAGE"])["kind"], "run")
 
+    def test_a_journal_that_reads_nothing_does_not_stop_the_owner(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = directory / "journal"
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(path))
+        journal = Journal(path)
+        self.addCleanup(journal.close)
+        lines: list[str] = []
+        logged: list[str] = []
+        both = Audit(
+            KEY,
+            [journal.send, lambda line, time: lines.append(line)],
+            log=logged.append,
+        )
+
+        def record() -> None:
+            while not logged:
+                both.record(RunRecord("phone", "start"))
+
+        recording = threading.Thread(target=record, daemon=True)
+        recording.start()
+        recording.join(10)
+        self.assertFalse(recording.is_alive())
+        self.assertIn("was not written", logged[0])
+        self.assertEqual(len(lines), both.id)
+
 
 if __name__ == "__main__":
     unittest.main()
