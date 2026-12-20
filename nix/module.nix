@@ -346,6 +346,7 @@ let
   );
 
   adaptersGroup = "puppetroid-adapters";
+  operatorsGroup = "puppetroid-operators";
 
   signsCompanion = cfg.companion.keystoreFile != null;
   signedCompanion = "/var/lib/puppetroid/companion.apk";
@@ -386,6 +387,7 @@ let
       inherit (a) device user;
       requires = deviceJson (requires a);
     }) cfg.adapters;
+    inherit (cfg) operators;
   };
 in
 {
@@ -472,6 +474,20 @@ in
         as the credential `audit-hash-key`. With `null`, the owner picks a
         random key each time it starts, so a hash matches only records since
         that start.
+      '';
+    };
+    operators = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "alice" ];
+      description = ''
+        Users who work on the phones without root. The module adds them to
+        the group `puppetroid-operators`, which may open the owner's socket
+        and each chat adapter's CLI socket. The owner counts them as the
+        CLI: `puppetroid phone <device> shell` runs a command on the phone
+        and leaves an audit record, and `puppetroid-<name>` runs a chat
+        adapter's CLI as the adapter's user. An adapter's user is no
+        operator.
       '';
     };
     interval = mkOption {
@@ -581,6 +597,10 @@ in
         ];
       message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as ${a.user}.";
     }) cfg.adapters
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = !lib.elem a.user cfg.operators;
+      message = "puppetroid.operators: ${a.user} is the user of adapter ${name}, and an adapter's user is no operator.";
+    }) cfg.adapters
     ++ lib.mapAttrsToList (user: names: {
       assertion = lib.length names == 1;
       message = "puppetroid.adapters: ${lib.concatStringsSep " and " names} share the user ${user}, and each adapter runs as a user of its own.";
@@ -644,6 +664,9 @@ in
     };
     users.groups.puppetroid = { };
     users.groups.${adaptersGroup}.members = lib.mapAttrsToList (_: a: a.user) cfg.adapters;
+    users.groups.${operatorsGroup}.members = cfg.operators;
+
+    environment.systemPackages = [ cfg.package ];
 
     services.udev.extraRules = ''
       SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_DEBUG_APPLIANCE}=="android", GROUP="puppetroid", MODE="0660"
@@ -664,6 +687,9 @@ in
           "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android"
         ]
         ++ lib.optional signsCompanion signCompanion;
+        ExecStartPost = lib.mkIf (cfg.operators != [ ]) [
+          "${lib.getExe' pkgs.acl "setfacl"} -m g:${operatorsGroup}:rw /run/puppetroid/owner.sock"
+        ];
         LoadCredential = credentials;
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)

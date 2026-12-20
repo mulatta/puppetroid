@@ -130,6 +130,10 @@
             module = self.nixosModules.default;
             inherit (packages.${system}) puppetroid-adapter;
           };
+          operators = (androidPkgsFor system).callPackage ./nix/operators-test.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid-adapter;
+          };
           lease = (androidPkgsFor system).callPackage ./nix/lease-test.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid puppetroid-adapter;

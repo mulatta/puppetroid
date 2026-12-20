@@ -106,6 +106,20 @@ let
     };
   };
 
+  operated = machine {
+    operators = [ "alice" ];
+    adapters.invented = {
+      device = "phone1";
+      package = invented;
+      chat = {
+        enable = true;
+        clients.first.tokenHash = hash "0";
+      };
+    };
+  };
+
+  relay = operated.systemd.services."puppetroid-invented-cli@".serviceConfig;
+
   texts = machine {
     adapters.texts = {
       device = "phone1";
@@ -290,5 +304,68 @@ assert expect "the owner's hash key"
   [
     [ ]
     [ "audit-hash-key:/run/secrets/audit-hash-key" ]
+  ];
+assert expect "operators"
+  {
+    config = (json operated).operators;
+    group = operated.users.groups.puppetroid-operators.members;
+    acl = map (lib.hasSuffix "/bin/setfacl -m g:puppetroid-operators:rw /run/puppetroid/owner.sock") operated.systemd.services.puppetroid.serviceConfig.ExecStartPost;
+    socket = operated.systemd.sockets.puppetroid-invented-cli.socketConfig;
+    relay = {
+      inherit (relay)
+        ExecStart
+        User
+        StandardInput
+        StandardOutput
+        StateDirectory
+        ;
+    };
+  }
+  {
+    config = [ "alice" ];
+    group = [ "alice" ];
+    acl = [ true ];
+    socket = {
+      Accept = true;
+      ListenStream = "/run/puppetroid-invented/cli.sock";
+      SocketGroup = "puppetroid-operators";
+      SocketMode = "0660";
+    };
+    relay = {
+      ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+        (lib.getExe operated.puppetroid.package)
+        "adapter-cli"
+        "serve"
+        "${invented}/bin/puppetroid-invented"
+      ];
+      User = "puppetroid-invented";
+      StandardInput = "socket";
+      StandardOutput = "socket";
+      StateDirectory = "puppetroid-invented";
+    };
+  };
+assert expect "no operators"
+  {
+    config = (json served).operators;
+    units = lib.filter (lib.hasSuffix "-cli@") (lib.attrNames served.systemd.services);
+    sockets = lib.filter (lib.hasPrefix "puppetroid") (lib.attrNames served.systemd.sockets);
+    acl = served.systemd.services.puppetroid.serviceConfig ? ExecStartPost;
+  }
+  {
+    config = [ ];
+    units = [ ];
+    sockets = [ ];
+    acl = false;
+  };
+assert expect "an operator who is an adapter's user"
+  (failed (machine {
+    operators = [ "puppetroid-texts" ];
+    adapters.texts = {
+      device = "phone1";
+      user = "puppetroid-texts";
+    };
+  }))
+  [
+    "puppetroid.operators: puppetroid-texts is the user of adapter texts, and an adapter's user is no operator."
   ];
 runCommand "puppetroid-module-eval" { } "touch $out"

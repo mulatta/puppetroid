@@ -12,6 +12,42 @@ let
 
   program = name: a: lib.getExe' a.package "puppetroid-${name}";
 
+  cliSocket = name: "/run/puppetroid-${name}/cli.sock";
+
+  sandbox = {
+    CapabilityBoundingSet = "";
+    LockPersonality = true;
+    MemoryDenyWriteExecute = true;
+    NoNewPrivileges = true;
+    PrivateDevices = true;
+    PrivateTmp = true;
+    ProcSubset = "pid";
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectHome = true;
+    ProtectHostname = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    ProtectProc = "invisible";
+    ProtectSystem = "strict";
+    RemoveIPC = true;
+    RestrictAddressFamilies = [
+      "AF_UNIX"
+      "AF_INET"
+      "AF_INET6"
+    ];
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    RestrictSUIDSGID = true;
+    SystemCallArchitectures = "native";
+    SystemCallFilter = [
+      "@system-service"
+      "~@privileged"
+      "~@resources"
+    ];
+  };
+
   cli =
     name: a:
     pkgs.writeShellApplication {
@@ -25,7 +61,12 @@ let
           exec ${program name a} "$@"
         fi
         if [ "$(id -u)" != 0 ]; then
-          echo "puppetroid-${name}: run this as root or as ${a.user}" >&2
+          case " $(id -nG) " in
+            *" puppetroid-operators "*)
+              exec ${lib.getExe cfg.package} adapter-cli call ${cliSocket name} -- "$@"
+              ;;
+          esac
+          echo "puppetroid-${name}: run this as root, as ${a.user}, or as one of puppetroid.operators" >&2
           exit 1
         fi
         exec setpriv --reuid ${a.user} --regid ${a.user} --init-groups -- ${program name a} "$@"
@@ -174,81 +215,92 @@ in
 
       environment.systemPackages = lib.mapAttrsToList cli adapters;
 
-      systemd.services = lib.mapAttrs' (
-        name: a:
-        lib.nameValuePair "puppetroid-${name}" {
-          description = "puppetroid ${name} adapter";
-          wantedBy = [ "multi-user.target" ];
-          requires = [ "puppetroid.service" ];
-          after = [
-            "puppetroid.service"
-            "network.target"
-          ];
-          serviceConfig = {
-            ExecStart = utils.escapeSystemdExecArgs (
-              [
-                (program name a)
-                "serve"
-                "--listen"
-                a.chat.listen
-              ]
-              ++ lib.concatLists (
-                lib.mapAttrsToList (client: c: [
-                  "--client"
-                  "${client}=${c.tokenHash}"
-                ]) a.chat.clients
-              )
-              ++ [
-                "--reply-lifetime"
-                (toString a.chat.replyLifetime)
-                "--max-file-bytes"
-                (toString a.chat.maxFileBytes)
-                "--max-total-bytes"
-                (toString a.chat.maxTotalBytes)
-              ]
-            );
-            User = a.user;
-            Group = a.user;
-            StateDirectory = "puppetroid-${name}";
-            StateDirectoryMode = "0700";
-            UMask = "0077";
-            Restart = "on-failure";
-            RestartSec = 5;
+      systemd.services =
+        lib.mapAttrs' (
+          name: a:
+          lib.nameValuePair "puppetroid-${name}" {
+            description = "puppetroid ${name} adapter";
+            wantedBy = [ "multi-user.target" ];
+            requires = [ "puppetroid.service" ];
+            after = [
+              "puppetroid.service"
+              "network.target"
+            ];
+            serviceConfig = {
+              ExecStart = utils.escapeSystemdExecArgs (
+                [
+                  (program name a)
+                  "serve"
+                  "--listen"
+                  a.chat.listen
+                ]
+                ++ lib.concatLists (
+                  lib.mapAttrsToList (client: c: [
+                    "--client"
+                    "${client}=${c.tokenHash}"
+                  ]) a.chat.clients
+                )
+                ++ [
+                  "--reply-lifetime"
+                  (toString a.chat.replyLifetime)
+                  "--max-file-bytes"
+                  (toString a.chat.maxFileBytes)
+                  "--max-total-bytes"
+                  (toString a.chat.maxTotalBytes)
+                ]
+              );
+              User = a.user;
+              Group = a.user;
+              StateDirectory = "puppetroid-${name}";
+              StateDirectoryMode = "0700";
+              UMask = "0077";
+              Restart = "on-failure";
+              RestartSec = 5;
+            }
+            // sandbox;
+          }
+        ) adapters
+        // lib.optionalAttrs (cfg.operators != [ ]) (
+          lib.mapAttrs' (
+            name: a:
+            lib.nameValuePair "puppetroid-${name}-cli@" {
+              description = "puppetroid ${name} CLI for an operator";
+              serviceConfig = {
+                ExecStart = utils.escapeSystemdExecArgs [
+                  (lib.getExe cfg.package)
+                  "adapter-cli"
+                  "serve"
+                  (program name a)
+                ];
+                StandardInput = "socket";
+                StandardOutput = "socket";
+                StandardError = "journal";
+                User = a.user;
+                Group = a.user;
+                StateDirectory = "puppetroid-${name}";
+                StateDirectoryMode = "0700";
+                UMask = "0077";
+              }
+              // sandbox;
+            }
+          ) adapters
+        );
 
-            CapabilityBoundingSet = "";
-            LockPersonality = true;
-            MemoryDenyWriteExecute = true;
-            NoNewPrivileges = true;
-            PrivateDevices = true;
-            PrivateTmp = true;
-            ProcSubset = "pid";
-            ProtectClock = true;
-            ProtectControlGroups = true;
-            ProtectHome = true;
-            ProtectHostname = true;
-            ProtectKernelLogs = true;
-            ProtectKernelModules = true;
-            ProtectKernelTunables = true;
-            ProtectProc = "invisible";
-            ProtectSystem = "strict";
-            RemoveIPC = true;
-            RestrictAddressFamilies = [
-              "AF_UNIX"
-              "AF_INET"
-              "AF_INET6"
-            ];
-            RestrictNamespaces = true;
-            RestrictRealtime = true;
-            RestrictSUIDSGID = true;
-            SystemCallArchitectures = "native";
-            SystemCallFilter = [
-              "@system-service"
-              "~@privileged"
-              "~@resources"
-            ];
-          };
-        }
-      ) adapters;
+      systemd.sockets = lib.mkIf (cfg.operators != [ ]) (
+        lib.mapAttrs' (
+          name: _:
+          lib.nameValuePair "puppetroid-${name}-cli" {
+            description = "puppetroid ${name} CLI socket for operators";
+            wantedBy = [ "sockets.target" ];
+            socketConfig = {
+              ListenStream = cliSocket name;
+              Accept = true;
+              SocketGroup = "puppetroid-operators";
+              SocketMode = "0660";
+            };
+          }
+        ) adapters
+      );
     })
   ];
 }

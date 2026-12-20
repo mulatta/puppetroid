@@ -1,0 +1,165 @@
+{
+  lib,
+  testers,
+  runCommand,
+  android-tools,
+  androidenv,
+  python3,
+  writeShellApplication,
+  module,
+  puppetroid-adapter,
+}:
+let
+  sdk =
+    (androidenv.composeAndroidPackages {
+      platformVersions = [ "34" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "default" ];
+      abiVersions = [ "x86_64" ];
+    }).androidsdk;
+
+  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
+    mkdir $out
+    HOME=$TMPDIR adb keygen $out/adbkey
+  '';
+
+  sources = lib.fileset.toSource {
+    root = ../tests/adapter/chat;
+    fileset = lib.fileset.unions [
+      ../tests/adapter/chat/adapter.py
+      ../tests/adapter/chat/fakeowner.py
+    ];
+  };
+
+  invented = writeShellApplication {
+    name = "puppetroid-invented";
+    text = ''
+      exec ${python3.withPackages (_: [ puppetroid-adapter ])}/bin/python3 ${sources}/adapter.py "$@"
+    '';
+  };
+in
+testers.runNixOSTest {
+  name = "puppetroid-operators";
+
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [ module ];
+
+      virtualisation = {
+        memorySize = 6144;
+        cores = 4;
+        diskSize = 8192;
+      };
+      boot.kernelModules = [
+        "kvm-amd"
+        "kvm-intel"
+      ];
+
+      puppetroid = {
+        enable = true;
+        adbKeyFile = "/etc/puppetroid-test/adbkey";
+        devices.phone.serialFile = "/etc/puppetroid-test/serial-phone";
+        operators = [ "alice" ];
+        adapters.invented = {
+          device = "phone";
+          package = invented;
+          chat = {
+            enable = true;
+            clients.first.tokenHash = "sha256:${lib.strings.replicate 64 "0"}";
+          };
+        };
+      };
+
+      users.users = {
+        alice.isNormalUser = true;
+        mallory.isNormalUser = true;
+      };
+
+      # adb scans emulator ports only when its server starts.
+      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
+      systemd.services.puppetroid-invented.wantedBy = lib.mkForce [ ];
+
+      environment.etc = {
+        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
+        "puppetroid-test/serial-phone".text = "emulator-5554";
+      };
+
+      systemd.services.emulator = {
+        environment = {
+          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
+          ANDROID_USER_HOME = "/var/lib/emulator";
+          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+        };
+        serviceConfig.StateDirectory = "emulator";
+        script = ''
+          mkdir -p $ANDROID_AVD_HOME/phone.avd
+          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
+          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/phone.avd
+          target=android-34
+          EOF
+          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.ramSize=2048
+          disk.dataPartition.size=2G
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          target=android-34
+          EOF
+          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+        '';
+      };
+    };
+
+  testScript = ''
+    ${builtins.readFile ./audit-check.py}
+
+    sdk = ["getprop", "ro.build.version.sdk"]
+
+    def as_user(user, command):
+        return f"runuser -u {user} -- {command}"
+
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("systemctl start emulator.service")
+    machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("systemctl start puppetroid.service puppetroid-invented.service")
+    machine.wait_for_unit("puppetroid-invented.service")
+    alice = machine.succeed("id -u alice").strip()
+
+    with subtest("an operator runs a command on the phone without root"):
+        output = machine.succeed(as_user("alice", "puppetroid phone phone shell -- getprop ro.build.version.sdk"))
+        assert output.strip() == "34", output
+        status, _ = machine.execute(as_user("alice", "puppetroid phone phone shell -- sh -c 'exit 3'"))
+        assert status == 3, status
+
+    with subtest("the command leaves a maintenance record without its output"):
+        check_audit(machine, f"cli:{alice}", lambda: Counter(), {"maintenance"}, [])
+        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        shells = [r for r in records if r["kind"] == "maintenance"]
+        assert [(r["peer"], r["device"], r["op"], r["args"], r["result"]) for r in shells] == [
+            (f"cli:{alice}", "phone", "phone.shell", {"argv": sdk}, "exit 0"),
+            (f"cli:{alice}", "phone", "phone.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
+        ], shells
+        assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms"} for r in shells), shells
+
+    with subtest("a user who is no operator and an adapter's user get no shell"):
+        refused = machine.fail(as_user("mallory", "puppetroid phone phone shell -- id 2>&1"))
+        assert "Permission denied" in refused, refused
+        machine.fail(as_user("puppetroid-invented", "puppetroid phone phone shell -- id"))
+
+    with subtest("an operator runs the adapter's CLI, and the store stays the adapter's"):
+        machine.succeed(as_user("alice", "puppetroid-invented chats list"))
+        machine.succeed(as_user("alice", "puppetroid-invented chats allow 1"))
+        listed = machine.succeed(as_user("alice", "puppetroid-invented chats list"))
+        assert listed.split("\t")[:2] == ["1", "allowed"], listed
+        owner = machine.succeed("stat -c '%U %a' /var/lib/puppetroid-invented/state.db").strip()
+        assert owner == "puppetroid-invented 600", owner
+        machine.fail(as_user("alice", "cat /var/lib/puppetroid-invented/state.db"))
+        refused = machine.fail(as_user("mallory", "puppetroid-invented chats list 2>&1"))
+        assert "puppetroid.operators" in refused, refused
+  '';
+}
