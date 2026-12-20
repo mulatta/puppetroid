@@ -5,11 +5,12 @@ import socket
 import struct
 import sys
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
-from .companion import MAX_LINE, Companion, Message, encode
+from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
 PROTOCOL = 1
 MAX_RESPONSE = 2 * MAX_LINE
 MAX_SWIPE_MS = 10000
+MAX_ROWS = 1000
+MAX_ID = (1 << 63) - 1
+TABLES = ("sms", "mms")
 
 
 class RequestError(Exception):
@@ -168,6 +172,7 @@ class Connection:
         self.uid = uid
         self.adapter: str | None = None
         self.subscribed = False
+        self.watching = False
         self.lease: Lease | None = None
         self.tasks: set[asyncio.Task[None]] = set()
 
@@ -228,8 +233,16 @@ class Connection:
             raise RequestError(f"adapter {name!r} requires no notifications")
         return name, companion
 
+    def texting(self) -> tuple[str, Companion]:
+        name = self.bound()
+        adapter = self.owner.adapters[name]
+        companion = self.owner.companions.get(adapter.device)
+        if not adapter.requires.sms or companion is None:
+            raise RequestError(f"adapter {name!r} requires no sms")
+        return name, companion
+
     async def stream(
-        self, name: str, companion: Companion, queue: asyncio.Queue[Message]
+        self, name: str, queue: asyncio.Queue[Message], stop: Callable[[], None]
     ) -> None:
         try:
             while True:
@@ -239,7 +252,7 @@ class Connection:
                 self.send(message)
                 await self.writer.drain()
         finally:
-            companion.feed.unsubscribe(name, queue)
+            stop()
 
 
 async def hello(connection: Connection, args: dict[str, Any]) -> Message:
@@ -288,7 +301,8 @@ async def subscribe(connection: Connection, args: dict[str, Any]) -> Message:
         raise RequestError("this connection already subscribed")
     connection.subscribed = True
     queue = companion.feed.subscribe(name)
-    connection.spawn(connection.stream(name, companion, queue))
+    stop = partial(companion.feed.unsubscribe, name, queue)
+    connection.spawn(connection.stream(name, queue, stop))
     return {}
 
 
@@ -330,6 +344,37 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
         "data": base64.b64encode(piece).decode(),
         "last": offset + len(piece) == len(data),
     }
+
+
+async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
+    _, companion = connection.texting()
+    after = args.get("after")
+    if not isinstance(after, dict):
+        raise RequestError("after is not an object")
+    ids = {table: _whole(after, table, MAX_ID) for table in TABLES}
+    limit = MAX_ROWS if args.get("limit") is None else _arg(args, "limit", int)
+    if not 1 <= limit <= MAX_ROWS:
+        raise RequestError(f"limit is not between 1 and {MAX_ROWS}")
+    try:
+        return {"rows": await companion.read_sms(ids, limit)}
+    except Unanswered as e:
+        raise RequestError(str(e)) from None
+
+
+async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.texting()
+    if connection.watching:
+        raise RequestError("this connection already subscribed to sms")
+    connection.watching = True
+    queue = companion.watch(name)
+    stop = partial(companion.unwatch, name, queue)
+    connection.spawn(connection.stream(name, queue, stop))
+    return {}
+
+
+async def sms_send(connection: Connection, args: dict[str, Any]) -> Message:
+    _, companion = connection.texting()
+    return await companion.send_sms(_named(args, "address"), _named(args, "text"))
 
 
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
@@ -431,6 +476,9 @@ OPS: dict[object, Op] = {
     "notifications.reply": reply,
     "notifications.act": act,
     "notifications.media": media,
+    "sms.read": sms_read,
+    "sms.subscribe": sms_subscribe,
+    "sms.send": sms_send,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,

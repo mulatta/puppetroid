@@ -82,6 +82,7 @@ are all that an adapter repository needs from this one.
 | --- | --- |
 | The socket protocol and its ops | [The socket](#the-socket) |
 | Notification events and replies | [The socket](#the-socket), [Media of a message](#media-of-a-message), [The companion](#the-companion) |
+| SMS rows and sends | [SMS ops](#sms-ops) |
 | Phone ops | [Phone ops](#phone-ops) |
 | The registration of an adapter | [Adapter options](#adapter-options) |
 
@@ -766,7 +767,8 @@ and does these things:
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
 - Opens the link to the companion of each connected device with an app that
-  declares `notifications`, and opens it again after it breaks.
+  declares `notifications`, or that declares `sms`, and opens it again after
+  it breaks.
 - Writes each device's `status.json`.
 
 ### The socket
@@ -804,6 +806,7 @@ joins.
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
+| `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout. See [The write turn](#the-write-turn) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
@@ -905,7 +908,8 @@ The stream also tells an adapter when notifications of its packages were lost:
 
 `status.json` keeps the device's totals under `dropped`. See
 [One reconcile run](#one-reconcile-run). The ops on notifications
-need `hello` with an adapter whose `requires` has an app with `notifications`.
+need `hello` with an adapter whose `requires` has an app with `notifications`,
+and the [SMS ops](#sms-ops) need one whose `requires` sets `sms`.
 
 A lease belongs to one connection, and a connection holds or awaits one lease
 at a time. When the connection closes or the timeout passes, the owner ends the
@@ -1178,6 +1182,92 @@ These things are not covered:
 - A picture on the notification itself, such as the one of a big picture
   style, is a bitmap and not a URI. The companion does not send it.
 
+### SMS ops
+
+A message that reaches an adapter only through its notification is lost when
+the phone removes the notification first, or never shows it. The phone's SMS
+store keeps every SMS and MMS that the phone received or sent, so the SMS ops
+read that store through [the companion](#the-companion) and send through
+Android's SMS manager. They need no lease, because they do not touch the
+screen. They need `hello` with an adapter whose `requires` sets `sms`. Any
+other adapter gets the error `adapter '<name>' requires no sms` from each of
+them, the same kind of refusal that the ops on notifications give.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down, when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
+| `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row |
+| `sms.send` | `address`, `text`. Neither is empty | `outcome`, see below |
+
+A row is one SMS or one MMS:
+
+```json
+{"table": "sms", "id": 7, "thread_id": 2, "address": "…", "date": 1000, "type": "inbox", "body": "…", "media": []}
+```
+
+| Field | Content |
+| --- | --- |
+| `table` | `sms` or `mms`. Each table of the store numbers its rows on its own |
+| `id` | The row's `_id` in its table |
+| `thread_id` | The conversation that Android files the row under. The SMS and MMS of one conversation share it |
+| `address` | The other party: the sender of a received row, the recipient of a sent SMS, and the first recipient of a sent MMS. Null when the store has none |
+| `date` | Milliseconds since the epoch. The store keeps the date of an MMS in seconds, and the companion multiplies it |
+| `type` | `inbox` or `sent` |
+| `body` | The text. For an MMS, its text parts joined by line breaks, or null when it has none. A text past 30000 characters is cut there, so that one row always fits on a line of the link |
+| `media` | For an MMS, its parts other than text and SMIL, each `{"part", "mime", "name"}`: the part's `_id`, its content type, and its file name or null. Empty for an SMS |
+
+The companion reads each table in the order of its ids and merges the two by
+date. The rows of one read are therefore the first rows of each table after
+its id, and the last `id` of each table among them is where the next read
+starts. A read returns fewer rows than `limit` when more would not fit on one
+line of the link, so an adapter reads again until a read returns none.
+
+A read returns rows of the types inbox and sent only. A draft, a row in the
+outbox or queued to leave, a failed row, and an MMS that the phone has not
+downloaded are left out. Android writes an SMS that `sms.send` sent only after
+the radio's result, as sent. The phone's own SMS app writes a message that a
+person sends on the phone to the outbox first and marks it sent afterwards. A
+reader that a later row moved past its id by then never reads it.
+
+`media` names a part, and no op reads its bytes yet. See
+[Open decisions](#open-decisions).
+
+`sms.subscribe` sends an event when the newest row of a table changes:
+
+```json
+{"event": "row", "table": "sms", "id": 8}
+```
+
+The companion watches both tables with a content observer, and checks them
+again a second after Android's `SMS_RECEIVED` broadcast. Each time the
+highest id of a table rises, it sends that id. The event carries no content,
+and the adapter reads from its own ids with `sms.read`. An event is not kept,
+so an adapter subscribes first and then reads what it missed. One connection
+holds one SMS subscription, beside its notification subscription.
+
+`sms.send` has one of three outcomes, as a reply does:
+
+| Outcome | Meaning |
+| --- | --- |
+| `executed` | The radio accepted every part. A text longer than one SMS leaves as a multipart SMS, and the outcome waits for the last part. It does not say that the message arrived |
+| `failed` | `reason` is `no_service`, `radio_off`, `null_pdu`, or `generic_failure` when the radio refused a part or Android refused the send, and the owner's `not_connected` when no link was up. A failure from the companion has `detail`: `result <code>` with the radio's result code, or the class of the exception that Android raised. Every code other than the three named ones, and every exception, is `generic_failure` |
+| `unknown` | The link broke, or 60 seconds passed, before the result of every part. The SMS may still leave |
+
+The owner never repeats a send. An adapter must not repeat one whose outcome is
+`unknown`, or a person may get the same text twice. Sending MMS is not part of
+the ops.
+
+In the companion check on the Android 14 emulator, a text of 200 Korean
+characters left in parts and came back `executed`, and its row reached the
+store as sent. A send in airplane mode, and one while the emulator's modem
+reported no voice and data registration, both came back `generic_failure`
+with `SecurityException`: Android raised the exception before the radio
+could refuse, so the emulator never gave `no_service` or `radio_off`. On a
+real phone these codes are not checked yet. In the check `sms`, an SMS sent
+to the emulator reached the test adapter through the store 1.1 seconds after
+the console sent it. RCS messages never reach the SMS store, see
+[the trust boundary](boundary.md).
+
 ### Files and shares
 
 Some apps take a file only through Android's share, and a share to one
@@ -1214,7 +1304,8 @@ failed, because the messenger could not read it.
 
 adb cannot run a notification's reply action with a text, so a small app on the
 phone does it. The companion is an Android app in `companion/`. It holds a
-notification listener and knows no specific app.
+notification listener and knows no specific app. It also reads the SMS store
+and sends SMS for the [SMS ops](#sms-ops).
 
 `adb reverse` connects the companion to the owner. The owner creates a token,
 runs `adb reverse localabstract:<name> ...`, and sends
@@ -1314,7 +1405,7 @@ A notification moves from the phone to the host at these times:
   session, so only those that the phone no longer shows stay lost.
 
 The owner opens the link of a device while the phone is connected and one of
-the device's apps declares `notifications`:
+the device's apps declares `notifications`, or the device declares `sms`:
 
 1. It listens on `companion/<device>.sock` in its runtime directory and runs
    `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
@@ -1790,6 +1881,7 @@ Every command prints for people by default and prints JSON with `--json`.
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
 | Opening an app at a link | `app.start` opens the launcher screen only. An op that opens a link of an app's own scheme would skip taps. No adapter needs it yet |
+| The bytes of an MMS part | A row names each media part of an MMS, and no op reads it. The store keeps the part, so an op can read it when it is asked, a piece at a time like `notifications.media`, with no copy held ahead. No adapter needs the pictures of an MMS yet. Not decided |
 | Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |
 | Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |
 | One file in several notifications | An app that lists every unread message posts the same picture again with each new message, and each copy counts toward `media.maxTotalBytes` until its notification is acknowledged. Keeping one copy per URI needs a count of the notifications that name it. Add it if adapters lose files to the total |

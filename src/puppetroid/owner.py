@@ -204,7 +204,7 @@ class Owner:
             name: self.companions.get(name)
             or Companion(name, log, partial(self._status_changed, name))
             for name, desired in self.devices.items()
-            if desired.notifications
+            if desired.notifications or desired.sms
         }
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
@@ -212,6 +212,11 @@ class Owner:
                 adapter: spec.requires.notifications
                 for adapter, spec in self.adapters.items()
                 if spec.device == name
+            }
+            companion.texters = {
+                adapter
+                for adapter, spec in self.adapters.items()
+                if spec.device == name and spec.requires.sms
             }
         self._match_phones()
         self._end_unregistered()

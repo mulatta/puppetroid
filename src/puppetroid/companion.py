@@ -466,7 +466,7 @@ class Companion:
             return NOT_CONNECTED
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
-        answer = await _ask(link, request, REPLY_TIMEOUT)
+        answer = await _ask(link, request, "result", REPLY_TIMEOUT)
         if answer is None:
             return UNKNOWN
         if answer["outcome"] == "executed":
@@ -481,7 +481,7 @@ class Companion:
         if not isinstance(link, Up):
             raise Unanswered("the companion link is down")
         request = {"type": "read", "after": dict(after), "limit": limit}
-        answer = await _ask(link, request, REPLY_TIMEOUT)
+        answer = await _ask(link, request, "rows", REPLY_TIMEOUT)
         if answer is None:
             raise Unanswered(f"the companion did not answer within {REPLY_TIMEOUT} s")
         if "error" in answer:
@@ -493,7 +493,7 @@ class Companion:
         if not isinstance(link, Up):
             return NOT_CONNECTED
         request = {"type": "send", "address": address, "text": text}
-        answer = await _ask(link, request, SEND_TIMEOUT)
+        answer = await _ask(link, request, "sent", SEND_TIMEOUT)
         if answer is None:
             return UNKNOWN
         return {k: answer[k] for k in ("outcome", "reason", "detail") if k in answer}
@@ -507,17 +507,20 @@ class Companion:
         self.watchers.get(adapter, set()).discard(queue)
 
 
-async def _ask(link: Up, request: Message, timeout: float) -> Message | None:
+async def _ask(
+    link: Up, request: Message, answer: str, timeout: float
+) -> Message | None:
     id = secrets.token_hex(8)
     future: asyncio.Future[Message | None] = asyncio.get_running_loop().create_future()
     link.replies[id] = future
     link.send(request | {"id": id})
     try:
-        return await asyncio.wait_for(future, timeout)
+        message = await asyncio.wait_for(future, timeout)
     except TimeoutError:
         return None
     finally:
         link.replies.pop(id, None)
+    return message if message is not None and message["type"] == answer else None
 
 
 async def open_companion(name: str, token: str) -> socket.socket:
