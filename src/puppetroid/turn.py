@@ -1,10 +1,12 @@
 import asyncio
 import math
+import subprocess
 import time
 from collections import deque
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
 
 class LeaseError(Exception):
@@ -16,6 +18,7 @@ class State(StrEnum):
     RECONCILING = "reconciling"
     LEASED = "leased"
     DRAINING = "draining"
+    SHELL = "shell"
 
 
 class Server(StrEnum):
@@ -38,10 +41,16 @@ class Lease:
     opened: int | None = None
 
 
+@dataclass(eq=False)
+class Shell:
+    run: Callable[[], Coroutine[Any, Any, None]]
+    answer: asyncio.Future[subprocess.CompletedProcess[str]]
+
+
 TIMED_OUT = "the lease timed out"
 
 RECONCILE: Literal["reconcile"] = "reconcile"
-type Party = Lease | Literal["reconcile"]
+type Party = Lease | Shell | Literal["reconcile"]
 
 
 @dataclass
@@ -64,9 +73,15 @@ class DeviceTurn:
             self.state = State.LEASED
             self.holder = party
             party.settled.set()
+        elif isinstance(party, Shell):
+            self.state = State.SHELL
         else:
             self.state = State.RECONCILING
         return party
+
+    def withdraw(self, party: Party) -> None:
+        if party in self.waiting:
+            self.waiting.remove(party)
 
     def require(self, lease: Lease) -> None:
         if self.state is not State.LEASED or self.holder is not lease:
@@ -91,6 +106,9 @@ class DeviceTurn:
     def finish(self) -> None:
         self.state = State.IDLE
         self.holder = None
+
+    def shells(self) -> list[Shell]:
+        return [party for party in self.waiting if isinstance(party, Shell)]
 
     def leases(self) -> list[Lease]:
         held = [self.holder] if self.holder else []

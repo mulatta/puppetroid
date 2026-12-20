@@ -43,7 +43,7 @@ from .reconcile import (
     snapshot,
 )
 from .socket import listen
-from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError
+from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError, Shell
 from .uiautomator import MethodFailed, Uiautomator
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
@@ -52,7 +52,7 @@ type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
 type Boot = Callable[[str], None]
 type Asked = tuple[int, list[Finding]]
-type Shell = Callable[
+type RunShell = Callable[
     [str, Sequence[str], str | None], subprocess.CompletedProcess[str]
 ]
 
@@ -192,7 +192,7 @@ class Owner:
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
         audit: Audit | None = None,
-        shell: Shell = adb_shell,
+        shell: RunShell = adb_shell,
     ):
         self.config = config
         self.state = state
@@ -362,6 +362,9 @@ class Owner:
                 if not future.done():
                     future.set_exception(Stopping("the owner is stopping"))
         self.asked.clear()
+        for turn in self.turns.values():
+            for shell in turn.shells():
+                shell.answer.set_exception(Stopping("the owner is stopping"))
         self.audit.stop()
 
     def _advance(self, name: str) -> None:
@@ -381,6 +384,8 @@ class Owner:
             party.timer = asyncio.get_running_loop().call_later(
                 party.timeout, self.end_lease, party, TIMED_OUT
             )
+        elif isinstance(party, Shell):
+            self._hold(name, party.run())
         elif party is not None:
             self._hold(name, self._reconcile(name))
 
@@ -465,7 +470,27 @@ class Owner:
     async def run_shell(
         self, name: str, argv: Sequence[str], stdin: str | None
     ) -> dict[str, Any]:
-        ran = await self._write(self.shell, name, argv, stdin)
+        if self.stopping:
+            raise Stopping("the owner is stopping")
+        scope = SCOPE.get()
+
+        async def run() -> None:
+            SCOPE.set(scope)
+            try:
+                await self._confirm_stop(name)
+                shell.answer.set_result(
+                    await self._write(self.shell, name, argv, stdin)
+                )
+            except (LeaseError, CommandFailed, OSError) as e:
+                shell.answer.set_exception(e)
+
+        shell = Shell(run, asyncio.get_running_loop().create_future())
+        self.turns[name].ask(shell)
+        self._advance(name)
+        try:
+            ran = await asyncio.shield(shell.answer)
+        finally:
+            self.turns[name].withdraw(shell)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
     async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:

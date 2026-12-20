@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import io
 import json
@@ -139,6 +140,21 @@ class Maintenance(Operated):
             self.assertTrue(all("parent" not in r for r in mine))
             self.assertTrue(all(r["id"] < record["id"] for r in mine))
         self.assertEqual(len(commands), 4)
+
+    async def test_a_shell_that_waited_for_a_lease_lists_its_commands(self):
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.owner.shell = adb_shell
+        texts = await self.peer("texts", "texts")
+        await texts.call("lease.open")
+        argv = ["getprop", "ro.build.version.sdk"]
+        shell = asyncio.create_task(self.shell_as("alice", argv=argv))
+        await asyncio.sleep(0.2)
+        await texts.call("lease.close")
+        self.assertTrue((await asyncio.wait_for(shell, 5))["ok"])
+        [record] = self.maintenance()
+        mine = [r for r in self.recorded.records("adb") if r["id"] in record["adb"]]
+        self.assertEqual([r["argv"] for r in mine], [["get-state"], ["shell", *argv]])
+        self.assertTrue(all("parent" not in r for r in mine))
 
 
 class Wakes(FakeAdb):

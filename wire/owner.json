@@ -158,7 +158,7 @@
     },
     "device.shell": {
       "peers": ["cli"],
-      "turn": "none",
+      "turn": "takes",
       "args": {
         "device": { "kind": "string", "audit": "device" },
         "argv": { "kind": "array", "audit": "plain" },

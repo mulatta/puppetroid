@@ -924,6 +924,11 @@ joins.
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
+[`wire/owner.json`](../wire/owner.json) lists each op with the peers that may
+call it, whether it needs a lease or takes the write turn, and the kind and
+the audit rule of each argument. The owner reads the audit rules from it, and
+`tests/test_wire_owner.py` checks the owner's answers against the rest.
+
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
 may come in another order than the requests. A malformed request gets
@@ -1051,8 +1056,21 @@ command.
   Records written before the rename keep the old name, and `audit find` and
   `audit verify` read them as any other line. Drop the alias once no host
   runs an older CLI.
-- The command does not take the write turn. It can run during a lease or a
-  reconcile run, and reconcile puts back a declared item that it changed.
+- The command takes the device's [write turn](#the-write-turn), as
+  `lease.open` does. It waits while a lease, a reconcile run, or the return
+  to `idleScreen` holds the turn, and a lease or a run asked for meanwhile
+  waits for the command. On a device whose uiautomator server may still run,
+  the owner stops the server first, as a reconcile run does. A command that
+  waits gives up its place when its CLI disconnects, and gets an error when
+  the owner stops.
+- Until R1 of [the control plan](control-plan.md) the command took no turn.
+  A command can write anything, and the write turn model found two writers
+  on one device that way: a shell beside a lease's tap, beside a reconcile
+  run, and beside the return to `idleScreen`. The module `as_today` of
+  `spec/write_turn_test.qnt` keeps those traces. A shell now waits up to a
+  lease's timeout, which an operator who repairs a phone can afford, and an
+  adapter's tap no longer meets a `settings put` or an `input` of the
+  operator halfway.
 - Output that is not UTF-8 is an error, and output longer than a response
   line is an error too. `dumpsys` without a service name is that long.
 - Without `device`, the owner runs the command on its only device, and
@@ -1793,6 +1811,7 @@ or unplugged cable can leave a phone held forever.
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
+| `shell` | One `device.shell` command | `device.shell` while `idle`, after the server is stopped | The command ends or fails: `idle` |
 
 A request that the state does not allow waits for `idle`, up to its own
 limit, except `handoff.take`, which preempts a lease. The turn goes to the
@@ -1877,12 +1896,18 @@ for every order of events:
   and an unplugged phone comes back and stays long enough for one return to
   `idleScreen`.
 
-`spec/write_turn.qnt` models the write turn in Quint, and the flake check
-`spec` checks the first two properties with TLC for two devices and two
-adapters. It checks the third for one device and two adapters, because the
-check did not end within 10 minutes for two devices. `spec/write_turn_test.qnt`
-shows the traces that break the properties when `draining`, the stored
-`returning`, or the stop of the server is left out.
+`spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
+scheduled ones and those `device.reconcile` asks for, adapters' leases and
+their ops, `device.shell`, a handoff, and an operator who holds a lease as an
+adapter does, which R2 of [the control plan](control-plan.md) adds. Which ops
+take the turn comes from `spec/owner.qnt`, and a unit test compares that set
+with the ops whose `turn` is `takes` in `wire/owner.json`. The flake check
+`spec` checks the first two properties with TLC for two devices, two adapters
+and an operator. It checks the third for one device, two adapters and an
+operator, because the check did not end within 10 minutes for two devices.
+`spec/write_turn_test.qnt` shows the traces that break the properties when
+`draining`, the stored `returning`, the stop of the server, or the turn of
+`device.shell` is left out.
 
 ### Several phones
 

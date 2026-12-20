@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import json
+import re
 import subprocess
 import tempfile
 import threading
@@ -26,9 +27,8 @@ from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
 from puppetroid.socket import Op, listen
 
-CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[1] / "wire" / "owner.json").read_text()
-)
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = json.loads((ROOT / "wire" / "owner.json").read_text())
 OPS: dict[str, dict[str, Any]] = CONTRACT["ops"]
 VERSION: int = CONTRACT["version"]
 SERIAL = "TESTSERIAL01"
@@ -260,6 +260,13 @@ class Contract(Owned):
     def test_the_owner_serves_the_ops_the_contract_lists(self):
         self.assertEqual(set(socket_module.OPS), set(OPS))
         self.assertEqual(set(EXAMPLES), set(OPS))
+
+    def test_the_model_gives_the_turn_to_the_ops_that_take_it_here(self):
+        model = (ROOT / "spec" / "owner.qnt").read_text()
+        self.assertEqual(
+            set(re.findall(r'"([^"]+)"', model)),
+            {op for op, entry in OPS.items() if entry["turn"] == "takes"},
+        )
 
     async def test_hello_answers_the_version_that_the_adapter_library_speaks(self):
         self.assertEqual(adapter.PROTOCOL, CONTRACT["version"])

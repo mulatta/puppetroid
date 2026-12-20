@@ -4,6 +4,7 @@ import io
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
@@ -194,6 +195,74 @@ class Shell(Operated):
         self.assertEqual(self.ran, [("phone", SDK, None)])
         [record] = self.maintenance()
         self.assertEqual(record["device"], "phone")
+
+
+class Turn(Operated):
+    async def leased(self) -> Adapter:
+        texts = await self.peer("texts", "texts")
+        await texts.call("lease.open")
+        return texts
+
+    async def test_a_shell_waits_for_a_lease_and_runs_when_it_ends(self):
+        texts = await self.leased()
+        shell = asyncio.create_task(self.shell_as("alice", argv=SDK))
+        await asyncio.sleep(0.2)
+        self.assertFalse(shell.done())
+        self.assertEqual(self.ran, [])
+        await texts.call("lease.close")
+        self.assertTrue((await asyncio.wait_for(shell, 5))["ok"])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
+
+    async def test_a_lease_waits_for_a_shell_that_runs(self):
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(
+            device: str, argv: Sequence[str], stdin: str | None
+        ) -> subprocess.CompletedProcess[str]:
+            entered.set()
+            release.wait(5)
+            return self.answer
+
+        self.owner.shell = slow
+        shell = asyncio.create_task(self.shell_as("alice", argv=SDK))
+        await asyncio.to_thread(entered.wait, 5)
+        texts = await self.peer("texts", "texts")
+        self.assertFalse((await texts.request("lease.open", wait=0))["ok"])
+        release.set()
+        self.assertTrue((await asyncio.wait_for(shell, 5))["ok"])
+        await texts.call("lease.open", wait=5)
+
+    async def test_a_shell_stops_a_server_that_may_still_run_before_it_runs(self):
+        server = self.owner.servers["phone"]
+        assert isinstance(server, FakeServer)
+        self.assertTrue((await self.shell_as("alice", argv=SDK))["ok"])
+        self.assertEqual(server.log, ["stop"])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
+
+    async def test_a_shell_waiting_when_the_owner_stops_gets_an_error(self):
+        await self.leased()
+        shell = asyncio.create_task(self.shell_as("alice", argv=SDK))
+        await asyncio.sleep(0.2)
+        self.owner.stop()
+        response = await asyncio.wait_for(shell, 5)
+        self.assertFalse(response["ok"])
+        self.assertIn("stopping", response["error"])
+        self.assertEqual(self.ran, [])
+
+    async def test_a_shell_whose_cli_left_while_it_waited_never_runs(self):
+        texts = await self.leased()
+        alice = await self.peer("alice")
+        waiting = asyncio.create_task(alice.request("device.shell", argv=SDK))
+        await asyncio.sleep(0.2)
+        await alice.close()
+        with contextlib.suppress(ConnectionError):
+            await asyncio.wait_for(waiting, 5)
+        await texts.call("lease.close")
+        await self.owner.settle()
+        self.assertEqual(self.ran, [])
+        self.assertTrue((await self.shell_as("alice", argv=SDK))["ok"])
+        self.assertEqual(self.ran, [("phone", SDK, None)])
 
 
 class SeveralDevices(Operated):

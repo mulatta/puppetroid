@@ -23,6 +23,7 @@ python3Packages.buildPythonApplication {
           ../../wire
           ../../nix/modules/commands.json
           ../../pyproject.toml
+          ../../spec/owner.qnt
           ../../src
           ../../tests
         ])

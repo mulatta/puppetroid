@@ -9,7 +9,7 @@ one side fails a test until the other side and the file agree again.
 | --- | --- | --- |
 | `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_wire_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_wire_uiautomator.py` for the owner, `android/uiautomator/check_wire.py` in the flake check `uiautomator-wire` for the server |
-| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_wire_owner.py` for the owner |
+| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_wire_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 
 ## companion.json
 
@@ -105,7 +105,7 @@ An adapter with `notifications` or `sms` is an `adapter` too.
 | Turn | The op |
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
-| `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run |
+| `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command |
 | `none` | neither waits for the turn nor holds it |
 
 `args` names each argument with its `kind` and its `audit` rule. A kind is
@@ -136,7 +136,9 @@ that:
   answer and writes nothing until the run ends, and every other op answers;
 - the values of each example have the listed kinds, a value of another kind
   is refused, and no op reads an argument that is not listed;
-- the record of each example keeps each argument by its rule.
+- the record of each example keeps each argument by its rule;
+- `spec/owner.qnt`, which tells the write turn model which ops take the
+  turn, names the ops whose turn is `takes`.
 
 To change an op, change its handler and its entry. The test then says
 whether the two agree.
