@@ -24,10 +24,13 @@ from the phone's host.
                      one adb chokepoint ─▶ phone
 ```
 
-Root on the host can still reach the adb server and stop the owner. The plan
-does not try to stop root. It removes the reasons to bypass the owner, records
-everything that goes through it, and makes a bypass a deliberate act that the
-records show as a gap.
+Root on the host can reach the adb server, stop the owner and rewrite the
+audit file, and no program on the host can stop it. The fault is not that root
+can do this but that root is the everyday way to work on the host: deploying,
+looking at the phone and reading an adapter's store all need it today. The
+plan moves each of those tasks to a path without root, then takes remote root
+away from the host, so that root is reached only at the console and every use
+of it is an event the log stack reports. See [Root on the host](#root-on-the-host).
 
 This plan comes before the SMS chat channel (S6 of
 [chat-plan.md](chat-plan.md)) so that the first SMS a host sends is already
@@ -42,6 +45,8 @@ audited, and before any MCP adapter.
 | Reconcile: install, grant, revoke, a setting | Yes | The count of findings only |
 | The companion link | Yes | Up and closed only |
 | Root on the host using the adb server's socket | No | No |
+| An app on the phone closing the companion link (A5) | No | No |
+| Another computer the phone trusts for USB or wireless debugging | No | No |
 | A call over Bluetooth to the phone (planned) | No | No |
 
 ## Order
@@ -50,22 +55,31 @@ audited, and before any MCP adapter.
 | --- | --- | --- | --- |
 | A1 | puppetroid | The metadata record for socket ops, leases, the link, reconcile | |
 | A2 | puppetroid | Record every adb command at one chokepoint | A1 |
-| A3 | puppetroid | `puppetroid audit`, and `ref` from the chat core | A1 |
-| A4 | puppetroid | Maintenance ops for the CLI | A1 |
+| A3 | puppetroid | `puppetroid audit verify` and `find`, and `ref` from the chat core | A1 |
+| A4 | puppetroid | Maintenance ops and operators for the CLI | A1 |
 | A5 | puppetroid | Check whether an app can pose as the companion | |
-| A6 | dots | The hash key, a log query, and the rule | A1 |
+| A6 | dots | The hash key, a log query, alerts, and the rule | A1 |
+| A7 | puppetroid | A companion link no app on the phone can close | A5 |
+| H1 | dots | Deploy the phone's host without remote root | A4 |
+| H2 | dots | Take remote root away from the phone's host | H1, A6 |
 
-A1 and A5 branch from trunk. A2, A3 and A4 wait for A1 and do not wait for one
-another. A6 waits for A1's option. Then S6 and S7 of the chat plan follow.
+A1 and A5 branch from trunk. A2, A3, A4 and A7 wait for A1 or A5 and do not
+wait for one another. A6 waits for A1's option. H1 waits for A4, so that an
+operator has every tool before root goes. H2 comes last, because a mistake in
+it locks the operator out. S6 and S7 of the chat plan follow A1 to A4 and do
+not wait for A7, H1 or H2.
 
 | ID | Files |
 | --- | --- |
 | A1 | `src/puppetroid/audit.py` (new), `socket.py`, `owner.py`, `companion.py`, `reconcile.py`, `config.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
 | A2 | `src/puppetroid/adb.py`, `src/puppetroid/audit.py`, `tests/`, `docs/design.md` |
 | A3 | `src/puppetroid/audit.py`, `src/puppetroid/cli.py`, `src/puppetroid/adapter/`, `tests/`, `docs/design.md`, `docs/chat.md` |
-| A4 | `src/puppetroid/socket.py`, `src/puppetroid/cli.py`, `tests/`, `docs/design.md` |
+| A4 | `src/puppetroid/socket.py`, `src/puppetroid/peer.py`, `src/puppetroid/cli.py`, `nix/module.nix`, `nix/chat.nix`, `tests/`, `docs/design.md` |
 | A5 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
 | A6 | dots `machines/pint/`, `clanServices/monitoring/` or `machines/cask/modules/grafana/` |
+| A7 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
+| H1 | dots `machines/pint/`, `nixosModules/`, `tasks.py` |
+| H2 | dots `machines/pint/`, `nixosModules/users.nix` |
 
 ## The record
 
@@ -94,7 +108,7 @@ another. A6 waits for A1's option. Then S6 and S7 of the chat plan follow.
 Record kinds: `op` (a socket request and its answer), `lease` (opened,
 ended and why), `link` (up, closed and why), `run` (a reconcile run's start and
 end with its findings), `adb` (one adb command the owner ran, from A2),
-`maintenance` (a CLI op from A4).
+`maintenance` (a CLI op from A4), `deploy` (a switch of the host from H1).
 
 ## A1: the metadata record
 
@@ -139,14 +153,19 @@ Wi-Fi passphrase, is a private value.
 
 ## A3: `puppetroid audit`, and `ref` from the chat core
 
+The log stack already lists and filters records, so the command does only what
+the log stack cannot: check the chain, and find a number or a text, which needs
+the hash key that only the host holds.
+
 - [ ] Depends on: A1.
 - [ ] Builds: every socket request accepts the optional `ref`, which A1
       records; `puppetroid.adapter` passes it; the chat core sends
       `outbox:<id>` with each reply and `sms.send`.
-- [ ] Builds: `puppetroid audit` lists the host's records by time, peer,
-      device, op and result, verifies the chain across the months kept, and,
-      given a number or a text on standard input, computes its keyed hash on
-      the host and lists the records that name it.
+- [ ] Builds: `puppetroid audit verify` checks the chain across the months
+      kept and names the first bad id. `puppetroid audit find` reads a number
+      or a text on standard input, computes its keyed hash on the host, and
+      prints the records that name it. Both run for root and for an
+      operator (A4).
 - [ ] Result: from a record of a reply, the operator finds the reply's text
       and chat in the adapter's store with the adapter's CLI.
 - [ ] Unit: a reply through the chat core is recorded with its outbox id;
@@ -156,26 +175,37 @@ Wi-Fi passphrase, is a private value.
       `puppetroid audit` and its `ref` names the outbox item that holds it.
 - [ ] Perf: none beyond A1.
 
-## A4: maintenance ops for the CLI
+## A4: maintenance ops and operators for the CLI
 
 The ops leave out a shell command on purpose, for adapters. A4 adds one for
 the CLI only, so that an operator, or an agent working for one, never needs
-the adb server's socket.
+the adb server's socket. It also lets a named user be a CLI peer, so that the
+operator does this without root.
 
 - [ ] Depends on: A1.
+- [ ] Builds: option `puppetroid.operators`, a list of users. The module puts
+      them in a group that may connect to the owner's socket, and the owner
+      counts a peer in that group as a CLI peer, recorded as `cli:<uid>`.
+- [ ] Builds: an operator runs each adapter's CLI, such as `chats list`,
+      without root. Whether through the adapter's socket or a group that may
+      read its store is decided from a prototype and written into
+      `docs/design.md`.
 - [ ] Builds: `phone.shell` with `device` and `argv`, accepted only from a
-      CLI peer (root or the owner's user) and refused to every adapter. Its
-      record is a `maintenance` record with the whole command; the command is
-      not private, because a person typed it. `puppetroid phone <device>
+      CLI peer and refused to every adapter. Its record is a `maintenance`
+      record with the whole command; the command is not private, because a
+      person typed it. Its output is not recorded. `puppetroid phone <device>
       shell -- <argv>` calls it.
 - [ ] Builds: the same rule for the screen relay of a handoff when it lands:
       its start and end are records.
 - [ ] Result: `settings get`, `dumpsys`, `getprop` and `settings put` run
       through the CLI and show in the audit.
 - [ ] Unit: an adapter gets a refusal; a CLI peer gets the output and exit
-      status; the record holds the command.
-- [ ] Live: in a VM, `puppetroid phone <device> shell -- getprop
-      ro.build.version.sdk` answers and leaves a `maintenance` record.
+      status; the record holds the command; a user in the operators group is a
+      CLI peer and a user outside it is refused.
+- [ ] Live: in a VM, an operator who is not root runs `puppetroid phone
+      <device> shell -- getprop ro.build.version.sdk`, `puppetroid audit
+      verify` and an adapter's `chats list`; the first leaves a `maintenance`
+      record.
 - [ ] Perf: none.
 
 ## A5: can an app pose as the companion
@@ -202,12 +232,79 @@ notifications or take replies.
 - [ ] A clan vars generator `puppetroid-audit` on pint makes the hash key, a
       secret deployed to pint for `puppetroid.audit.hashKeyFile`.
 - [ ] A saved VictoriaLogs query, or a Grafana panel, over
-      `syslog_identifier:puppetroid-audit` with `unpack_json`.
+      `syslog_identifier:puppetroid-audit` and the owner's unit, with
+      `unpack_json`. Any process on the host may write to journald under that
+      identifier, so the query also matches the unit; which field fluent-bit
+      keeps for it is checked first.
+- [ ] Alerts: a login as root or a use of sudo on the phone's host; a
+      `deploy` record (H1); no record from the owner while it should be
+      running, or a gap in the ids.
+- [ ] The phone declares wireless debugging off
+      (`global.adb_wifi_enabled = "0"`), so reconcile reports and reverts it.
 - [ ] The rule that an agent on pint uses `puppetroid phone … shell` and not
       the adb server: a line in the operator's instructions, proposed to the
       operator, not edited by the agent.
 - [ ] Live, after the operator deploys pint: the records appear in
       VictoriaLogs; `puppetroid audit` on pint verifies the chain.
+
+## A7: a companion link no app can close
+
+A5 showed that an app on the phone can connect to the companion's abstract
+socket first. It cannot take the link, but it can hold it closed. Once, the
+owner also took more than two minutes to see a dead link.
+
+- [ ] Depends on: A5.
+- [ ] Builds: the owner picks a random socket name for each link and sends it
+      to the companion in the broadcast only `DUMP` holders receive, so no app
+      knows the name before the companion connects.
+- [ ] Builds: a heartbeat on the link, so either side sees a dead link in
+      seconds. The cause of the two minutes is found first; if a read that
+      does not end on close is the cause, it is fixed there.
+- [ ] Unit and live: the posing app of A5 can no longer close the link; a link
+      killed on the phone is seen as closed within the heartbeat period.
+
+## Root on the host
+
+| Task that needs root today | Without root |
+| --- | --- |
+| Looking at the phone (`settings`, `dumpsys`) | `puppetroid phone <device> shell` as an operator (A4) |
+| Reading the audit | `puppetroid audit` as an operator (A3) |
+| Reading an adapter's store | the adapter's CLI as an operator (A4) |
+| Reading the logs | the `systemd-journal` group, or the log stack |
+| Deploying, rolling back | a unit that switches only to a signed system (H1) |
+| Anything else | the console |
+
+## H1: deploy without remote root
+
+- [ ] Depends on: A4.
+- [ ] Builds: the host trusts two signing keys, the CI's and one for builds
+      made on the operator's machine, so a system built either way can be
+      copied in by a user who is not root.
+- [ ] Builds: a unit run as root that takes a system path, refuses one not
+      signed by a trusted key, sets the profile, switches, and writes a
+      `deploy` record with the path and the key that signed it. An operator
+      starts it; rolling back starts it with an earlier generation.
+- [ ] Builds: the dots task that deploys the host uses this unit and no root
+      login. Whether clan uploads anything to the host as root on a deploy is
+      checked first.
+- [ ] Live: in a VM, an unsigned system is refused and a signed one is
+      switched to; then one deploy and one rollback of the host by the
+      operator.
+
+## H2: take remote root away
+
+- [ ] Depends on: H1 and A6, and a console login tried by hand first.
+- [ ] Builds: no key logs in as root on the host; the operator's account
+      leaves `wheel` and joins `puppetroid.operators`.
+- [ ] Result: SSH as root is refused; the operator deploys, rolls back, looks
+      at the phone and reads the audit; a console login raises the A6 alert.
+- [ ] One-time, by hand on the phone: revoke the USB debugging
+      authorizations and accept only the host's key again, so no other
+      computer the phone once trusted reaches it.
+
+What is left: someone at the console or holding the phone, and whoever holds
+a signing key, who can deploy anything but leaves a `deploy` record naming
+what. A compromise of the CI is outside this plan.
 
 ## Then: SMS
 
