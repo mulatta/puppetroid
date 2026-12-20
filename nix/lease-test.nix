@@ -241,8 +241,9 @@ testers.runNixOSTest {
     with subtest("device.wait_ready returns only after the run that installs the app"):
         hello, ready = adapter(["device.wait_ready", {}])
         assert ended in machine.succeed("journalctl -u puppetroid -o cat"), owner_log(start)
-        [run_ended] = said(start, ended)
-        assert ready["ok"] and hello["time"] < run_ended <= ready["time"], (hello, run_ended, ready)
+        kept = machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()
+        [run_ended] = [r["time"] for r in map(json.loads, kept) if r["kind"] == "run" and r["event"] == "end"]
+        assert ready["ok"] and round(hello["time"], 3) < run_ended <= round(ready["time"], 3), (hello, run_ended, ready)
         assert "${testPackage}" in machine.succeed(installed)
         machine.succeed(f"{adb} shell settings put secure icon_blacklist clock")
 

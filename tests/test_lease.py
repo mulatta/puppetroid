@@ -371,6 +371,21 @@ class Order(OnePhone):
         self.reconciling.set()
         self.assertTrue((await opened)["ok"])
 
+    async def test_wait_ready_answers_after_the_run_logs_and_records_its_end(self):
+        self.owner.ran.clear()
+        self.reconciling.clear()
+        self.owner.request_all("interval")
+        adapter = await self.adapter()
+        ready = self.start(adapter, "device.wait_ready")
+        await self.logged("reconcile")
+        ended = self.stderr.getvalue().count("run ended")
+        records = len(self.recorded.records("run"))
+        self.reconciling.set()
+        self.assertTrue((await asyncio.wait_for(ready, 5))["ok"])
+        self.assertEqual(self.stderr.getvalue().count("run ended"), ended + 1)
+        runs = self.recorded.records("run")[records:]
+        self.assertEqual([r["event"] for r in runs], ["end"])
+
     async def test_reconcile_waits_for_the_lease_and_runs_once_after_it(self):
         adapter = await self.leased()
         self.owner.request_all("interval")
