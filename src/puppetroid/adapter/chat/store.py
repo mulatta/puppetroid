@@ -26,7 +26,7 @@ from puppetroid.adapter.chat.model import (
 
 type File = Kept | NotKept
 
-VERSION = 10
+VERSION = 11
 
 SCHEMA = f"""
 CREATE TABLE account (
@@ -38,9 +38,6 @@ CREATE TABLE chats (
     chat_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     is_group INTEGER NOT NULL,
-    reply_session TEXT,
-    reply_key TEXT,
-    reply_action INTEGER,
     alias TEXT
 ) STRICT;
 CREATE UNIQUE INDEX chats_alias ON chats (alias);
@@ -109,12 +106,38 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_state ON outbox (state, id);
 CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
 CREATE INDEX outbox_seq ON outbox (client, seq);
+CREATE TABLE notification_targets (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    key TEXT NOT NULL,
+    action INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
 """
 
 TO_10 = """
 ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX outbox_seq ON outbox (client, seq);
 """
+
+TO_11 = """
+CREATE TABLE notification_targets (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    key TEXT NOT NULL,
+    action INTEGER NOT NULL
+) STRICT;
+INSERT INTO notification_targets (chat_id, session, key, action)
+    SELECT chat_id, reply_session, reply_key, reply_action FROM chats
+    WHERE reply_session IS NOT NULL AND reply_key IS NOT NULL
+        AND reply_action IS NOT NULL;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+ALTER TABLE chats DROP COLUMN reply_session;
+ALTER TABLE chats DROP COLUMN reply_key;
+ALTER TABLE chats DROP COLUMN reply_action;
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11}
 
 
 MESSAGES = """
@@ -193,7 +216,7 @@ FROM chats c LEFT JOIN allowlist a USING (chat_id)
 
 ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
-    c.reply_key IS NOT NULL AS can_reply, a.chat_id IS NULL AS restricted,
+    c.chat_id IN (SELECT chat_id FROM sendable) AS can_reply, a.chat_id IS NULL AS restricted,
     (
         SELECT m.time_ms FROM messages m
         WHERE m.chat_id = c.chat_id AND {SERVED_TO}
@@ -247,10 +270,11 @@ class Store:
                 found = self._version()
                 if found == 0:
                     db.executescript(SCHEMA)
-                elif found == 9:
-                    db.executescript(TO_10)
-                elif found != VERSION:
+                elif found not in UPGRADES:
                     raise UnknownVersion(path, found)
+                else:
+                    for version in range(found, VERSION):
+                        db.executescript(UPGRADES[version])
                 db.execute(f"PRAGMA user_version = {VERSION}")
 
     def close(self) -> None:
@@ -430,8 +454,7 @@ class Store:
 
     def forget_target(self, session: str, key: str) -> None:
         self.db.execute(
-            "UPDATE chats SET reply_session = NULL, reply_key = NULL,"
-            " reply_action = NULL WHERE reply_session = ? AND reply_key = ?",
+            "DELETE FROM notification_targets WHERE session = ? AND key = ?",
             (session, key),
         )
 
@@ -624,30 +647,26 @@ def _insert(
     if not parsed.messages:
         return ()
     chat = parsed.messages[0]
-    reply = parsed.reply
-    session, key, action = (
-        (None, None, None)
-        if reply is None
-        else (reply.session, reply.key, reply.action)
-    )
     alias = db.execute(
-        "INSERT INTO chats"
-        " (chat_id, name, is_group, reply_session, reply_key, reply_action)"
-        " VALUES (?, ?, ?, ?, ?, ?)"
+        "INSERT INTO chats (chat_id, name, is_group) VALUES (?, ?, ?)"
         " ON CONFLICT (chat_id) DO UPDATE SET"
-        " name = excluded.name, is_group = excluded.is_group,"
-        " reply_session = excluded.reply_session, reply_key = excluded.reply_key,"
-        " reply_action = excluded.reply_action"
+        " name = excluded.name, is_group = excluded.is_group"
         " RETURNING alias",
-        (
-            chat.chat_id,
-            chat.chat_name,
-            chat.is_group,
-            session,
-            key,
-            action,
-        ),
+        (chat.chat_id, chat.chat_name, chat.is_group),
     ).fetchone()["alias"]
+    reply = parsed.reply
+    if reply is None:
+        db.execute(
+            "DELETE FROM notification_targets WHERE chat_id = ?", (chat.chat_id,)
+        )
+    else:
+        db.execute(
+            "INSERT INTO notification_targets (chat_id, session, key, action)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT (chat_id) DO UPDATE SET"
+            " session = excluded.session, key = excluded.key,"
+            " action = excluded.action",
+            (chat.chat_id, reply.session, reply.key, reply.action),
+        )
     new = []
     for message in parsed.messages:
         inserted = db.execute(

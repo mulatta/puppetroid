@@ -134,6 +134,112 @@ INSERT INTO outbox (
 """
 
 
+TENTH_LAYOUT = """
+CREATE TABLE account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_id TEXT NOT NULL,
+    mismatch INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE chats (
+    chat_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_group INTEGER NOT NULL,
+    reply_session TEXT,
+    reply_key TEXT,
+    reply_action INTEGER,
+    alias TEXT
+) STRICT;
+CREATE UNIQUE INDEX chats_alias ON chats (alias);
+CREATE TABLE allowlist (
+    chat_id TEXT PRIMARY KEY,
+    since_seq INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL REFERENCES chats,
+    message_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_key TEXT,
+    text TEXT NOT NULL,
+    time_ms INTEGER NOT NULL,
+    UNIQUE (chat_id, message_id)
+) STRICT;
+CREATE INDEX messages_chat_seq ON messages (chat_id, seq);
+CREATE TABLE cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    session TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE store (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    generation TEXT NOT NULL
+) STRICT;
+INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
+CREATE TABLE files (
+    seq INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    sha256 TEXT,
+    reason TEXT,
+    mime TEXT,
+    size INTEGER,
+    CHECK ((sha256 IS NULL) != (reason IS NULL)),
+    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+) STRICT;
+CREATE INDEX files_sha256 ON files (sha256);
+CREATE TABLE allowed_senders (
+    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+    sender_key TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, sender_key)
+) STRICT;
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY
+) STRICT;
+CREATE TABLE chat_clients (
+    chat_id TEXT PRIMARY KEY,
+    client TEXT NOT NULL,
+    since_seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'sending', 'executed', 'failed', 'unknown')),
+    reason TEXT,
+    sending_at_ms INTEGER,
+    expires_at_ms INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (client, client_key)
+) STRICT;
+CREATE INDEX outbox_state ON outbox (state, id);
+CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+CREATE INDEX outbox_seq ON outbox (client, seq);
+PRAGMA user_version = 10;
+"""
+
+TENTH_ROWS = """
+INSERT INTO account (id, account_id) VALUES (1, '1001');
+INSERT INTO chats VALUES
+    ('2002', 'Invented Chat', 0, 's1', 'invented-key', 1, 'invented-alias'),
+    ('2003', 'Invented Group', 1, NULL, NULL, NULL, NULL),
+    ('2004', 'Invented Other', 0, 's2', 'invented-other-key', 0, NULL);
+INSERT INTO allowlist VALUES ('2002', 0), ('2004', 0);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000),
+        ('2003', '3002', 'Invented A', 'key-a', 'invented a', 2000),
+        ('2004', '3003', 'Invented B', 'key-b', 'invented b', 3000);
+INSERT INTO cursor VALUES (1, 's2', 9);
+INSERT INTO clients VALUES ('first');
+INSERT INTO chat_clients VALUES ('2002', 'first', 0), ('2003', 'first', 0),
+    ('2004', 'first', 0);
+INSERT INTO outbox (
+    client, client_key, chat_id, text, state, sending_at_ms, expires_at_ms, seq
+)
+    VALUES ('first', 'key-1', '2002', 'invented waiting', 'queued', NULL, 99000, 4);
+"""
+
+
 def message(message_id, chat_id="2002", account_id="1001", **more):
     fields = {
         "chat_id": chat_id,
@@ -152,6 +258,38 @@ def message(message_id, chat_id="2002", account_id="1001", **more):
 
 def event(*messages):
     return Parsed(messages=messages)
+
+
+def layout(path):
+    db = sqlite3.connect(path)
+    try:
+        tables = [
+            name
+            for (name,) in db.execute(
+                "SELECT name FROM sqlite_master"
+                " WHERE type IN ('table', 'view') ORDER BY name"
+            )
+        ]
+        return db.execute("PRAGMA user_version").fetchone(), {
+            table: (
+                db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
+                db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
+                sorted(
+                    (
+                        index[1:],
+                        db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
+                    )
+                    for index in db.execute(f"PRAGMA index_list({table})")
+                ),
+                db.execute(
+                    "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
+                    (table,),
+                ).fetchone(),
+            )
+            for table in tables
+        }
+    finally:
+        db.close()
 
 
 class StoreCase(unittest.TestCase):
@@ -180,40 +318,10 @@ class OldLayout(StoreCase):
         before.close()
         self.store = self.open()
 
-    def layout(self, path):
-        db = sqlite3.connect(path)
-        try:
-            tables = [
-                name
-                for (name,) in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
-                )
-            ]
-            return db.execute("PRAGMA user_version").fetchone(), {
-                table: (
-                    db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
-                    db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
-                    sorted(
-                        (
-                            index[1:],
-                            db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
-                        )
-                        for index in db.execute(f"PRAGMA index_list({table})")
-                    ),
-                    db.execute(
-                        "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
-                        (table,),
-                    ).fetchone(),
-                )
-                for table in tables
-            }
-        finally:
-            db.close()
-
     def test_new_store_has_the_layout_of_the_old_one(self):
         new = self.path.with_name("new")
         Store(new).close()
-        self.assertEqual(self.layout(new), self.layout(self.path))
+        self.assertEqual(layout(new), layout(self.path))
 
     def test_old_store_serves_what_it_held(self):
         self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
@@ -248,7 +356,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 10)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -280,6 +388,49 @@ class OldLayout(StoreCase):
         db.close()
         with self.assertRaises(UnknownVersion):
             Store(other)
+
+
+class TenthLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(TENTH_LAYOUT + TENTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_reply_targets_move_to_their_own_table(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        rows = self.store.db.execute(
+            "SELECT chat_id, session, key, action FROM notification_targets"
+            " ORDER BY chat_id"
+        )
+        self.assertEqual(
+            [tuple(row) for row in rows],
+            [
+                ("2002", "s1", "invented-key", 1),
+                ("2004", "s2", "invented-other-key", 0),
+            ],
+        )
+        columns = [row[1] for row in self.store.db.execute("PRAGMA table_info(chats)")]
+        self.assertEqual(columns, ["chat_id", "name", "is_group", "alias"])
+
+    def test_chats_with_a_target_can_still_be_answered(self):
+        self.assertEqual(
+            [
+                (chat.chat_id, chat.can_reply)
+                for chat in self.store.allowed_chats(CLIENT)
+            ],
+            [("2002", True), ("2004", True)],
+        )
+        self.assertEqual(
+            [s.message.message_id for s in self.store.allowed_after(CLIENT, 0, 10)],
+            ["3001", "3003"],
+        )
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        new = self.path.with_name("new")
+        Store(new).close()
+        self.assertEqual(layout(new), layout(self.path))
 
 
 class Generation(StoreCase):

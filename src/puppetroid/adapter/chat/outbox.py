@@ -32,21 +32,19 @@ ITEM = f"""
 SELECT o.id, o.chat_id, o.text, o.client_key, o.seq,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END AS state,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
-        WHEN o.state = '{State.QUEUED.value}' AND NOT EXISTS (
-            SELECT 1 FROM chats c
-            WHERE c.chat_id = o.chat_id AND c.reply_key IS NOT NULL
-        ) THEN '{NO_REPLY_TARGET}' ELSE o.reason END AS reason
+        WHEN o.state = '{State.QUEUED.value}'
+            AND o.chat_id NOT IN (SELECT chat_id FROM sendable)
+        THEN '{NO_REPLY_TARGET}' ELSE o.reason END AS reason
 FROM outbox o
 """
 
 NEXT = f"""
-SELECT o.id, o.text, c.reply_session, c.reply_key, c.reply_action
+SELECT o.id, o.text, t.session, t.key, t.action
 FROM outbox o
-JOIN chats c USING (chat_id)
+JOIN notification_targets t USING (chat_id)
 WHERE o.state = :queued
     AND o.chat_id IN ({GRANTED})
     AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
-    AND c.reply_key IS NOT NULL
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
         WHERE earlier.chat_id = o.chat_id
@@ -179,9 +177,7 @@ class Sender:
             if row is None:
                 return None
             _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
-        target = ReplyTarget(
-            row["reply_session"], row["reply_key"], row["reply_action"]
-        )
+        target = ReplyTarget(row["session"], row["key"], row["action"])
         try:
             result = self._owner.reply(target, row["text"])
         except OwnerLost:
@@ -191,8 +187,7 @@ class Sender:
             fail_unserved(db)
             if result.reason == SESSION_ENDED:
                 db.execute(
-                    "UPDATE chats SET reply_session = NULL, reply_key = NULL,"
-                    " reply_action = NULL WHERE reply_session = ?",
+                    "DELETE FROM notification_targets WHERE session = ?",
                     (target.session,),
                 )
         sent = self._store.db.execute(

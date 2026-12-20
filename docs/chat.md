@@ -219,15 +219,18 @@ a chat that does not exist. Errors are a status and `{"error": …}`:
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 10`.
-A store at version 0 is created at version 10, and one at version 9 gains the
-`seq` of its outbox when it opens. A store at any other version is refused. A lock file beside it keeps a second `serve` or a `reset` out.
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 11`.
+A store at version 0 is created at version 11. One at version 9 gains the
+`seq` of its outbox when it opens, and one at version 10 moves the reply
+target of each chat into `notification_targets`. A store at any other
+version is refused. A lock file beside it keeps a second `serve` or a `reset` out.
 
 | Table | Holds |
 | --- | --- |
 | `store` | The generation, which `account reset` changes |
 | `account` | The account ID and whether another one was seen |
-| `chats` | Each chat's name, kind, reply target, and alias |
+| `chats` | Each chat's name, kind, and alias |
+| `notification_targets` | The notification whose reply action answers each chat |
 | `messages` | Each message by `seq` |
 | `files` | Each message's file: a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
