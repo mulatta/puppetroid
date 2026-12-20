@@ -123,7 +123,7 @@ server, not for `owner.sock`.
       and read; every op carries the run's ref; a run that fails midway closes
       its lease. The flake check `operators` runs it.
 
-The measure of the bytes and tokens of a read moved to R4, which hands the
+The measure of the bytes and tokens of a read is under R4, which hands the
 read to agents.
 
 ## R3: the ops scripts miss
@@ -193,11 +193,20 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       answer tells the agent to read the screen again.
 - [ ] Builds: its records are `adapter:<name>`; the agent's request id rides in
       `ref`.
-- [ ] Measure: for the same screen, the bytes and tokens of `screen.read`
+- [x] Measure: for the same screen, the bytes and tokens of `screen.read`
       against uiautomator2's `dump_hierarchy`, and of a read without empty
-      fields and without bounds. The cheapest form that still lets a reader
-      act becomes the form of the MCP tool.
-- [ ] Builds: screen reads in the form that measure chose.
+      fields and without bounds. On three screens of the emulator,
+      uiautomator2's dump took 5333, 10650 and 8407 tokens, `screen.read` 959,
+      3942 and 1678, and a list of lines without bounds 153, 551 and 268, which
+      is 84 to 86 percent less than `screen.read`. The tokens were counted
+      with `o200k_base`, not with the model's own tokenizer.
+- [ ] Builds: the MCP tool reads the screen as that list: one line for each
+      node that has a text, a description or a resource ID, or that can be
+      clicked, edited or checked, in document order, without empty fields,
+      with the short name of the class, and without bounds. `screen.read`
+      leaves out a node that can be clicked and has no name, and this form
+      keeps it. Bounds are an option of the tool, for a tap or a swipe by
+      point.
 - [ ] Unit: a write with a current `seen` runs; one after another writer's
       op is refused with `stale`; a write with `seen` waits while a lease
       holds the turn and runs after it; neither a lease nor `seen` is refused.
