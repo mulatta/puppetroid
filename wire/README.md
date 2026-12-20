@@ -72,7 +72,8 @@ Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 [socket section](../docs/design.md#the-socket) says what each op does and
 returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
-version and the audit rules of its arguments from there.
+version, the peers of each op, and the audit rules of its arguments from
+there.
 
 `version` is the protocol of the socket. An adapter names it in `hello`,
 and the CLI sends it as `protocol` with each request. A CLI request without
@@ -95,7 +96,10 @@ keeps it.
 | `sms` | an adapter whose `requires` sets `sms` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 
-An adapter with `notifications` or `sms` is an `adapter` too.
+An adapter with `notifications` or `sms` is an `adapter` too. The owner
+works out which of these a connection is at each request, and answers the op
+when its `peers` names one of them. No handler checks the peer again, so who
+may call an op changes here and nowhere else.
 
 `turn` says how the op meets the write turn of its device:
 
@@ -125,7 +129,7 @@ fake adapters, and sends each op an example request of its own. It checks
 that:
 
 - the owner's table of ops is the list of `ops`, so an op without an entry
-  fails;
+  fails, and the owner refuses such an op to every peer;
 - each op answers its example from each peer it lists, and refuses the same
   request from every other peer;
 - an op whose turn is `lease` is refused without a lease;

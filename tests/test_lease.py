@@ -26,12 +26,13 @@ from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Owner
 from puppetroid.phone import Point, Unknown
 from puppetroid.reconcile import CommandFailed, Outcome
-from puppetroid.socket import listen
+from puppetroid.socket import Role, listen
 from puppetroid.turn import Lease, LeaseError
 from puppetroid.uiautomator import Uiautomator
 
 SERIAL = "TESTSERIAL01"
 PLUGGED = {SERIAL: "device"}
+ADAPTER = frozenset({Role.ADAPTER})
 
 
 def config(**device: Any) -> str:
@@ -66,6 +67,7 @@ class OnePhone(unittest.IsolatedAsyncioTestCase):
         self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.credentials = credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
+        self.enterContext(mock.patch.dict(socket_module.PEERS, {"test.call": ADAPTER}))
         self.enterContext(mock.patch.object(owner_module, "RETRY", 0.01))
         self.users = Users("test")
         self.enterContext(
@@ -974,6 +976,7 @@ class OwnerStop(unittest.TestCase):
         (root / "config.json").write_text(config())
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.call": call}))
+        self.enterContext(mock.patch.dict(socket_module.PEERS, {"test.call": ADAPTER}))
         users = Users("test")
         self.enterContext(mock.patch.object(socket_module, "peer_uid", users.peer_uid))
         phone = FakeServer("phone")

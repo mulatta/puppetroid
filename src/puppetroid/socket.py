@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -58,6 +59,20 @@ MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 MAX_STDIN = 16384
+
+
+class Role(StrEnum):
+    HELLO = "hello"
+    ADAPTER = "adapter"
+    NOTIFICATIONS = "notifications"
+    SMS = "sms"
+    CLI = "cli"
+
+
+PEERS: dict[object, frozenset[Role]] = {
+    op: frozenset(Role(peer) for peer in entry["peers"])
+    for op, entry in OWNER["ops"].items()
+}
 
 
 class RequestError(Exception):
@@ -242,8 +257,7 @@ class Connection:
                 raise RequestError(f"unknown op {request.get('op')!r}")
             if request.get("ref") is not None and _ref(request) is None:
                 raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
-            if request["op"] != "hello" and self.peer() != Cli():
-                self.bound()
+            self.admit(request["op"])
             args = request.get("args", {})
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
@@ -307,17 +321,44 @@ class Connection:
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
 
-    def cli_only(self, op: str) -> None:
-        if self.peer() != Cli():
-            raise RequestError(f"{op} is for the CLI only")
+    def roles(self) -> frozenset[Role]:
+        match self.peer():
+            case Cli():
+                return frozenset({Role.CLI})
+            case AdapterUser() if self.adapter is None:
+                return frozenset({Role.HELLO})
+            case AdapterUser(name) if name == self.adapter:
+                spec = self.owner.adapters[name]
+                roles = {Role.ADAPTER}
+                if spec.device in self.owner.companions:
+                    if spec.requires.notifications:
+                        roles.add(Role.NOTIFICATIONS)
+                    if spec.requires.sms:
+                        roles.add(Role.SMS)
+                return frozenset(roles)
+            case _:
+                return frozenset()
+
+    def admit(self, op: object) -> None:
+        wanted = PEERS.get(op, frozenset())
+        roles = self.roles()
+        if roles & wanted:
+            return
+        if self.adapter is None and Role.HELLO in wanted:
+            raise RequestError("hello is for the user of a registered adapter")
+        name = self.bound()
+        if Role.ADAPTER not in roles:
+            raise RequestError(f"adapter {name!r} is no longer registered to this user")
+        if Role.HELLO in wanted:
+            raise RequestError("hello was already said")
+        for role in (Role.NOTIFICATIONS, Role.SMS):
+            if role in wanted:
+                raise RequestError(f"adapter {name!r} requires no {role}")
+        raise RequestError(f"{op} is for the CLI only")
 
     def bound(self) -> str:
         if self.adapter is None:
             raise RequestError("this op needs hello first")
-        if self.peer() != AdapterUser(self.adapter):
-            raise RequestError(
-                f"adapter {self.adapter!r} is no longer registered to this user"
-            )
         return self.adapter
 
     def held(self) -> Lease:
@@ -330,19 +371,7 @@ class Connection:
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
-        adapter = self.owner.adapters[name]
-        companion = self.owner.companions.get(adapter.device)
-        if not adapter.requires.notifications or companion is None:
-            raise RequestError(f"adapter {name!r} requires no notifications")
-        return name, companion
-
-    def texting(self) -> tuple[str, Companion]:
-        name = self.bound()
-        adapter = self.owner.adapters[name]
-        companion = self.owner.companions.get(adapter.device)
-        if not adapter.requires.sms or companion is None:
-            raise RequestError(f"adapter {name!r} requires no sms")
-        return name, companion
+        return name, self.owner.companions[self.owner.adapters[name].device]
 
     async def stream(
         self, name: str, queue: asyncio.Queue[Message], stop: Callable[[], None]
@@ -359,8 +388,6 @@ class Connection:
 
 
 async def hello(connection: Connection, args: dict[str, Any]) -> Message:
-    if connection.adapter is not None:
-        raise RequestError("hello was already said")
     name = _arg(args, "adapter", str)
     protocol = _arg(args, "protocol", int)
     if protocol != PROTOCOL:
@@ -448,7 +475,7 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
-    _, companion = connection.texting()
+    _, companion = connection.companion()
     after = args.get("after")
     if not isinstance(after, dict):
         raise RequestError("after is not an object")
@@ -463,7 +490,7 @@ async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message:
-    name, companion = connection.texting()
+    name, companion = connection.companion()
     if connection.watching:
         raise RequestError("this connection already subscribed to sms")
     connection.watching = True
@@ -474,7 +501,7 @@ async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message
 
 
 async def sms_send(connection: Connection, args: dict[str, Any]) -> Message:
-    _, companion = connection.texting()
+    _, companion = connection.companion()
     return await companion.send_sms(_named(args, "address"), _named(args, "text"))
 
 
@@ -566,8 +593,7 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
-def _cli_device(connection: Connection, op: str, args: dict[str, Any]) -> str:
-    connection.cli_only(op)
+def _device(connection: Connection, args: dict[str, Any]) -> str:
     if "device" not in args:
         try:
             args["device"] = only_device(connection.owner.devices)
@@ -580,7 +606,7 @@ def _cli_device(connection: Connection, op: str, args: dict[str, Any]) -> str:
 
 
 async def device_observe(connection: Connection, args: dict[str, Any]) -> Message:
-    device = _cli_device(connection, "device.observe", args)
+    device = _device(connection, args)
     packages = args.get("packages", [])
     if not isinstance(packages, list) or not all(
         isinstance(package, str) and package for package in packages
@@ -590,12 +616,12 @@ async def device_observe(connection: Connection, args: dict[str, Any]) -> Messag
 
 
 async def device_plan(connection: Connection, args: dict[str, Any]) -> Message:
-    device = _cli_device(connection, "device.plan", args)
+    device = _device(connection, args)
     return {"device": device} | await connection.owner.plan(device)
 
 
 async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Message:
-    device = _cli_device(connection, "device.reconcile", args)
+    device = _device(connection, args)
     run, findings = await connection.owner.reconcile_now(device)
     return {
         "device": device,
@@ -605,7 +631,7 @@ async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Mess
 
 
 async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
-    device = _cli_device(connection, "device.shell", args)
+    device = _device(connection, args)
     argv = args.get("argv")
     if (
         not isinstance(argv, list)
@@ -622,13 +648,11 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
-    connection.cli_only("audit.verify")
     verdict = await asyncio.to_thread(connection.owner.audit.verify)
     return {"intact": isinstance(verdict, Intact)} | asdict(verdict)
 
 
 async def audit_find(connection: Connection, args: dict[str, Any]) -> Message:
-    connection.cli_only("audit.find")
     value = _named(args, "value")
     hashed, lines = await asyncio.to_thread(connection.owner.audit.find, value)
     for line in lines:

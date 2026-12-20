@@ -282,6 +282,19 @@ class Contract(Owned):
                     response = await self.ask(op, peer, examples[0])
                     self.assertEqual(response["ok"], allowed(op, peer), response)
 
+    async def test_an_op_the_contract_does_not_list_is_refused_to_every_peer(self):
+        async def unlisted(connection: Any, args: dict[str, Any]) -> Any:
+            return {}
+
+        self.enterContext(
+            mock.patch.dict(socket_module.OPS, {"test.unlisted": unlisted})
+        )
+        for peer in PEERS:
+            with self.subTest(peer=peer):
+                connection = await self.connect(peer)
+                response = await connection.request("test.unlisted")
+                self.assertFalse(response["ok"], response)
+
     async def test_an_op_that_needs_a_lease_is_refused_without_one(self):
         for op, entry in OPS.items():
             if entry["turn"] != "lease":

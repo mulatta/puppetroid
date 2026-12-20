@@ -54,6 +54,7 @@ let
 
     OPS["test.call"] = test_call
     OPS["test.shell"] = test_shell
+    PEERS["test.call"] = PEERS["test.shell"] = frozenset({Role.ADAPTER})
     from .audit import ARGS, PLAIN
 
     ARGS["test.call"] = {"method": PLAIN, "params": PLAIN, "timeout": PLAIN}

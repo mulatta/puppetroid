@@ -17,7 +17,7 @@ from puppetroid import socket as socket_module
 from puppetroid.model import COMPANION, Desired, Finding, Reason
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
-from puppetroid.socket import listen
+from puppetroid.socket import Role, listen
 
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
@@ -600,6 +600,11 @@ class Peers(OwnerSocket):
 
     async def test_only_the_cli_gets_an_op_without_hello(self):
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.free": free}))
+        self.enterContext(
+            mock.patch.dict(
+                socket_module.PEERS, {"test.free": frozenset({Role.ADAPTER, Role.CLI})}
+            )
+        )
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
         response = await adapter.request("test.free")
