@@ -43,6 +43,7 @@ class Recorded:
         journal = Journal(directory / "journal")
         case.addCleanup(journal.close)
         self.audit.sinks = [ledger.append, journal.send, self.sink]
+        self.audit.directory = directory / "audit"
         received: list[bytes] = []
 
         def written() -> bytes:

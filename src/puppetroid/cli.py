@@ -1,11 +1,13 @@
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import re
 import socket
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import IO, Any
@@ -159,13 +161,25 @@ def _ran(result: dict[str, Any]) -> int:
     return result["status"]
 
 
-def _exchange(path: Path, request: object) -> dict[str, Any]:
+def _exchange(
+    path: Path,
+    request: object,
+    on_event: Callable[[dict[str, Any]], None] = lambda event: None,
+) -> dict[str, Any]:
     with socket.socket(socket.AF_UNIX) as connection:
-        connection.connect(str(path))
+        try:
+            connection.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError) as e:
+            raise OSError(f"the owner is not running at {path}: {e.strerror}") from None
         with connection.makefile("rw") as stream:
             stream.write(json.dumps(request) + "\n")
             stream.flush()
-            return json.loads(stream.readline())
+            while line := stream.readline():
+                message = json.loads(line)
+                if "event" not in message:
+                    return message
+                on_event(message)
+    raise OSError(f"the owner at {path} closed the connection")
 
 
 def _shell(args: argparse.Namespace) -> int:
@@ -179,6 +193,48 @@ def _shell(args: argparse.Namespace) -> int:
         print(f"puppetroid: {response['error']}", file=sys.stderr)
         return ERROR
     return _ran(response["result"])
+
+
+def _verify(args: argparse.Namespace) -> int:
+    response = _exchange(args.socket, {"id": 1, "op": "audit.verify"})
+    if not response["ok"]:
+        print(f"puppetroid: {response['error']}", file=sys.stderr)
+        return ERROR
+    result = response["result"]
+    if args.json:
+        print(json.dumps(result))
+    elif not result["intact"]:
+        print(f"audit: broken at id {result['id']}: {result['why']}")
+    elif result["first"] is None:
+        print("audit: no records yet")
+    else:
+        print(f"audit: ids {result['first']} to {result['last']} are intact")
+        if result["deleted_before"]:
+            print(
+                f"audit: the records before id {result['first']} went with the"
+                " months that the retention deleted"
+            )
+    return NO_DIFF if result["intact"] else DIFFERS
+
+
+def _find(args: argparse.Namespace) -> int:
+    if sys.stdin.isatty():
+        value = getpass.getpass("number or text: ")
+    else:
+        value = sys.stdin.read().removesuffix("\n")
+    if not value:
+        print("puppetroid: give a number or a text on standard input", file=sys.stderr)
+        return ERROR
+    request = {"id": 1, "op": "audit.find", "args": {"value": value}}
+    response = _exchange(args.socket, request, lambda event: print(event["line"]))
+    if not response["ok"]:
+        print(f"puppetroid: {response['error']}", file=sys.stderr)
+        return ERROR
+    result = response["result"]
+    print(
+        f"audit: records that name {result['hash']}: {result['found']}", file=sys.stderr
+    )
+    return NO_DIFF
 
 
 def relay(
@@ -261,6 +317,22 @@ def _parser() -> argparse.ArgumentParser:
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
     shell.add_argument("argv", nargs="+", help="the command, after --")
     shell.set_defaults(run=_shell, direct=True)
+    audit = commands.add_parser(
+        "audit", help="check and search the audit through the owner"
+    ).add_subparsers(dest="action", required=True)
+    verify = audit.add_parser(
+        "verify",
+        help="check the hash chain of the months kept and name the first bad id",
+    )
+    verify.add_argument("--json", action="store_true")
+    find = audit.add_parser(
+        "find",
+        help="read a number or a text on standard input and print the records"
+        " that name its keyed hash",
+    )
+    for sub, run in ((verify, _verify), (find, _find)):
+        sub.add_argument("--socket", type=Path, default=OWNER_SOCKET)
+        sub.set_defaults(run=run, direct=True)
     adapter_cli = commands.add_parser(
         "adapter-cli", help="run an adapter's CLI as its user for an operator"
     ).add_subparsers(dest="action", required=True)

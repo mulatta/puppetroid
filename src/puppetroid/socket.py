@@ -6,12 +6,21 @@ import struct
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
-from .audit import MAX_REF, SCOPE, MaintenanceRecord, OpRecord, Scope, summary
+from .audit import (
+    MAX_REF,
+    SCOPE,
+    Intact,
+    MaintenanceRecord,
+    OpRecord,
+    Scope,
+    summary,
+)
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY
 from .model import Finding, Reason
@@ -282,6 +291,10 @@ class Connection:
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
 
+    def cli_only(self, op: str) -> None:
+        if self.peer() != Cli():
+            raise RequestError(f"{op} is for the CLI only")
+
     def bound(self) -> str:
         if self.adapter is None:
             raise RequestError("this op needs hello first")
@@ -540,8 +553,7 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
-    if connection.peer() != Cli():
-        raise RequestError("phone.shell is for the CLI only")
+    connection.cli_only("phone.shell")
     device = _named(args, "device")
     if device not in connection.owner.devices:
         raise RequestError(f"device {device!r} is not declared")
@@ -553,6 +565,22 @@ async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
     ):
         raise RequestError("argv is not a list of strings")
     return await connection.owner.run_shell(device, argv)
+
+
+async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.cli_only("audit.verify")
+    verdict = await asyncio.to_thread(connection.owner.audit.verify)
+    return {"intact": isinstance(verdict, Intact)} | asdict(verdict)
+
+
+async def audit_find(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.cli_only("audit.find")
+    value = _named(args, "value")
+    hashed, lines = await asyncio.to_thread(connection.owner.audit.find, value)
+    for line in lines:
+        connection.send({"event": "record", "line": line})
+        await connection.writer.drain()
+    return {"hash": hashed, "found": len(lines)}
 
 
 type Op = Callable[[Connection, dict[str, Any]], Awaitable[Message]]
@@ -579,6 +607,8 @@ OPS: dict[object, Op] = {
     "input.key": input_key,
     "input.swipe": input_swipe,
     "phone.shell": phone_shell,
+    "audit.verify": audit_verify,
+    "audit.find": audit_find,
 }
 
 

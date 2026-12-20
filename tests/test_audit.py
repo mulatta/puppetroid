@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 from credentials import credentials
@@ -17,6 +18,8 @@ from puppetroid import socket as socket_module
 from puppetroid.adb import Adb
 from puppetroid.audit import (
     Audit,
+    Broken,
+    Intact,
     Journal,
     LeaseRecord,
     Ledger,
@@ -139,7 +142,8 @@ class Records(unittest.TestCase):
         for _ in range(3):
             self.audit.record(RunRecord("phone", "start"))
         self.assertEqual([r["id"] for r in self.records()], [1, 2, 3])
-        self.assertIsNone(verify(line.encode() for line in self.lines))
+        lines = [line.encode() for line in self.lines]
+        self.assertEqual(verify([("2026-12", lines)]), Intact(1, 3, False))
         self.assertEqual(
             self.records()[2]["prev"],
             "sha256:" + hashlib.sha256(self.lines[1].encode()).hexdigest(),
@@ -191,20 +195,20 @@ class Chain(unittest.TestCase):
         self.assertEqual(
             [json.loads(line)["id"] for line in lines], list(range(1, 401))
         )
-        self.assertIsNone(verify(lines))
+        self.assertIsInstance(verify([("2026-12", lines)]), Intact)
 
     def test_an_unchanged_chain_verifies(self):
-        self.assertIsNone(verify(self.lines(5)))
+        self.assertEqual(verify([("2026-12", self.lines(5))]), Intact(1, 5, False))
 
-    def test_a_removed_line_breaks_the_chain_at_the_record_after_it(self):
+    def test_a_removed_line_is_named_as_the_missing_id(self):
         lines = self.lines(5)
         del lines[2]
-        self.assertEqual(verify(lines), 4)
+        self.assertEqual(verify([("2026-12", lines)]).id, 3)
 
-    def test_a_changed_line_breaks_the_chain_at_the_record_after_it(self):
+    def test_a_changed_line_is_named_by_its_id(self):
         lines = self.lines(3)
         lines[0] = lines[0].replace(b'"phone"', b'"other"')
-        self.assertEqual(verify(lines), 2)
+        self.assertEqual(verify([("2026-12", lines)]).id, 1)
 
 
 GET_STATE = ("get-state",)
@@ -259,7 +263,8 @@ class Folds(unittest.TestCase):
                 self.assertEqual(self.counted(), dict.fromkeys(poll, 1000))
                 ids = [record["id"] for record in self.records()]
                 self.assertEqual(ids, list(range(1, len(ids) + 1)))
-                self.assertIsNone(verify(line.encode() for line in self.lines))
+                lines = [line.encode() for line in self.lines]
+                self.assertIsInstance(verify([("2026-12", lines)]), Intact)
 
     def test_the_first_command_is_written_at_once_and_its_repeats_folded(self):
         self.ran(PS, ms=5)
@@ -386,7 +391,8 @@ class Folds(unittest.TestCase):
             for device in devices
         }
         self.assertEqual(counts, dict.fromkeys(devices, 500))
-        self.assertIsNone(verify(line.encode() for line in self.lines))
+        lines = [line.encode() for line in self.lines]
+        self.assertIsInstance(verify([("2026-12", lines)]), Intact)
 
 
 class PrivateArgs(unittest.TestCase):
@@ -558,7 +564,16 @@ class Files(unittest.TestCase):
         ledger = Ledger(self.directory)
         self.addCleanup(ledger.close)
         clock = Clock(now)
-        return Audit(KEY, [ledger.append], ledger.last(), clock=clock), ledger
+        return (
+            Audit(
+                KEY,
+                [ledger.append],
+                ledger.last(),
+                clock=clock,
+                directory=self.directory,
+            ),
+            ledger,
+        )
 
     def file(self, month: str) -> Path:
         return self.directory / f"metadata-{month}.jsonl"
@@ -570,11 +585,7 @@ class Files(unittest.TestCase):
         recorder.record(RunRecord("phone", "end"))
         self.assertEqual(len(self.file("2026-11").read_text().splitlines()), 1)
         self.assertEqual(len(self.file("2026-12").read_text().splitlines()), 1)
-        lines = [
-            *self.file("2026-11").read_bytes().splitlines(),
-            *self.file("2026-12").read_bytes().splitlines(),
-        ]
-        self.assertIsNone(verify(lines))
+        self.assertEqual(recorder.verify(), Intact(1, 2, False))
 
     def test_the_id_and_the_chain_continue_after_a_restart(self):
         first, ledger = self.audit(at(2026, 12, 3))
@@ -585,7 +596,7 @@ class Files(unittest.TestCase):
         second.record(RunRecord("phone", "start"))
         lines = self.file("2026-12").read_bytes().splitlines()
         self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
-        self.assertIsNone(verify(lines))
+        self.assertEqual(second.verify(), Intact(1, 3, False))
 
     def test_a_record_cut_by_a_power_loss_is_dropped_and_the_chain_goes_on(self):
         first, ledger = self.audit(at(2026, 12, 3))
@@ -598,14 +609,18 @@ class Files(unittest.TestCase):
         ledger = Ledger(self.directory, log=said.append)
         self.addCleanup(ledger.close)
         second = Audit(
-            KEY, [ledger.append], ledger.last(), clock=Clock(at(2026, 12, 4))
+            KEY,
+            [ledger.append],
+            ledger.last(),
+            clock=Clock(at(2026, 12, 4)),
+            directory=self.directory,
         )
         self.assertEqual(len(said), 1)
         self.assertIn("13 bytes", said[0])
         second.record(RunRecord("phone", "start"))
         lines = self.file("2026-12").read_bytes().splitlines()
         self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
-        self.assertIsNone(verify(lines))
+        self.assertEqual(second.verify(), Intact(1, 3, False))
 
     def test_the_id_continues_from_last_month_when_this_month_has_no_file(self):
         first, ledger = self.audit(at(2026, 11, 20))
@@ -648,6 +663,125 @@ class Files(unittest.TestCase):
         recorder, _ = self.audit(at(2026, 12, 1))
         recorder.record(RunRecord("phone", "start"))
         self.assertEqual(self.file("2026-12").stat().st_mode & 0o777, 0o600)
+
+
+class Verify(Files):
+    def months(self, *months: tuple[int, int], count: int = 2) -> Audit:
+        recorder: Audit | None = None
+        for year, month in months:
+            recorder, ledger = self.audit(at(year, month))
+            for _ in range(count):
+                recorder.record(RunRecord("phone", "start"))
+            ledger.close()
+        assert recorder is not None
+        return recorder
+
+    def edit(self, month: str, change: Callable[[list[bytes]], None]) -> None:
+        lines = self.file(month).read_bytes().splitlines()
+        change(lines)
+        self.file(month).write_bytes(b"".join(line + b"\n" for line in lines))
+
+    def test_a_chain_across_months_and_restarts_is_intact(self):
+        recorder = self.months((2026, 10), (2026, 11), (2026, 11), (2026, 12))
+        self.assertEqual(recorder.verify(), Intact(1, 8, False))
+
+    def test_a_removed_line_is_named_as_the_missing_id(self):
+        recorder = self.months((2026, 11), (2026, 12), count=3)
+        self.edit("2026-11", lambda lines: lines.pop(2))
+        verdict = recorder.verify()
+        self.assertIsInstance(verdict, Broken)
+        self.assertEqual(verdict.id, 3)
+        self.assertIn("missing", verdict.why)
+
+    def test_a_changed_line_is_named_by_its_id(self):
+        recorder = self.months((2026, 11), (2026, 12), count=3)
+
+        def change(lines: list[bytes]) -> None:
+            lines[1] = lines[1].replace(b'"start"', b'"end"')
+
+        self.edit("2026-12", change)
+        verdict = recorder.verify()
+        self.assertIsInstance(verdict, Broken)
+        self.assertEqual(verdict.id, 5)
+        self.assertIn("changed", verdict.why)
+
+    def test_the_last_line_removed_while_the_owner_runs_is_named(self):
+        recorder = self.months((2026, 12), count=3)
+        self.edit("2026-12", lambda lines: lines.pop())
+        self.assertEqual(recorder.verify().id, 3)
+
+    def test_a_line_that_is_no_record_is_named_by_the_id_after_the_last_good_one(
+        self,
+    ):
+        recorder = self.months((2026, 12), count=3)
+
+        def change(lines: list[bytes]) -> None:
+            lines[1] = b"not a record"
+
+        self.edit("2026-12", change)
+        verdict = recorder.verify()
+        self.assertEqual(verdict.id, 2)
+        self.assertIn("not a record", verdict.why)
+
+    def test_the_months_that_the_retention_deleted_are_no_break(self):
+        recorder = self.months((2026, 8), (2026, 9), (2026, 10), (2026, 11), (2026, 12))
+        self.assertFalse(self.file("2026-08").exists())
+        self.assertEqual(recorder.verify(), Intact(3, 10, True))
+
+    def test_a_deleted_month_that_the_retention_keeps_is_a_break(self):
+        recorder = self.months((2026, 9), (2026, 10), (2026, 11), (2026, 12))
+        self.file("2026-09").unlink()
+        verdict = recorder.verify()
+        self.assertIsInstance(verdict, Broken)
+        self.assertEqual(verdict.id, 3)
+        self.assertIn("2026-09", verdict.why)
+
+    def test_records_written_after_the_check_began_are_left_out(self):
+        recorder = self.months((2026, 12), count=3)
+        until = recorder.last()
+        recorder.record(RunRecord("phone", "end"))
+        kept = [("2026-12", self.file("2026-12").read_bytes().splitlines())]
+        self.assertEqual(verify(kept, until), Intact(1, 3, False))
+
+
+class Find(Files):
+    def test_it_finds_the_records_that_name_a_number_by_its_keyed_hash(self):
+        recorder, _ = self.audit(at(2026, 11, 30))
+        sent = recorder.args("sms.send", {"address": NUMBER, "text": TEXT})
+        other = recorder.args("sms.send", {"address": "+15550100999", "text": TEXT})
+        recorder.record(
+            OpRecord("adapter:texts", "phone", "sms.send", sent, None, "executed", 5)
+        )
+        recorder.record(
+            OpRecord("adapter:texts", "phone", "sms.send", other, None, "executed", 5)
+        )
+        recorder.clock = Clock(at(2026, 12, 1))
+        recorder.record(
+            OpRecord(
+                "adapter:texts", "phone", "sms.send", sent, "outbox:9", "executed", 5
+            )
+        )
+        hashed, found = recorder.find(NUMBER)
+        self.assertEqual(hashed, recorder.hash(NUMBER))
+        self.assertEqual([json.loads(line)["id"] for line in found], [1, 3])
+        self.assertEqual(json.loads(found[1])["ref"], "outbox:9")
+        self.assertEqual(found[1], self.file("2026-12").read_text().rstrip("\n"))
+
+    def test_a_text_is_found_wherever_it_is_hashed(self):
+        recorder, _ = self.audit(at(2026, 12, 1))
+        typed = recorder.args("input.text", {"selector": {"text": TEXT}, "text": TEXT})
+        recorder.record(
+            OpRecord("adapter:texts", "phone", "input.text", typed, None, "done", 5)
+        )
+        _, found = recorder.find(TEXT)
+        self.assertEqual(len(found), 1)
+
+    def test_an_audit_without_files_finds_nothing_and_verifies_nothing(self):
+        bare = Audit(KEY)
+        with self.assertRaises(FileNotFoundError):
+            bare.find(NUMBER)
+        with self.assertRaises(FileNotFoundError):
+            bare.verify()
 
 
 class HostKey(unittest.TestCase):

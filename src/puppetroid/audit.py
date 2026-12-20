@@ -8,7 +8,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
@@ -66,6 +66,8 @@ ARGS: dict[str, dict[str, Arg]] = {
     "input.key": {"key": PLAIN},
     "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
     "phone.shell": {"argv": PLAIN},
+    "audit.verify": {},
+    "audit.find": {"value": PRIVATE},
 }
 
 type Rules = tuple[Arg, ...] | dict[str, Arg]
@@ -196,14 +198,84 @@ def chained(line: bytes) -> str:
     return "sha256:" + hashlib.sha256(line).hexdigest()
 
 
-def verify(lines: Iterable[bytes]) -> int | None:
-    prev: str | None = None
-    for line in lines:
-        record = json.loads(line)
-        if prev is not None and record.get("prev") != prev:
-            return record.get("id")
-        prev = chained(line)
-    return None
+@dataclass(frozen=True)
+class Intact:
+    first: int | None
+    last: int | None
+    deleted_before: bool
+
+
+@dataclass(frozen=True)
+class Broken:
+    id: int | None
+    why: str
+
+
+type Verdict = Intact | Broken
+
+
+def verify(
+    months: Sequence[tuple[str, Iterable[bytes]]], until: Last | None = None
+) -> Verdict:
+    last: tuple[int, bytes] | None = None
+    first: int | None = None
+    deleted = False
+    for month, lines in months:
+        for line in lines:
+            if until is not None and last is not None and last[0] == until[0]:
+                break
+            try:
+                record = json.loads(line)
+                id = record["id"]
+                if not isinstance(id, int):
+                    raise TypeError
+            except (ValueError, KeyError, TypeError):
+                if last is None:
+                    return Broken(None, f"the first line of {month} is not a record")
+                return Broken(
+                    last[0] + 1,
+                    f"the line after id {last[0]} in {month} is not a record",
+                )
+            prev = record.get("prev")
+            if last is None:
+                first = id
+                if prev is not None:
+                    start = _index(months[-1][0]) - KEPT_MONTHS
+                    if _index(month) != start:
+                        return Broken(
+                            id,
+                            "the record before it is gone, and the retention"
+                            f" keeps every month from {_name(start)}",
+                        )
+                    deleted = True
+            elif prev != chained(last[1]):
+                return _broken(last[0], id)
+            last = id, line
+    if until is not None:
+        held = (0, None) if last is None else (last[0], chained(last[1]))
+        if held[0] == until[0] and held != until:
+            return Broken(held[0], f"the line of id {held[0]} was changed")
+        if held[0] != until[0]:
+            return _missing(held[0], until[0] + 1, "at the end of the files")
+    return Intact(first, None if last is None else last[0], deleted)
+
+
+def _broken(before: int, after: int) -> Broken:
+    if after == before + 1:
+        return Broken(
+            before,
+            f"the line of id {before} was changed, since id {after} names another hash",
+        )
+    if after > before:
+        return _missing(before, after, f"before id {after}")
+    return Broken(after, f"id {after} follows id {before}")
+
+
+def _missing(before: int, after: int, where: str) -> Broken:
+    first, last = before + 1, after - 1
+    if first == last:
+        return Broken(first, f"id {first} is missing {where}")
+    return Broken(first, f"ids {first} to {last} are missing {where}")
 
 
 def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
@@ -213,6 +285,8 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
     counted = next(
         (len(result[many]) for many in ("nodes", "rows") if many in result), None
     )
+    if "intact" in result:
+        return ("intact" if result["intact"] else f"broken: id {result['id']}"), None
     if "outcome" in result:
         reason = result.get("reason")
         outcome = (
@@ -239,8 +313,10 @@ class Audit:
         last: Last = (0, None),
         clock: Callable[[], float] = time.time,
         log: Callable[[str], None] = _stderr,
+        directory: Path | None = None,
     ):
         self.key = key
+        self.directory = directory
         self.sinks = sinks
         self.id, self.prev = last
         self.clock = clock
@@ -252,6 +328,29 @@ class Audit:
         data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
         digest = hmac.new(self.key, data.encode(errors="surrogatepass"), "sha256")
         return "h:" + digest.hexdigest()[:32]
+
+    def last(self) -> Last:
+        with self.lock:
+            return self.id, self.prev
+
+    def verify(self) -> Verdict:
+        until = self.last()
+        return verify([(m, _lines(p)) for m, p in self._kept()], until)
+
+    def find(self, value: str) -> tuple[str, list[str]]:
+        hashed = self.hash(value)
+        named = f'"{hashed}"'.encode()
+        return hashed, [
+            line.decode()
+            for _, path in self._kept()
+            for line in _lines(path)
+            if named in line
+        ]
+
+    def _kept(self) -> list[tuple[str, Path]]:
+        if self.directory is None:
+            raise FileNotFoundError("the owner keeps no audit file")
+        return kept(self.directory)
 
     def args(self, op: str, given: Mapping[str, Any]) -> dict[str, Any]:
         kept: dict[str, Any] = {}
@@ -415,6 +514,24 @@ def _index(month: str) -> int:
     return int(year) * 12 + int(number) - 1
 
 
+def _name(index: int) -> str:
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def kept(directory: Path) -> list[tuple[str, Path]]:
+    return sorted(
+        (f"{found[1]}-{found[2]}", path)
+        for path in directory.iterdir()
+        if (found := FILE.fullmatch(path.name))
+    )
+
+
+def _lines(path: Path) -> Iterator[bytes]:
+    with path.open("rb") as file:
+        for line in file:
+            yield line.rstrip(b"\n")
+
+
 def _last_line(path: Path) -> bytes:
     with path.open("rb") as file:
         end = file.seek(0, os.SEEK_END)
@@ -436,15 +553,8 @@ class Ledger:
         self.month: str | None = None
         self.fd: int | None = None
 
-    def _files(self) -> list[tuple[str, Path]]:
-        return sorted(
-            (f"{found[1]}-{found[2]}", path)
-            for path in self.directory.iterdir()
-            if (found := FILE.fullmatch(path.name))
-        )
-
     def last(self) -> Last:
-        for _, path in reversed(self._files()):
+        for _, path in reversed(kept(self.directory)):
             line = _last_line(path)
             if not line:
                 continue
@@ -481,8 +591,8 @@ class Ledger:
         os.fsync(self.fd)
 
     def _expire(self, month: str) -> None:
-        for kept, path in self._files():
-            if _index(kept) < _index(month) - KEPT_MONTHS:
+        for month_kept, path in kept(self.directory):
+            if _index(month_kept) < _index(month) - KEPT_MONTHS:
                 path.unlink(missing_ok=True)
 
     def close(self) -> None:
