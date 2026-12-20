@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
@@ -138,13 +139,13 @@ class ApiCase(unittest.TestCase):
         body = {"chat_id": chat_id, "text": text, "client_key": client_key}
         return self.request("POST", "/v1/messages", body, token=token)
 
-    def stream(self, after, token=TOKEN, last_event_id=None):
+    def stream(self, after, token=TOKEN, last_event_id=None, **filters):
         connection = self.connect()
         headers = {"Authorization": f"Bearer {token}"}
         if last_event_id is not None:
             headers["Last-Event-ID"] = last_event_id
-        query = "" if after is None else f"?after={after}"
-        connection.request("GET", f"/v1/events{query}", headers=headers)
+        query = urlencode(({} if after is None else {"after": after}) | filters)
+        connection.request("GET", f"/v1/events?{query}", headers=headers)
         response = connection.getresponse()
         self.assertEqual(response.status, 200)
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
@@ -1143,6 +1144,73 @@ class Events(ApiCase):
             with self.subTest(query=query):
                 status, answer = self.request("GET", f"/v1/events{query}")
                 self.assertEqual((status, answer), (400, {"error": "invalid_request"}))
+
+
+class Filters(ApiCase):
+    def texts(self, response, count):
+        return [read_event(response)[1]["text"] for _ in range(count)]
+
+    def test_stream_of_a_chat_holds_that_chat_only(self):
+        self.notify("2003", text="invented before")
+        self.store.set_alias("2003", "invented-alias")
+        for chat in ("2003", "invented-alias"):
+            with self.subTest(chat=chat):
+                response = self.stream(0, chat=chat)
+                self.notify("2002", text="invented elsewhere")
+                self.notify("2003", text="invented here")
+                self.assertEqual(
+                    self.texts(response, 2), ["invented before", "invented here"]
+                )
+
+    def test_stream_of_a_chat_goes_on_with_what_arrives(self):
+        response = self.stream(0, chat="2003")
+        self.notify("2002", text="invented elsewhere")
+        self.notify("2003", text="invented here")
+        self.notify("2002", text="invented elsewhere again")
+        self.notify("2003", text="invented here again")
+        self.assertEqual(
+            self.texts(response, 2), ["invented here", "invented here again"]
+        )
+
+    def test_stream_of_a_sender_holds_that_sender_only(self):
+        response = self.stream(0, sender="key-a")
+        self.notify("2002", text="invented other", sender_key="key-b")
+        self.notify("2002", text="invented first", sender_key="key-a")
+        self.notify("2003", text="invented keyless", sender_key=None)
+        self.notify("2003", text="invented second", sender_key="key-a")
+        self.assertEqual(self.texts(response, 2), ["invented first", "invented second"])
+
+    def test_stream_of_a_chat_and_a_sender_holds_what_passes_both(self):
+        response = self.stream(0, chat="2003", sender="key-a")
+        self.notify("2002", text="invented other chat", sender_key="key-a")
+        self.notify("2003", text="invented other sender", sender_key="key-b")
+        self.notify("2003", text="invented both", sender_key="key-a")
+        self.assertEqual(self.texts(response, 1), ["invented both"])
+
+    def test_stream_of_another_clients_chat_holds_nothing(self):
+        self.store.assign("2003", OTHER)
+        self.store.allow("2002")
+        response = self.stream(0, chat="2003")
+        self.notify("2003", text="invented other's")
+        _, queued = self.send()
+        self.assertEqual(read_kind(response)[2]["id"], queued["id"])
+
+    def test_filtered_stream_still_tells_every_item_of_the_client(self):
+        self.notify("2002")
+        self.notify("2003")
+        response = self.stream(0, chat="2003", sender="invented-sender")
+        self.assertEqual(read_event(response)[1]["chat_id"], "2003")
+        _, queued = self.send("2002")
+        self.assertEqual(read_item(response)["id"], queued["id"])
+
+    def test_chat_that_cannot_be_one_is_refused(self):
+        status, answer = self.request("GET", "/v1/events?after=0&chat=Invented%20Chat")
+        self.assertEqual((status, answer), (400, {"error": "invalid_request"}))
+
+    def test_filter_without_a_value_filters_nothing(self):
+        self.notify(text="invented first")
+        response = self.stream(0, chat="", sender="")
+        self.assertEqual(self.texts(response, 1), ["invented first"])
 
 
 class ItemEvents(ApiCase):

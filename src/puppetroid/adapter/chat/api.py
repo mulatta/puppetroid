@@ -7,7 +7,7 @@ import shutil
 import socket
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -205,11 +205,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def stream_events(handler: Handler) -> None:
+    given = handler.given()
     after = handler.headers.get("Last-Event-ID")
     if after is None:
-        after = handler.given().get("after", "")
+        after = given.get("after", "")
     if not after.isascii() or not after.isdigit():
         raise INVALID
+    followed = Query(
+        chat=_chat(handler.store, given["chat"]) if "chat" in given else None,
+        sender=given.get("sender"),
+        limit=BATCH,
+    )
     api = handler.api
     handler.send_response(HTTPStatus.OK)
     handler.send_header("Content-Type", "text/event-stream")
@@ -222,7 +228,7 @@ def stream_events(handler: Handler) -> None:
         while True:
             latest = api.feed.latest()
             expire(handler.store, api.now_ms())
-            while batch := _events_after(handler, seq):
+            while batch := _events_after(handler, followed, seq):
                 handler.wfile.write(b"".join(event for _, event in batch))
                 seq = batch[-1][0]
             handler.wfile.flush()
@@ -232,10 +238,12 @@ def stream_events(handler: Handler) -> None:
         pass
 
 
-def _events_after(handler: Handler, seq: int) -> list[tuple[int, bytes]]:
+def _events_after(
+    handler: Handler, followed: Query, seq: int
+) -> list[tuple[int, bytes]]:
     api = handler.api
     messages = handler.store.find(
-        Client(handler.client), Query(Arrived(seq), limit=BATCH)
+        Client(handler.client), replace(followed, order=Arrived(seq))
     ).messages
     items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
     complete_to = min(
