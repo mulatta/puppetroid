@@ -309,6 +309,7 @@ holds its unit and assertions.
 | --- | --- |
 | `enable` | Turns on the owner, its socket, and the udev rule |
 | `adbKeyFile` | A file outside the store that holds the private key that the phones authorized, as `adb keygen` writes it. The owner's unit loads it as the credential `adb-key`, and the owner names it to the adb server alone. With `null`, the default, adb makes a key of its own in the owner's home. See [The adb key](#the-adb-key) |
+| `audit.hashKeyFile` | A file outside the store that holds the key with which the owner hashes a number or a text in an [audit record](#the-audit). The owner's unit loads it as the credential `audit-hash-key`. With `null`, the default, the owner picks a random key each time it starts |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
@@ -388,6 +389,7 @@ directory that `CREDENTIALS_DIRECTORY` names in the shell.
 | `serial-<name>` | `devices.<name>.serialFile` | The serial of device `<name>` | The owner, and the CLI in direct mode |
 | `wifi-<name>-<label>-ssid`, `wifi-<name>-<label>-psk` | `devices.<name>.wifi.<label>.ssidFile`, `.passphraseFile` | The SSID and passphrase of the Wi-Fi network `<label>` of device `<name>`. An SSID names a place, so it stays out of the repository too. The [access point](#access-point) passes its own SSID and passphrase this way | The owner, and the CLI in direct mode |
 | `adb-key` | `adbKeyFile` | The private key that the phones authorized | The adb server that the owner starts, which gets its path in `ADB_VENDOR_KEYS`. The owner reads no key and gives the variable to no other process |
+| `audit-hash-key` | `audit.hashKeyFile` | The key of the hashes in [audit records](#the-audit). Its content without a trailing newline is the key | The owner |
 | `companion-keystore`, `companion-keystore-password` | `companion.keystoreFile`, `companion.keystorePasswordFile` | The key that signs the companion | `apksigner` in `ExecStartPre=` |
 
 The owner's other children, the adb clients that run each command, inherit
@@ -770,12 +772,18 @@ and does these things:
   declares `notifications`, or that declares `sms`, and opens it again after
   it breaks.
 - Writes each device's `status.json`.
+- Records each request on its socket, each lease, each companion link, and
+  each reconcile run. See [The audit](#the-audit).
 
 ### The socket
 
 The socket takes one JSON object per line in each direction. A request is
 `{"id", "op", "args"}`, and a response is `{"id", "ok", "result"}` or
-`{"id", "ok": false, "error"}`.
+`{"id", "ok": false, "error"}`. A request may also carry `ref`, a string of 1
+to 128 characters that the owner does not read and copies into the request's
+[audit record](#the-audit). A caller puts there the ID of the item in its own
+store that the request concerns, such as `outbox:57`. Any other `ref` is an
+error.
 
 The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
 user, the `user` of each registered adapter, and, for handoff ops only, the
@@ -1692,6 +1700,96 @@ serial, the write turn, `status.json`, and the findings.
   registrations, and an adapter module may create one service per instance.
 - A Raspberry Pi cannot supply enough current to charge several phones from
   its own ports. Use a powered USB hub.
+
+### The audit
+
+The owner records who did what to which phone, when, and with which result.
+A record holds no message text and no phone number, because the hosts' log
+stack is readable by every member of the monitoring group. What was sent
+where stays in the store of the adapter that sent it, and `ref` points there.
+
+Each record is one JSON object on one line:
+
+```json
+{"id":1042,"time":1797750116.653,"prev":"sha256:…","kind":"op","peer":"adapter:sms","device":"phone","op":"sms.send","args":{"address":"h:a3f9…","text":"h:77c1…","text_len":42},"ref":"outbox:57","result":"executed","ms":812}
+```
+
+| Field | Content |
+| --- | --- |
+| `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
+| `time` | Seconds since the epoch, to the millisecond |
+| `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
+| `kind` | `op`, `lease`, `link`, or `run` |
+
+A field that has no value is left out. The other fields depend on `kind`:
+
+| Kind | When | Fields |
+| --- | --- | --- |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count` |
+| `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
+| `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
+| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
+
+The fields of an `op` record:
+
+- `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root or
+  the owner's user, and `uid:<uid>` for a user whose adapter left the config
+  while its connection was open.
+- `device` is the device of the peer's adapter. A CLI peer has none.
+- `op` is the requested op. A request for an op that the owner does not know
+  has no `op`, and its result is `error: unknown op`, because the name is
+  whatever the caller sent.
+- `args` holds the arguments that the op's row in `ARGS` of
+  `src/puppetroid/audit.py` names, and drops the others. The row says how to
+  record each one:
+
+  | Rule | Recorded as | Arguments |
+  | --- | --- | --- |
+  | Plain | The value as given | Every argument not below |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, and the `address` of `sms.send` |
+  | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
+  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
+  | Count | The number of entries | The `findings` of `health.report` |
+
+  A test fails when an op of the socket has no row.
+- `result` is the outcome, such as `done` or `executed`, with the reason
+  after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
+  `not met`, and an op without an outcome gives `ok`. A refusal is `error:`
+  and the error that the caller got. A request whose connection closed before
+  its answer is `cancelled`.
+- `count` is the number of nodes of `screen.read` and `screen.wait` and the
+  number of rows of `sms.read`. What a read returned is never recorded.
+- `ms` is the time from the request to its answer.
+
+A keyed hash is the first 32 hex digits of the HMAC-SHA256 of the value with
+the host's key. The same number gives the same hash on one host, so an
+operator who holds the key finds every record that names it. Someone without
+the key cannot hash a list of numbers to find one. With no
+`audit.hashKeyFile`, the owner picks a random key at each start and logs
+that a hash matches only records since that start.
+
+The owner writes each record before it answers the request, so an answer that
+a caller saw always has its record. It writes the record to two places:
+
+- `/var/lib/puppetroid/audit/metadata-YYYY-MM.jsonl`, by the month of
+  `time` in UTC. Only the owner's user can read it. The owner calls `fsync`
+  after each record. The first record of a month deletes the files of months
+  more than three months before it, so in December the files of September to
+  December remain. `prev` links the first record of a month to the last one
+  of the month before.
+- journald, as `MESSAGE` with `SYSLOG_IDENTIFIER=puppetroid-audit`. The
+  hosts' fluent-bit forwards `MESSAGE` and a few other fields, so the whole
+  record must sit in `MESSAGE`. The owner writes one datagram to
+  `/run/systemd/journal/socket` in journald's native protocol. That needs
+  neither a process per record, as `systemd-cat` would, nor a library.
+
+A line that is removed or changed breaks the chain at the record after it.
+The last line of the newest file has no record after it, so its removal does
+not show. A record that cannot be written to one place is still written to the
+other, and the owner logs the failure. The owner refuses to start when the
+newest file ends in a line that is not a record. Root on the host can still
+reach the adb server's socket and stop the owner, and the records show such
+an act only as a gap.
 
 ### Adapters
 
