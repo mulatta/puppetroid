@@ -163,6 +163,14 @@ testers.runNixOSTest {
         found = "map(select(.table)) | unique_by([.table, .id]) | length"
         return int(machine.succeed(f"jq -s '{found}' {events}"))
 
+    def held_by_phone():
+        queries = (
+            "content://sms --where 'type IN (1, 2)'",
+            "content://mms --where 'msg_box IN (1, 2) AND m_type IN (128, 132)'",
+        )
+        rows = "".join(machine.succeed(f"{adb} shell \"content query --projection _id --uri {q}\"") for q in queries)
+        return sum(line.startswith("Row: ") for line in rows.splitlines())
+
     def streamed(text):
         found = f"grep -m1 '\"text\": \"{text}\"' {stream}"
         line = machine.wait_until_succeeds(found, timeout=60)
@@ -212,7 +220,8 @@ testers.runNixOSTest {
             machine.succeed(f"{adb} emu sms send ${sender} puppetroid-backlog-{n}")
         row("inbox", "puppetroid-backlog-${toString (backlog - 1)}")
         kept = kept_by_phone()
-        assert kept == ${toString backlog} + 2, kept
+        held = held_by_phone()
+        assert kept == held > ${toString backlog}, (kept, held)
         started, ended = map(float, machine.succeed(
             "date +%s.%N; systemctl start puppetroid-sms.service;"
             f" for _ in $(seq 2400); do [ \"$({counted} 2>/dev/null)\" = {kept} ] && break; sleep 0.05; done;"
