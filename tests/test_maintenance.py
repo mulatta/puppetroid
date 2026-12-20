@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 from credentials import credentials
@@ -31,16 +31,20 @@ CONFIG = {
 
 
 class Operated(unittest.IsolatedAsyncioTestCase):
+    config: ClassVar[dict[str, Any]] = CONFIG
+
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
-        config.write_text(json.dumps(CONFIG))
+        config.write_text(json.dumps(self.config))
         self.users = Users("texts", "alice")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
-        credentials(self, {"serial-phone": "TESTSERIAL01"})
+        credentials(
+            self, {"serial-phone": "TESTSERIAL01", "serial-tablet": "TESTSERIAL02"}
+        )
         self.recorded = Recorded()
         self.ran: list[tuple[str, Sequence[str]]] = []
         self.answer = subprocess.CompletedProcess(SDK, 0, "35\n", "")
@@ -137,7 +141,6 @@ class Shell(Operated):
     async def test_a_device_that_is_not_declared_or_a_bad_argv_is_refused(self):
         for args in (
             {"device": "other", "argv": SDK},
-            {"argv": SDK},
             {"device": "phone"},
             {"device": "phone", "argv": []},
             {"device": "phone", "argv": "getprop"},
@@ -148,29 +151,77 @@ class Shell(Operated):
                 self.assertFalse(response["ok"])
         self.assertEqual(self.ran, [])
 
+    async def test_without_a_device_the_owner_runs_it_on_its_only_device(self):
+        response = await self.shell_as("alice", argv=SDK)
+        self.assertTrue(response["ok"], response)
+        await self.owner.settle()
+        self.assertEqual(self.ran, [("phone", SDK)])
+        [record] = self.maintenance()
+        self.assertEqual(record["device"], "phone")
+
+
+class SeveralDevices(Operated):
+    config = CONFIG | {"devices": {"phone": {}, "tablet": {}}}
+
+    async def test_without_a_device_the_owner_names_its_devices(self):
+        response = await self.shell_as("alice", argv=SDK)
+        self.assertFalse(response["ok"])
+        self.assertIn("phone, tablet", response["error"])
+        self.assertEqual(self.ran, [])
+
+
+class NoDevice(Operated):
+    config = CONFIG | {"devices": {}, "adapters": {}}
+
+    async def test_without_a_device_the_owner_says_it_has_none(self):
+        response = await self.shell_as("alice", argv=SDK)
+        self.assertFalse(response["ok"])
+        self.assertIn("no device", response["error"])
+        self.assertEqual(self.ran, [])
+
 
 class Command(Operated):
     async def command(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         self.users.connect_as("alice")
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(
-                cli.main,
-                ["phone", *argv[:1], "shell", "--socket", str(self.socket)]
-                + list(argv[1:]),
-            )
+            status = await asyncio.to_thread(cli.main, list(argv))
         return status, out.getvalue(), err.getvalue()
 
     async def test_the_command_prints_the_output_and_exits_with_its_status(self):
         self.answer = subprocess.CompletedProcess(SDK, 3, "35\n", "a warning\n")
-        ran = await self.command("phone", "--", "ls", "-l", "/sdcard")
+        ran = await self.command(
+            "shell", "--socket", str(self.socket), "phone", "--", "ls", "-l", "/sdcard"
+        )
         self.assertEqual(ran, (3, "35\n", "a warning\n"))
         self.assertEqual(self.ran, [("phone", ["ls", "-l", "/sdcard"])])
 
+    async def test_without_a_device_the_command_runs_on_the_only_one(self):
+        ran = await self.command("shell", "--socket", str(self.socket), "--", *SDK)
+        self.assertEqual(ran, (0, "35\n", ""))
+        self.assertEqual(self.ran, [("phone", SDK)])
+
+    async def test_an_argv_that_starts_with_a_dash_is_the_command(self):
+        await self.command("shell", "--socket", str(self.socket), "--", "-x", "y")
+        self.assertEqual(self.ran, [("phone", ["-x", "y"])])
+
     async def test_a_refusal_is_one_line_and_exit_1(self):
-        status, out, err = await self.command("other", "--", *SDK)
+        status, out, err = await self.command(
+            "shell", "--socket", str(self.socket), "other", "--", *SDK
+        )
         self.assertEqual((status, out), (cli.ERROR, ""))
         self.assertIn("'other' is not declared", err)
+
+    async def test_the_command_without_a_separator_or_under_phone_is_refused(self):
+        for argv in (
+            ["shell", "--socket", str(self.socket), "phone", *SDK],
+            ["shell", "--socket", str(self.socket), "--"],
+            ["phone", "phone", "shell", "--socket", str(self.socket), "--", *SDK],
+        ):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as exited:
+                await self.command(*argv)
+            self.assertEqual(exited.exception.code, 2)
+        self.assertEqual(self.ran, [])
 
 
 if __name__ == "__main__":

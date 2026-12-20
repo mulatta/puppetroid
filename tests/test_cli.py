@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,13 @@ from puppetroid import cli
 from puppetroid.config import parse_config
 from puppetroid.model import Desired, Package
 from puppetroid.reconcile import reconcile
+
+
+def setUpModule() -> None:
+    directory = Path(unittest.enterModuleContext(tempfile.TemporaryDirectory()))
+    unittest.enterModuleContext(
+        mock.patch.object(cli, "OWNER_SOCKET", directory / "owner.sock")
+    )
 
 
 def _observe(phone: FakePhone) -> dict[str, Any]:
@@ -81,6 +89,107 @@ class UnreadableOutput(unittest.TestCase):
                 status = cli.main([command, "--direct", "--config", str(config), "p"])
                 self.assertEqual(status, cli.ERROR)
                 self.assertRegex(err.getvalue(), r"\Apuppetroid: .*zen_mode.*\n\Z")
+
+
+class DefaultDevice(unittest.TestCase):
+    def run_without_device(
+        self, command: str, devices: dict[str, Any]
+    ) -> tuple[int, str, mock.MagicMock]:
+        phone = FakePhone(settings={"global": {}, "secure": {}, "system": {}})
+        err = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(cli, "connect", return_value=phone) as connect,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"version": 1, "devices": devices}))
+            status = cli.main([command, "--direct", "--config", str(config)])
+        return status, err.getvalue(), connect
+
+    def test_the_only_declared_device_is_the_one(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, _, connect = self.run_without_device(command, {"p": {}})
+                self.assertNotEqual(status, cli.ERROR)
+                connect.assert_called_once_with("p")
+
+    def test_several_devices_are_named_and_none_is_reached(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, err, connect = self.run_without_device(
+                    command, {"b": {}, "a": {}}
+                )
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("a, b", err)
+                connect.assert_not_called()
+
+    def test_no_device_is_said_so(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, err, connect = self.run_without_device(command, {})
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("no device", err)
+                connect.assert_not_called()
+
+
+class Direct(unittest.TestCase):
+    def setUp(self):
+        self.socket = Path(self.enterContext(tempfile.TemporaryDirectory())) / "o"
+        self.enterContext(mock.patch.object(cli, "OWNER_SOCKET", self.socket))
+
+    def owner(self, listening: bool = True) -> socket.socket:
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(str(self.socket))
+        if listening:
+            server.listen()
+        return server
+
+    def observe(self) -> tuple[int, str, mock.MagicMock]:
+        phone = FakePhone(settings={"global": {}, "secure": {}, "system": {}})
+        err = io.StringIO()
+        with (
+            mock.patch.object(cli, "connect", return_value=phone) as connect,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            status = cli.main(["observe", "--direct", "p"])
+        return status, err.getvalue(), connect
+
+    def test_is_refused_while_the_owner_accepts_connections(self):
+        self.owner()
+        status, err, connect = self.observe()
+        self.assertEqual(status, cli.ERROR)
+        self.assertIn("the owner runs", err)
+        connect.assert_not_called()
+
+    def test_is_refused_before_a_config_it_cannot_read(self):
+        self.owner()
+        for command in ("observe", "plan", "apply"):
+            err = io.StringIO()
+            with self.subTest(command=command), contextlib.redirect_stderr(err):
+                missing = str(self.socket.parent / "missing.json")
+                status = cli.main([command, "--direct", "--config", missing])
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("the owner runs", err.getvalue())
+
+    def test_is_refused_when_the_socket_cannot_be_opened(self):
+        self.owner()
+        self.socket.chmod(0)
+        status, err, connect = self.observe()
+        self.assertEqual(status, cli.ERROR)
+        self.assertIn("Permission denied", err)
+        connect.assert_not_called()
+
+    def test_runs_when_no_owner_listens(self):
+        for case in ("no socket", "a socket left behind"):
+            with self.subTest(case=case):
+                if case == "a socket left behind":
+                    self.owner(listening=False)
+                status, _, connect = self.observe()
+                self.assertEqual(status, cli.NO_DIFF)
+                connect.assert_called_once_with("p")
 
 
 if __name__ == "__main__":

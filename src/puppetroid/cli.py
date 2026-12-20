@@ -14,7 +14,7 @@ from typing import IO, Any
 
 from .adapter import COMMAND_FD
 from .adb import Adb, connect
-from .config import ConfigError, parse_config
+from .config import ConfigError, only_device, parse_config
 from .model import (
     NAMESPACES,
     ZEN_MODE,
@@ -49,11 +49,16 @@ def _config_path(arg: str | None) -> Path:
     )
 
 
-def _desired(args: argparse.Namespace) -> Desired:
-    devices = parse_config(json.loads(_config_path(args.config).read_text())).devices
-    if args.device not in devices:
-        raise ConfigError(f"device {args.device!r} is not declared")
-    return devices[args.device]
+def _declared(args: argparse.Namespace) -> dict[str, Desired]:
+    return parse_config(json.loads(_config_path(args.config).read_text())).devices
+
+
+def _desired(args: argparse.Namespace) -> tuple[str, Desired]:
+    devices = _declared(args)
+    device = args.device or only_device(devices)
+    if device not in devices:
+        raise ConfigError(f"device {device!r} is not declared")
+    return device, devices[device]
 
 
 def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None:
@@ -66,16 +71,35 @@ def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None
         print(f"{device}: {f.reason} {f.path or 'device'}{values}{detail}")
 
 
-def _phone(args: argparse.Namespace) -> Adb:
-    phone = connect(args.device)
+def _owner_stopped() -> None:
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(1)
+        try:
+            probe.connect(str(OWNER_SOCKET))
+        except (FileNotFoundError, ConnectionRefusedError):
+            return
+        except OSError as e:
+            raise OSError(
+                f"--direct runs only while the owner is stopped, and {OWNER_SOCKET}"
+                f" does not tell: {e.strerror or e}"
+            ) from None
+    raise OSError(
+        f"the owner runs at {OWNER_SOCKET}, and --direct would leave no audit"
+        " record; use puppetroid shell, or stop the owner to repair it"
+    )
+
+
+def _phone(device: str, as_json: bool) -> Adb:
+    phone = connect(device)
     if isinstance(phone, Finding):
-        _print_findings(args.device, [phone], args.json)
+        _print_findings(device, [phone], as_json)
         raise SystemExit(ERROR)
     return phone
 
 
 def _observe(args: argparse.Namespace) -> int:
-    phone = _phone(args)
+    _owner_stopped()
+    phone = _phone(args.device or only_device(_declared(args)), args.json)
     apps = {
         package: {"state": "installed" if state.enabled else "disabled"}
         for package, state in sorted(read_apps(phone).items())
@@ -112,13 +136,14 @@ def _observe(args: argparse.Namespace) -> int:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    desired = _desired(args)
-    actions, findings = diff(desired, observe(_phone(args), desired))
+    _owner_stopped()
+    device, desired = _desired(args)
+    actions, findings = diff(desired, observe(_phone(device, args.json), desired))
     if args.json:
         print(
             json.dumps(
                 {
-                    "device": args.device,
+                    "device": device,
                     "actions": [
                         {
                             "action": a.verb,
@@ -134,18 +159,20 @@ def _plan(args: argparse.Namespace) -> int:
         )
     else:
         for a in actions:
-            print(f"{args.device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
-        _print_findings(args.device, findings, as_json=False)
+            print(f"{device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
+        _print_findings(device, findings, as_json=False)
         if not actions and not findings:
-            print(f"{args.device}: no changes")
+            print(f"{device}: no changes")
     return DIFFERS if actions or findings else NO_DIFF
 
 
 def _apply(args: argparse.Namespace) -> int:
-    findings = reconcile(_phone(args), _desired(args))
-    _print_findings(args.device, findings, args.json)
+    _owner_stopped()
+    device, desired = _desired(args)
+    findings = reconcile(_phone(device, args.json), desired)
+    _print_findings(device, findings, args.json)
     if not findings and not args.json:
-        print(f"{args.device}: converged")
+        print(f"{device}: converged")
     return DIFFERS if findings else NO_DIFF
 
 
@@ -183,11 +210,8 @@ def _exchange(
 
 
 def _shell(args: argparse.Namespace) -> int:
-    request = {
-        "id": 1,
-        "op": "phone.shell",
-        "args": {"device": args.device, "argv": args.argv},
-    }
+    device = {} if args.device is None else {"device": args.device}
+    request = {"id": 1, "op": "phone.shell", "args": device | {"argv": args.argv}}
     response = _exchange(args.socket, request)
     if not response["ok"]:
         print(f"puppetroid: {response['error']}", file=sys.stderr)
@@ -292,7 +316,9 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
         sub = commands.add_parser(name, parents=[common])
-        sub.add_argument("device")
+        sub.add_argument(
+            "device", nargs="?", help="the device; the config's only one when left out"
+        )
         sub.set_defaults(run=run, package=[])
     commands.choices["observe"].add_argument(
         "--package",
@@ -307,15 +333,16 @@ def _parser() -> argparse.ArgumentParser:
         "--adapters-group", help="the group whose members may open owner.sock"
     )
     serve_parser.set_defaults(run=_serve, direct=True)
-    phone = commands.add_parser("phone", help="work on a phone through the owner")
-    phone.add_argument("device")
-    actions = phone.add_subparsers(dest="action", required=True)
-    shell = actions.add_parser(
+    shell = commands.add_parser(
         "shell",
-        help="run one command in the phone's shell, recorded in the audit",
+        usage="puppetroid shell [--socket SOCKET] [device] -- argv ...",
+        help="run one command in the phone's shell through the owner,"
+        " recorded in the audit",
     )
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
-    shell.add_argument("argv", nargs="+", help="the command, after --")
+    shell.add_argument(
+        "device", nargs="?", help="the device; the owner's only one when left out"
+    )
     shell.set_defaults(run=_shell, direct=True)
     audit = commands.add_parser(
         "audit", help="check and search the audit through the owner"
@@ -353,9 +380,23 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    command: list[str] = []
+    if argv[:1] == ["shell"] and "--" in argv:
+        split = argv.index("--")
+        argv, command = argv[:split], argv[split + 1 :]
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.run is _shell:
+        if not command:
+            parser.error("shell: give the command after --")
+        args.argv = command
     if not args.direct:
-        print(f"puppetroid: no owner at {OWNER_SOCKET}; pass --direct", file=sys.stderr)
+        print(
+            f"puppetroid: {args.command} reaches the phone only with --direct,"
+            " which runs only while the owner is stopped",
+            file=sys.stderr,
+        )
         return ERROR
     try:
         return args.run(args)

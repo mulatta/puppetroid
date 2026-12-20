@@ -25,12 +25,11 @@ from the phone's host.
 ```
 
 Root on the host can reach the adb server, stop the owner and rewrite the
-audit file, and no program on the host can stop it. The fault is not that root
-can do this but that root is the everyday way to work on the host: deploying,
-looking at the phone and reading an adapter's store all need it today. The
-plan moves each of those tasks to a path without root, then takes remote root
-away from the host, so that root is reached only at the console and every use
-of it is an event the log stack reports. See [Root on the host](#root-on-the-host).
+audit file, and no program on the host can stop it. The plan does not take
+root away: deploying a NixOS host needs it, and the host deploys like every
+other. It moves each everyday task that needed root to a path through the
+owner, narrows who can become root to the one key that deploys, and makes
+each use of root an event the log stack reports. See [Root on the host](#root-on-the-host).
 
 This plan comes before the SMS chat channel (S6 of
 [chat-plan.md](chat-plan.md)) so that the first SMS a host sends is already
@@ -60,14 +59,13 @@ audited, and before any MCP adapter.
 | A5 | puppetroid | Check whether an app can pose as the companion | |
 | A6 | dots | The hash key, a log query, alerts, and the rule | A1 |
 | A7 | puppetroid | A companion link no app on the phone can close | A5 |
-| H1 | dots | Deploy the phone's host without remote root | A4 |
-| H2 | dots | Take remote root away from the phone's host | H1, A6 |
+| H2 | dots | Narrow root on the phone's host to the deploy key | A4, A6 |
 
 A1 and A5 branch from trunk. A2, A3, A4 and A7 wait for A1 or A5 and do not
-wait for one another. A6 waits for A1's option. H1 waits for A4, so that an
-operator has every tool before root goes. H2 comes last, because a mistake in
-it locks the operator out. S6 and S7 of the chat plan follow A1 to A4 and do
-not wait for A7, H1 or H2.
+wait for one another. A6 waits for A1's option. H2 waits for A4, so that the
+operator has every tool before losing sudo, and comes last, because a mistake
+in it locks the operator out. S6 and S7 of the chat plan follow A1 to A4 and
+do not wait for A7 or H2.
 
 | ID | Files |
 | --- | --- |
@@ -78,7 +76,6 @@ not wait for A7, H1 or H2.
 | A5 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
 | A6 | dots `machines/pint/`, `clanServices/monitoring/` or `machines/cask/modules/grafana/` |
 | A7 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
-| H1 | dots `machines/pint/`, `nixosModules/`, `tasks.py` |
 | H2 | dots `machines/pint/`, `nixosModules/users.nix` |
 
 ## The record
@@ -109,7 +106,7 @@ Record kinds: `op` (a socket request and its answer), `lease` (opened,
 ended and why), `link` (up, closed and why), `run` (a reconcile run's start and
 end with its findings), `adb` (one adb command the owner ran, or the
 count of its repeats, from A2),
-`maintenance` (a CLI op from A4), `deploy` (a switch of the host from H1).
+`maintenance` (a CLI op from A4).
 
 ## A1: the metadata record
 
@@ -207,8 +204,8 @@ operator does this without root.
 - [ ] Builds: `phone.shell` with `device` and `argv`, accepted only from a
       CLI peer and refused to every adapter. Its record is a `maintenance`
       record with the whole command; the command is not private, because a
-      person typed it. Its output is not recorded. `puppetroid phone <device>
-      shell -- <argv>` calls it.
+      person typed it. Its output is not recorded. `puppetroid shell
+      [<device>] -- <argv>` calls it.
 - [ ] Builds: the same rule for the screen relay of a handoff when it lands:
       its start and end are records.
 - [ ] Result: `settings get`, `dumpsys`, `getprop` and `settings put` run
@@ -216,8 +213,8 @@ operator does this without root.
 - [ ] Unit: an adapter gets a refusal; a CLI peer gets the output and exit
       status; the record holds the command; a user in the operators group is a
       CLI peer and a user outside it is refused.
-- [ ] Live: in a VM, an operator who is not root runs `puppetroid phone
-      <device> shell -- getprop ro.build.version.sdk`, `puppetroid audit
+- [ ] Live: in a VM, an operator who is not root runs `puppetroid shell
+      -- getprop ro.build.version.sdk`, `puppetroid audit
       verify` and an adapter's `chats list`; the first leaves a `maintenance`
       record.
 - [ ] Perf: none.
@@ -250,12 +247,12 @@ notifications or take replies.
       `unpack_json`. Any process on the host may write to journald under that
       identifier, so the query also matches the unit; which field fluent-bit
       keeps for it is checked first.
-- [ ] Alerts: a login as root or a use of sudo on the phone's host; a
-      `deploy` record (H1); no record from the owner while it should be
-      running, or a gap in the ids.
+- [ ] Alerts: a login as root or a use of sudo on the phone's host, turned
+      on with H2, when root is used only to deploy; no record from the owner
+      while it should be running, or a gap in the ids.
 - [ ] The phone declares wireless debugging off
       (`global.adb_wifi_enabled = "0"`), so reconcile reports and reverts it.
-- [ ] The rule that an agent on pint uses `puppetroid phone … shell` and not
+- [ ] The rule that an agent on pint uses `puppetroid shell` and not
       the adb server: a line in the operator's instructions, proposed to the
       operator, not edited by the agent.
 - [ ] Live, after the operator deploys pint: the records appear in
@@ -281,45 +278,35 @@ owner also took more than two minutes to see a dead link.
 
 | Task that needs root today | Without root |
 | --- | --- |
-| Looking at the phone (`settings`, `dumpsys`) | `puppetroid phone <device> shell` as an operator (A4) |
+| Looking at the phone (`settings`, `dumpsys`) | `puppetroid shell` as an operator (A4) |
 | Checking and searching the audit | `puppetroid audit verify` and `find` as an operator (A3) |
 | Reading an adapter's store | the adapter's CLI as an operator (A4) |
 | Stopping, starting and restarting an adapter, `account reset` | `systemctl` and the adapter's CLI as an operator, allowed by a polkit rule |
 | Reading the logs | the `systemd-journal` group, or the log stack |
-| Deploying, rolling back | a unit that switches only to a signed system (H1) |
-| Anything else | the console |
+| Deploying, rolling back | root, with the one deploy key (H2) |
+| Anything else | root, with the same key, or the console |
 
-## H1: deploy without remote root
+## H2: narrow root to the deploy key
 
-- [ ] Depends on: A4.
-- [ ] Builds: the host trusts two signing keys, the CI's and one for builds
-      made on the operator's machine, so a system built either way can be
-      copied in by a user who is not root.
-- [ ] Builds: a unit run as root that takes a system path, refuses one not
-      signed by a trusted key, sets the profile, switches, and writes a
-      `deploy` record with the path and the key that signed it. An operator
-      starts it; rolling back starts it with an earlier generation.
-- [ ] Builds: the dots task that deploys the host uses this unit and no root
-      login. Whether clan uploads anything to the host as root on a deploy is
-      checked first.
-- [ ] Live: in a VM, an unsigned system is refused and a signed one is
-      switched to; then one deploy and one rollback of the host by the
-      operator.
+H1, a deploy through a signed system without remote root, was dropped: it
+would make the phone's host deploy unlike every other host for little gain,
+since root still deploys it. H2 removes what made root easy to reach.
 
-## H2: take remote root away
-
-- [ ] Depends on: H1 and A6, and a console login tried by hand first.
-- [ ] Builds: no key logs in as root on the host; the operator's account
-      leaves `wheel` and joins `puppetroid.operators`.
-- [ ] Result: SSH as root is refused; the operator deploys, rolls back, looks
-      at the phone and reads the audit; a console login raises the A6 alert.
+- [ ] Depends on: A4 and A6, and a console login tried by hand first.
+- [ ] Builds: only the operator's hardware-backed key logs in as root, and as
+      the operator's account; no key of a host that runs agents does. The
+      operator's account leaves `wheel`, so it has no sudo, and joins
+      `puppetroid.operators` and `systemd-journal`.
+- [ ] Builds: the A6 alerts on root sessions and sudo.
+- [ ] Result: a deploy works as before; the operator looks at the phone,
+      restarts an adapter and reads the audit and the logs without root; a
+      root login outside a deploy raises an alert.
 - [ ] One-time, by hand on the phone: revoke the USB debugging
       authorizations and accept only the host's key again, so no other
       computer the phone once trusted reaches it.
 
-What is left: someone at the console or holding the phone, and whoever holds
-a signing key, who can deploy anything but leaves a `deploy` record naming
-what. A compromise of the CI is outside this plan.
+What is left: whoever holds the deploy key, and someone at the console or
+holding the phone. Each root login is in the log stack.
 
 ## Then: SMS
 

@@ -1,6 +1,6 @@
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -327,3 +327,15 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     ):
         raise ConfigError("operators: expected a list of user names")
     return Config(devices, adapters, lease_timeouts, media, tuple(operators))
+
+
+def only_device(names: Iterable[str]) -> str:
+    match sorted(names):
+        case [name]:
+            return name
+        case []:
+            raise ConfigError("the config declares no device")
+        case several:
+            raise ConfigError(
+                f"the config declares several devices, so name one: {', '.join(several)}"
+            )

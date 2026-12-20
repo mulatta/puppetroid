@@ -1026,7 +1026,7 @@ command.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `phone.shell` | `device`: a declared device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
+| `phone.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
 
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
@@ -1034,7 +1034,12 @@ command.
   reconcile run, and reconcile puts back a declared item that it changed.
 - Output that is not UTF-8 is an error, and output longer than a response
   line is an error too. `dumpsys` without a service name is that long.
-- `puppetroid phone <device> shell -- <argv>` sends the op and exits with
+- Without `device`, the owner runs the command on its only device, and
+  the record names that device. With several devices, or none, it refuses
+  and its error names the declared devices. The owner picks the device and
+  not the CLI, because the owner's config is the one in force, and the CLI
+  then needs no config.
+- `puppetroid shell [<device>] -- <argv>` sends the op and exits with
   `status`.
 
 ### Phone ops
@@ -2178,29 +2183,43 @@ not know.
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
-| `puppetroid plan <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
-| `puppetroid apply <device>` | Runs reconcile once |
+| `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
+| `puppetroid apply [<device>]` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
-| `puppetroid phone <device> shell -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid shell [<device>] -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
-When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
-the command to the owner, so the phone still has one writer. With `--direct`,
-the CLI talks to the phone itself through the adb server on adb's default
-port, which adb starts if none runs. Direct mode is for
-macOS and for development, where no owner runs.
-The owner does not serve these commands yet. See
-[Open decisions](#open-decisions).
+`observe`, `plan`, and `apply` without `<device>` work on the one device
+that the config declares. With several devices they stop and name them, and
+with none they say so.
+
+The owner does not serve `observe`, `plan`, `apply`, and `status` yet. See
+[Open decisions](#open-decisions). Without `--direct`, these commands stop.
+With `--direct`, the CLI talks to the phone itself through the adb server on
+adb's default port, which adb starts if none runs, and nothing reaches the
+audit. Direct mode is for macOS, for development, and for repairing the
+owner, so it runs only while the owner is stopped:
+
+- Before it reads the config or opens adb, the CLI connects to
+  `/run/puppetroid/owner.sock`. It goes on only when the socket is missing
+  or refuses the connection, which means that no process listens on it.
+- When the connection succeeds, it stops and points to `puppetroid shell`,
+  whose commands the audit records. When the connection fails another way,
+  such as a permission the user lacks, it stops and names the error.
+- Only the owner's user and root can create or remove a file in
+  `/run/puppetroid`, so a user without those rights cannot make a running
+  owner look stopped. A lock the owner holds would tell the same, but the
+  owner holds none, and the socket needs no new state.
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
 
-`phone`, `audit verify`, and `audit find` take `--socket`. When no owner
+`shell`, `audit verify`, and `audit find` take `--socket`. When no owner
 answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 
@@ -2270,5 +2289,5 @@ Every command prints for people by default and prints JSON with `--json`.
 | A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
-| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, and the CLI without `--direct` stops. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
+| `plan`, `apply`, and `status` over `owner.sock` | Deferred, because the notification path does not need them. Until they exist, the CLI cannot plan or apply on a host where the owner runs: only the owner's adb server opens the phones, the CLI without `--direct` stops, and `--direct` refuses while the owner runs. `status.json` is the way to read a device's state there. Add the three ops when someone needs to check drift by hand on such a host |
 | Fixing values against reverts | This needs a device owner. Installing a small device owner app over adb and running `dpm set-device-owner` is not yet tested |

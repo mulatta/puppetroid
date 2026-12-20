@@ -484,8 +484,8 @@ in
         Users who work on the phones without root. The module adds them to
         the group `puppetroid-operators`, which may open the owner's socket
         and each chat adapter's CLI socket. The owner counts them as the
-        CLI: `puppetroid phone <device> shell` runs a command on the phone
-        and leaves an audit record, and `puppetroid-<name>` runs a chat
+        CLI: `puppetroid shell [<device>] -- <argv>` runs a command on the
+        phone and leaves an audit record, and `puppetroid-<name>` runs a chat
         adapter's CLI as the adapter's user. An adapter's user is no
         operator.
       '';
