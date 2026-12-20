@@ -50,6 +50,7 @@ class FakeOwner:
         self.unacknowledged: list[Message] = []
         self.acks: list[tuple[str, int]] = []
         self.replies: list[Message] = []
+        self.acts: list[Message] = []
         self.answers: list[Message | asyncio.Event | None] = []
         self.health: list[Message] | None = None
         self.reports = 0
@@ -186,6 +187,9 @@ class FakeOwner:
                     answer = EXECUTED
                 if answer is not SILENT:
                     _answer(writer, request, answer)
+            case "notifications.act":
+                self.acts.append(args)
+                _answer(writer, request, EXECUTED)
             case _:
                 _refuse(writer, request, f"unknown op {op!r}")
 

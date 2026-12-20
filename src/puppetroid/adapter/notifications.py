@@ -1,7 +1,15 @@
+import asyncio
+import logging
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
 from typing import Any
+
+from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, connect
+
+log = logging.getLogger(__name__)
 
 SHA256 = re.compile("[0-9a-f]{64}")
 
@@ -53,6 +61,140 @@ class Dropped:
     where: str
     session: str
     count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Connected:
+    device: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Subscribed:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Disconnected:
+    why: str
+
+
+type Event = Connected | Ready | Subscribed | Posted | Removed | Dropped | Disconnected
+
+
+class Ran(Enum):
+    EXECUTED = "executed"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    ran: Ran
+    reason: str | None = None
+    detail: str | None = None
+
+
+class Notifications:
+    def __init__(
+        self, adapter: str, socket: str | Path = SOCKET, retry_s: float = 5.0
+    ) -> None:
+        self.adapter = adapter
+        self.socket = socket
+        self.retry_s = retry_s
+        self._connection: Connection | None = None
+        self._acked: tuple[str, int] | None = None
+        self._broken: str | None = None
+
+    async def events(self) -> AsyncGenerator[Event]:
+        failure = None
+        while True:
+            try:
+                connection = await connect(self.adapter, self.socket)
+            except (OSError, Refused) as e:
+                why = f"cannot reach the owner: {e}"
+            else:
+                log.info("connected to the owner, device %s", connection.device)
+                failure = None
+                why = "the owner closed the connection"
+                self._connection, self._acked, self._broken = connection, None, None
+                try:
+                    yield Connected(connection.device)
+                    await connection.call("device.wait_ready")
+                    yield Ready()
+                    await connection.call("notifications.subscribe")
+                    log.info("subscribed to notifications")
+                    yield Subscribed()
+                    while True:
+                        event = read_event(await connection.event())
+                        if event is not None:
+                            yield event
+                except (ConnectionError, Refused) as e:
+                    why = f"lost the owner: {self._broken or e}"
+                finally:
+                    self._connection = None
+                    await connection.close()
+                yield Disconnected(why)
+            if why != failure:
+                log.warning("%s", why)
+            failure = why
+            await asyncio.sleep(self.retry_s)
+
+    async def ack(self, session: str, seq: int) -> None:
+        if self._acked != (session, seq) and await self._tell(
+            "notifications.ack", session=session, seq=seq
+        ):
+            self._acked = (session, seq)
+
+    async def report(self, findings: list[dict[str, str]]) -> None:
+        await self._tell("health.report", findings=findings)
+
+    async def reply(self, target: ReplyTarget, text: str) -> Outcome:
+        return _outcome(
+            await self._live().call(
+                "notifications.reply",
+                session=target.session,
+                key=target.key,
+                action=target.action,
+                text=text,
+            )
+        )
+
+    async def act(self, session: str, key: str, action: int) -> Outcome:
+        return _outcome(
+            await self._live().call(
+                "notifications.act", session=session, key=key, action=action
+            )
+        )
+
+    async def media(self, posted: Posted, media: Media) -> bytes:
+        described = {"id": media.id, "size": media.size, "sha256": media.sha256}
+        return await self._live().media(posted.session, posted.seq, described)
+
+    def _live(self) -> Connection:
+        if self._connection is None:
+            raise NotSent("not connected to the owner")
+        return self._connection
+
+    async def _tell(self, op: str, **args: Any) -> bool:
+        connection = self._connection
+        if connection is None:
+            return False
+        try:
+            await connection.call(op, **args)
+        except (ConnectionError, Refused) as e:
+            self._broken = str(e)
+            await connection.close()
+            return False
+        return True
+
+
+def _outcome(result: Mapping[str, Any]) -> Outcome:
+    return Outcome(Ran(result["outcome"]), result.get("reason"), result.get("detail"))
 
 
 def read_event(message: Mapping[str, Any]) -> Posted | Removed | Dropped | None:
