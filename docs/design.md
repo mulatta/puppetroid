@@ -1385,8 +1385,9 @@ phone does it. The companion is an Android app in `companion/`. It holds a
 notification listener and knows no specific app. It also reads the SMS store
 and sends SMS for the [SMS ops](#sms-ops).
 
-`adb reverse` connects the companion to the owner. The owner creates a token,
-runs `adb reverse localabstract:<name> ...`, and sends
+`adb reverse` connects the companion to the owner. For each link the owner
+creates a token and a name, runs `adb reverse localabstract:<name> ...`, and
+sends
 `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
 Each broadcast drops the companion's current link and connects once. The
 companion never reconnects on its own, so the owner sends a new broadcast with
@@ -1394,7 +1395,8 @@ a new token after a link breaks. The companion takes only a `localabstract`
 address.
 
 Every app may connect to the `localabstract` socket that `adb reverse`
-creates, and may bind its name while no reverse holds it.
+creates, and may bind a name while no reverse holds it. The name is new for
+each link and secret, so an app has nothing to connect to or bind.
 [What apps can reach](boundary.md#what-apps-can-reach) says what such an app
 can and cannot do to the link.
 
@@ -1411,12 +1413,14 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion saw |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
+| Phone to host | `pong` | None. The answer to each `ping` |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
 | Host to phone | `act` | `id`, `key`, `action` |
 | Host to phone | `limits` | `file`, `total`: the device's `media.maxFileBytes` and `media.maxTotalBytes` |
 | Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
+| Host to phone | `ping` | None. Every 2 seconds |
 | Host to phone | `piece`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
@@ -1485,16 +1489,21 @@ A notification moves from the phone to the host at these times:
 The owner opens the link of a device while the phone is connected and one of
 the device's apps declares `notifications`, or the device declares `sms`:
 
-1. It listens on `companion/<device>.sock` in its runtime directory and runs
-   `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
+1. It picks a name, `puppetroid-` and 128 random bits in hex, listens on a
+   socket of a random name under `companion/` in its runtime directory, and
+   runs `adb reverse localabstract:<name> localfilesystem:<that socket>`. adb
    supports a `localfilesystem` socket on the host side of a reverse on every
    host but Windows, by `socket_spec.cpp`. When the reverse fails, the owner
    sends no token, so the companion connects only to the socket that adbd
    holds.
-2. It sends a new random token through the shell's standard input, so the token
-   is not in the host's process list:
-   `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.
-3. The first line must be `hello` with that token and `version` 4 within 15
+2. It sends a new random token and the name through the shell's standard
+   input, so neither is in the host's process list:
+   `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
+3. It accepts one connection and removes the reverse with
+   `adb reverse --remove`, also when no connection came. The connection that
+   adbd already passed on stays open, so while the link is up no socket of
+   that name exists on the phone.
+4. The first line must be `hello` with that token and `version` 5 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
@@ -1503,8 +1512,23 @@ the device's apps declares `notifications`, or the device declares `sms`:
 A wrong token, a message of an unknown type, a line that is not a JSON object,
 and a line longer than 262144 bytes before its newline each close the link.
 After any break the owner tries again every 5 seconds while the phone stays
-connected, with a new token. The companion never connects by itself. The
-address on the phone is one constant, `ADDRESS` in `companion.py`.
+connected, with a new token and a new name. The companion never connects by
+itself.
+
+Either side sees a dead link within seconds:
+
+- The owner sends `ping` every 2 seconds, and the companion answers each with
+  `pong`. Any line counts as a sign of life, so a long stream of pieces does
+  not need a `pong` to arrive on time.
+- The owner closes a link that brings no line for 6 seconds. Its `link`
+  record in the audit says `no line from the companion in 6 s`.
+- The companion closes a link that brings no line for 6 seconds, through the
+  receive timeout of its socket.
+- When the companion drops a link, for a new broadcast or an error, it shuts
+  the socket down before it closes it. Android's `LocalSocket.close` alone
+  does not end a read that waits on the socket, and Linux keeps the socket
+  open while that read waits, so the owner saw no end until it next wrote to
+  the link.
 
 A reply has one of three outcomes:
 

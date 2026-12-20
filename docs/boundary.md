@@ -94,30 +94,49 @@ treats it. An item is added here when it is found.
 
 ### What apps can reach
 
-- **The companion's socket.** The companion reaches the owner through
-  `localabstract:puppetroid`, the socket that `adb reverse` opens on the
-  phone. The policy of the Android 14 emulator image, with SELinux enforcing,
-  holds `allow appdomain adbd:unix_stream_socket connectto`, so every app may
+- **The companion's socket.** The companion reaches the owner through an
+  abstract socket that `adb reverse` opens on the phone. The policy of the
+  Android 14 emulator image, with SELinux enforcing, holds
+  `allow appdomain adbd:unix_stream_socket connectto`, so every app may
   connect to a socket that adbd listens on. An app may also bind an abstract
   name itself while adbd does not hold it. The phone stops neither, so the
   owner decides who holds the link. A real phone is not checked yet.
 
   The owner gives the link only to a peer whose `hello` carries the token of
-  that connection. The token reaches the companion in a broadcast to a
-  receiver that requires `android.permission.DUMP`, which the adb shell holds
-  and apps cannot get. In the `notifications` check, the test app, an
-  ordinary app, tries three things:
+  that connection, and it hides the socket. The socket's name is
+  `puppetroid-` and 128 random bits, new for each link, and the owner removes
+  the reverse as soon as the companion connected. The token and the name
+  reach the companion in a broadcast to a receiver that requires
+  `android.permission.DUMP`, which the adb shell holds and apps cannot get.
+  An app cannot list the abstract sockets in `/proc/net/unix` or read the
+  arguments of another process, which the `uiautomator` check shows on the
+  emulator, so it has no way to learn the name.
 
-  | The app | What happens |
-  | --- | --- |
-  | Connects while the link is up, and sends a `hello` and a `posted` line | adbd accepts and closes the connection at once. The owner accepts one connection for each link and then stops listening, so the link stays up |
-  | Connects again and again while the owner opens a link | The owner takes the app's connection first, reads a `hello` without the token, and closes it. The companion's connection is lost, and the link stays down until the app stops |
-  | Binds `puppetroid` while no reverse exists, as after an unplug or a restart of the adb server | `adb reverse` fails with `Address already in use`. The owner sends no token, so the companion never connects to the app. The link stays down until the app lets go |
+  Until the name was random, the socket was `localabstract:puppetroid` for
+  every link, and an app could keep the link down. In the `notifications`
+  check, the test app, an ordinary app, tries the three things that did so:
 
-  An app can keep the link down. It cannot hold the link, so no line it
-  sends reaches an adapter, and no reply or SMS send of an adapter reaches it.
-  While the link is down, the companion keeps notifications, and a reply or
-  an SMS send fails with `not_connected`.
+  | The app | What happens now | What happened with the fixed name |
+  | --- | --- | --- |
+  | Connects to `puppetroid` while the link is up, and sends a `hello` and a `posted` line | The connection is refused. The link stays up | adbd accepted and closed the connection. The link stayed up |
+  | Connects to `puppetroid` again and again for 30 seconds while the owner restarts | Every connection is refused. The link comes up while the app goes on | The owner took the app's connection first, read a `hello` without the token, and closed it. The link stayed down until the app stopped |
+  | Binds `puppetroid` for 30 seconds while the owner restarts | Nobody connects to the app. The link comes up while the app holds the name | `adb reverse` failed with `Address already in use`, and the link stayed down until the app let go |
+
+  No line an app sends reaches an adapter, and no reply or SMS send of an
+  adapter reaches it. The link stays down only while the phone is gone or
+  the companion is not running. Then the companion keeps notifications, and
+  a reply or an SMS send fails with `not_connected`.
+
+- **A dead link.** A link that breaks is seen within seconds on both sides.
+  The companion shuts its socket down when it drops a link, and in the
+  `notifications` check the owner saw the end 0.08 seconds later. A phone
+  that stops answering without closing, which the check makes by pausing
+  the emulator, is seen once 6 seconds pass without a line, by the heartbeat
+  of [the companion link](design.md#the-companion). In the check that took
+  5.5 seconds from the pause, because the last line had come before it. Before the shutdown and the
+  heartbeat, a link that the companion dropped looked up to the owner until
+  the owner next wrote to it. On the emulator that took more than 90
+  seconds.
 
 ### People and content
 
