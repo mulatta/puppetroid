@@ -70,7 +70,9 @@ that uses `ready` and `path`, and a class beside it must open the socket.
 
 Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 [socket section](../docs/design.md#the-socket) says what each op does and
-returns; this file lists what a caller and the owner must agree on.
+returns; this file lists what a caller and the owner must agree on. The
+package carries it as `puppetroid/owner.json`, and the owner reads its
+version, its aliases and the audit rules of its arguments from there.
 
 `version` is the protocol that an adapter names in `hello`.
 

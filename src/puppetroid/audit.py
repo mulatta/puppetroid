@@ -15,6 +15,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+from .contract import OWNER
+
 IDENTIFIER = "puppetroid-audit"
 JOURNAL = Path("/run/systemd/journal/socket")
 KEPT_MONTHS = 3
@@ -30,47 +32,14 @@ class Arg(Enum):
     SELECTOR = "selector"
     COUNT = "count"
     COMMAND = "command"
+    DEVICE = "device"
 
 
-PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, COMMAND = Arg
+PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, COMMAND, DEVICE = Arg
 
 ARGS: dict[str, dict[str, Arg]] = {
-    "hello": {"adapter": PLAIN, "protocol": PLAIN},
-    "device.wait_ready": {},
-    "health.report": {"findings": COUNT},
-    "notifications.subscribe": {},
-    "notifications.ack": {"session": PLAIN, "seq": PLAIN},
-    "notifications.reply": {
-        "session": PLAIN,
-        "key": PRIVATE,
-        "action": PLAIN,
-        "text": TEXT,
-    },
-    "notifications.act": {"session": PLAIN, "key": PRIVATE, "action": PLAIN},
-    "notifications.media": {
-        "session": PLAIN,
-        "seq": PLAIN,
-        "media": PLAIN,
-        "offset": PLAIN,
-    },
-    "sms.read": {"after": PLAIN, "limit": PLAIN},
-    "sms.subscribe": {},
-    "sms.send": {"address": PRIVATE, "text": TEXT},
-    "lease.open": {"timeout": PLAIN, "wait": PLAIN},
-    "lease.close": {},
-    "app.start": {"package": PLAIN},
-    "screen.read": {"within": SELECTOR, "all": PLAIN},
-    "screen.wait": {"selector": SELECTOR, "until": PLAIN, "timeout": PLAIN},
-    "input.tap": {"selector": SELECTOR, "x": PLAIN, "y": PLAIN, "long": PLAIN},
-    "input.text": {"selector": SELECTOR, "text": TEXT},
-    "input.key": {"key": PLAIN},
-    "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
-    "device.observe": {"packages": PLAIN},
-    "device.plan": {},
-    "device.reconcile": {},
-    "device.shell": {"argv": PLAIN, "stdin": PLAIN},
-    "audit.verify": {},
-    "audit.find": {"value": PRIVATE},
+    op: {name: Arg(arg["audit"]) for name, arg in entry["args"].items()}
+    for op, entry in OWNER["ops"].items()
 }
 
 type Rules = tuple[Arg, ...] | dict[str, Arg]

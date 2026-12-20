@@ -19,7 +19,7 @@ from fakescreen import DUMP, NOTES, PACKAGE
 from fakeserver import FakeServer
 from recorded import Recorded
 
-from puppetroid import companion
+from puppetroid import adapter, companion
 from puppetroid import socket as socket_module
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
@@ -259,6 +259,14 @@ class Contract(Owned):
     def test_the_owner_serves_the_ops_the_contract_lists(self):
         self.assertEqual(set(socket_module.OPS), set(OPS))
         self.assertEqual(set(EXAMPLES), set(OPS))
+
+    async def test_hello_answers_the_version_that_the_adapter_library_speaks(self):
+        self.assertEqual(adapter.PROTOCOL, CONTRACT["version"])
+        before = await self.connect("before hello")
+        self.assertEqual(
+            await before.call("hello", adapter="plain", protocol=CONTRACT["version"]),
+            {"device": "phone", "protocol": CONTRACT["version"]},
+        )
 
     async def test_an_alias_runs_its_op_and_is_recorded_under_it(self):
         for alias, op in CONTRACT["aliases"].items():

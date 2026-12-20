@@ -23,6 +23,7 @@ from .audit import (
 )
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY, ConfigError, only_device
+from .contract import OWNER
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer
 from .phone import (
@@ -48,14 +49,14 @@ if TYPE_CHECKING:
     from .owner import Owner
 
 
-PROTOCOL = 1
+PROTOCOL: int = OWNER["version"]
 MAX_RESPONSE = 2 * MAX_LINE
 MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
-ALIASES = {"phone.shell": "device.shell"}
+ALIASES: dict[str, str] = OWNER["aliases"]
 MAX_STDIN = 16384
 
 
