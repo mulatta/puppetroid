@@ -12,14 +12,14 @@ from datetime import datetime
 from pathlib import Path
 
 from puppetroid.adapter import SOCKET
-from puppetroid.adapter.conversation import api
-from puppetroid.adapter.conversation.feed import Feed
-from puppetroid.adapter.conversation.files import MAX_FILE, MAX_TOTAL, Files
-from puppetroid.adapter.conversation.model import ALIAS, CLIENT, Access, App, ChatSender
-from puppetroid.adapter.conversation.outbox import LIFETIME_S, clock_ms
-from puppetroid.adapter.conversation.service import Limits, Link, Service
-from puppetroid.adapter.conversation.status import Board, Down, Status
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat import api
+from puppetroid.adapter.chat.feed import Feed
+from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
+from puppetroid.adapter.chat.model import ALIAS, CLIENT, Access, App, ChatSender
+from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms
+from puppetroid.adapter.chat.service import Limits, Link, Service
+from puppetroid.adapter.chat.status import Board, Down, Status
+from puppetroid.adapter.chat.store import Store
 
 log = logging.getLogger(__name__)
 

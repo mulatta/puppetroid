@@ -1,7 +1,7 @@
 import sqlite3
 import time
 
-from puppetroid.adapter.conversation.model import (
+from puppetroid.adapter.chat.model import (
     EXPIRED,
     NO_REPLY_TARGET,
     SESSION_ENDED,
@@ -15,7 +15,7 @@ from puppetroid.adapter.conversation.model import (
     ReusedKey,
     State,
 )
-from puppetroid.adapter.conversation.store import (
+from puppetroid.adapter.chat.store import (
     GRANTED,
     Store,
     fail_unserved,

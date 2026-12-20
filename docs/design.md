@@ -97,7 +97,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, and `puppetroid.adapter.conversation`, the [conversation core](conversation.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -258,7 +258,7 @@ device's credentials, so it has no hyphen. See
 ### Adapter options
 
 An adapter registers itself under `puppetroid.adapters.<name>`. For an
-adapter built on the [conversation core](conversation.md), the registration
+adapter built on the [chat core](chat.md), the registration
 also runs it: with `conversation.enable`, puppetroid's module makes the
 adapter's user and its service. Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
@@ -1608,7 +1608,7 @@ send operation.
 No adapter lives in this repository. An adapter's repository holds its own
 design and its parser for its app. An adapter for an app that posts
 conversation notifications and answers through their reply action can take its
-store, its API, and its CLI from [the conversation core](conversation.md) in
+store, its API, and its CLI from [the chat core](chat.md) in
 `puppetroid-adapter`.
 
 ### Handoff

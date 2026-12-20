@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fakeowner import ID, ingest
 
-from puppetroid.adapter.conversation.store import Store
+from puppetroid.adapter.chat.store import Store
 
 MESSAGES = 1000
 CHATS = 10

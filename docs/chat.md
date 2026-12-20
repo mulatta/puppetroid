@@ -1,6 +1,6 @@
-# The conversation core
+# The chat core
 
-`puppetroid.adapter.conversation` is the part of an adapter that does not
+`puppetroid.adapter.chat` is the part of an adapter that does not
 depend on the app, for an app that posts conversation notifications. A
 conversation notification uses `MessagingStyle` and is tied to a conversation
 shortcut. It carries the recent messages of one chat and a reply action whose
@@ -38,7 +38,7 @@ chat ID, an account ID or none, a message ID, a sender, a sender key or none,
 the text, the time in milliseconds, whether the chat is a group, and the
 chat's name. IDs are strings.
 
-`puppetroid.adapter.conversation.notification` reads the parts of a `posted` event that
+`puppetroid.adapter.chat.notification` reads the parts of a `posted` event that
 puppetroid defines and the app does not: `reply_target` finds the action that
 takes free-form text, and `offered_file` reads the `media` of an entry. The
 app's parser decides which fields name the chat, the account, and the
@@ -48,7 +48,7 @@ An adapter's entry point is one line:
 
 ```python
 def main(argv=None):
-    return puppetroid.adapter.conversation.cli.main(APP, argv)
+    return puppetroid.adapter.chat.cli.main(APP, argv)
 ```
 
 ## Declaring an adapter

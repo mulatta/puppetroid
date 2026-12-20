@@ -41,12 +41,12 @@ python3Packages.buildPythonPackage {
   nativeCheckInputs = [ python3Packages.unittestCheckHook ];
   unittestFlags = [
     "-s"
-    "tests/adapter/conversation"
+    "tests/adapter/chat"
   ];
 
   pythonImportsCheck = [
     "puppetroid.adapter"
-    "puppetroid.adapter.conversation.cli"
+    "puppetroid.adapter.chat.cli"
   ];
 
   # The tests serve the API on the loopback address.

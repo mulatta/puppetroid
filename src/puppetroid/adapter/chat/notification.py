@@ -1,7 +1,7 @@
 import re
 from collections.abc import Mapping
 
-from puppetroid.adapter.conversation.model import Missing, NotKept, Offered, ReplyTarget
+from puppetroid.adapter.chat.model import Missing, NotKept, Offered, ReplyTarget
 
 SHA256 = re.compile("[0-9a-f]{64}")
 
