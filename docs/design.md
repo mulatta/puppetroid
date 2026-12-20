@@ -2183,9 +2183,9 @@ not know.
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe <device>` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
-| `puppetroid plan <device>` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
-| `puppetroid apply <device>` | Runs reconcile once |
+| `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
+| `puppetroid apply [<device>]` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid shell [<device>] -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
@@ -2194,6 +2194,10 @@ not know.
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
+
+`observe`, `plan`, and `apply` without `<device>` work on the one device
+that the config declares. With several devices they stop and name them, and
+with none they say so.
 
 When the owner's socket exists, `observe`, `plan`, `apply`, and `status` send
 the command to the owner, so the phone still has one writer. With `--direct`,

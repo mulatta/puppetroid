@@ -83,5 +83,48 @@ class UnreadableOutput(unittest.TestCase):
                 self.assertRegex(err.getvalue(), r"\Apuppetroid: .*zen_mode.*\n\Z")
 
 
+class DefaultDevice(unittest.TestCase):
+    def run_without_device(
+        self, command: str, devices: dict[str, Any]
+    ) -> tuple[int, str, mock.MagicMock]:
+        phone = FakePhone(settings={"global": {}, "secure": {}, "system": {}})
+        err = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(cli, "connect", return_value=phone) as connect,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            config = Path(directory) / "config.json"
+            config.write_text(json.dumps({"version": 1, "devices": devices}))
+            status = cli.main([command, "--direct", "--config", str(config)])
+        return status, err.getvalue(), connect
+
+    def test_the_only_declared_device_is_the_one(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, _, connect = self.run_without_device(command, {"p": {}})
+                self.assertNotEqual(status, cli.ERROR)
+                connect.assert_called_once_with("p")
+
+    def test_several_devices_are_named_and_none_is_reached(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, err, connect = self.run_without_device(
+                    command, {"b": {}, "a": {}}
+                )
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("a, b", err)
+                connect.assert_not_called()
+
+    def test_no_device_is_said_so(self):
+        for command in ("observe", "plan", "apply"):
+            with self.subTest(command=command):
+                status, err, connect = self.run_without_device(command, {})
+                self.assertEqual(status, cli.ERROR)
+                self.assertIn("no device", err)
+                connect.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

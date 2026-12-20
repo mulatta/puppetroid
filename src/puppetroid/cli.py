@@ -14,7 +14,7 @@ from typing import IO, Any
 
 from .adapter import COMMAND_FD
 from .adb import Adb, connect
-from .config import ConfigError, parse_config
+from .config import ConfigError, only_device, parse_config
 from .model import (
     NAMESPACES,
     ZEN_MODE,
@@ -49,11 +49,16 @@ def _config_path(arg: str | None) -> Path:
     )
 
 
-def _desired(args: argparse.Namespace) -> Desired:
-    devices = parse_config(json.loads(_config_path(args.config).read_text())).devices
-    if args.device not in devices:
-        raise ConfigError(f"device {args.device!r} is not declared")
-    return devices[args.device]
+def _declared(args: argparse.Namespace) -> dict[str, Desired]:
+    return parse_config(json.loads(_config_path(args.config).read_text())).devices
+
+
+def _desired(args: argparse.Namespace) -> tuple[str, Desired]:
+    devices = _declared(args)
+    device = args.device or only_device(devices)
+    if device not in devices:
+        raise ConfigError(f"device {device!r} is not declared")
+    return device, devices[device]
 
 
 def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None:
@@ -66,16 +71,16 @@ def _print_findings(device: str, findings: list[Finding], as_json: bool) -> None
         print(f"{device}: {f.reason} {f.path or 'device'}{values}{detail}")
 
 
-def _phone(args: argparse.Namespace) -> Adb:
-    phone = connect(args.device)
+def _phone(device: str, as_json: bool) -> Adb:
+    phone = connect(device)
     if isinstance(phone, Finding):
-        _print_findings(args.device, [phone], args.json)
+        _print_findings(device, [phone], as_json)
         raise SystemExit(ERROR)
     return phone
 
 
 def _observe(args: argparse.Namespace) -> int:
-    phone = _phone(args)
+    phone = _phone(args.device or only_device(_declared(args)), args.json)
     apps = {
         package: {"state": "installed" if state.enabled else "disabled"}
         for package, state in sorted(read_apps(phone).items())
@@ -112,13 +117,13 @@ def _observe(args: argparse.Namespace) -> int:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    desired = _desired(args)
-    actions, findings = diff(desired, observe(_phone(args), desired))
+    device, desired = _desired(args)
+    actions, findings = diff(desired, observe(_phone(device, args.json), desired))
     if args.json:
         print(
             json.dumps(
                 {
-                    "device": args.device,
+                    "device": device,
                     "actions": [
                         {
                             "action": a.verb,
@@ -134,18 +139,19 @@ def _plan(args: argparse.Namespace) -> int:
         )
     else:
         for a in actions:
-            print(f"{args.device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
-        _print_findings(args.device, findings, as_json=False)
+            print(f"{device}: {a.verb} {a.path} {a.current!r} -> {a.desired!r}")
+        _print_findings(device, findings, as_json=False)
         if not actions and not findings:
-            print(f"{args.device}: no changes")
+            print(f"{device}: no changes")
     return DIFFERS if actions or findings else NO_DIFF
 
 
 def _apply(args: argparse.Namespace) -> int:
-    findings = reconcile(_phone(args), _desired(args))
-    _print_findings(args.device, findings, args.json)
+    device, desired = _desired(args)
+    findings = reconcile(_phone(device, args.json), desired)
+    _print_findings(device, findings, args.json)
     if not findings and not args.json:
-        print(f"{args.device}: converged")
+        print(f"{device}: converged")
     return DIFFERS if findings else NO_DIFF
 
 
@@ -289,7 +295,9 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, run in (("observe", _observe), ("plan", _plan), ("apply", _apply)):
         sub = commands.add_parser(name, parents=[common])
-        sub.add_argument("device")
+        sub.add_argument(
+            "device", nargs="?", help="the device; the config's only one when left out"
+        )
         sub.set_defaults(run=run, package=[])
     commands.choices["observe"].add_argument(
         "--package",
