@@ -61,6 +61,35 @@ class Run(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(phone.apps[APP].runtime[CAMERA])
 
 
+class Panels(unittest.IsolatedAsyncioTestCase):
+    async def test_a_thousand_checks_of_a_dark_panel_leave_few_records(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config.json"
+        device = {"panel": "off"}
+        config.write_text(json.dumps({"version": 1, "devices": {"phone": device}}))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        credentials(self, {"serial-phone": SERIAL})
+        phone = FakePhone(panel="off")
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(phone)))
+        recorded = Recorded()
+        owner = Owner(config, root / "state", server=FakeServer, audit=recorded.audit)
+        owner.load()
+        with recorded.under():
+            for _ in range(1000):
+                await owner.check_panels()
+        owner.stop()
+        commands = recorded.records("adb")
+        self.assertLessEqual(len(commands), 4)
+        counts: dict[str, int] = {}
+        for record in commands:
+            argv = " ".join(record["argv"])
+            counts[argv] = counts.get(argv, 0) + record.get("count", 1)
+        self.assertEqual(
+            counts,
+            {"get-state": 1000, "shell dumpsys SurfaceFlinger --displays": 1000},
+        )
+
+
 class Lease(OnePhone):
     async def test_an_op_and_the_end_of_its_lease_record_their_commands(self):
         self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))

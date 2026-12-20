@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -149,6 +149,40 @@ class AdbRecord:
     status: int | str
     ms: int
     parent: int | None = None
+    count: int | None = None
+    first: float | None = None
+    last: float | None = None
+
+
+@dataclass
+class Repeats:
+    record: AdbRecord
+    count: int = 0
+    first: float = 0
+    last: float = 0
+    ms: int = 0
+
+    def add(self, now: float, ms: int) -> None:
+        if not self.count:
+            self.first, self.ms = now, 0
+        self.count += 1
+        self.last = now
+        self.ms = max(self.ms, ms)
+
+    def folded(self) -> AdbRecord:
+        return replace(
+            self.record,
+            ms=self.ms,
+            count=self.count,
+            first=self.first,
+            last=self.last,
+        )
+
+
+@dataclass
+class Work:
+    parent: int | None
+    repeats: dict[tuple[str, ...], Repeats] = field(default_factory=dict)
 
 
 type Record = OpRecord | LeaseRecord | LinkRecord | RunRecord | AdbRecord
@@ -210,6 +244,7 @@ class Audit:
         self.clock = clock
         self.log = log
         self.lock = threading.Lock()
+        self.works: dict[str, Work] | None = {}
 
     def hash(self, value: object) -> str:
         data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
@@ -268,22 +303,72 @@ class Audit:
         return inner
 
     def record(self, record: Record) -> int:
-        fields = {k: v for k, v in asdict(record).items() if v is not None}
         with self.lock:
-            now = round(self.clock(), 3)
-            self.id += 1
-            line = json.dumps(
-                {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
-                | fields,
-                separators=(",", ":"),
-            )
-            self.prev = chained(line.encode())
-            for sink in self.sinks:
-                try:
-                    sink(line, now)
-                except OSError as e:
-                    self.log(f"audit record {self.id} was not written: {e}")
-            return self.id
+            if isinstance(record, RunRecord | LeaseRecord):
+                self._write_pending(record.device)
+            return self._write(record)
+
+    def fold(self, record: AdbRecord) -> None:
+        with self.lock:
+            if self.works is None:
+                self._write(record)
+                return
+            work = self.works.get(record.device)
+            if work is None or work.parent != record.parent:
+                self._write_pending(record.device)
+                work = self.works[record.device] = Work(record.parent)
+            argv = tuple(record.argv)
+            repeats = work.repeats.get(argv)
+            if repeats is not None and repeats.record.status == record.status:
+                repeats.add(round(self.clock(), 3), record.ms)
+                return
+            if repeats is not None:
+                self._write_repeats(repeats)
+            self._write(record)
+            work.repeats[argv] = Repeats(record)
+
+    def flush(self, age: float) -> None:
+        with self.lock:
+            self._flush(age)
+
+    def stop(self) -> None:
+        with self.lock:
+            self._flush(0)
+            self.works = None
+
+    def _flush(self, age: float) -> None:
+        now = self.clock()
+        for work in (self.works or {}).values():
+            for repeats in work.repeats.values():
+                if repeats.count and now - repeats.first >= age:
+                    self._write_repeats(repeats)
+
+    def _write_pending(self, device: str) -> None:
+        work = (self.works or {}).get(device)
+        for repeats in work.repeats.values() if work else ():
+            self._write_repeats(repeats)
+
+    def _write_repeats(self, repeats: Repeats) -> None:
+        if repeats.count:
+            self._write(repeats.folded())
+            repeats.count = 0
+
+    def _write(self, record: Record) -> int:
+        fields = {k: v for k, v in asdict(record).items() if v is not None}
+        now = round(self.clock(), 3)
+        self.id += 1
+        line = json.dumps(
+            {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
+            | fields,
+            separators=(",", ":"),
+        )
+        self.prev = chained(line.encode())
+        for sink in self.sinks:
+            try:
+                sink(line, now)
+            except OSError as e:
+                self.log(f"audit record {self.id} was not written: {e}")
+        return self.id
 
 
 @dataclass(frozen=True)
@@ -303,9 +388,11 @@ def ran(
     if scope is None:
         return
     argv = scope.audit.command(entry, argv)
-    id = scope.audit.record(AdbRecord(device, argv, status, ms, scope.parent))
-    if scope.ids is not None:
-        scope.ids.append(id)
+    record = AdbRecord(device, argv, status, ms, scope.parent)
+    if scope.ids is None:
+        scope.audit.fold(record)
+    else:
+        scope.ids.append(scope.audit.record(record))
 
 
 def _month(at: float) -> str:

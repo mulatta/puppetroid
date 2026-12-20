@@ -204,6 +204,188 @@ class Chain(unittest.TestCase):
         self.assertEqual(verify(lines), 2)
 
 
+GET_STATE = ("get-state",)
+DUMPSYS = ("shell", "dumpsys", "SurfaceFlinger", "--displays")
+PS = ("shell", "ps", "-A", "-o", "PID,ARGS")
+START = 1797750000.0
+
+
+class Folds(unittest.TestCase):
+    def setUp(self):
+        self.lines: list[str] = []
+        self.clock = Clock(START)
+        self.audit = Audit(
+            KEY, [lambda line, time: self.lines.append(line)], clock=self.clock
+        )
+
+    def ran(
+        self,
+        argv: tuple[str, ...],
+        status: int | str = 0,
+        ms: int = 5,
+        device: str = "phone",
+        parent: int | None = None,
+        ids: list[int] | None = None,
+    ) -> None:
+        token = audit.SCOPE.set(audit.Scope(self.audit, parent, ids))
+        try:
+            audit.ran(device, "shell", argv, status, ms)
+        finally:
+            audit.SCOPE.reset(token)
+        self.clock.now += 10
+
+    def records(self) -> list[dict]:
+        return [json.loads(line) for line in self.lines]
+
+    def counted(self) -> dict[tuple[str, ...], int]:
+        counts: dict[tuple[str, ...], int] = {}
+        for record in self.records():
+            argv = tuple(record["argv"])
+            counts[argv] = counts.get(argv, 0) + record.get("count", 1)
+        return counts
+
+    def test_a_thousand_polls_leave_few_records_that_count_each_command(self):
+        for poll, most in (((PS,), 2), ((GET_STATE, DUMPSYS), 4)):
+            with self.subTest(poll=poll):
+                self.setUp()
+                for _ in range(1000):
+                    for argv in poll:
+                        self.ran(argv)
+                self.audit.stop()
+                self.assertLessEqual(len(self.lines), most)
+                self.assertEqual(self.counted(), dict.fromkeys(poll, 1000))
+                ids = [record["id"] for record in self.records()]
+                self.assertEqual(ids, list(range(1, len(ids) + 1)))
+                self.assertIsNone(verify(line.encode() for line in self.lines))
+
+    def test_the_first_command_is_written_at_once_and_its_repeats_folded(self):
+        self.ran(PS, ms=5)
+        self.assertEqual(len(self.lines), 1)
+        self.ran(PS, ms=9)
+        self.ran(PS, ms=7)
+        self.assertEqual(len(self.lines), 1)
+        self.audit.stop()
+        first, folded = self.records()
+        self.assertNotIn("count", first)
+        self.assertEqual(
+            {k: folded[k] for k in ("argv", "status", "ms", "count", "first", "last")},
+            {
+                "argv": list(PS),
+                "status": 0,
+                "ms": 9,
+                "count": 2,
+                "first": START + 10,
+                "last": START + 20,
+            },
+        )
+
+    def test_a_changed_status_is_written_at_once_after_the_folded_repeats(self):
+        for _ in range(3):
+            self.ran(GET_STATE)
+        self.ran(GET_STATE, status=1)
+        self.assertEqual(
+            [(r["status"], r.get("count")) for r in self.records()],
+            [(0, None), (0, 2), (1, None)],
+        )
+
+    def test_folded_repeats_are_written_once_the_first_is_an_hour_old(self):
+        self.ran(PS)
+        self.ran(PS)
+        self.clock.now = START + 10 + 3599
+        self.audit.flush(3600)
+        self.assertEqual(len(self.lines), 1)
+        self.clock.now = START + 10 + 3600
+        self.audit.flush(3600)
+        self.assertEqual(self.records()[1]["count"], 1)
+        self.ran(PS)
+        self.assertEqual(len(self.lines), 2)
+        self.audit.stop()
+        self.assertEqual(self.counted(), {PS: 3})
+
+    def test_after_the_stop_each_command_is_written_at_once(self):
+        self.audit.stop()
+        for _ in range(3):
+            self.ran(PS)
+        self.assertEqual(len(self.lines), 3)
+
+    def test_the_commands_of_an_op_are_never_folded(self):
+        ids: list[int] = []
+        for _ in range(3):
+            self.ran(PS, parent=7, ids=ids)
+        self.assertEqual(ids, [r["id"] for r in self.records()])
+        self.assertEqual([r["argv"] for r in self.records()], [list(PS)] * 3)
+
+    def test_another_parent_ends_the_folds_of_its_device_alone(self):
+        for _ in range(3):
+            self.ran(PS, parent=7)
+        for _ in range(2):
+            self.ran(PS, device="tablet")
+        self.ran(PS, parent=8)
+        self.audit.stop()
+        self.assertEqual(
+            [(r["device"], r.get("parent"), r.get("count")) for r in self.records()],
+            [
+                ("phone", 7, None),
+                ("tablet", None, None),
+                ("phone", 7, 2),
+                ("phone", 8, None),
+                ("tablet", None, 1),
+            ],
+        )
+
+    def test_repeats_are_written_before_the_next_run_or_lease_record_of_their_device(
+        self,
+    ):
+        start = self.audit.record(RunRecord("phone", "start"))
+        for _ in range(3):
+            self.ran(GET_STATE, parent=start)
+            self.ran(GET_STATE, device="tablet")
+        self.audit.record(RunRecord("phone", "end", 0, 50))
+        self.ran(PS)
+        self.ran(PS)
+        self.audit.record(LeaseRecord("adapter:test", "phone", "opened", timeout=60))
+        self.assertEqual(
+            [(r["kind"], r["device"], r.get("count")) for r in self.records()],
+            [
+                ("run", "phone", None),
+                ("adb", "phone", None),
+                ("adb", "tablet", None),
+                ("adb", "phone", 2),
+                ("run", "phone", None),
+                ("adb", "phone", None),
+                ("adb", "phone", 1),
+                ("lease", "phone", None),
+            ],
+        )
+
+    def test_polls_from_many_threads_keep_their_counts_and_one_chain(self):
+        together = threading.Barrier(8)
+
+        def poll(device: str) -> None:
+            together.wait()
+            for _ in range(250):
+                for argv in (GET_STATE, DUMPSYS):
+                    token = audit.SCOPE.set(audit.Scope(self.audit))
+                    audit.ran(device, "shell", argv, 0, 5)
+                    audit.SCOPE.reset(token)
+
+        devices = [f"phone{n}" for n in range(8)]
+        threads = [threading.Thread(target=poll, args=(d,)) for d in devices]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.audit.stop()
+        counts = {
+            device: sum(
+                r.get("count", 1) for r in self.records() if r["device"] == device
+            )
+            for device in devices
+        }
+        self.assertEqual(counts, dict.fromkeys(devices, 500))
+        self.assertIsNone(verify(line.encode() for line in self.lines))
+
+
 class PrivateArgs(unittest.TestCase):
     def setUp(self):
         self.audit = Audit(KEY)

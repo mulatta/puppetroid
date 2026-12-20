@@ -50,6 +50,8 @@ UNCOUNTED = frozenset({"panel"})
 SCHEDULED = frozenset({"interval", "panel"})
 
 PANEL_CHECK = 10
+FOLDED = 3600
+FOLD_CHECK = 60
 RETRY = 1
 SELECTORS = ("model:", "product:", "device:", "usb:")
 ADB_KEY = "adb-key"
@@ -331,6 +333,7 @@ class Owner:
 
     def stop(self) -> None:
         self.stopping = True
+        self.audit.stop()
 
     def _advance(self, name: str) -> None:
         if self.stopping:
@@ -704,12 +707,18 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
                 await asyncio.sleep(PANEL_CHECK)
                 await owner.check_panels()
 
+        async def folds() -> None:
+            while True:
+                await asyncio.sleep(FOLD_CHECK)
+                owner.audit.flush(FOLDED - FOLD_CHECK)
+
         waits = {
             asyncio.create_task(stop.wait()): "stopped",
             asyncio.create_task(track(tracker.stdout)): "adb track-devices ended",
             asyncio.create_task(server.wait()): "adb server exited",
             asyncio.create_task(tick()): "",
             asyncio.create_task(panels()): "",
+            asyncio.create_task(folds()): "",
         }
         done, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
