@@ -1,0 +1,112 @@
+import threading
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from puppetroid.adapter.chat.model import Missing, Offered, Parsed, ParseFailure
+from puppetroid.adapter.chat.status import Finding
+from puppetroid.adapter.chat.store import Schema, Store, Write
+
+type Read = Callable[[Offered], Awaitable[bytes | Missing]]
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    socket: Path
+    adapter: str
+    retry_s: float = 5.0
+
+
+@dataclass(frozen=True, slots=True)
+class Connected:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Open:
+    lost: threading.Event
+
+
+@dataclass(frozen=True, slots=True)
+class Disconnected:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    parsed: Parsed | ParseFailure
+    write: Write
+    read: Read
+
+
+@dataclass(frozen=True, slots=True)
+class Changed:
+    write: Write
+
+
+@dataclass(frozen=True, slots=True)
+class Lost:
+    count: int
+
+
+type News = Connected | Ready | Open | Disconnected | Batch | Changed | Lost
+
+
+@dataclass(frozen=True, slots=True)
+class Executed:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Failed:
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Unknown:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Retry:
+    reason: str
+
+
+type SendResult = Executed | Failed | Unknown | Retry
+
+
+class Sends(Protocol):
+    def send(self, store: Store, chat_id: str, text: str) -> SendResult: ...
+
+
+class Channel(Sends, Protocol):
+    def receive(self, store: Store) -> AsyncGenerator[News]: ...
+
+    async def committed(self, store: Store) -> None: ...
+
+    async def report(self, findings: list[Finding]) -> None: ...
+
+
+class Adapter(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def title(self) -> str: ...
+
+    @property
+    def schema(self) -> Schema: ...
+
+    @property
+    def kind(self) -> Callable[[str], str]: ...
+
+    @property
+    def truncated(self) -> Callable[[str], bool]: ...
+
+    def channel(self, link: Link) -> Channel: ...

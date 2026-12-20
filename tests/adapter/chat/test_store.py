@@ -1,27 +1,24 @@
 import sqlite3
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
+from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
     Access,
     AccountMismatch,
     Chat,
     ChatSender,
-    Cursor,
     Item,
     Kept,
     Message,
     Missing,
     NotKept,
-    Outcome,
     Parsed,
-    ReplyResult,
-    ReplyTarget,
     State,
     Stored,
 )
+from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor
 from puppetroid.adapter.chat.outbox import Sender, enqueue, item
 from puppetroid.adapter.chat.store import FileCounts, Store, UnknownVersion
 
@@ -292,6 +289,14 @@ def layout(path):
         db.close()
 
 
+def targets(store):
+    rows = store.db.execute(
+        "SELECT chat_id, session, key, action FROM notification_targets"
+        " ORDER BY chat_id"
+    )
+    return [tuple(row) for row in rows]
+
+
 class StoreCase(unittest.TestCase):
     chats = ("2002", "2003", "2004")
 
@@ -302,7 +307,7 @@ class StoreCase(unittest.TestCase):
             self.store.assign(chat_id, CLIENT)
 
     def open(self):
-        store = Store(self.path)
+        store = Store(self.path, SCHEMA)
         self.addCleanup(store.close)
         return store
 
@@ -320,13 +325,13 @@ class OldLayout(StoreCase):
 
     def test_new_store_has_the_layout_of_the_old_one(self):
         new = self.path.with_name("new")
-        Store(new).close()
+        Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
 
     def test_old_store_serves_what_it_held(self):
         self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
         self.assertEqual(self.store.account_id(), "1001")
-        self.assertEqual(self.store.cursor(), Cursor("s1", 7))
+        self.assertEqual(cursor(self.store), Cursor("s1", 7))
         self.assertEqual(self.store.declared(), {CLIENT})
         self.assertEqual(self.store.assigned(), {"2002": CLIENT, "2003": CLIENT})
         self.assertEqual(
@@ -363,21 +368,20 @@ class OldLayout(StoreCase):
     def test_old_store_sends_the_waiting_reply_and_takes_more(self):
         calls = []
 
-        class Owner:
-            def reply(_, target, text):
-                calls.append((target, text))
-                return ReplyResult(Outcome.EXECUTED)
+        class Channel:
+            def send(_, store, chat_id, text):
+                calls.append((chat_id, text))
+                return Executed()
 
-        sent = Sender(self.store, Owner()).send_next(1000)
+        sent = Sender(self.store, Channel()).send_next(1000)
         assert sent is not None
         self.assertEqual((sent.id, sent.state), (2, State.EXECUTED))
-        self.assertEqual(
-            calls, [(ReplyTarget("s1", "invented-key", 1), "invented waiting")]
-        )
+        self.assertEqual(calls, [("2002", "invented waiting")])
+        self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
         queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-3", 0, 1)
         assert isinstance(queued, Item)
         self.assertEqual((queued.id, queued.seq), (3, 6))
-        stored = self.store.record("s1", 8, event(message("3004")))
+        stored = self.store.record(event(message("3004")))
         assert isinstance(stored, Stored)
         self.assertEqual([s.seq for s in stored.new], [7])
 
@@ -387,7 +391,7 @@ class OldLayout(StoreCase):
         db.execute("PRAGMA user_version = 8")
         db.close()
         with self.assertRaises(UnknownVersion):
-            Store(other)
+            Store(other, SCHEMA)
 
 
 class TenthLayout(StoreCase):
@@ -400,12 +404,8 @@ class TenthLayout(StoreCase):
 
     def test_reply_targets_move_to_their_own_table(self):
         self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
-        rows = self.store.db.execute(
-            "SELECT chat_id, session, key, action FROM notification_targets"
-            " ORDER BY chat_id"
-        )
         self.assertEqual(
-            [tuple(row) for row in rows],
+            targets(self.store),
             [
                 ("2002", "s1", "invented-key", 1),
                 ("2004", "s2", "invented-other-key", 0),
@@ -429,7 +429,7 @@ class TenthLayout(StoreCase):
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
         new = self.path.with_name("new")
-        Store(new).close()
+        Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
 
 
@@ -437,13 +437,13 @@ class Generation(StoreCase):
     def test_store_has_a_generation_that_it_keeps(self):
         generation = self.store.generation()
         self.assertRegex(generation, "^[0-9a-f]{32}$")
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.close()
         self.store = self.open()
         self.assertEqual(self.store.generation(), generation)
 
     def test_another_store_has_another_generation(self):
-        other = Store(self.path.with_name("other"))
+        other = Store(self.path.with_name("other"), SCHEMA)
         self.addCleanup(other.close)
         self.assertNotEqual(other.generation(), self.store.generation())
 
@@ -451,40 +451,40 @@ class Generation(StoreCase):
 class Messages(StoreCase):
     def test_stored_message_comes_back_as_it_was_parsed(self):
         one = message("3001", sender_key="invented-key", is_group=True)
-        recorded = self.store.record("s1", 1, event(one))
+        recorded = self.store.record(event(one))
         assert isinstance(recorded, Stored)
         self.assertEqual([stored.message for stored in recorded.new], [one])
         self.assertEqual(self.store.messages("2002"), list(recorded.new))
 
     def test_repeated_message_is_stored_once(self):
-        self.store.record("s1", 1, event(message("3001")))
-        again = self.store.record("s1", 2, event(message("3001"), message("3002")))
+        self.store.record(event(message("3001")))
+        again = self.store.record(event(message("3001"), message("3002")))
         assert isinstance(again, Stored)
         self.assertEqual([s.message.message_id for s in again.new], ["3002"])
         self.assertEqual(self.ids(), ["3001", "3002"])
 
     def test_same_message_id_in_another_chat_is_another_message(self):
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, event(message("3001", chat_id="2003")))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("3001", chat_id="2003")))
         self.assertEqual((self.ids("2002"), self.ids("2003")), (["3001"], ["3001"]))
 
     def test_seq_only_increases(self):
-        self.store.record("s1", 1, event(message("3001"), message("3002")))
-        self.store.record("s1", 2, event(message("3001")))
-        self.store.record("s1", 3, event(message("4001", chat_id="2003")))
+        self.store.record(event(message("3001"), message("3002")))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("4001", chat_id="2003")))
         seqs = [s.seq for chat in ("2002", "2003") for s in self.store.messages(chat)]
         self.assertEqual(seqs, sorted(set(seqs)))
         self.assertEqual(len(seqs), 3)
 
     def test_chat_is_ordered_by_message_id_not_by_arrival(self):
-        self.store.record("s1", 1, event(message("10")))
-        self.store.record("s1", 2, event(message("9")))
+        self.store.record(event(message("10")))
+        self.store.record(event(message("9")))
         stored = self.store.messages("2002")
         self.assertEqual([s.message.message_id for s in stored], ["9", "10"])
         self.assertGreater(stored[0].seq, stored[1].seq)
 
     def test_messages_survive_a_restart(self):
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.close()
         self.store = self.open()
         self.assertEqual(self.ids(), ["3001"])
@@ -492,10 +492,8 @@ class Messages(StoreCase):
 
 class Chats(StoreCase):
     def test_chat_has_a_name_and_a_kind(self):
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.record(
-            "s1",
-            2,
             event(message("4001", "2003", is_group=True, chat_name="Invented Group")),
         )
         self.assertEqual(
@@ -507,14 +505,14 @@ class Chats(StoreCase):
         )
 
     def test_chat_takes_its_newest_name(self):
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, event(message("3002", chat_name="Invented Rename")))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("3002", chat_name="Invented Rename")))
         self.assertEqual(
             [chat.name for chat in self.store.chats()], ["Invented Rename"]
         )
 
     def test_allowlist_starts_empty_and_takes_allow_and_deny(self):
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.assertEqual(self.store.chats()[0].access, Access.DENIED)
         self.store.allow("2002")
         self.store.allow("2002")
@@ -525,7 +523,7 @@ class Chats(StoreCase):
     def test_chat_can_be_allowed_before_its_first_message(self):
         self.store.allow("2002")
         self.assertEqual(self.store.chats(), [])
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.assertEqual(self.store.chats()[0].access, Access.ALLOWED)
 
 
@@ -537,39 +535,39 @@ class Served(StoreCase):
         ]
 
     def test_message_from_before_its_chat_was_allowed_is_never_served(self):
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.allow("2002")
         self.assertEqual(self.served(), [])
-        self.store.record("s1", 2, event(message("3002")))
+        self.store.record(event(message("3002")))
         self.assertEqual(self.served(), ["3002"])
 
     def test_chat_allowed_before_its_first_message_serves_it(self):
         self.store.allow("2002")
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.assertEqual(self.served(), ["3001"])
 
     def test_messages_of_other_chats_do_not_open_an_older_one(self):
         self.store.allow("2003")
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, event(message("4001", chat_id="2003")))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("4001", chat_id="2003")))
         self.store.allow("2002")
-        self.store.record("s1", 3, event(message("4002", chat_id="2003")))
-        self.store.record("s1", 4, event(message("3002")))
+        self.store.record(event(message("4002", chat_id="2003")))
+        self.store.record(event(message("3002")))
         self.assertEqual(self.served(), ["4001", "4002", "3002"])
 
     def test_allowing_an_allowed_chat_again_hides_nothing(self):
         self.store.allow("2002")
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.allow("2002")
         self.assertEqual(self.served(), ["3001"])
 
     def test_message_from_the_time_a_chat_was_denied_is_never_served(self):
         self.store.allow("2002")
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.store.deny("2002")
-        self.store.record("s1", 2, event(message("3002")))
+        self.store.record(event(message("3002")))
         self.store.allow("2002")
-        self.store.record("s1", 3, event(message("3003")))
+        self.store.record(event(message("3003")))
         self.assertEqual(self.served(), ["3003"])
 
 
@@ -581,7 +579,7 @@ class FilesCase(StoreCase):
     def record(self, seq, files, chat_id="2002"):
         messages = [message(message_id, chat_id) for message_id in files]
         recorded = self.store.record(
-            "s1", seq, event(*messages), {k: v for k, v in files.items() if v}
+            event(*messages), {k: v for k, v in files.items() if v}
         )
         assert isinstance(recorded, Stored)
         return recorded.new
@@ -724,7 +722,7 @@ class ServedFiles(FilesCase):
 class SendersCase(StoreCase):
     def say(self, seq, message_id, sender_key, chat_id="2002", **more):
         said = message(message_id, chat_id, sender_key=sender_key, **more)
-        recorded = self.store.record("s1", seq, event(said))
+        recorded = self.store.record(event(said))
         assert isinstance(recorded, Stored)
         return recorded.new[0].seq
 
@@ -871,7 +869,7 @@ class Restricted(SendersCase):
         files = {"3002": kept("a"), "3003": kept("a"), "3004": kept("a")}
         senders = {"3002": "key-a", "3003": "key-b", "3004": None}
         said = [message(name, sender_key=key) for name, key in senders.items()]
-        recorded = self.store.record("s1", 2, event(*said), files)
+        recorded = self.store.record(event(*said), files)
         assert isinstance(recorded, Stored)
         self.assertEqual(
             [self.store.served_file(CLIENT, stored.seq) for stored in recorded.new],
@@ -1027,7 +1025,7 @@ class Aliases(SendersCase):
             [None],
         )
         self.store.set_alias("2002", "invented-alias")
-        recorded = self.store.record("s1", 2, event(message("3002")))
+        recorded = self.store.record(event(message("3002")))
         assert isinstance(recorded, Stored)
         self.assertEqual(recorded.new[0].chat_alias, "invented-alias")
         self.assertEqual(
@@ -1257,9 +1255,9 @@ class ServedToClients(SendersCase):
         before = message("3001")
         after = message("3002")
         files = {"3001": kept("a"), "3002": kept("a")}
-        first = self.store.record("s1", 1, event(before), files)
+        first = self.store.record(event(before), files)
         self.store.assign("2002", OTHER)
-        second = self.store.record("s1", 2, event(after), files)
+        second = self.store.record(event(after), files)
         assert isinstance(first, Stored) and isinstance(second, Stored)
         early, late = first.new[0].seq, second.new[0].seq
         self.assertIsNone(self.store.served_file(CLIENT, late))
@@ -1270,67 +1268,32 @@ class ServedToClients(SendersCase):
 class Account(StoreCase):
     def test_first_account_id_is_kept(self):
         self.assertIsNone(self.store.account_id())
-        self.store.record("s1", 1, event(message("3001")))
+        self.store.record(event(message("3001")))
         self.assertEqual(self.store.account_id(), "1001")
         self.assertFalse(self.store.halted())
 
     def test_another_account_id_stops_storing(self):
-        self.store.record("s1", 1, event(message("3001")))
-        other = self.store.record("s1", 2, event(message("3002", account_id="1009")))
+        self.store.record(event(message("3001")))
+        other = self.store.record(event(message("3002", account_id="1009")))
         self.assertEqual(other, AccountMismatch())
         self.assertTrue(self.store.halted())
         self.assertEqual(self.store.account_id(), "1001")
-        back = self.store.record("s1", 3, event(message("3003")))
+        back = self.store.record(event(message("3003")))
         self.assertEqual(back, AccountMismatch())
         self.assertEqual(self.ids(), ["3001"])
-        self.assertEqual(self.store.cursor(), Cursor("s1", 1))
 
     def test_stop_survives_a_restart(self):
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, event(message("3002", account_id="1009")))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("3002", account_id="1009")))
         self.store.close()
         self.store = self.open()
         self.assertTrue(self.store.halted())
 
     def test_tag_without_an_account_id_is_stored_under_the_known_account(self):
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, event(message("3002", account_id=None)))
+        self.store.record(event(message("3001")))
+        self.store.record(event(message("3002", account_id=None)))
         self.assertEqual(self.ids(), ["3001", "3002"])
         self.assertFalse(self.store.halted())
-
-
-class Acknowledgement(StoreCase):
-    def test_nothing_to_acknowledge_at_first(self):
-        self.assertIsNone(self.store.cursor())
-
-    def test_cursor_is_the_highest_seq_stored_in_the_session(self):
-        self.store.record("s1", 5, event(message("3001")))
-        self.store.record("s1", 3, event(message("3002")))
-        self.assertEqual(self.store.cursor(), Cursor("s1", 5))
-
-    def test_event_with_nothing_to_store_moves_the_cursor(self):
-        self.store.record("s1", 1, event(message("3001")))
-        self.store.record("s1", 2, Parsed())
-        self.assertEqual(self.store.cursor(), Cursor("s1", 2))
-
-    def test_new_session_replaces_the_cursor(self):
-        self.store.record("s1", 5, event(message("3001")))
-        self.store.record("s2", 1, event(message("3002")))
-        self.assertEqual(self.store.cursor(), Cursor("s2", 1))
-
-    def test_cursor_survives_a_restart(self):
-        self.store.record("s1", 5, event(message("3001")))
-        self.store.close()
-        self.store = self.open()
-        self.assertEqual(self.store.cursor(), Cursor("s1", 5))
-
-    def test_cursor_does_not_move_when_storing_fails(self):
-        self.store.record("s1", 1, event(message("3001")))
-        broken = replace(message("3003"), text=None)
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.store.record("s1", 2, event(message("3002"), broken))
-        self.assertEqual(self.store.cursor(), Cursor("s1", 1))
-        self.assertEqual(self.ids(), ["3001"])
 
 
 if __name__ == "__main__":

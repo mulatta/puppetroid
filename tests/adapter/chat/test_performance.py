@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fakeowner import ID, ingest
 
+from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.store import Store
 
 MESSAGES = 1000
@@ -52,7 +53,7 @@ def lines(count):
 
 
 def latencies_ms(path, count=MESSAGES):
-    store = Store(path)
+    store = Store(path, SCHEMA)
     latencies = []
     for line in list(lines(count)):
         start = time.perf_counter()
@@ -63,7 +64,7 @@ def latencies_ms(path, count=MESSAGES):
 
 
 def stored(path):
-    store = Store(path)
+    store = Store(path, SCHEMA)
     count = sum(len(store.messages(chat.chat_id)) for chat in store.chats())
     store.close()
     return count

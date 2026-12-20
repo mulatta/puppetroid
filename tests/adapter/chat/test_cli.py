@@ -10,14 +10,15 @@ from fakeowner import APP, ingest, parse, posted
 from puppetroid.adapter.chat.cli import database, files, main, parser
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
-    Cursor,
     Item,
     Kept,
     ParseFailure,
     Stored,
 )
+from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor, record
 from puppetroid.adapter.chat.outbox import enqueue, item
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.notifications import Posted
 
 
 class ChatsCase(unittest.TestCase):
@@ -36,13 +37,13 @@ class ChatsCase(unittest.TestCase):
         return [line.split("\t") for line in out.splitlines()]
 
     def notify(self):
-        store = Store(database(self.state))
+        store = Store(database(self.state), SCHEMA)
         ingest(store, posted(1, 3001, "2002"))
         ingest(store, posted(2, 3002, "2003", is_group=True))
         store.close()
 
     def declare(self, *clients):
-        store = Store(database(self.state))
+        store = Store(database(self.state), SCHEMA)
         store.declare(clients)
         store.close()
 
@@ -230,7 +231,7 @@ KEY_C = "a" * 9 + "d" * 55
 class Senders(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.store = Store(database(self.state))
+        self.store = Store(database(self.state), SCHEMA)
         self.addCleanup(self.store.close)
         self.store.assign("2003", "first")
         self.seq = 0
@@ -368,7 +369,7 @@ class Senders(unittest.TestCase):
 class Reset(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.store = Store(database(self.state))
+        self.store = Store(database(self.state), SCHEMA)
         self.addCleanup(self.store.close)
         self.store.allow("2002")
         self.store.allow("2004")
@@ -401,7 +402,7 @@ class Reset(unittest.TestCase):
         event = posted(3, 3003, "2002")
         parsed = parse(event)
         assert not isinstance(parsed, ParseFailure)
-        self.store.record("invented-session", 3, parsed, {"3003": kept})
+        record(self.store, Posted("invented-session", 3, event), parsed, {"3003": kept})
         self.assertEqual(self.reset()[0], 0)
         self.assertEqual(list((self.state / "files").iterdir()), [])
         self.assertEqual(self.store.kept_hashes(), set())
@@ -445,7 +446,7 @@ class Reset(unittest.TestCase):
 
     def test_reset_keeps_the_place_in_the_owner_s_events(self):
         self.reset()
-        self.assertEqual(self.store.cursor(), Cursor("invented-session", 2))
+        self.assertEqual(cursor(self.store), Cursor("invented-session", 2))
 
     def test_reset_of_an_empty_store_changes_nothing_but_the_generation(self):
         self.reset()

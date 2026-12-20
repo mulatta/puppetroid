@@ -1,5 +1,5 @@
 import sqlite3
-from collections.abc import Collection, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,18 +13,19 @@ from puppetroid.adapter.chat.model import (
     AllowedChat,
     Chat,
     ChatSender,
-    Cursor,
     Kept,
     Message,
     Missing,
     NotKept,
     Parsed,
+    ParseFailure,
     State,
     Stored,
     StoredMessage,
 )
 
 type File = Kept | NotKept
+type Write = Callable[[sqlite3.Connection], None]
 
 VERSION = 11
 
@@ -56,11 +57,6 @@ CREATE TABLE messages (
     UNIQUE (chat_id, message_id)
 ) STRICT;
 CREATE INDEX messages_chat_seq ON messages (chat_id, seq);
-CREATE TABLE cursor (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    session TEXT NOT NULL,
-    seq INTEGER NOT NULL
-) STRICT;
 CREATE TABLE store (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     generation TEXT NOT NULL
@@ -106,13 +102,6 @@ CREATE TABLE outbox (
 CREATE INDEX outbox_state ON outbox (state, id);
 CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
 CREATE INDEX outbox_seq ON outbox (client, seq);
-CREATE TABLE notification_targets (
-    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
-    session TEXT NOT NULL,
-    key TEXT NOT NULL,
-    action INTEGER NOT NULL
-) STRICT;
-CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
 """
 
 TO_10 = """
@@ -121,17 +110,6 @@ CREATE INDEX outbox_seq ON outbox (client, seq);
 """
 
 TO_11 = """
-CREATE TABLE notification_targets (
-    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
-    session TEXT NOT NULL,
-    key TEXT NOT NULL,
-    action INTEGER NOT NULL
-) STRICT;
-INSERT INTO notification_targets (chat_id, session, key, action)
-    SELECT chat_id, reply_session, reply_key, reply_action FROM chats
-    WHERE reply_session IS NOT NULL AND reply_key IS NOT NULL
-        AND reply_action IS NOT NULL;
-CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
 ALTER TABLE chats DROP COLUMN reply_session;
 ALTER TABLE chats DROP COLUMN reply_key;
 ALTER TABLE chats DROP COLUMN reply_action;
@@ -244,6 +222,13 @@ ORDER BY m.seq DESC
 
 
 @dataclass(frozen=True, slots=True)
+class Schema:
+    tables: str
+    waiting: str
+    upgrades: Mapping[int, str] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True)
 class FileCounts:
     kept: int
     bytes: int
@@ -259,7 +244,8 @@ class UnknownVersion(Exception):
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, schema: Schema) -> None:
+        self.schema = schema
         self.db = sqlite3.connect(path, autocommit=True)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode = WAL")
@@ -269,11 +255,12 @@ class Store:
             with self.transaction() as db:
                 found = self._version()
                 if found == 0:
-                    db.executescript(SCHEMA)
+                    db.executescript(SCHEMA + schema.tables)
                 elif found not in UPGRADES:
                     raise UnknownVersion(path, found)
                 else:
                     for version in range(found, VERSION):
+                        db.executescript(schema.upgrades.get(version, ""))
                         db.executescript(UPGRADES[version])
                 db.execute(f"PRAGMA user_version = {VERSION}")
 
@@ -302,27 +289,17 @@ class Store:
 
     def record(
         self,
-        session: str,
-        seq: int,
-        parsed: Parsed,
+        parsed: Parsed | ParseFailure,
         files: Mapping[str, File] = MappingProxyType({}),
-    ) -> Stored | AccountMismatch:
+        write: Write = lambda db: None,
+    ) -> Stored | AccountMismatch | ParseFailure:
+        read = parsed if isinstance(parsed, Parsed) else Parsed()
         with self.transaction() as db:
-            if not _admit_account(db, parsed.messages):
+            if not _admit_account(db, read.messages):
                 return AccountMismatch()
-            new = _insert(db, parsed, files)
-            db.execute(
-                "INSERT INTO cursor (id, session, seq) VALUES (1, ?, ?)"
-                " ON CONFLICT (id) DO UPDATE SET session = excluded.session, seq ="
-                " CASE WHEN session = excluded.session"
-                " THEN max(seq, excluded.seq) ELSE excluded.seq END",
-                (session, seq),
-            )
-            return Stored(new, parsed.skipped)
-
-    def cursor(self) -> Cursor | None:
-        row = self.db.execute("SELECT session, seq FROM cursor").fetchone()
-        return None if row is None else Cursor(row["session"], row["seq"])
+            new = _insert(db, read, files)
+            write(db)
+        return Stored(new, read.skipped) if isinstance(parsed, Parsed) else parsed
 
     def messages(self, chat_id: str) -> list[StoredMessage]:
         rows = self.db.execute(
@@ -451,12 +428,6 @@ class Store:
             "SELECT chat_id FROM chats WHERE alias = ?", (chat,)
         ).fetchone()
         return chat if row is None else row["chat_id"]
-
-    def forget_target(self, session: str, key: str) -> None:
-        self.db.execute(
-            "DELETE FROM notification_targets WHERE session = ? AND key = ?",
-            (session, key),
-        )
 
     def set_alias(self, chat_id: str, alias: str | None) -> bool:
         if alias is not None and not ALIAS.fullmatch(alias):
@@ -654,19 +625,6 @@ def _insert(
         " RETURNING alias",
         (chat.chat_id, chat.chat_name, chat.is_group),
     ).fetchone()["alias"]
-    reply = parsed.reply
-    if reply is None:
-        db.execute(
-            "DELETE FROM notification_targets WHERE chat_id = ?", (chat.chat_id,)
-        )
-    else:
-        db.execute(
-            "INSERT INTO notification_targets (chat_id, session, key, action)"
-            " VALUES (?, ?, ?, ?) ON CONFLICT (chat_id) DO UPDATE SET"
-            " session = excluded.session, key = excluded.key,"
-            " action = excluded.action",
-            (chat.chat_id, reply.session, reply.key, reply.action),
-        )
     new = []
     for message in parsed.messages:
         inserted = db.execute(

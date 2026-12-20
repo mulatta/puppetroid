@@ -3,21 +3,20 @@ import unittest
 from pathlib import Path
 
 from puppetroid.adapter.chat import outbox
+from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
 from puppetroid.adapter.chat.model import (
     Message,
-    Outcome,
-    OwnerLost,
     Parsed,
-    ReplyResult,
-    ReplyTarget,
     ReusedKey,
     State,
 )
+from puppetroid.adapter.chat.notification import SCHEMA, record
 from puppetroid.adapter.chat.outbox import Sender
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.notifications import Posted
 
-EXECUTED = ReplyResult(Outcome.EXECUTED)
-NOT_CONNECTED = ReplyResult(Outcome.FAILED, "not_connected")
+EXECUTED = Executed()
+NOT_CONNECTED = Retry("not_connected")
 LIFETIME_MS = 600_000
 EXPIRED = (State.FAILED, "expired")
 
@@ -38,13 +37,13 @@ class Crash(BaseException):
     pass
 
 
-class FakeOwner:
+class FakeChannel:
     def __init__(self, *answers):
         self.answers = list(answers)
         self.calls = []
 
-    def reply(self, target, text):
-        self.calls.append((target, text))
+    def send(self, store, chat_id, text):
+        self.calls.append((chat_id, text))
         answer = self.answers.pop(0) if self.answers else EXECUTED
         if isinstance(answer, BaseException):
             raise answer
@@ -52,10 +51,6 @@ class FakeOwner:
 
     def texts(self):
         return [text for _, text in self.calls]
-
-
-def target(chat_id):
-    return ReplyTarget("invented-session", f"invented-key-{chat_id}", 1)
 
 
 class OutboxCase(unittest.TestCase):
@@ -66,7 +61,7 @@ class OutboxCase(unittest.TestCase):
         self.message_id = 3000
 
     def open(self):
-        store = Store(self.path)
+        store = Store(self.path, SCHEMA)
         self.addCleanup(store.close)
         return store
 
@@ -83,8 +78,9 @@ class OutboxCase(unittest.TestCase):
             is_group=False,
             chat_name="Invented Chat",
         )
-        reply_target = target(chat_id) if reply else None
-        self.store.record("s1", self.message_id, Parsed((message,), reply_target))
+        actions = [{"index": 1, "inputs": ["invented_input"]}] if reply else []
+        event = {"session": "s1", "key": f"invented-key-{chat_id}", "actions": actions}
+        record(self.store, Posted("s1", self.message_id, event), Parsed((message,)))
 
     def live(self, *chat_ids):
         for chat_id in chat_ids:
@@ -120,7 +116,7 @@ class Queued(OutboxCase):
         first = enqueue(self.store, "2002", "invented answer", "key-1")
         again = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual(again, first)
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         sender.send_next(0)
         sender.send_next(0)
@@ -136,7 +132,7 @@ class Queued(OutboxCase):
                 self.assertEqual(
                     enqueue(self.store, chat_id, text, "key-1"), ReusedKey()
                 )
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(0)
         self.assertEqual(owner.texts(), ["invented answer"])
         self.assertEqual(self.state(first), State.EXECUTED)
@@ -149,8 +145,8 @@ class Sending(OutboxCase):
         seen = []
 
         class Owner:
-            def reply(_, target, text):
-                other = Store(self.path)
+            def send(_, store, chat_id, text):
+                other = Store(self.path, SCHEMA)
                 found = item(other, queued.id)
                 other.close()
                 assert found is not None
@@ -160,75 +156,55 @@ class Sending(OutboxCase):
         Sender(self.store, Owner()).send_next(0)
         self.assertEqual(seen, [State.SENDING])
 
-    def test_owner_gets_the_reply_target_of_the_chat_and_the_text(self):
+    def test_channel_gets_the_chat_and_the_text(self):
         self.live("2002", "2003")
         enqueue(self.store, "2003", "invented answer", "key-1")
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(0)
-        self.assertEqual(owner.calls, [(target("2003"), "invented answer")])
-
-    def test_reply_goes_to_the_newest_notification_of_the_chat(self):
-        self.live("2002")
-        newest = ReplyTarget("s2", "invented-newer-key", 1)
-        message = self.store.messages("2002")[0].message
-        self.store.record("s2", 1, Parsed((message,), newest))
-        enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner()
-        Sender(self.store, owner).send_next(0)
-        self.assertEqual(owner.calls, [(newest, "invented answer")])
+        self.assertEqual(owner.calls, [("2003", "invented answer")])
 
 
 class Outcomes(OutboxCase):
     def test_item_takes_the_outcome_that_the_owner_answers(self):
-        answers = {
-            State.EXECUTED: EXECUTED,
-            State.FAILED: ReplyResult(Outcome.FAILED, "rejected"),
-            State.UNKNOWN: ReplyResult(Outcome.UNKNOWN),
-        }
-        for number, (state, answer) in enumerate(answers.items()):
+        answers = (
+            (EXECUTED, State.EXECUTED, None),
+            (Failed("rejected"), State.FAILED, "rejected"),
+            (Unknown(), State.UNKNOWN, None),
+        )
+        for number, (answer, state, reason) in enumerate(answers):
             with self.subTest(state=state):
                 self.live("2002")
                 queued = enqueue(self.store, "2002", "invented answer", f"key-{number}")
-                sent = Sender(self.store, FakeOwner(answer)).send_next(0)
+                sent = Sender(self.store, FakeChannel(answer)).send_next(0)
                 assert sent is not None
                 self.assertEqual((sent.id, sent.state), (queued.id, state))
-                self.assertEqual(sent.reason, answer.reason)
+                self.assertEqual(sent.reason, reason)
                 self.assertEqual(item(self.store, queued.id), sent)
-
-    def test_item_is_unknown_when_the_owner_is_lost_during_the_wait(self):
-        self.live("2002")
-        queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner(OwnerLost())
-        sender = Sender(self.store, owner)
-        sender.send_next(0)
-        self.assertEqual(self.state(queued), State.UNKNOWN)
-        self.assertIsNone(sender.send_next(0))
-        self.assertEqual(len(owner.calls), 1)
 
     def test_settled_item_is_not_sent_again(self):
         answers = (
-            EXECUTED,
-            ReplyResult(Outcome.UNKNOWN),
-            ReplyResult(Outcome.FAILED, "rejected"),
-            ReplyResult(Outcome.FAILED),
+            (EXECUTED, State.EXECUTED),
+            (Unknown(), State.UNKNOWN),
+            (Failed("rejected"), State.FAILED),
+            (Failed(None), State.FAILED),
         )
-        for number, answer in enumerate(answers):
-            with self.subTest(outcome=answer.outcome, reason=answer.reason):
+        for number, (answer, state) in enumerate(answers):
+            with self.subTest(answer=answer):
                 self.live("2002")
                 queued = enqueue(self.store, "2002", "invented answer", f"key-{number}")
-                owner = FakeOwner(answer)
+                owner = FakeChannel(answer)
                 sender = Sender(self.store, owner)
                 sender.send_next(0)
                 self.assertIsNone(sender.send_next(0))
                 self.assertEqual(len(owner.calls), 1)
-                self.assertEqual(self.state(queued), State(answer.outcome.value))
+                self.assertEqual(self.state(queued), state)
 
 
 class NotConnected(OutboxCase):
     def test_reply_that_the_owner_did_not_send_is_queued_again(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner(NOT_CONNECTED)
+        owner = FakeChannel(NOT_CONNECTED)
         sender = Sender(self.store, owner)
         waiting = sender.send_next(0)
         assert waiting is not None
@@ -246,7 +222,7 @@ class NotConnected(OutboxCase):
     def test_try_that_sent_nothing_does_not_count_toward_the_limit(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        sender = Sender(self.store, FakeOwner(*[NOT_CONNECTED] * 10))
+        sender = Sender(self.store, FakeChannel(*[NOT_CONNECTED] * 10))
         for _ in range(11):
             self.assertIsNotNone(sender.send_next(0))
         self.assertEqual(self.state(queued), State.EXECUTED)
@@ -255,7 +231,7 @@ class NotConnected(OutboxCase):
         self.live("2002")
         enqueue(self.store, "2002", "invented first", "key-1")
         enqueue(self.store, "2002", "invented second", "key-2")
-        owner = FakeOwner(NOT_CONNECTED)
+        owner = FakeChannel(NOT_CONNECTED)
         sender = Sender(self.store, owner)
         for _ in range(3):
             sender.send_next(0)
@@ -266,52 +242,11 @@ class NotConnected(OutboxCase):
     def test_item_queued_again_leaves_after_a_restart(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        Sender(self.store, FakeOwner(NOT_CONNECTED)).send_next(0)
+        Sender(self.store, FakeChannel(NOT_CONNECTED)).send_next(0)
         self.store.close()
         self.store = self.open()
-        Sender(self.store, FakeOwner()).send_next(0)
+        Sender(self.store, FakeChannel()).send_next(0)
         self.assertEqual(self.state(queued), State.EXECUTED)
-
-
-class SessionEnded(OutboxCase):
-    def test_chats_of_an_ended_session_wait_for_a_newer_notification(self):
-        self.live("2002", "2003")
-        first = enqueue(self.store, "2002", "invented first", "key-1")
-        same_chat = enqueue(self.store, "2002", "invented second", "key-2")
-        same_session = enqueue(self.store, "2003", "invented other", "key-3")
-        owner = FakeOwner(ReplyResult(Outcome.FAILED, "session_ended"))
-        sender = Sender(self.store, owner)
-        sender.send_next(0)
-        self.assertIsNone(sender.send_next(0))
-        self.assertEqual(owner.texts(), ["invented first"])
-        self.assertEqual(
-            [self.shown(queued) for queued in (first, same_chat, same_session)],
-            [(State.QUEUED, "no_reply_target")] * 3,
-        )
-        self.notify("2002")
-        sender.send_next(0)
-        sender.send_next(0)
-        self.assertIsNone(sender.send_next(0))
-        self.assertEqual(
-            owner.texts(), ["invented first", "invented first", "invented second"]
-        )
-        self.assertEqual(
-            [self.shown(queued) for queued in (first, same_chat)],
-            [(State.EXECUTED, None)] * 2,
-        )
-
-    def test_newer_session_of_a_chat_keeps_its_reply_target(self):
-        self.live("2002", "2003")
-        newer = ReplyTarget("invented-newer-session", "invented-newer-key", 1)
-        message = self.store.messages("2003")[0].message
-        self.store.record("invented-newer-session", 1, Parsed((message,), newer))
-        enqueue(self.store, "2002", "invented first", "key-1")
-        enqueue(self.store, "2003", "invented other", "key-2")
-        owner = FakeOwner(ReplyResult(Outcome.FAILED, "session_ended"))
-        sender = Sender(self.store, owner)
-        sender.send_next(0)
-        sender.send_next(0)
-        self.assertEqual(owner.calls[1], (newer, "invented other"))
 
 
 class Restart(OutboxCase):
@@ -319,7 +254,7 @@ class Restart(OutboxCase):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         with self.assertRaises(Crash):
-            Sender(self.store, FakeOwner(Crash())).send_next(0)
+            Sender(self.store, FakeChannel(Crash())).send_next(0)
         self.assertEqual(self.state(queued), State.SENDING)
         self.store.close()
         self.store = self.open()
@@ -327,12 +262,12 @@ class Restart(OutboxCase):
 
     def test_item_found_in_sending_at_start_becomes_unknown(self):
         queued = self.crash_while_sending()
-        Sender(self.store, FakeOwner())
+        Sender(self.store, FakeChannel())
         self.assertEqual(self.state(queued), State.UNKNOWN)
 
     def test_unknown_item_is_never_sent_again(self):
         self.crash_while_sending()
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         self.assertIsNone(sender.send_next(0))
         Sender(self.store, owner)
@@ -342,7 +277,7 @@ class Restart(OutboxCase):
     def test_item_behind_an_unknown_one_still_leaves(self):
         self.crash_while_sending()
         enqueue(self.store, "2002", "invented second", "key-2")
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(0)
         self.assertEqual(owner.texts(), ["invented second"])
 
@@ -351,14 +286,14 @@ class Restart(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.close()
         self.store = self.open()
-        Sender(self.store, FakeOwner()).send_next(0)
+        Sender(self.store, FakeChannel()).send_next(0)
         self.assertEqual(self.state(queued), State.EXECUTED)
 
     def test_settled_item_keeps_its_state_over_a_restart(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        Sender(self.store, FakeOwner()).send_next(0)
-        Sender(self.store, FakeOwner())
+        Sender(self.store, FakeChannel()).send_next(0)
+        Sender(self.store, FakeChannel())
         self.assertEqual(self.state(queued), State.EXECUTED)
 
 
@@ -368,7 +303,7 @@ class Order(OutboxCase):
         enqueue(self.store, "2002", "invented first", "key-1")
         enqueue(self.store, "2003", "invented other", "key-2")
         enqueue(self.store, "2002", "invented second", "key-3")
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         while sender.send_next(0) is not None:
             pass
@@ -383,7 +318,7 @@ class Order(OutboxCase):
         enqueue(self.store, "2002", "invented first", "key-1")
         enqueue(self.store, "2002", "invented second", "key-2")
         enqueue(self.store, "2003", "invented other", "key-3")
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         sender.send_next(0)
         self.assertIsNone(sender.send_next(0))
@@ -403,7 +338,7 @@ class Gates(OutboxCase):
         self.assertEqual(
             (queued.state, queued.reason), (State.QUEUED, "no_reply_target")
         )
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(0))
         self.assertEqual(owner.calls, [])
         self.assertEqual(self.shown(queued), (State.QUEUED, "no_reply_target"))
@@ -417,7 +352,7 @@ class Gates(OutboxCase):
     def test_nothing_leaves_for_a_chat_that_is_not_allowed(self):
         self.notify("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         self.assertIsNone(sender.send_next(0))
         self.assertEqual((owner.calls, self.state(queued)), ([], State.QUEUED))
@@ -429,11 +364,11 @@ class Gates(OutboxCase):
         self.notify("2002")
         self.store.allow_senders("2002", ["invented-sender-key"])
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(0)
         self.assertEqual(
             (owner.calls, self.state(queued)),
-            ([(target("2002"), "invented answer")], State.EXECUTED),
+            ([("2002", "invented answer")], State.EXECUTED),
         )
 
     def test_nothing_leaves_once_no_sender_of_a_chat_is_allowed(self):
@@ -441,7 +376,7 @@ class Gates(OutboxCase):
         self.store.allow_senders("2002", ["invented-sender-key"])
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.deny_senders("2002", ["invented-sender-key"])
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(0))
         self.assertEqual((owner.calls, self.state(queued)), ([], State.FAILED))
 
@@ -449,7 +384,7 @@ class Gates(OutboxCase):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.notify("2002", account_id="1009")
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(0))
         self.assertEqual((owner.calls, self.state(queued)), ([], State.QUEUED))
 
@@ -465,7 +400,7 @@ class Expiry(OutboxCase):
     def test_item_leaves_in_the_last_millisecond_of_its_lifetime(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1", now_ms=1000)
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(1000 + LIFETIME_MS - 1)
         self.assertEqual(owner.texts(), ["invented answer"])
         self.assertEqual(self.shown(queued, 2 * LIFETIME_MS), (State.EXECUTED, None))
@@ -474,7 +409,7 @@ class Expiry(OutboxCase):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1", now_ms=1000)
         for late in (1000 + LIFETIME_MS, 5 * LIFETIME_MS):
-            owner = FakeOwner()
+            owner = FakeChannel()
             self.assertIsNone(Sender(self.store, owner).send_next(late))
             self.assertEqual(owner.calls, [])
             self.assertEqual(self.shown(queued, late), EXPIRED)
@@ -482,7 +417,7 @@ class Expiry(OutboxCase):
     def test_item_that_the_owner_did_not_send_keeps_its_first_deadline(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeOwner(NOT_CONNECTED, NOT_CONNECTED)
+        owner = FakeChannel(NOT_CONNECTED, NOT_CONNECTED)
         sender = Sender(self.store, owner)
         sender.send_next(LIFETIME_MS - 2)
         sender.send_next(LIFETIME_MS - 1)
@@ -501,7 +436,7 @@ class Expiry(OutboxCase):
         )
         self.assertEqual(self.shown(queued, LIFETIME_MS), EXPIRED)
         self.notify("2002")
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(LIFETIME_MS))
         self.assertEqual(owner.calls, [])
 
@@ -509,7 +444,7 @@ class Expiry(OutboxCase):
         self.live("2002")
         enqueue(self.store, "2002", "invented first", "key-1", now_ms=0)
         enqueue(self.store, "2002", "invented second", "key-2", now_ms=5000)
-        owner = FakeOwner()
+        owner = FakeChannel()
         Sender(self.store, owner).send_next(LIFETIME_MS)
         self.assertEqual(owner.texts(), ["invented second"])
 
@@ -518,7 +453,7 @@ class Expiry(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.close()
         self.store = self.open()
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(LIFETIME_MS))
         self.assertEqual(owner.calls, [])
         self.assertEqual(self.shown(queued, LIFETIME_MS), EXPIRED)
@@ -529,7 +464,7 @@ class Expiry(OutboxCase):
         again = enqueue(self.store, "2002", "invented answer", "key-1", LIFETIME_MS)
         self.assertEqual(again.id, first.id)
         self.assertEqual((again.state, again.reason), EXPIRED)
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(LIFETIME_MS))
         self.assertEqual(owner.calls, [])
 
@@ -537,9 +472,9 @@ class Expiry(OutboxCase):
         self.live("2002", "2003")
         on_its_way = enqueue(self.store, "2002", "invented first", "key-1")
         with self.assertRaises(Crash):
-            Sender(self.store, FakeOwner(Crash())).send_next(0)
+            Sender(self.store, FakeChannel(Crash())).send_next(0)
         sent = enqueue(self.store, "2003", "invented second", "key-2")
-        Sender(self.store, FakeOwner()).send_next(0)
+        Sender(self.store, FakeChannel()).send_next(0)
         late = 5 * LIFETIME_MS
         self.assertEqual(self.shown(on_its_way, late), (State.UNKNOWN, None))
         self.assertEqual(self.shown(sent, late), (State.EXECUTED, None))
@@ -547,7 +482,7 @@ class Expiry(OutboxCase):
 
 class Clients(OutboxCase):
     def sent(self, now_ms=0):
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         while sender.send_next(now_ms) is not None:
             pass
@@ -625,7 +560,7 @@ class Limit(OutboxCase):
         self.live(*chats)
         for chat_id in chats:
             enqueue(self.store, chat_id, "invented answer", f"key-{chat_id}")
-        owner = FakeOwner()
+        owner = FakeChannel()
         sender = Sender(self.store, owner)
         for now_ms in range(10):
             self.assertIsNotNone(sender.send_next(now_ms))
@@ -639,12 +574,12 @@ class Limit(OutboxCase):
         self.live("2002")
         for number in range(11):
             enqueue(self.store, "2002", "invented answer", f"key-{number}")
-        first = Sender(self.store, FakeOwner())
+        first = Sender(self.store, FakeChannel())
         for _ in range(10):
             first.send_next(0)
         self.store.close()
         self.store = self.open()
-        owner = FakeOwner()
+        owner = FakeChannel()
         self.assertIsNone(Sender(self.store, owner).send_next(1))
         self.assertEqual(owner.calls, [])
 
@@ -670,10 +605,9 @@ class Unserved(OutboxCase):
     def test_reply_in_flight_when_its_chat_moves_keeps_its_outcome(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        store = self.store
 
         class Owner:
-            def reply(_, target, text):
+            def send(_, store, chat_id, text):
                 store.assign("2002", OTHER)
                 return EXECUTED
 
@@ -683,10 +617,9 @@ class Unserved(OutboxCase):
     def test_reply_that_comes_back_unsent_to_a_moved_chat_fails(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        store = self.store
 
         class Owner:
-            def reply(_, target, text):
+            def send(_, store, chat_id, text):
                 store.assign("2002", OTHER)
                 return NOT_CONNECTED
 

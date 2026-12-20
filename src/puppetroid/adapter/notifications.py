@@ -53,13 +53,13 @@ class Posted:
 class Removed:
     session: str
     key: str
-    reason: str
+    reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class Dropped:
-    where: str
-    session: str
+    where: str | None
+    session: str | None
     count: int
 
 
@@ -205,9 +205,11 @@ def read_event(message: Mapping[str, Any]) -> Posted | Removed | Dropped | None:
                 raise TypeError("posted event without a session and a seq")
             return Posted(session, seq, message)
         case "removed":
-            return Removed(message["session"], message["key"], message["reason"])
+            return Removed(message["session"], message["key"], message.get("reason"))
         case "dropped":
-            return Dropped(message["where"], message["session"], message["count"])
+            return Dropped(
+                message.get("where"), message.get("session"), message["count"]
+            )
     return None
 
 

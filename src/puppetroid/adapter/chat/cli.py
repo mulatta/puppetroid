@@ -13,13 +13,14 @@ from pathlib import Path
 
 from puppetroid.adapter import SOCKET
 from puppetroid.adapter.chat import api
+from puppetroid.adapter.chat.channel import Adapter, Link
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
-from puppetroid.adapter.chat.model import ALIAS, CLIENT, Access, App, ChatSender
+from puppetroid.adapter.chat.model import ALIAS, CLIENT, Access, ChatSender
 from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms
-from puppetroid.adapter.chat.service import Limits, Link, Service
+from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
-from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.chat.store import Schema, Store
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ def alone(state_dir: Path) -> Generator[bool]:
             yield True
 
 
-def parser(app: App) -> argparse.ArgumentParser:
+def parser(app: Adapter) -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog=f"puppetroid-{app.name}")
     root.add_argument(
         "--state-dir",
@@ -194,7 +195,7 @@ def parser(app: App) -> argparse.ArgumentParser:
     return root
 
 
-def main(app: App, argv: Sequence[str] | None = None) -> int:
+def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
     root = parser(app)
     args = root.parse_args(argv)
     match args.command:
@@ -208,8 +209,8 @@ def main(app: App, argv: Sequence[str] | None = None) -> int:
                 root.error("--client gives two clients the same token")
             return _serve(app, args)
         case "account":
-            return _reset(args.state_dir)
-    store = Store(database(args.state_dir))
+            return _reset(args.state_dir, app.schema)
+    store = Store(database(args.state_dir), app.schema)
     try:
         match args.action:
             case "list":
@@ -363,7 +364,7 @@ def _keys(senders: Iterable[ChatSender]) -> list[str]:
     return [sender.sender_key for sender in senders if sender.sender_key is not None]
 
 
-def _reset(state_dir: Path) -> int:
+def _reset(state_dir: Path, schema: Schema) -> int:
     with alone(state_dir) as stopped:
         if not stopped:
             print(
@@ -372,7 +373,7 @@ def _reset(state_dir: Path) -> int:
                 file=sys.stderr,
             )
             return 1
-        store = Store(database(state_dir))
+        store = Store(database(state_dir), schema)
         try:
             allowed = sorted(store.allowlist(), key=int)
             store.reset()
@@ -389,7 +390,7 @@ def _reset(state_dir: Path) -> int:
     return 0
 
 
-def _serve(app: App, args: argparse.Namespace) -> int:
+def _serve(app: Adapter, args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     with alone(args.state_dir) as only:
         if not only:
@@ -397,7 +398,7 @@ def _serve(app: App, args: argparse.Namespace) -> int:
             return 1
         path = database(args.state_dir)
         clients = dict(args.clients)
-        _declare(path, clients.keys())
+        _declare(path, app.schema, clients.keys())
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
         kept = files(args.state_dir)
@@ -434,8 +435,8 @@ def _serve(app: App, args: argparse.Namespace) -> int:
     return 0
 
 
-def _declare(path: Path, clients: Collection[str]) -> None:
-    store = Store(path)
+def _declare(path: Path, schema: Schema, clients: Collection[str]) -> None:
+    store = Store(path, schema)
     try:
         store.declare(clients)
         chats = Counter(store.assigned().values())

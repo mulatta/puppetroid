@@ -1,17 +1,18 @@
 import sqlite3
 import time
 
+from puppetroid.adapter.chat.channel import (
+    Executed,
+    Failed,
+    Retry,
+    SendResult,
+    Sends,
+    Unknown,
+)
 from puppetroid.adapter.chat.model import (
     EXPIRED,
-    NO_REPLY_TARGET,
-    SESSION_ENDED,
     TRANSITIONS,
     Item,
-    Outcome,
-    Owner,
-    OwnerLost,
-    ReplyResult,
-    ReplyTarget,
     ReusedKey,
     State,
 )
@@ -34,16 +35,16 @@ SELECT o.id, o.chat_id, o.text, o.client_key, o.seq,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
         WHEN o.state = '{State.QUEUED.value}'
             AND o.chat_id NOT IN (SELECT chat_id FROM sendable)
-        THEN '{NO_REPLY_TARGET}' ELSE o.reason END AS reason
+        THEN :waiting ELSE o.reason END AS reason
 FROM outbox o
 """
 
 NEXT = f"""
-SELECT o.id, o.text, t.session, t.key, t.action
+SELECT o.id, o.chat_id, o.text
 FROM outbox o
-JOIN notification_targets t USING (chat_id)
 WHERE o.state = :queued
     AND o.chat_id IN ({GRANTED})
+    AND o.chat_id IN (SELECT chat_id FROM sendable)
     AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
@@ -86,7 +87,12 @@ def enqueue(
     now_ms: int,
     lifetime_ms: int,
 ) -> Item | ReusedKey:
-    keyed = {"client": client, "client_key": client_key, "now": now_ms}
+    keyed = {
+        "client": client,
+        "client_key": client_key,
+        "now": now_ms,
+        "waiting": store.schema.waiting,
+    }
     found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
     with store.transaction() as db:
         row = db.execute(found, keyed).fetchone()
@@ -114,7 +120,12 @@ def enqueue(
 def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
     row = store.db.execute(
         f"{ITEM} WHERE o.id = :id AND o.client = :client",
-        {"id": item_id, "client": client, "now": now_ms},
+        {
+            "id": item_id,
+            "client": client,
+            "now": now_ms,
+            "waiting": store.schema.waiting,
+        },
     ).fetchone()
     return None if row is None else _item(row)
 
@@ -124,7 +135,13 @@ def changed_after(
 ) -> list[Item]:
     rows = store.db.execute(
         f"{ITEM} WHERE o.client = :client AND o.seq > :seq ORDER BY o.seq LIMIT :limit",
-        {"client": client, "seq": seq, "now": now_ms, "limit": limit},
+        {
+            "client": client,
+            "seq": seq,
+            "now": now_ms,
+            "limit": limit,
+            "waiting": store.schema.waiting,
+        },
     )
     return [_item(row) for row in rows]
 
@@ -152,9 +169,9 @@ def counts(
 
 
 class Sender:
-    def __init__(self, store: Store, owner: Owner) -> None:
+    def __init__(self, store: Store, channel: Sends) -> None:
         self._store = store
-        self._owner = owner
+        self._channel = channel
         with store.transaction() as db:
             interrupted = db.execute(
                 "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
@@ -177,23 +194,28 @@ class Sender:
             if row is None:
                 return None
             _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
-        target = ReplyTarget(row["session"], row["key"], row["action"])
-        try:
-            result = self._owner.reply(target, row["text"])
-        except OwnerLost:
-            result = ReplyResult(Outcome.UNKNOWN)
+        result = self._channel.send(self._store, row["chat_id"], row["text"])
+        state, reason = _settled(result)
         with self._store.transaction() as db:
-            _move(db, row["id"], State.SENDING, result.state(), reason=result.reason)
+            _move(db, row["id"], State.SENDING, state, reason=reason)
             fail_unserved(db)
-            if result.reason == SESSION_ENDED:
-                db.execute(
-                    "DELETE FROM notification_targets WHERE session = ?",
-                    (target.session,),
-                )
         sent = self._store.db.execute(
-            f"{ITEM} WHERE o.id = :id", {"id": row["id"], "now": now_ms}
+            f"{ITEM} WHERE o.id = :id",
+            {"id": row["id"], "now": now_ms, "waiting": self._store.schema.waiting},
         ).fetchone()
         return _item(sent)
+
+
+def _settled(result: SendResult) -> tuple[State, str | None]:
+    match result:
+        case Executed():
+            return State.EXECUTED, None
+        case Failed(reason=reason):
+            return State.FAILED, reason
+        case Unknown():
+            return State.UNKNOWN, None
+        case Retry(reason=reason):
+            return State.QUEUED, reason
 
 
 def _expire(db: sqlite3.Connection, now_ms: int) -> None:

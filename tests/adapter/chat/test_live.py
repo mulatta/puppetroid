@@ -15,6 +15,7 @@ from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready
 
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import Kept
+from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.store import Store
 
 ADAPTER = Path(__file__).with_name("adapter.py")
@@ -78,7 +79,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.port = free_port()
-        store = Store(database(self.state))
+        store = Store(database(self.state), SCHEMA)
         store.allow("2002")
         store.assign("2002", "first")
         store.close()
@@ -135,7 +136,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
 
 class Declared(LiveCase):
     def in_store(self, read):
-        store = Store(database(self.state))
+        store = Store(database(self.state), SCHEMA)
         try:
             return read(store)
         finally:
@@ -213,7 +214,7 @@ class KillDuringPicture(LiveCase):
         return event
 
     def held(self):
-        store = Store(database(self.state))
+        store = Store(database(self.state), SCHEMA)
         try:
             stored = {s.message.message_id: s.file for s in store.messages("2002")}
         finally:

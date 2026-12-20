@@ -7,10 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from puppetroid.adapter import MAX_LINE, PROTOCOL
-from puppetroid.adapter.chat.ingest import record
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
-    App,
     FailureReason,
     Parsed,
     ParseFailure,
@@ -19,13 +17,9 @@ from puppetroid.adapter.chat.model import (
 from puppetroid.adapter.chat.model import (
     Message as Said,
 )
-from puppetroid.adapter.chat.notification import (
-    mapping,
-    offered_file,
-    reply_target,
-    whole,
-)
+from puppetroid.adapter.chat.notification import App, offered_file, record
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.notifications import Posted, mapping, whole
 
 type Message = dict[str, Any]
 
@@ -232,7 +226,6 @@ def parse(event: Mapping[str, object]) -> Parsed | ParseFailure:
         return ParseFailure(skipped[-1] if skipped else FailureReason.NO_MESSAGES)
     return Parsed(
         messages=messages,
-        reply=reply_target(event),
         skipped=skipped,
         truncated=whole(event.get("truncated")) or 0,
         files={
@@ -284,8 +277,11 @@ def truncated(text: str) -> bool:
 APP = App("invented", "Sample", parse, kind, truncated)
 
 
+SCHEMA = APP.schema
+
+
 def ingest(store: Store, event: Message) -> Stored | AccountMismatch | ParseFailure:
-    return record(store, event, parse(event))
+    return record(store, Posted(event["session"], event["seq"], event), parse(event))
 
 
 def picture(size: int = 64, fill: int = 0, signature: bytes = JPEG) -> bytes:

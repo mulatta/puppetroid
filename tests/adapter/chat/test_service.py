@@ -26,8 +26,8 @@ from fakeowner import (
     unready,
 )
 
-from puppetroid.adapter import connect
 from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.channel import Link
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
@@ -37,14 +37,9 @@ from puppetroid.adapter.chat.model import (
     NotKept,
     State,
 )
+from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
-from puppetroid.adapter.chat.service import (
-    Limits,
-    Link,
-    Service,
-    SocketOwner,
-    send_until_lost,
-)
+from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
 
@@ -61,7 +56,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.files = Files(root / "files")
-        self.store = Store(self.database)
+        self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
         self.store.assign("2002", "first")
         self.owner = FakeOwner(root / "owner.sock")
@@ -71,10 +66,8 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.wake = threading.Event()
         self.board = Board(Status(Down(STARTED_MS)))
         quiet = logging.NullHandler()
-        logging.getLogger("puppetroid.adapter.chat").addHandler(quiet)
-        self.addCleanup(
-            logging.getLogger("puppetroid.adapter.chat").removeHandler, quiet
-        )
+        logging.getLogger("puppetroid.adapter").addHandler(quiet)
+        self.addCleanup(logging.getLogger("puppetroid.adapter").removeHandler, quiet)
 
     def serve(self, adapter="invented", limits=None):
         link = Link(self.owner.path, adapter, retry_s=0.01)
@@ -192,7 +185,7 @@ class Receive(ServiceCase):
         at_ack = []
 
         def on_ack(session, seq):
-            other = Store(self.database)
+            other = Store(self.database, SCHEMA)
             at_ack.append((seq, [s.message.message_id for s in other.messages("2002")]))
             other.close()
 
@@ -296,7 +289,7 @@ class Pictures(ServiceCase):
         at_ack = []
 
         def on_ack(session, seq):
-            other = Store(self.database)
+            other = Store(self.database, SCHEMA)
             at_ack.append(([s.file for s in other.messages("2002")], self.on_disk()))
             other.close()
 
@@ -584,24 +577,6 @@ class Reconnect(ServiceCase):
             ["invented first", "invented second"],
         )
 
-    async def test_reply_that_meets_an_ended_socket_is_queued_again(self):
-        ingest(self.store, posted(1, 3001))
-        self.store.allow("2002")
-        in_flight = self.answer("invented first", "key-1")
-        behind = self.answer("invented second", "key-2")
-        connection = await connect("invented", self.owner.path)
-        self.addAsyncCleanup(connection.close)
-        self.owner.hang_up()
-        with self.assertRaises(ConnectionError):
-            await connection.event()
-        owner = SocketOwner(connection, asyncio.get_running_loop())
-        await asyncio.to_thread(
-            send_until_lost, self.database, owner, self.wake, Feed(), 0.01
-        )
-        self.assertEqual(self.shown(in_flight), (State.QUEUED, "not_connected"))
-        self.assertEqual(self.shown(behind)[0], State.QUEUED)
-        self.assertEqual(self.owner.replies, [])
-
 
 class Send(ServiceCase):
     async def test_reply_that_the_owner_did_not_send_is_tried_again(self):
@@ -888,7 +863,7 @@ class Healthz(ServiceCase):
 
 class Logs(ServiceCase):
     async def test_logs_hold_no_text_and_no_id(self):
-        with self.assertLogs("puppetroid.adapter.chat", level="DEBUG") as logs:
+        with self.assertLogs("puppetroid.adapter", level="DEBUG") as logs:
             self.serve()
             await self.live()
             self.owner.post(posted(2, None))

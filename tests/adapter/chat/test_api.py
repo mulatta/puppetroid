@@ -11,21 +11,21 @@ from pathlib import Path
 from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
 from puppetroid.adapter.chat.api import Api, Server, read_token_hash
+from puppetroid.adapter.chat.channel import Executed, Failed
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
-from puppetroid.adapter.chat.ingest import record
 from puppetroid.adapter.chat.model import (
     FailureReason,
     Kept,
     Missing,
     NotKept,
-    Outcome,
-    ReplyResult,
     Stored,
 )
+from puppetroid.adapter.chat.notification import SCHEMA, record
 from puppetroid.adapter.chat.outbox import Sender
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.notifications import Posted
 
 WAIT = 5
 LIFETIME_MS = 90_000
@@ -44,9 +44,9 @@ class Owner:
     def __init__(self):
         self.texts = []
 
-    def reply(self, target, text):
+    def send(self, store, chat_id, text):
         self.texts.append(text)
-        return ReplyResult(Outcome.EXECUTED)
+        return Executed()
 
 
 class ApiCase(unittest.TestCase):
@@ -56,7 +56,7 @@ class ApiCase(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.files = Files(root / "files")
-        self.store = Store(self.database)
+        self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
         for chat_id in ("2002", "2003", "2004", "2005"):
             self.store.assign(chat_id, CLIENT)
@@ -94,7 +94,12 @@ class ApiCase(unittest.TestCase):
         message_id = 3000 + self.seq
         event = posted(self.seq, message_id, chat_id, **fields)
         kept = {} if file is None else {str(message_id): file}
-        result = record(self.store, event, parse(event), kept)
+        result = record(
+            self.store,
+            Posted(event["session"], event["seq"], event),
+            parse(event),
+            kept,
+        )
         assert isinstance(result, Stored)
         if result.new:
             self.feed.publish(result.new[-1].seq)
@@ -1232,8 +1237,8 @@ class ItemEvents(ApiCase):
 
 
 class FailingOwner:
-    def reply(self, target, text):
-        return ReplyResult(Outcome.FAILED, "rejected")
+    def send(self, store, chat_id, text):
+        return Failed("rejected")
 
 
 class Fetch(ApiCase):

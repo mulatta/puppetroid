@@ -16,6 +16,7 @@ from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import Stored
+from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
 
@@ -53,7 +54,7 @@ class Reader(threading.Thread):
 
 def latencies_ms(directory, gap_s=0.0):
     database = Path(directory) / "db"
-    store = Store(database)
+    store = Store(database, SCHEMA)
     for number in range(CHATS):
         store.allow(str(2000 + number))
         store.assign(str(2000 + number), "first")

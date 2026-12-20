@@ -1,8 +1,7 @@
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
 
 ALIAS = re.compile("[a-z][a-z0-9-]{0,31}")
 CLIENT = re.compile("[a-z][a-z0-9-]{0,31}")
@@ -19,13 +18,6 @@ class Message:
     time_ms: int
     is_group: bool
     chat_name: str
-
-
-@dataclass(frozen=True, slots=True)
-class ReplyTarget:
-    session: str
-    key: str
-    action: int
 
 
 class FailureReason(Enum):
@@ -80,7 +72,6 @@ class NotKept:
 @dataclass(frozen=True, slots=True)
 class Parsed:
     messages: tuple[Message, ...] = ()
-    reply: ReplyTarget | None = None
     skipped: tuple[FailureReason, ...] = ()
     truncated: int = 0
     files: Mapping[str, Offered | NotKept] = field(default_factory=dict)
@@ -89,15 +80,6 @@ class Parsed:
 @dataclass(frozen=True, slots=True)
 class ParseFailure:
     reason: FailureReason
-
-
-@dataclass(frozen=True, slots=True)
-class App:
-    name: str
-    title: str
-    parse: Callable[[Mapping[str, object]], Parsed | ParseFailure]
-    kind: Callable[[str], str]
-    truncated: Callable[[str], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,12 +123,6 @@ class ChatSender:
     messages: int
     last_ms: int
     allowed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Cursor:
-    session: str
-    seq: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,34 +171,5 @@ class ReusedKey:
     pass
 
 
-class Outcome(Enum):
-    EXECUTED = "executed"
-    FAILED = "failed"
-    UNKNOWN = "unknown"
-
-
-NOT_CONNECTED = "not_connected"
-SESSION_ENDED = "session_ended"
-NO_REPLY_TARGET = "no_reply_target"
 EXPIRED = "expired"
 CHAT_NOT_ALLOWED = "chat_not_allowed"
-UNSENT = frozenset({NOT_CONNECTED, SESSION_ENDED})
-
-
-@dataclass(frozen=True, slots=True)
-class ReplyResult:
-    outcome: Outcome
-    reason: str | None = None
-
-    def state(self) -> State:
-        if self.outcome is Outcome.FAILED and self.reason in UNSENT:
-            return State.QUEUED
-        return State(self.outcome.value)
-
-
-class OwnerLost(Exception):
-    pass
-
-
-class Owner(Protocol):
-    def reply(self, target: ReplyTarget, text: str) -> ReplyResult: ...

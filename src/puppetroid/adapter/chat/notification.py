@@ -1,10 +1,235 @@
-from collections.abc import Mapping
+import asyncio
+import concurrent.futures
+import contextlib
+import sqlite3
+import threading
+from collections.abc import AsyncGenerator, Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Protocol
 
-from puppetroid.adapter import notifications
-from puppetroid.adapter.chat.model import Missing, NotKept, Offered, ReplyTarget
-from puppetroid.adapter.notifications import Media, Unavailable, mapping, whole
+from puppetroid.adapter import Mismatch, NotSent, Refused, notifications
+from puppetroid.adapter.chat.channel import (
+    Batch,
+    Changed,
+    Connected,
+    Disconnected,
+    Executed,
+    Failed,
+    Link,
+    Lost,
+    News,
+    Open,
+    Ready,
+    Retry,
+    SendResult,
+    Unknown,
+)
+from puppetroid.adapter.chat.model import (
+    AccountMismatch,
+    Kept,
+    Missing,
+    NotKept,
+    Offered,
+    Parsed,
+    ParseFailure,
+    Stored,
+)
+from puppetroid.adapter.chat.status import Finding
+from puppetroid.adapter.chat.store import Schema, Store, Write
+from puppetroid.adapter.notifications import (
+    Dropped,
+    Event,
+    Media,
+    Notifications,
+    Outcome,
+    Posted,
+    Ran,
+    Removed,
+    ReplyTarget,
+    Unavailable,
+    reply_target,
+)
 
-__all__ = ["mapping", "offered_file", "reply_target", "whole"]
+NO_REPLY_TARGET = "no_reply_target"
+NOT_CONNECTED = "not_connected"
+SESSION_ENDED = "session_ended"
+REFUSED = "refused"
+TOO_LONG = "too_long"
+
+TARGETS = """
+CREATE TABLE notification_targets (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    key TEXT NOT NULL,
+    action INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+"""
+
+SCHEMA = Schema(
+    tables=f"""
+CREATE TABLE cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    session TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) STRICT;
+{TARGETS}
+""",
+    waiting=NO_REPLY_TARGET,
+    upgrades=MappingProxyType(
+        {
+            10: f"""
+{TARGETS}
+INSERT INTO notification_targets (chat_id, session, key, action)
+    SELECT chat_id, reply_session, reply_key, reply_action FROM chats
+    WHERE reply_session IS NOT NULL AND reply_key IS NOT NULL
+        AND reply_action IS NOT NULL;
+"""
+        }
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Cursor:
+    session: str
+    seq: int
+
+
+class Source(Protocol):
+    def events(self) -> AsyncGenerator[Event]: ...
+
+    async def ack(self, session: str, seq: int) -> None: ...
+
+    async def report(self, findings: list[Finding]) -> None: ...
+
+    async def reply(self, target: ReplyTarget, text: str) -> Outcome: ...
+
+    async def media(self, posted: Posted, media: Media) -> bytes: ...
+
+
+@dataclass(frozen=True, slots=True)
+class App:
+    name: str
+    title: str
+    parse: Callable[[Mapping[str, object]], Parsed | ParseFailure]
+    kind: Callable[[str], str]
+    truncated: Callable[[str], bool]
+
+    @property
+    def schema(self) -> Schema:
+        return SCHEMA
+
+    def channel(self, link: Link) -> "NotificationChannel":
+        return NotificationChannel(
+            self, Notifications(link.adapter, link.socket, link.retry_s)
+        )
+
+
+class NotificationChannel:
+    def __init__(self, app: App, source: Source) -> None:
+        self._app = app
+        self._source = source
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lost = threading.Event()
+
+    async def receive(self, store: Store) -> AsyncGenerator[News]:
+        self._loop = asyncio.get_running_loop()
+        async with contextlib.aclosing(self._source.events()) as events:
+            async for event in events:
+                match event:
+                    case notifications.Connected():
+                        yield Connected()
+                    case notifications.Ready():
+                        yield Ready()
+                    case notifications.Subscribed():
+                        self._lost = threading.Event()
+                        yield Open(self._lost)
+                    case notifications.Disconnected():
+                        self._lost.set()
+                        yield Disconnected()
+                    case Posted():
+                        yield self._batch(event)
+                    case Removed(session=session, key=key):
+                        yield Changed(_forget(session, key))
+                    case Dropped(count=count):
+                        yield Lost(count)
+
+    async def committed(self, store: Store) -> None:
+        stored = cursor(store)
+        if stored is not None:
+            await self._source.ack(stored.session, stored.seq)
+
+    async def report(self, findings: list[Finding]) -> None:
+        await self._source.report(findings)
+
+    def send(self, store: Store, chat_id: str, text: str) -> SendResult:
+        row = store.db.execute(
+            "SELECT session, key, action FROM notification_targets WHERE chat_id = ?",
+            (chat_id,),
+        ).fetchone()
+        if row is None:
+            return Retry(NO_REPLY_TARGET)
+        if self._loop is None:
+            return Retry(NOT_CONNECTED)
+        target = ReplyTarget(row["session"], row["key"], row["action"])
+        call = self._source.reply(target, text)
+        try:
+            outcome = asyncio.run_coroutine_threadsafe(call, self._loop).result()
+        except NotSent:
+            self._lost.set()
+            return Retry(NOT_CONNECTED)
+        except (ConnectionError, concurrent.futures.CancelledError):
+            self._lost.set()
+            return Unknown()
+        except Refused:
+            return Failed(REFUSED)
+        except ValueError:
+            return Failed(TOO_LONG)
+        match outcome.ran:
+            case Ran.EXECUTED:
+                return Executed()
+            case Ran.UNKNOWN:
+                return Unknown()
+        if outcome.reason == SESSION_ENDED:
+            with store.transaction() as db:
+                db.execute(
+                    "DELETE FROM notification_targets WHERE session = ?",
+                    (target.session,),
+                )
+            return Retry(SESSION_ENDED)
+        if outcome.reason == NOT_CONNECTED:
+            return Retry(NOT_CONNECTED)
+        return Failed(outcome.reason)
+
+    def _batch(self, posted: Posted) -> Batch:
+        parsed = self._app.parse(posted.event)
+
+        async def read(offer: Offered) -> bytes | Missing:
+            media = Media(offer.id, offer.sha256, offer.size, offer.mime)
+            try:
+                return await self._source.media(posted, media)
+            except Refused:
+                return Missing.GONE
+            except Mismatch:
+                return Missing.MISMATCH
+
+        return Batch(parsed, _rows(posted, parsed), read)
+
+
+def record(
+    store: Store,
+    posted: Posted,
+    parsed: Parsed | ParseFailure,
+    files: Mapping[str, Kept | NotKept] = MappingProxyType({}),
+) -> Stored | AccountMismatch | ParseFailure:
+    return store.record(parsed, files, _rows(posted, parsed))
+
+
+def cursor(store: Store) -> Cursor | None:
+    row = store.db.execute("SELECT session, seq FROM cursor").fetchone()
+    return None if row is None else Cursor(row["session"], row["seq"])
 
 
 def offered_file(media: object) -> Offered | NotKept | None:
@@ -18,8 +243,43 @@ def offered_file(media: object) -> Offered | NotKept | None:
     return None
 
 
-def reply_target(event: Mapping[str, object]) -> ReplyTarget | None:
-    target = notifications.reply_target(event)
-    if target is None:
-        return None
-    return ReplyTarget(target.session, target.key, target.action)
+def _rows(posted: Posted, parsed: Parsed | ParseFailure) -> Write:
+    chat_id = (
+        parsed.messages[0].chat_id
+        if isinstance(parsed, Parsed) and parsed.messages
+        else None
+    )
+    target = None if chat_id is None else reply_target(posted.event)
+
+    def write(db: sqlite3.Connection) -> None:
+        db.execute(
+            "INSERT INTO cursor (id, session, seq) VALUES (1, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET session = excluded.session, seq ="
+            " CASE WHEN session = excluded.session"
+            " THEN max(seq, excluded.seq) ELSE excluded.seq END",
+            (posted.session, posted.seq),
+        )
+        if chat_id is None:
+            return
+        if target is None:
+            db.execute("DELETE FROM notification_targets WHERE chat_id = ?", (chat_id,))
+            return
+        db.execute(
+            "INSERT INTO notification_targets (chat_id, session, key, action)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT (chat_id) DO UPDATE SET"
+            " session = excluded.session, key = excluded.key,"
+            " action = excluded.action",
+            (chat_id, target.session, target.key, target.action),
+        )
+
+    return write
+
+
+def _forget(session: str, key: str) -> Write:
+    def write(db: sqlite3.Connection) -> None:
+        db.execute(
+            "DELETE FROM notification_targets WHERE session = ? AND key = ?",
+            (session, key),
+        )
+
+    return write

@@ -13,12 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from puppetroid.adapter.chat.channel import Adapter
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
     ALIAS,
     Access,
-    App,
     Item,
     Kept,
     NotKept,
@@ -49,7 +49,7 @@ type Route = tuple[str, re.Pattern[str], Callable[..., None]]
 @dataclass(frozen=True, slots=True)
 class Api:
     database: Path
-    app: App
+    app: Adapter
     clients: Mapping[str, bytes]
     feed: Feed
     wake: threading.Event
@@ -103,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self) -> None:
         super().setup()
-        self.store = Store(self.api.database)
+        self.store = Store(self.api.database, self.api.app.schema)
 
     def finish(self) -> None:
         self.store.close()
@@ -420,7 +420,7 @@ def _file(stored: StoredMessage) -> Body | None:
     return None
 
 
-def _event(app: App, stored: StoredMessage) -> bytes:
+def _event(app: Adapter, stored: StoredMessage) -> bytes:
     message = stored.message
     data = {
         "seq": stored.seq,
