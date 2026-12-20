@@ -40,7 +40,7 @@ the owner's existing ops and the conversation API's wire format unchanged.
 | S3 | puppetroid-adapters | Build KakaoTalk on the chat core | S2 |
 | S4 | dots | Run the thin KakaoTalk adapter on pint | S3 |
 | S5 | puppetroid | SMS ops in the companion and the owner, and `adapter.sms` | |
-| S6 | puppetroid | The SMS chat channel and `puppetroid-sms` | S2, S5 |
+| S6 | puppetroid | The SMS chat channel and `puppetroid-sms` | S2, S5, A1–A4 |
 | S7 | dots | Run the SMS adapter on pint | S4, S6 |
 
 S1, S2 and S5 branch from trunk. S5 waits for nothing and runs beside S1 to
@@ -224,12 +224,15 @@ only reads a verification code uses it alone.
 
 ## S6: the SMS chat channel and `puppetroid-sms`
 
-`chat.sms` is layer 2 glue on `adapter.sms`. A chat is the SMS store's `thread_id`. A sender key is the address in
-E.164. A message ID is `sms:<id>` or `mms:<id>`. The channel's cursor is the
-pair of last ids, kept in its own table. A send goes to the thread's address;
-a thread with more than one address is read-only in this plan. The channel
-backfills the store from the oldest row on first start, so nothing that the
-phone keeps is lost while the adapter was down.
+`chat.sms` is layer 2 glue on `adapter.sms`. A chat is the other party's
+number in E.164; a chat with several numbers uses the sorted numbers joined
+and is read-only in this plan. A sender key is the number. A message ID is
+`sms:<id>` or `mms:<id>`. The channel's cursor is the pair of last ids, kept
+in its own table. A number that never wrote can be allowed with `chats allow`
+before the first send. The channel backfills the store from the oldest row on
+first start, so nothing that the phone keeps is lost while the adapter was
+down. S6 waits for A1 to A4 of [audit-plan.md](audit-plan.md), so that its
+sends are audited from the first.
 
 - [ ] Depends on: S2 and S5.
 - [ ] Edits: `chat/sms.py`, its tests, `nix/package.nix` for a `puppetroid-sms`
