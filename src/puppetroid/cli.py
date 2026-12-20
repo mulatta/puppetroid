@@ -2,9 +2,12 @@ import argparse
 import asyncio
 import json
 import os
+import socket
+import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import IO, Any
 
 from .adb import Adb, connect
 from .config import ConfigError, parse_config
@@ -146,6 +149,61 @@ def _serve(args: argparse.Namespace) -> int:
     )
 
 
+def _ran(result: dict[str, Any]) -> int:
+    sys.stdout.write(result["stdout"])
+    sys.stderr.write(result["stderr"])
+    return result["status"]
+
+
+def _exchange(path: Path, request: object) -> dict[str, Any]:
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.connect(str(path))
+        with connection.makefile("rw") as stream:
+            stream.write(json.dumps(request) + "\n")
+            stream.flush()
+            return json.loads(stream.readline())
+
+
+def _shell(args: argparse.Namespace) -> int:
+    request = {
+        "id": 1,
+        "op": "phone.shell",
+        "args": {"device": args.device, "argv": args.argv},
+    }
+    response = _exchange(args.socket, request)
+    if not response["ok"]:
+        print(f"puppetroid: {response['error']}", file=sys.stderr)
+        return ERROR
+    return _ran(response["result"])
+
+
+def relay(program: list[str], requests: IO[str], answers: IO[str]) -> None:
+    argv = json.loads(requests.readline() or "null")
+    if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+        result = {"status": ERROR, "stdout": "", "stderr": "puppetroid: bad request\n"}
+    else:
+        ran = subprocess.run(
+            [*program, *argv],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        result = {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+    answers.write(json.dumps(result) + "\n")
+    answers.flush()
+
+
+def _relay(args: argparse.Namespace) -> int:
+    relay(args.program, sys.stdin, sys.stdout)
+    return NO_DIFF
+
+
+def _call(args: argparse.Namespace) -> int:
+    return _ran(_exchange(args.socket, args.argv))
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--config")
@@ -170,6 +228,32 @@ def _parser() -> argparse.ArgumentParser:
         "--adapters-group", help="the group whose members may open owner.sock"
     )
     serve_parser.set_defaults(run=_serve, direct=True)
+    phone = commands.add_parser("phone", help="work on a phone through the owner")
+    phone.add_argument("device")
+    actions = phone.add_subparsers(dest="action", required=True)
+    shell = actions.add_parser(
+        "shell",
+        help="run one command in the phone's shell, recorded in the audit",
+    )
+    shell.add_argument("--socket", type=Path, default=OWNER_SOCKET)
+    shell.add_argument("argv", nargs="+", help="the command, after --")
+    shell.set_defaults(run=_shell, direct=True)
+    adapter_cli = commands.add_parser(
+        "adapter-cli", help="run an adapter's CLI as its user for an operator"
+    ).add_subparsers(dest="action", required=True)
+    serve_cli = adapter_cli.add_parser(
+        "serve",
+        help="read the arguments from stdin, run the program with them, and"
+        " write its output and exit status to stdout",
+    )
+    serve_cli.add_argument("program", nargs="+")
+    serve_cli.set_defaults(run=_relay, direct=True)
+    call = adapter_cli.add_parser(
+        "call", help="send the arguments to the socket and print what comes back"
+    )
+    call.add_argument("socket", type=Path)
+    call.add_argument("argv", nargs="+", help="the arguments, after --")
+    call.set_defaults(run=_call, direct=True)
     return parser
 
 

@@ -15,6 +15,7 @@ from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
 from recorded import Recorded
 
+from puppetroid import cli
 from puppetroid import socket as socket_module
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -29,7 +30,7 @@ CONFIG = {
 }
 
 
-class Shell(unittest.IsolatedAsyncioTestCase):
+class Operated(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
@@ -78,6 +79,8 @@ class Shell(unittest.IsolatedAsyncioTestCase):
     def maintenance(self) -> list[dict[str, Any]]:
         return self.recorded.records("maintenance")
 
+
+class Shell(Operated):
     async def test_an_operator_gets_the_output_and_the_exit_status(self):
         self.answer = subprocess.CompletedProcess(SDK, 3, "35\n", "a warning\n")
         response = await self.shell_as("alice", device="phone", argv=SDK)
@@ -105,7 +108,7 @@ class Shell(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ran, [])
 
     async def test_the_record_holds_the_command_and_not_the_output(self):
-        self.answer = subprocess.CompletedProcess(SDK, 0, "35\n", "a warning\n")
+        self.answer = subprocess.CompletedProcess(SDK, 0, "an output\n", "a warning\n")
         await self.shell_as("alice", device="phone", argv=SDK)
         await self.owner.settle()
         self.assertEqual(len(self.recorded.lines), 1)
@@ -120,7 +123,7 @@ class Shell(unittest.IsolatedAsyncioTestCase):
                 "result": "exit 0",
             },
         )
-        self.assertNotIn("35", json.dumps(record))
+        self.assertNotIn("an output", json.dumps(record))
         self.assertNotIn("a warning", json.dumps(record))
 
     async def test_a_refused_shell_is_a_maintenance_record_with_its_error(self):
@@ -144,6 +147,30 @@ class Shell(unittest.IsolatedAsyncioTestCase):
                 response = await self.shell_as("alice", **args)
                 self.assertFalse(response["ok"])
         self.assertEqual(self.ran, [])
+
+
+class Command(Operated):
+    async def command(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        self.users.connect_as("alice")
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = await asyncio.to_thread(
+                cli.main,
+                ["phone", *argv[:1], "shell", "--socket", str(self.socket)]
+                + list(argv[1:]),
+            )
+        return status, out.getvalue(), err.getvalue()
+
+    async def test_the_command_prints_the_output_and_exits_with_its_status(self):
+        self.answer = subprocess.CompletedProcess(SDK, 3, "35\n", "a warning\n")
+        ran = await self.command("phone", "--", "ls", "-l", "/sdcard")
+        self.assertEqual(ran, (3, "35\n", "a warning\n"))
+        self.assertEqual(self.ran, [("phone", ["ls", "-l", "/sdcard"])])
+
+    async def test_a_refusal_is_one_line_and_exit_1(self):
+        status, out, err = await self.command("other", "--", *SDK)
+        self.assertEqual((status, out), (cli.ERROR, ""))
+        self.assertIn("'other' is not declared", err)
 
 
 if __name__ == "__main__":
