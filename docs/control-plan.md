@@ -57,13 +57,13 @@ R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
 
 ## R0: every operator command through the owner
 
-- [ ] CLI-only ops `device.observe`, `device.plan` and `device.reconcile`;
+- [x] CLI-only ops `device.observe`, `device.plan` and `device.reconcile`;
       `observe`, `plan` and `apply` use them, and `--direct` runs only while the
       owner is stopped.
-- [ ] A reconcile asked for and the periodic one never run at once on a
+- [x] A reconcile asked for and the periodic one never run at once on a
       device.
-- [ ] `phone.shell` renamed `device.shell`, the old name accepted.
-- [ ] Help for every command and option; `adapter-cli` hidden; adapter
+- [x] `phone.shell` renamed `device.shell`, the old name accepted.
+- [x] Help for every command and option; `adapter-cli` hidden; adapter
       wrappers found on `PATH` listed; an adapter named like a built-in command
       refused by the module.
 
