@@ -1,17 +1,21 @@
 import argparse
 import asyncio
+import code
 import getpass
 import json
+import linecache
 import os
 import re
 import socket
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import IO, Any
 
+from . import adapter
 from .adapter import COMMAND_FD
 from .adb import Adb, connect
 from .config import ConfigError, only_device, parse_config
@@ -19,6 +23,7 @@ from .hosts import Host, hosts_path, load_hosts, over_ssh
 from .model import Desired, Finding, Package
 from .owner import serve
 from .reconcile import CommandFailed, plan, reconcile, snapshot
+from .script import leased
 from .socket import MAX_STDIN, PROTOCOL, peer_uid
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
@@ -200,16 +205,29 @@ def _exchange(
     raise OSError(f"the owner at {path} closed the connection")
 
 
-def _script() -> str | None:
-    if sys.stdin.isatty():
-        return None
-    given = sys.stdin.buffer.read(MAX_STDIN + 1)
+def _typed(what: str, given: bytes) -> str | None:
     if len(given) > MAX_STDIN:
-        raise ValueError(f"shell: the input is over {MAX_STDIN} bytes")
+        raise ValueError(f"{what} is over {MAX_STDIN} bytes")
     try:
         return given.decode() or None
     except UnicodeDecodeError:
-        raise ValueError("shell: the input is not UTF-8") from None
+        raise ValueError(f"{what} is not UTF-8") from None
+
+
+def _piped(what: str) -> str | None:
+    if sys.stdin.isatty():
+        return None
+    return _typed(what, sys.stdin.buffer.read(MAX_STDIN + 1))
+
+
+def _script(args: argparse.Namespace) -> str | None:
+    what = "run: the script"
+    if args.code is not None:
+        return _typed(what, args.code.encode())
+    if args.file is not None:
+        with args.file.open("rb") as file:
+            return _typed(what, file.read(MAX_STDIN + 1))
+    return _piped(what)
 
 
 def _shell(args: argparse.Namespace) -> int:
@@ -220,6 +238,29 @@ def _shell(args: argparse.Namespace) -> int:
     if not response["ok"]:
         raise Refused(response["error"])
     return _ran(response["result"])
+
+
+class _Script(code.InteractiveInterpreter):
+    failed = False
+
+    def showtraceback(self) -> None:
+        self.failed = True
+        super().showtraceback()
+
+
+def _run(args: argparse.Namespace) -> int:
+    name = "<run>" if args.file is None else str(args.file)
+    lines = args.script.splitlines(keepends=True)
+    linecache.cache[name] = (len(args.script), None, lines, name)
+    try:
+        compiled = compile(args.script, name, "exec")
+    except SyntaxError as e:
+        traceback.print_exception(e, limit=0)
+        return ERROR
+    with leased(args.socket, PROTOCOL, args.device, args.script) as device:
+        script = _Script({"__name__": "__main__", "d": device})
+        script.runcode(compiled)
+    return ERROR if script.failed else NO_DIFF
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -320,6 +361,36 @@ SHELL_USAGE = """\
 puppetroid shell [--socket SOCKET] [device] -- argv ...
        puppetroid shell [--socket SOCKET] [device] < script
        puppetroid shell [--socket SOCKET] [device] -- argv ... < input"""
+
+RUN_USAGE = """\
+puppetroid run [--socket SOCKET] [device] -c CODE
+       puppetroid run [--socket SOCKET] [device] -f FILE
+       puppetroid run [--socket SOCKET] [device] < script"""
+
+RUN_FUNCTIONS = """\
+The script is Python, and d is the phone. The run holds one lease of the
+device, and each function sends one op to the owner. The audit keeps the
+script and each op. A function that fails stops the script: the lease closes
+and the exit status is 1. A function waits for nothing, so wait before a tap
+on a screen that still loads.
+
+  d.app_start(package_name)    start the app's launcher activity
+  d.press(key)                 press home, back or enter
+  d.click(x, y)                tap a point, in pixels
+  d.long_click(x, y)           hold a point for 1 second
+  d.swipe(fx, fy, tx, ty, duration=0.275)
+  d.nodes(all=False)           read the screen: a list of nodes
+
+  d(text=..., description=..., resourceId=..., className=...,
+    packageName=..., instance=...) names a node, and it has:
+
+  .click()  .long_click()      tap the centre of the one node that matches
+  .set_text(text)              replace the text of a field
+  .wait(timeout=10)            wait until a node matches; false when none did
+  .wait_gone(timeout=10)       wait until no node matches
+  .exists  .count  .get_text() read the matches once
+  .nodes(all=False)            read the nodes under the matches
+  .child(text=..., ...)        name a node under this one"""
 
 
 def _wrappers(builtins: frozenset[str]) -> list[str]:
@@ -457,6 +528,21 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
     shell.add_argument("device", nargs="?", help=device_help)
     shell.set_defaults(run=_shell)
+    run = command(
+        "run",
+        "run a Python script whose functions drive the phone's screen",
+        usage=RUN_USAGE,
+        epilog=RUN_FUNCTIONS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    run.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    run.add_argument("device", nargs="?", help=device_help)
+    source = run.add_mutually_exclusive_group()
+    source.add_argument("-c", dest="code", metavar="CODE", help="the script itself")
+    source.add_argument(
+        "-f", dest="file", metavar="FILE", type=Path, help="a file with the script"
+    )
+    run.set_defaults(run=_run)
     audit = command(
         "audit", "check the audit's hash chain and find its records"
     ).add_subparsers(dest="action", required=True, metavar="ACTION")
@@ -552,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         given = None
         if args.run is _shell:
-            args.stdin = _script()
+            args.stdin = _piped("shell: the input")
             if not command and args.stdin is None:
                 parser.error(
                     "shell: give the command after --, or a script on standard"
@@ -560,6 +646,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
             args.argv = command or ["sh"]
             given = (args.stdin or "").encode()
+        if args.run is _run:
+            args.script = _script(args)
+            if args.script is None:
+                parser.error(
+                    "run: give the script with -c, in a file with -f, or on"
+                    " standard input, as in puppetroid run < tap.py"
+                )
+            given = args.script.encode()
+            argv = ["run"]
+            if args.socket != OWNER_SOCKET:
+                argv += ["--socket", str(args.socket)]
+            if args.device is not None:
+                argv.append(args.device)
         if args.run is _find:
             args.value = _value()
             given = f"{args.value}\n".encode()
@@ -567,6 +666,13 @@ def main(argv: list[str] | None = None) -> int:
         if host is not None:
             return _forward(host, argv, given)
         return args.run(args)
-    except (ConfigError, CommandFailed, OSError, ValueError, Refused) as e:
+    except (
+        ConfigError,
+        CommandFailed,
+        OSError,
+        ValueError,
+        Refused,
+        adapter.Refused,
+    ) as e:
         print(f"puppetroid: {e}", file=sys.stderr)
         return ERROR

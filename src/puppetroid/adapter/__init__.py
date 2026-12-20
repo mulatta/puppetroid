@@ -33,8 +33,14 @@ class NotSent(ConnectionError):
 
 
 class Connection:
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        protocol: int | None = None,
+    ):
         self.device: str | None = None
+        self._protocol = protocol
         self._writer = writer
         self._ids = itertools.count(1)
         self._responses: dict[int, asyncio.Future[Message]] = {}
@@ -82,6 +88,8 @@ class Connection:
         request = {"id": id, "op": op, "args": args}
         if ref is not None:
             request["ref"] = ref
+        if self._protocol is not None:
+            request["protocol"] = self._protocol
         line = json.dumps(request, ensure_ascii=False).encode()
         if len(line) > MAX_REQUEST:
             raise ValueError(

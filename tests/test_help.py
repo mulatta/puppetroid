@@ -9,7 +9,7 @@ from test_hosts import Forwarded
 
 from puppetroid import cli
 
-SHOWN = ("observe", "plan", "apply", "serve", "shell", "audit")
+SHOWN = ("observe", "plan", "apply", "serve", "shell", "run", "audit")
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:
@@ -63,6 +63,16 @@ class Help(Forwarded):
         self.assertRegex(usage, r"< script\n")
         self.assertRegex(usage, r"-- argv \.\.\. < input")
 
+    def test_run_usage_shows_one_line_a_file_and_a_script(self):
+        ran = self.run_cli("run", "--help")
+        usage = ran.stdout.split("\n\n")[0]
+        self.assertRegex(usage, r"-c CODE\n")
+        self.assertRegex(usage, r"-f FILE\n")
+        self.assertRegex(usage, r"< script")
+        for function in ("d.app_start", "d.press", "d.nodes", ".click()", ".wait("):
+            with self.subTest(function=function):
+                self.assertIn(function, ran.stdout)
+
     def test_a_name_that_is_no_command_lists_the_commands(self):
         ran = self.run_cli("missing")
         self.assertEqual(ran.returncode, cli.ERROR)
@@ -99,7 +109,7 @@ class Options(unittest.TestCase):
 
     def test_the_device_argument_says_when_it_may_be_left_out(self):
         parser, _, _ = cli._parser()
-        for name in ("observe", "plan", "apply", "shell"):
+        for name in ("observe", "plan", "apply", "shell", "run"):
             [device] = [
                 a
                 for a in _options(_subparsers(parser).choices[name])
