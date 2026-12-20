@@ -163,7 +163,11 @@ class Link(unittest.IsolatedAsyncioTestCase):
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
         self.enterContext(
-            mock.patch.object(companion.secrets, "token_hex", return_value=SECRET)
+            mock.patch.object(
+                companion.secrets,
+                "token_hex",
+                side_effect=lambda n: SECRET if n == 16 else "0a1b2c3d",
+            )
         )
         credentials(self, {"serial-phone": SERIAL})
         client = socket.socket(socket.AF_UNIX)
@@ -185,7 +189,7 @@ class Link(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(commands[3], ["reverse", "--remove", hidden])
         data = written()
         self.assertIn(b"broadcast", data)
-        for value in (TOKEN, SECRET, SERIAL):
+        for value in (TOKEN, SECRET, SECRET[:8], SERIAL):
             self.assertNotIn(value.encode(), data)
 
 

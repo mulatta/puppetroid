@@ -568,7 +568,7 @@ async def open_companion(name: str, token: str) -> socket.socket:
     address = f"localabstract:{NAME}{secret}"
     directory = Path(os.environ["RUNTIME_DIRECTORY"]) / "companion"
     directory.mkdir(mode=0o700, exist_ok=True)
-    path = directory / f"{secret[:8]}.sock"
+    path = directory / f"{secrets.token_hex(4)}.sock"
     listener = socket.socket(socket.AF_UNIX)
     try:
         listener.bind(str(path))
