@@ -91,6 +91,37 @@ class StoredMessage:
     chat_alias: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Client:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Operator:
+    pass
+
+
+type Scope = Client | Operator
+
+
+@dataclass(frozen=True, slots=True)
+class Arrived:
+    after: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Query:
+    order: Arrived
+    limit: int = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    messages: tuple[StoredMessage, ...]
+    more: bool
+    position: int
+
+
 class Access(Enum):
     DENIED = "denied"
     ALLOWED = "allowed"

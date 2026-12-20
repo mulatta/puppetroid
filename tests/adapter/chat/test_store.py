@@ -7,14 +7,17 @@ from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
     Access,
     AccountMismatch,
+    Arrived,
     Chat,
     ChatSender,
+    Client,
     Item,
     Kept,
     Message,
     Missing,
     NotKept,
     Parsed,
+    Query,
     State,
     Stored,
 )
@@ -237,6 +240,11 @@ INSERT INTO outbox (
 """
 
 
+def arrived(store, client, after=0, limit=100):
+    found = store.find(Client(client), Query(Arrived(after), limit=limit))
+    return list(found.messages)
+
+
 def message(message_id, chat_id="2002", account_id="1001", **more):
     fields = {
         "chat_id": chat_id,
@@ -341,7 +349,7 @@ class OldLayout(StoreCase):
                 Chat("2003", "Invented Group", True, Access.RESTRICTED),
             ],
         )
-        served = self.store.allowed_after(CLIENT, 0, 100)
+        served = arrived(self.store, CLIENT)
         self.assertEqual(
             [(s.seq, s.message.message_id, s.file, s.chat_alias) for s in served],
             [
@@ -423,7 +431,7 @@ class TenthLayout(StoreCase):
             [("2002", True), ("2004", True)],
         )
         self.assertEqual(
-            [s.message.message_id for s in self.store.allowed_after(CLIENT, 0, 10)],
+            [s.message.message_id for s in arrived(self.store, CLIENT, 0, 10)],
             ["3001", "3003"],
         )
 
@@ -530,8 +538,7 @@ class Chats(StoreCase):
 class Served(StoreCase):
     def served(self, after=0):
         return [
-            stored.message.message_id
-            for stored in self.store.allowed_after(CLIENT, after, 100)
+            stored.message.message_id for stored in arrived(self.store, CLIENT, after)
         ]
 
     def test_message_from_before_its_chat_was_allowed_is_never_served(self):
@@ -727,10 +734,7 @@ class SendersCase(StoreCase):
         return recorded.new[0].seq
 
     def served(self):
-        return [
-            stored.message.message_id
-            for stored in self.store.allowed_after(CLIENT, 0, 100)
-        ]
+        return [stored.message.message_id for stored in arrived(self.store, CLIENT)]
 
     def access(self, chat_id="2002"):
         chat = self.store.chat(chat_id)
@@ -1021,7 +1025,7 @@ class Aliases(SendersCase):
         self.store.allow("2002")
         self.say(1, "3001", "key-a")
         self.assertEqual(
-            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            [stored.chat_alias for stored in arrived(self.store, CLIENT)],
             [None],
         )
         self.store.set_alias("2002", "invented-alias")
@@ -1029,7 +1033,7 @@ class Aliases(SendersCase):
         assert isinstance(recorded, Stored)
         self.assertEqual(recorded.new[0].chat_alias, "invented-alias")
         self.assertEqual(
-            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            [stored.chat_alias for stored in arrived(self.store, CLIENT)],
             ["invented-alias"] * 2,
         )
 
@@ -1137,7 +1141,7 @@ class ServedToClients(SendersCase):
     chats = ()
 
     def served(self, client=CLIENT):
-        stored = self.store.allowed_after(client, 0, 100)
+        stored = arrived(self.store, client)
         return [s.message.message_id for s in stored]
 
     def test_latest_message_is_the_last_one_that_the_client_is_served(self):

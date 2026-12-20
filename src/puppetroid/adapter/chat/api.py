@@ -20,9 +20,12 @@ from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
     Access,
+    Arrived,
+    Client,
     Item,
     Kept,
     NotKept,
+    Query,
     ReusedKey,
     StoredMessage,
 )
@@ -212,7 +215,9 @@ def stream_events(handler: Handler) -> None:
 
 def _events_after(handler: Handler, seq: int) -> list[tuple[int, bytes]]:
     api = handler.api
-    messages = handler.store.allowed_after(handler.client, seq, BATCH)
+    messages = handler.store.find(
+        Client(handler.client), Query(Arrived(seq), limit=BATCH)
+    ).messages
     items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
     complete_to = min(
         (batch[-1].seq for batch in (messages, items) if len(batch) == BATCH),

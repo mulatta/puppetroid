@@ -11,14 +11,20 @@ from puppetroid.adapter.chat.model import (
     Access,
     AccountMismatch,
     AllowedChat,
+    Arrived,
     Chat,
     ChatSender,
+    Client,
     Kept,
     Message,
     Missing,
     NotKept,
+    Operator,
+    Page,
     Parsed,
     ParseFailure,
+    Query,
+    Scope,
     State,
     Stored,
     StoredMessage,
@@ -309,13 +315,23 @@ class Store:
         )
         return [_stored(row) for row in rows]
 
-    def allowed_after(self, client: str, seq: int, limit: int) -> list[StoredMessage]:
+    def find(self, scope: Scope, query: Query) -> Page:
+        where, given = _within(scope)
+        match query.order:
+            case Arrived(after=after):
+                where.append("m.seq > :after")
+                given["after"] = after
+                order = "m.seq"
         rows = self.db.execute(
-            f"{MESSAGES} WHERE m.seq > :seq AND {SERVED_TO}"
-            " ORDER BY m.seq LIMIT :limit",
-            {"client": client, "seq": seq, "limit": limit},
+            f"{MESSAGES} WHERE {' AND '.join(where)} ORDER BY {order} LIMIT :limit",
+            given | {"limit": query.limit + 1},
+        ).fetchall()
+        messages = tuple(_stored(row) for row in rows[: query.limit])
+        return Page(
+            messages,
+            len(rows) > query.limit,
+            messages[-1].seq if messages else after,
         )
-        return [_stored(row) for row in rows]
 
     def known(self, chat_id: str, message_ids: Collection[str]) -> set[str]:
         rows = self.db.execute(
@@ -535,6 +551,14 @@ class Store:
     def halted(self) -> bool:
         row = self.db.execute("SELECT mismatch FROM account").fetchone()
         return row is not None and bool(row["mismatch"])
+
+
+def _within(scope: Scope) -> tuple[list[str], dict[str, object]]:
+    match scope:
+        case Client(name=name):
+            return [SERVED_TO], {"client": name}
+        case Operator():
+            return [], {}
 
 
 def fail_unserved(db: sqlite3.Connection) -> None:
