@@ -17,7 +17,7 @@ from puppetroid.adapter.chat import api
 from puppetroid.adapter.chat.channel import Adapter, Link
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
-from puppetroid.adapter.chat.model import ALIAS, CLIENT, Access, ChatSender
+from puppetroid.adapter.chat.model import ALIAS, CHAT_ID, CLIENT, Access, ChatSender
 from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, held
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
@@ -57,7 +57,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     commands = root.add_subparsers(dest="command", required=True)
     serve = commands.add_parser(
-        "serve", help="read the owner's notifications, send replies, serve the API"
+        "serve", help="receive messages through the owner, send replies, serve the API"
     )
     serve.add_argument(
         "--listen",
@@ -289,8 +289,8 @@ def _allow(store: Store, chat_id: str, starts: list[str], everyone: bool) -> int
     store.allow(chat_id)
     if chat is None:
         print(
-            "this chat has posted no notification yet,"
-            " so check the ID with `chats list` once it has",
+            "no message has arrived in this chat yet,"
+            " so check the ID with `chats list` once one has",
             file=sys.stderr,
         )
     return 0
@@ -325,8 +325,8 @@ def _deny(store: Store, chat_id: str, starts: list[str]) -> int:
 def _name(store: Store, chat_id: str, alias: str | None) -> int:
     if store.chat(chat_id) is None:
         print(
-            "this chat has posted no notification yet, so it takes no alias."
-            " `chats list` prints the chats that have.",
+            "no message has arrived in this chat yet, so it takes no alias."
+            " `chats list` prints the chats that have one.",
             file=sys.stderr,
         )
         return 1
@@ -403,7 +403,7 @@ def _reset(state_dir: Path, schema: Schema) -> int:
             return 1
         store = Store(database(state_dir), schema)
         try:
-            allowed = sorted(store.allowlist(), key=int)
+            allowed = sorted(store.allowlist(), key=_order)
             store.reset()
         finally:
             store.close()
@@ -490,7 +490,7 @@ def _list(store: Store) -> None:
     known = {chat.chat_id: chat for chat in store.chats()}
     allowed = store.allowlist()
     assigned = store.assigned()
-    for chat_id in sorted(known.keys() | allowed | assigned.keys(), key=int):
+    for chat_id in sorted(known.keys() | allowed | assigned.keys(), key=_order):
         chat = known.get(chat_id)
         if chat is not None:
             state = chat.access
@@ -596,6 +596,12 @@ def _client(value: str) -> str:
 
 
 def _chat_id(value: str) -> str:
-    if not value.isascii() or not value.isdigit():
-        raise argparse.ArgumentTypeError("a chat ID is a number")
+    if not CHAT_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            "a chat ID is a number, which may start with +, or several joined by commas"
+        )
     return value
+
+
+def _order(chat_id: str) -> tuple[int, str]:
+    return len(chat_id), chat_id

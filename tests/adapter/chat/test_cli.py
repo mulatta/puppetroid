@@ -80,15 +80,28 @@ class Chats(ChatsCase):
     def test_chat_can_be_allowed_before_its_first_notification(self):
         code, out, err = self.run_chats("allow", "2004")
         self.assertEqual((code, out), (0, ""))
-        self.assertIn("no notification", err)
+        self.assertIn("no message", err)
         self.assertEqual(self.rows(), [["2004", "allowed", "unknown", "-", "-", ""]])
 
     def test_chat_id_that_is_no_number_is_refused(self):
-        for word in ("allow", "deny"):
-            with self.subTest(word=word), self.assertRaises(SystemExit) as exit:
-                self.run_chats(word, "Invented Chat")
-            self.assertEqual(exit.exception.code, 2)
+        for chat_id in ("Invented Chat", "+", "82+10", "+821000000001,", ",5550100"):
+            for word in ("allow", "deny"):
+                with (
+                    self.subTest(chat_id=chat_id, word=word),
+                    self.assertRaises(SystemExit) as exit,
+                ):
+                    self.run_chats(word, chat_id)
+                self.assertEqual(exit.exception.code, 2)
         self.assertEqual(self.rows(), [])
+
+    def test_chat_id_may_be_a_phone_number_or_several(self):
+        for chat_id in ("+821000000001,+821000000002", "+821000000001", "5550100"):
+            with self.subTest(chat_id=chat_id):
+                self.assertEqual(self.run_chats("allow", chat_id)[0], 0)
+        self.assertEqual(
+            [row[0] for row in self.rows()],
+            ["5550100", "+821000000001", "+821000000001,+821000000002"],
+        )
 
 
 class Aliases(ChatsCase):
@@ -117,7 +130,7 @@ class Aliases(ChatsCase):
             with self.subTest(words=words):
                 code, out, err = self.run_chats("alias", "2004", *words)
                 self.assertEqual((code, out), (1, ""))
-                self.assertIn("no notification", err)
+                self.assertIn("no message", err)
         self.assertEqual(self.rows(), [])
 
     def test_alias_that_could_be_a_chat_id_is_refused(self):

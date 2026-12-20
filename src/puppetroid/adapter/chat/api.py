@@ -18,6 +18,7 @@ from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
     ALIAS,
+    CHAT_ID,
     Access,
     Item,
     Kept,
@@ -381,7 +382,7 @@ ROUTES: list[Route] = [
     ("GET", re.compile(r"/v1/messages/(\d{1,18})"), show_message),
     ("GET", re.compile(r"/v1/files/(\d{1,18})"), send_file),
     ("GET", re.compile(r"/v1/chats"), list_chats),
-    ("GET", re.compile(rf"/v1/chats/(\d+|{ALIAS.pattern})"), show_chat),
+    ("GET", re.compile(rf"/v1/chats/({CHAT_ID.pattern}|{ALIAS.pattern})"), show_chat),
 ]
 
 

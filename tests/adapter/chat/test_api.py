@@ -247,6 +247,14 @@ class Allowed(ApiCase):
                 self.assertEqual((status, answer), (403, {"error": "chat_not_allowed"}))
         self.assertEqual(self.outbox(), 0)
 
+    def test_chat_named_by_a_phone_number_is_found(self):
+        for chat_id in ("+821000000001", "+821000000001,+821000000002"):
+            self.store.assign(chat_id, CLIENT)
+            self.notify(chat_id)
+            with self.subTest(chat_id=chat_id):
+                status, answer = self.request("GET", f"/v1/chats/{chat_id}")
+                self.assertEqual((status, answer["chat_id"]), (200, chat_id))
+
     def test_chat_that_is_not_allowed_is_not_found(self):
         self.notify("2003", allow=False)
         status, answer = self.request("GET", "/v1/chats/2003")
