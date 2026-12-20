@@ -345,6 +345,7 @@ def posted(
     media: Message | None = None,
     sender_key: str | None = "invented-sender",
     is_group: bool = False,
+    time: int | None = None,
 ) -> Message:
     extras = {} if message_id is None else {ID: message_id}
     return {
@@ -359,7 +360,7 @@ def posted(
         "messages": [
             {
                 "text": text,
-                "time": seq,
+                "time": seq if time is None else time,
                 "sender": "Invented Sender",
                 "sender_key": sender_key,
                 "extras": extras,

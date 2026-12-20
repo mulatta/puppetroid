@@ -198,6 +198,7 @@ class Token(ApiCase):
             ("GET", "/v1/health", None),
             ("GET", "/v1/chats/2002", None),
             ("GET", "/v1/messages/1", None),
+            ("GET", "/v1/messages", None),
             ("GET", "/v1/files/1", None),
             ("GET", "/v1/unknown", None),
             (
@@ -976,7 +977,7 @@ class Routes(ApiCase):
                 self.assertEqual(self.request("GET", path)[0], 404)
 
     def test_wrong_method_is_refused(self):
-        self.assertEqual(self.request("GET", "/v1/messages")[0], 405)
+        self.assertEqual(self.request("POST", "/v1/files/1", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/events?after=0", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/chats", {})[0], 405)
         self.assertEqual(self.request("POST", "/v1/health", {})[0], 405)

@@ -105,13 +105,30 @@ type Scope = Client | Operator
 
 
 @dataclass(frozen=True, slots=True)
+class Cursor:
+    time_ms: int
+    seq: int
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
+class Newest:
+    before: Cursor | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Arrived:
     after: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class Query:
-    order: Arrived
+    order: Newest | Arrived = Newest()
+    chat: str | None = None
+    sender: str | None = None
+    since_ms: int | None = None
+    until_ms: int | None = None
+    text: str | None = None
     limit: int = 50
 
 

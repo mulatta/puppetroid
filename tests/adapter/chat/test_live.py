@@ -154,6 +154,31 @@ class Declared(LiveCase):
         self.assertEqual(self.in_store(Store.assigned), {"2002": "gone"})
 
 
+class Journal(LiveCase):
+    async def test_lookup_reaches_the_journal_without_its_text(self):
+        async with asyncio.timeout(WAIT):
+            adapter = await self.start_adapter(stderr=asyncio.subprocess.PIPE)
+            self.owner.post(posted(1, 3001, text="invented secret"))
+            found = []
+            while not found:
+                try:
+                    found = (
+                        await asyncio.to_thread(
+                            self.request, "GET", "/v1/messages?q=secret"
+                        )
+                    )["messages"]
+                except ConnectionRefusedError:
+                    await asyncio.sleep(0.01)
+            adapter.terminate()
+            said = (await adapter.stderr.read()).decode()
+        self.assertEqual(found[0]["text"], "invented secret")
+        self.assertEqual(
+            [line for line in said.splitlines() if "lookup" in line][-1],
+            "INFO: lookup by client first: every chat, 1 message(s)",
+        )
+        self.assertNotIn("secret", said)
+
+
 class Kill(LiveCase):
     def notification(self, number):
         return posted(number, 3000 + number, text=f"invented {number}")

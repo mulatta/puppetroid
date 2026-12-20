@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -11,6 +12,7 @@ from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import MappingProxyType
 from urllib.parse import parse_qs, urlsplit
 
 from puppetroid.adapter.chat.channel import Adapter
@@ -22,8 +24,10 @@ from puppetroid.adapter.chat.model import (
     Access,
     Arrived,
     Client,
+    Cursor,
     Item,
     Kept,
+    Newest,
     NotKept,
     Query,
     ReusedKey,
@@ -44,6 +48,10 @@ from puppetroid.adapter.chat.store import Store
 MAX_BODY = 65536
 MAX_DISCARDED = 16 * MAX_BODY
 BATCH = 500
+PAGE = 50
+MAX_PAGE = 500
+MAX_DIGITS = 18
+MAX_INTEGER = 2**63
 HASH_PREFIX = "sha256:"
 
 type Body = dict[str, object]
@@ -172,11 +180,22 @@ class Handler(BaseHTTPRequestHandler):
             raise Refusal(HTTPStatus.UNAUTHORIZED, "unauthorized")
         return known[0]
 
-    def send_json(self, status: HTTPStatus, body: Body) -> None:
+    def given(self) -> dict[str, str]:
+        given = parse_qs(urlsplit(self.path).query)
+        return {name: values[-1] for name, values in given.items()}
+
+    def send_json(
+        self,
+        status: HTTPStatus,
+        body: Body,
+        headers: Mapping[str, str] = MappingProxyType({}),
+    ) -> None:
         payload = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
+        for name, value in headers.items():
+            self.send_header(name, value)
         if status is HTTPStatus.UNAUTHORIZED:
             self.send_header("WWW-Authenticate", "Bearer")
         if self.close_connection:
@@ -188,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
 def stream_events(handler: Handler) -> None:
     after = handler.headers.get("Last-Event-ID")
     if after is None:
-        after = parse_qs(urlsplit(handler.path).query).get("after", [""])[-1]
+        after = handler.given().get("after", "")
     if not after.isascii() or not after.isdigit():
         raise INVALID
     api = handler.api
@@ -224,10 +243,44 @@ def _events_after(handler: Handler, seq: int) -> list[tuple[int, bytes]]:
         default=None,
     )
     events = sorted(
-        [(stored.seq, _event(api.app, stored)) for stored in messages]
+        [
+            (stored.seq, _sse("message", stored.seq, _message(api.app, stored)))
+            for stored in messages
+        ]
         + [(changed.seq, _item_event(changed)) for changed in items]
     )
     return [event for event in events if complete_to is None or event[0] <= complete_to]
+
+
+def find_messages(handler: Handler) -> None:
+    given = handler.given()
+    query = Query(
+        order=Newest(_cursor(given["cursor"]) if "cursor" in given else None),
+        chat=_chat(handler.store, given["chat"]) if "chat" in given else None,
+        sender=given.get("sender"),
+        since_ms=_whole(given["since"]) if "since" in given else None,
+        until_ms=_whole(given["until"]) if "until" in given else None,
+        text=given.get("q"),
+        limit=_whole(given["limit"]) if "limit" in given else PAGE,
+    )
+    if not 1 <= query.limit <= MAX_PAGE:
+        raise INVALID
+    page = handler.store.find(Client(handler.client), query)
+    following = None
+    if page.more:
+        last = page.messages[-1]
+        following = _sealed(Cursor(last.message.time_ms, last.seq, page.position))
+    handler.send_json(
+        HTTPStatus.OK,
+        {
+            "messages": [_message(handler.api.app, found) for found in page.messages],
+            "next": following,
+        },
+        {
+            "Feed-Position": str(page.position),
+            "Store-Generation": handler.store.generation(),
+        },
+    )
 
 
 def send_message(handler: Handler) -> None:
@@ -383,12 +436,44 @@ OPEN_ROUTES: list[Route] = [
 ROUTES: list[Route] = [
     ("GET", re.compile(r"/v1/health"), show_health),
     ("GET", re.compile(r"/v1/events"), stream_events),
+    ("GET", re.compile(r"/v1/messages"), find_messages),
     ("POST", re.compile(r"/v1/messages"), send_message),
     ("GET", re.compile(r"/v1/messages/(\d{1,18})"), show_message),
     ("GET", re.compile(r"/v1/files/(\d{1,18})"), send_file),
     ("GET", re.compile(r"/v1/chats"), list_chats),
     ("GET", re.compile(rf"/v1/chats/({CHAT_ID.pattern}|{ALIAS.pattern})"), show_chat),
 ]
+
+
+def _whole(value: str) -> int:
+    if not value.isascii() or not value.isdigit() or len(value) > MAX_DIGITS:
+        raise INVALID
+    return int(value)
+
+
+def _chat(store: Store, named: str) -> str:
+    if not CHAT_ID.fullmatch(named) and not ALIAS.fullmatch(named):
+        raise INVALID
+    return store.resolve(named)
+
+
+def _sealed(cursor: Cursor) -> str:
+    place = json.dumps([cursor.time_ms, cursor.seq, cursor.position])
+    return base64.urlsafe_b64encode(place.encode()).decode().rstrip("=")
+
+
+def _cursor(sealed: str) -> Cursor:
+    try:
+        place = json.loads(base64.urlsafe_b64decode(sealed + "=" * (-len(sealed) % 4)))
+    except ValueError:
+        raise INVALID from None
+    if (
+        not isinstance(place, list)
+        or len(place) != 3
+        or not all(type(part) is int and abs(part) < MAX_INTEGER for part in place)
+    ):
+        raise INVALID
+    return Cursor(*place)
 
 
 def _kind(is_group: bool) -> str:
@@ -426,9 +511,9 @@ def _file(stored: StoredMessage) -> Body | None:
     return None
 
 
-def _event(app: Adapter, stored: StoredMessage) -> bytes:
+def _message(app: Adapter, stored: StoredMessage) -> Body:
     message = stored.message
-    data = {
+    return {
         "seq": stored.seq,
         "chat_id": message.chat_id,
         "chat_alias": stored.chat_alias,
@@ -443,7 +528,6 @@ def _event(app: Adapter, stored: StoredMessage) -> bytes:
         "time_ms": message.time_ms,
         "file": _file(stored),
     }
-    return _sse("message", stored.seq, data)
 
 
 def _item_event(changed: Item) -> bytes:

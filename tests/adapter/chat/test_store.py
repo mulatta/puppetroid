@@ -16,6 +16,7 @@ from puppetroid.adapter.chat.model import (
     Message,
     Missing,
     NotKept,
+    Operator,
     Parsed,
     Query,
     State,
@@ -569,11 +570,22 @@ class EleventhLayout(StoreCase):
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
 
+    def found(self, text):
+        page = self.store.find(Operator(), Query(text=text))
+        return [stored.message.message_id for stored in page.messages]
+
+    def test_text_of_a_message_from_before_the_upgrade_is_found(self):
+        self.assertEqual(self.found("vented te"), ["3001"])
+
     def test_upgraded_store_takes_and_forgets_messages(self):
-        self.store.record(event(message("3002")))
+        self.store.record(event(message("3002", text="invented later")))
         self.assertEqual(self.ids(), ["3001", "3002"])
+        self.assertEqual(self.found("later"), ["3002"])
         self.store.reset()
         self.assertEqual(self.ids(), [])
+        self.assertEqual(self.found("later"), [])
+        self.store.record(event(message("3003", text="invented again")))
+        self.assertEqual(self.found("again"), ["3003"])
 
 
 class Generation(StoreCase):
