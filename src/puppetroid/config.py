@@ -247,6 +247,7 @@ def _device(
             "notifications",
             "lockOnUnplug",
             "idleScreen",
+            "sms",
         },
     )
     input_method = fields.get("inputMethod")
@@ -260,7 +261,8 @@ def _device(
     lock_on_unplug = _boolean(
         fields.get("lockOnUnplug", False), f"{where}.lockOnUnplug"
     )
-    if (notifications or lock_on_unplug) and (
+    sms = _boolean(fields.get("sms", False), f"{where}.sms")
+    if (notifications or lock_on_unplug or sms) and (
         COMPANION not in apps or apps[COMPANION].state is None
     ):
         apps[COMPANION] = AppSpec("installed", companion)
@@ -283,6 +285,7 @@ def _device(
         idle_screen=None
         if idle_screen is None
         else _choice(idle_screen, IDLE_SCREENS, f"{where}.idleScreen"),
+        sms=sms,
     )
 
 

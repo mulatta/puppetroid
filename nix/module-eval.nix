@@ -105,6 +105,14 @@ let
       };
     };
   };
+
+  texts = machine {
+    adapters.texts = {
+      device = "phone1";
+      user = "puppetroid-texts";
+      requires.sms = true;
+    };
+  };
 in
 assert expect "the apps of a device"
   (lib.getAttrs [
@@ -147,6 +155,25 @@ assert expect "an adapter's requires"
     apps."com.example.contacts".state = "installed";
     notifications = [ "com.example.contacts" ];
   };
+assert expect "sms, off by default so that the owner revokes it"
+  {
+    device = (json plain).devices.phone1.sms;
+    required = (json texts).devices.phone1.sms;
+    adapter = (json texts).adapters.texts.requires.sms;
+  }
+  {
+    device = false;
+    required = true;
+    adapter = true;
+  };
+assert lib.assertMsg (fails (machine {
+  devices.phone1.sms = false;
+  adapters.texts = {
+    device = "phone1";
+    user = "puppetroid-texts";
+    requires.sms = true;
+  };
+})) "two values for the sms of one device pass evaluation";
 assert lib.assertMsg (fails (machine {
   devices.phone1.apps."com.example.messenger".state = "disabled";
 })) "two states for one app pass evaluation";

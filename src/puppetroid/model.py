@@ -41,6 +41,10 @@ WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
 COMPANION = Package("puppetroid.companion")
 LISTENER = f"{COMPANION}/{COMPANION}.Listener"
 ADMIN = f"{COMPANION}/.Admin"
+SMS_PERMISSIONS = tuple(
+    Permission(f"android.permission.{name}")
+    for name in ("READ_SMS", "RECEIVE_SMS", "SEND_SMS")
+)
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,7 @@ class Desired:
     notifications: AbstractSet[Package] = frozenset()
     lock_on_unplug: bool = False
     idle_screen: IdleScreen | None = None
+    sms: bool = False
 
 
 @dataclass(frozen=True)
@@ -427,6 +432,15 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         ]
     if observed.admin_active and not desired.lock_on_unplug:
         actions.append(DeactivateAdmin())
+    for permission in SMS_PERMISSIONS:
+        if desired.sms:
+            sms_actions, finding = _permission(
+                COMPANION, permission, "grant", observed, installing
+            )
+            actions += sms_actions
+            findings += finding
+        elif observed.permissions.get((COMPANION, permission)):
+            actions.append(Revoke(COMPANION, permission, "grant"))
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
     actions += [
@@ -460,6 +474,8 @@ def paths(desired: Desired) -> frozenset[str]:
     items |= {f"appops.{package}.{scope}.{op}" for package, scope, op in desired.appops}
     items |= {f"settings.{ns}.{key}" for ns, key in desired.settings}
     items |= {f"wifi.{label}" for label in desired.wifi}
+    if desired.sms:
+        items |= {f"permissions.{COMPANION}.{p}" for p in SMS_PERMISSIONS}
     for path, declared in (
         ("wifi", desired.wifi),
         ("inputMethod", desired.input_method),

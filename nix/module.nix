@@ -179,6 +179,15 @@ let
           or a password.
         '';
       };
+      sms = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Let adapters read the phone's SMS store and send SMS. The owner
+          installs the companion and grants it `READ_SMS`, `RECEIVE_SMS`, and
+          `SEND_SMS`. `false` revokes them.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -296,6 +305,7 @@ let
         unlistedApps
         settings
         lockOnUnplug
+        sms
         ;
       wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
       apps = lib.mapAttrs (
@@ -395,7 +405,7 @@ in
         defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.companion";
         description = ''
           The unsigned APK of the companion app, which an app with
-          `notifications` or a device with `lockOnUnplug` needs. The owner's
+          `notifications` or a device with `lockOnUnplug` or `sms` needs. The owner's
           unit signs it each time it starts.
         '';
       };

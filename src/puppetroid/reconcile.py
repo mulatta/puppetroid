@@ -169,16 +169,10 @@ def read_appop(phone: Phone, package: Package, op: str) -> dict[AppOpKey, str]:
 
 
 def observe(phone: Phone, desired: Desired) -> Observed:
-    needs_apps = (
-        desired.apps
-        or desired.unlisted == "remove"
-        or desired.permissions
-        or desired.appops
-    )
-    apps = read_apps(phone) if needs_apps else {}
+    apps = read_apps(phone)
     permissions: dict[PermissionKey, bool] = {}
     install_permissions: set[PermissionKey] = set()
-    for package in dict.fromkeys(package for package, _ in desired.permissions):
+    for package in dict.fromkeys([*(p for p, _ in desired.permissions), COMPANION]):
         if package in apps:
             held = read_permissions(phone, package)
             for permission, granted in held.runtime.items():
