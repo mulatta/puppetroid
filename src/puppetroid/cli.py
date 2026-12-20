@@ -19,7 +19,7 @@ from .hosts import Host, hosts_path, load_hosts, over_ssh
 from .model import Desired, Finding, Package
 from .owner import serve
 from .reconcile import CommandFailed, plan, reconcile, snapshot
-from .socket import MAX_STDIN, peer_uid
+from .socket import MAX_STDIN, PROTOCOL, peer_uid
 
 OWNER_SOCKET = Path("/run/puppetroid/owner.sock")
 NO_DIFF, ERROR, DIFFERS = 0, 1, 2
@@ -91,9 +91,13 @@ def _phone(device: str, as_json: bool) -> Adb:
     return phone
 
 
+def _request(op: str, args: dict[str, Any]) -> dict[str, Any]:
+    return {"id": 1, "op": op, "args": args, "protocol": PROTOCOL}
+
+
 def _ask(args: argparse.Namespace, op: str, **given: Any) -> dict[str, Any]:
     device = {} if args.device is None else {"device": args.device}
-    response = _exchange(args.socket, {"id": 1, "op": op, "args": device | given})
+    response = _exchange(args.socket, _request(op, device | given))
     if not response["ok"]:
         raise Refused(response["error"])
     return response["result"]
@@ -211,11 +215,7 @@ def _script() -> str | None:
 def _shell(args: argparse.Namespace) -> int:
     device = {} if args.device is None else {"device": args.device}
     stdin = {} if args.stdin is None else {"stdin": args.stdin}
-    request = {
-        "id": 1,
-        "op": "device.shell",
-        "args": device | {"argv": args.argv} | stdin,
-    }
+    request = _request("device.shell", device | {"argv": args.argv} | stdin)
     response = _exchange(args.socket, request)
     if not response["ok"]:
         raise Refused(response["error"])
@@ -223,7 +223,7 @@ def _shell(args: argparse.Namespace) -> int:
 
 
 def _verify(args: argparse.Namespace) -> int:
-    response = _exchange(args.socket, {"id": 1, "op": "audit.verify"})
+    response = _exchange(args.socket, _request("audit.verify", {}))
     if not response["ok"]:
         raise Refused(response["error"])
     result = response["result"]
@@ -254,7 +254,7 @@ def _value() -> str:
 
 
 def _find(args: argparse.Namespace) -> int:
-    request = {"id": 1, "op": "audit.find", "args": {"value": args.value}}
+    request = _request("audit.find", {"value": args.value})
     response = _exchange(args.socket, request, lambda event: print(event["line"]))
     if not response["ok"]:
         raise Refused(response["error"])

@@ -866,6 +866,14 @@ store that the request concerns, such as `outbox:57`. Any other `ref` is an
 error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
 
+A request may also carry `protocol`, the version of the socket's contract
+[`wire/owner.json`](../wire/owner.json). The CLI sends it with each request.
+A request whose `protocol` is not the owner's gets an error that names both
+versions, whatever its op. A CLI request without `protocol` counts as
+protocol 1, which the CLIs before the field spoke: such a CLI keeps working
+while the owner speaks 1, and gets that error once the version moves on. An
+adapter names its version in `hello` instead.
+
 The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
 user, the users in `operators`, and the `user` of each registered adapter.
 The first request of an adapter is `hello` with its

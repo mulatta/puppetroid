@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
 
 PROTOCOL: int = OWNER["version"]
+FIRST = 1
 MAX_RESPONSE = 2 * MAX_LINE
 MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
@@ -116,6 +117,10 @@ def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
     if not isinstance(value, str) or value not in choices:
         raise RequestError(f"{name} is not one of {', '.join(choices)}")
     return choices[value]
+
+
+def _unknown_protocol(protocol: object) -> str:
+    return f"protocol {protocol!r} is not known, the owner speaks {PROTOCOL}"
 
 
 def _ref(request: Message) -> str | None:
@@ -231,6 +236,11 @@ class Connection:
     async def answer(self, request: Message) -> Message:
         id = request.get("id")
         try:
+            spoken = request.get(
+                "protocol", FIRST if self.peer() == Cli() else PROTOCOL
+            )
+            if type(spoken) is not int or spoken != PROTOCOL:
+                raise RequestError(_unknown_protocol(spoken))
             op = OPS.get(request.get("op"))
             if op is None:
                 raise RequestError(f"unknown op {request.get('op')!r}")
@@ -358,9 +368,7 @@ async def hello(connection: Connection, args: dict[str, Any]) -> Message:
     name = _arg(args, "adapter", str)
     protocol = _arg(args, "protocol", int)
     if protocol != PROTOCOL:
-        raise RequestError(
-            f"protocol {protocol} is not known, the owner speaks {PROTOCOL}"
-        )
+        raise RequestError(_unknown_protocol(protocol))
     adapter = connection.owner.adapters.get(name)
     if adapter is None:
         raise RequestError(f"no adapter {name!r} is registered")

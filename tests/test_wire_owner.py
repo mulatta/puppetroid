@@ -19,7 +19,7 @@ from fakescreen import DUMP, NOTES, PACKAGE
 from fakeserver import FakeServer
 from recorded import Recorded
 
-from puppetroid import adapter, companion
+from puppetroid import adapter, cli, companion
 from puppetroid import socket as socket_module
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
@@ -30,6 +30,7 @@ CONTRACT = json.loads(
     (Path(__file__).resolve().parents[1] / "wire" / "owner.json").read_text()
 )
 OPS: dict[str, dict[str, Any]] = CONTRACT["ops"]
+VERSION: int = CONTRACT["version"]
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
 PICTURE = b"\xff\xd8\xff\xe0" + bytes(64)
@@ -394,6 +395,56 @@ class Contract(Owned):
                                 self.assertEqual(record["device"], value)
                             case _:
                                 self.fail(f"no rule {rule!r}")
+
+
+class Version(Owned):
+    async def raw(self, user: str, request: dict[str, Any]) -> dict[str, Any]:
+        self.users.connect_as(user)
+        reader, writer = await asyncio.open_unix_connection(self.socket)
+        self.addCleanup(writer.close)
+        writer.write(json.dumps(request).encode() + b"\n")
+        return json.loads(await asyncio.wait_for(reader.readline(), 5))
+
+    async def command(self, *argv: str) -> tuple[int, str]:
+        err = io.StringIO()
+        self.users.connect_as("alice")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            status = await asyncio.to_thread(
+                cli.main, [*argv, "--socket", str(self.socket)]
+            )
+        return status, err.getvalue()
+
+    async def test_a_request_of_another_protocol_is_refused_before_its_op(self):
+        for op in ("device.plan", "device.gone"):
+            with self.subTest(op=op):
+                request = {"id": 1, "op": op, "args": {}, "protocol": VERSION + 1}
+                self.assertEqual(
+                    await self.raw("alice", request),
+                    {
+                        "id": 1,
+                        "ok": False,
+                        "error": f"protocol {VERSION + 1} is not known, "
+                        f"the owner speaks {VERSION}",
+                    },
+                )
+
+    async def test_a_cli_request_without_a_protocol_speaks_the_first(self):
+        request = {"id": 1, "op": "device.plan", "args": {}}
+        self.assertTrue((await self.raw("alice", request))["ok"])
+        with mock.patch.object(socket_module, "PROTOCOL", 2):
+            response = await self.raw("alice", request)
+        self.assertEqual(
+            response["error"], "protocol 1 is not known, the owner speaks 2"
+        )
+
+    async def test_the_cli_names_its_protocol_and_shows_the_refusal(self):
+        status, err = await self.command("plan")
+        self.assertNotEqual(status, cli.ERROR, err)
+        newer = VERSION + 5
+        refused = f"protocol {newer} is not known, the owner speaks {VERSION}"
+        with mock.patch.object(cli, "PROTOCOL", newer):
+            status, err = await self.command("plan")
+        self.assertEqual((status, err), (cli.ERROR, f"puppetroid: {refused}\n"))
 
 
 if __name__ == "__main__":

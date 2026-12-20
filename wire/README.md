@@ -74,7 +74,16 @@ returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
 version, its aliases and the audit rules of its arguments from there.
 
-`version` is the protocol that an adapter names in `hello`.
+`version` is the protocol of the socket. An adapter names it in `hello`,
+and the CLI sends it as `protocol` with each request. A CLI request without
+`protocol` counts as protocol 1, which the CLIs before that field spoke. The
+owner refuses a request of another protocol with an error that names both,
+before it looks at the op, so an old CLI never sees `unknown op` for an op
+that moved. The version changes when a peer of the last version would be
+refused or misread: an op or an argument that goes away or is renamed, a
+kind that changes, an argument that becomes required, or a peer that may no
+longer call an op. A new op, a new optional argument, or a new peer of an op
+keeps it.
 
 `aliases` maps an old name of an op to the op. The owner runs the op and
 records the request under the op's name.
