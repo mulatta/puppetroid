@@ -18,7 +18,7 @@ from puppetroid.adapter.chat.channel import Adapter, Link
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
 from puppetroid.adapter.chat.model import ALIAS, CLIENT, Access, ChatSender
-from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms
+from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, held
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
@@ -185,6 +185,13 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     whose.add_argument(
         "--clear", action="store_true", help="take the chat away from its client"
     )
+    commands.add_parser(
+        "outbox", help="read the replies that the clients queued"
+    ).add_subparsers(dest="action", required=True).add_parser(
+        "show",
+        help="print an item's ID, chat, client, state, reason, and text, such as"
+        " the one that an audit record's ref outbox:<id> names",
+    ).add_argument("item_id", type=int)
     account = commands.add_parser(
         "account", help=f"start again after the phone changed its {app.title} account"
     ).add_subparsers(dest="action", required=True)
@@ -251,6 +258,8 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                 return _name(store, args.chat_id, args.alias)
             case "client":
                 return _assign(store, args.chat_id, args.client)
+            case "show":
+                return _show(store, args.item_id)
     finally:
         store.close()
     return 0
@@ -500,6 +509,17 @@ def _list(store: Store) -> None:
             f" API serves the chats of {client} to nobody.",
             file=sys.stderr,
         )
+
+
+def _show(store: Store, item_id: int) -> int:
+    found = held(store, item_id, clock_ms())
+    if found is None:
+        print(f"the outbox keeps no item {item_id}", file=sys.stderr)
+        return 1
+    client, kept = found
+    reason = kept.reason or "-"
+    print(kept.id, kept.chat_id, client, kept.state.value, reason, kept.text, sep="\t")
+    return 0
 
 
 def _senders(store: Store, chat_id: str) -> None:

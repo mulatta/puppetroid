@@ -30,7 +30,7 @@ LIFETIME_S = 600
 PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
 
 ITEM = f"""
-SELECT o.id, o.chat_id, o.text, o.client_key, o.seq,
+SELECT o.id, o.client, o.chat_id, o.text, o.client_key, o.seq,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END AS state,
     CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
         WHEN o.state = '{State.QUEUED.value}'
@@ -130,6 +130,14 @@ def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
     return None if row is None else _item(row)
 
 
+def held(store: Store, item_id: int, now_ms: int) -> tuple[str, Item] | None:
+    row = store.db.execute(
+        f"{ITEM} WHERE o.id = :id",
+        {"id": item_id, "now": now_ms, "waiting": store.schema.waiting},
+    ).fetchone()
+    return None if row is None else (row["client"], _item(row))
+
+
 def changed_after(
     store: Store, client: str, seq: int, now_ms: int, limit: int
 ) -> list[Item]:
@@ -201,11 +209,9 @@ class Sender:
         with self._store.transaction() as db:
             _move(db, row["id"], State.SENDING, state, reason=reason)
             fail_unserved(db)
-        sent = self._store.db.execute(
-            f"{ITEM} WHERE o.id = :id",
-            {"id": row["id"], "now": now_ms, "waiting": self._store.schema.waiting},
-        ).fetchone()
-        return _item(sent)
+        sent = held(self._store, row["id"], now_ms)
+        assert sent is not None
+        return sent[1]
 
 
 def _settled(result: SendResult) -> tuple[State, str | None]:

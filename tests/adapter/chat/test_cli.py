@@ -20,7 +20,7 @@ from puppetroid.adapter.chat.model import (
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor, record
-from puppetroid.adapter.chat.outbox import enqueue, item
+from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
 
@@ -370,6 +370,35 @@ class Senders(unittest.TestCase):
         self.assertEqual(set(self.states().values()), {"denied"})
 
 
+class Outbox(ChatsCase):
+    def test_an_item_is_shown_with_its_chat_client_state_and_text(self):
+        store = Store(database(self.state), SCHEMA)
+        self.addCleanup(store.close)
+        now = clock_ms()
+        enqueue(store, "first", "2002", "invented answer", "key-1", now, 60_000)
+        queued = enqueue(
+            store, "second", "2003", "invented\tother", "key-2", now, 60_000
+        )
+        assert isinstance(queued, Item)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(
+                APP, ["--state-dir", str(self.state), "outbox", "show", str(queued.id)]
+            )
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(
+            out.getvalue(),
+            f"{queued.id}\t2003\tsecond\tqueued\tno_reply_target\tinvented\tother\n",
+        )
+
+    def test_an_item_that_is_not_kept_is_an_error(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(APP, ["--state-dir", str(self.state), "outbox", "show", "57"])
+        self.assertEqual((code, out.getvalue()), (1, ""))
+        self.assertIn("57", err.getvalue())
+
+
 class Reset(unittest.TestCase):
     def setUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -591,6 +620,7 @@ class Reported(unittest.TestCase):
         )
         self.assertEqual(self.reported("chats", "list"), "chats list")
         self.assertEqual(self.reported("account", "reset"), "account reset")
+        self.assertEqual(self.reported("outbox", "show", "57"), "outbox show")
 
     def test_a_command_is_only_names_of_subcommands(self):
         root = argparse.ArgumentParser()
