@@ -235,7 +235,7 @@ class Connection:
                 raise RequestError(f"unknown op {request.get('op')!r}")
             if request.get("ref") is not None and _ref(request) is None:
                 raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
-            if op is not hello and self.peer() != Cli():
+            if request["op"] != "hello" and self.peer() != Cli():
                 self.bound()
             args = request.get("args", {})
             if not isinstance(args, dict):

@@ -9,6 +9,7 @@ one side fails a test until the other side and the file agree again.
 | --- | --- | --- |
 | `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_wire_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_wire_uiautomator.py` for the owner, `android/uiautomator/check_wire.py` in the flake check `uiautomator-wire` for the server |
+| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_wire_owner.py` for the owner |
 
 ## companion.json
 
@@ -64,3 +65,67 @@ The server's check reads the APK the flake builds with `dexdump`. Each listed
 method needs an overload in `service` whose params and result have the listed
 kinds, each selector field needs its setter, `main` needs a `main(String...)`
 that uses `ready` and `path`, and a class beside it must open the socket.
+
+## owner.json
+
+Adapters and the CLI send ops to the owner over `owner.sock`. The design's
+[socket section](../docs/design.md#the-socket) says what each op does and
+returns; this file lists what a caller and the owner must agree on.
+
+`version` is the protocol that an adapter names in `hello`.
+
+`aliases` maps an old name of an op to the op. The owner runs the op and
+records the request under the op's name.
+
+`ops` holds one entry per op. `peers` lists who may call it:
+
+| Peer | Who |
+| --- | --- |
+| `hello` | a connection from an adapter's user before its `hello` |
+| `adapter` | an adapter after its `hello` |
+| `notifications` | an adapter whose `requires` names an app with `notifications` |
+| `sms` | an adapter whose `requires` sets `sms` |
+| `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
+
+An adapter with `notifications` or `sms` is an `adapter` too.
+
+`turn` says how the op meets the write turn of its device:
+
+| Turn | The op |
+| --- | --- |
+| `lease` | needs a lease of its connection, and runs inside that lease's turn |
+| `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run |
+| `none` | neither waits for the turn nor holds it |
+
+`args` names each argument with its `kind` and its `audit` rule. A kind is
+`string`, `integer`, `boolean`, `array`, `object`, `point`, which is
+`{"x", "y"}`, or `selector`, an object with the fields of a
+[selector](../docs/design.md#phone-ops). The audit rule says what the op's
+record keeps of the argument:
+
+| Rule | The record keeps |
+| --- | --- |
+| `plain` | the value as given |
+| `private` | a keyed hash of the value |
+| `text` | a keyed hash of the value, and its length in `<name>_len` |
+| `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
+| `count` | the number of entries of the list |
+| `device` | nothing in `args`: the record's `device` holds it |
+
+The owner's test starts an owner with fake phones, a fake companion link and
+fake adapters, and sends each op an example request of its own. It checks
+that:
+
+- the owner's table of ops is the list of `ops`, so an op without an entry
+  fails;
+- each op answers its example from each peer it lists, and refuses the same
+  request from every other peer;
+- an op whose turn is `lease` is refused without a lease;
+- while a reconcile run holds the turn, an op whose turn is `takes` does not
+  answer and writes nothing until the run ends, and every other op answers;
+- the values of each example have the listed kinds, a value of another kind
+  is refused, and no op reads an argument that is not listed;
+- the record of each example keeps each argument by its rule.
+
+To change an op, change its handler and its entry. The test then says
+whether the two agree.

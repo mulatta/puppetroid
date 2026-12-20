@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "aliases": { "phone.shell": "device.shell" },
+  "ops": {
+    "hello": {
+      "peers": ["hello"],
+      "turn": "none",
+      "args": {
+        "adapter": { "kind": "string", "audit": "plain" },
+        "protocol": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "device.wait_ready": { "peers": ["adapter"], "turn": "none", "args": {} },
+    "health.report": {
+      "peers": ["adapter"],
+      "turn": "none",
+      "args": { "findings": { "kind": "array", "audit": "count" } }
+    },
+    "notifications.subscribe": {
+      "peers": ["notifications"],
+      "turn": "none",
+      "args": {}
+    },
+    "notifications.ack": {
+      "peers": ["notifications"],
+      "turn": "none",
+      "args": {
+        "session": { "kind": "string", "audit": "plain" },
+        "seq": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "notifications.reply": {
+      "peers": ["notifications"],
+      "turn": "none",
+      "args": {
+        "session": { "kind": "string", "audit": "plain" },
+        "key": { "kind": "string", "audit": "private" },
+        "action": { "kind": "integer", "audit": "plain" },
+        "text": { "kind": "string", "audit": "text" }
+      }
+    },
+    "notifications.act": {
+      "peers": ["notifications"],
+      "turn": "none",
+      "args": {
+        "session": { "kind": "string", "audit": "plain" },
+        "key": { "kind": "string", "audit": "private" },
+        "action": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "notifications.media": {
+      "peers": ["notifications"],
+      "turn": "none",
+      "args": {
+        "session": { "kind": "string", "audit": "plain" },
+        "seq": { "kind": "integer", "audit": "plain" },
+        "media": { "kind": "string", "audit": "plain" },
+        "offset": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "sms.read": {
+      "peers": ["sms"],
+      "turn": "none",
+      "args": {
+        "after": { "kind": "object", "audit": "plain" },
+        "limit": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "sms.subscribe": { "peers": ["sms"], "turn": "none", "args": {} },
+    "sms.send": {
+      "peers": ["sms"],
+      "turn": "none",
+      "args": {
+        "address": { "kind": "string", "audit": "private" },
+        "text": { "kind": "string", "audit": "text" }
+      }
+    },
+    "lease.open": {
+      "peers": ["adapter"],
+      "turn": "takes",
+      "args": {
+        "timeout": { "kind": "integer", "audit": "plain" },
+        "wait": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "lease.close": { "peers": ["adapter"], "turn": "lease", "args": {} },
+    "app.start": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": { "package": { "kind": "string", "audit": "plain" } }
+    },
+    "screen.read": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": {
+        "within": { "kind": "selector", "audit": "selector" },
+        "all": { "kind": "boolean", "audit": "plain" }
+      }
+    },
+    "screen.wait": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": {
+        "selector": { "kind": "selector", "audit": "selector" },
+        "until": { "kind": "string", "audit": "plain" },
+        "timeout": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "input.tap": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": {
+        "selector": { "kind": "selector", "audit": "selector" },
+        "x": { "kind": "integer", "audit": "plain" },
+        "y": { "kind": "integer", "audit": "plain" },
+        "long": { "kind": "boolean", "audit": "plain" }
+      }
+    },
+    "input.text": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": {
+        "selector": { "kind": "selector", "audit": "selector" },
+        "text": { "kind": "string", "audit": "text" }
+      }
+    },
+    "input.key": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": { "key": { "kind": "string", "audit": "plain" } }
+    },
+    "input.swipe": {
+      "peers": ["adapter"],
+      "turn": "lease",
+      "args": {
+        "from": { "kind": "point", "audit": "plain" },
+        "to": { "kind": "point", "audit": "plain" },
+        "ms": { "kind": "integer", "audit": "plain" }
+      }
+    },
+    "device.observe": {
+      "peers": ["cli"],
+      "turn": "none",
+      "args": {
+        "device": { "kind": "string", "audit": "device" },
+        "packages": { "kind": "array", "audit": "plain" }
+      }
+    },
+    "device.plan": {
+      "peers": ["cli"],
+      "turn": "none",
+      "args": { "device": { "kind": "string", "audit": "device" } }
+    },
+    "device.reconcile": {
+      "peers": ["cli"],
+      "turn": "takes",
+      "args": { "device": { "kind": "string", "audit": "device" } }
+    },
+    "device.shell": {
+      "peers": ["cli"],
+      "turn": "none",
+      "args": {
+        "device": { "kind": "string", "audit": "device" },
+        "argv": { "kind": "array", "audit": "plain" },
+        "stdin": { "kind": "string", "audit": "plain" }
+      }
+    },
+    "audit.verify": { "peers": ["cli"], "turn": "none", "args": {} },
+    "audit.find": {
+      "peers": ["cli"],
+      "turn": "none",
+      "args": { "value": { "kind": "string", "audit": "private" } }
+    }
+  }
+}

@@ -1,0 +1,392 @@
+import asyncio
+import contextlib
+import io
+import json
+import subprocess
+import tempfile
+import threading
+import unittest
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from credentials import credentials
+from fakeadb import FakeAdb
+from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
+from fakephone import FakeApp, FakePhone
+from fakescreen import DUMP, NOTES, PACKAGE
+from fakeserver import FakeServer
+from recorded import Recorded
+
+from puppetroid import companion
+from puppetroid import socket as socket_module
+from puppetroid.model import Desired
+from puppetroid.owner import Owner
+from puppetroid.reconcile import Outcome
+from puppetroid.socket import Op, listen
+
+CONTRACT = json.loads(
+    (Path(__file__).resolve().parents[1] / "wire" / "owner.json").read_text()
+)
+OPS: dict[str, dict[str, Any]] = CONTRACT["ops"]
+SERIAL = "TESTSERIAL01"
+MSG = "com.example.messenger"
+PICTURE = b"\xff\xd8\xff\xe0" + bytes(64)
+NUMBER = "+15550100123"
+NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
+CONFIG = {
+    "version": 1,
+    "devices": {"phone": {"notifications": [MSG], "sms": True}},
+    "adapters": {
+        "plain": {"device": "phone", "user": "plain"},
+        "messenger": {
+            "device": "phone",
+            "user": "messenger",
+            "requires": {"notifications": [MSG]},
+        },
+        "texts": {"device": "phone", "user": "texts", "requires": {"sms": True}},
+    },
+    "operators": ["alice"],
+}
+PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
+    "cli": ("alice", None, frozenset({"cli"})),
+    "before hello": ("plain", None, frozenset({"hello"})),
+    "adapter": ("plain", "plain", frozenset({"adapter"})),
+    "notifications": (
+        "messenger",
+        "messenger",
+        frozenset({"adapter", "notifications"}),
+    ),
+    "sms": ("texts", "texts", frozenset({"adapter", "sms"})),
+}
+ROW = {"text": "우유"}
+EXAMPLES: dict[str, list[dict[str, Any]]] = {
+    "hello": [{"adapter": "plain", "protocol": 1}],
+    "device.wait_ready": [{}],
+    "health.report": [{"findings": [{"path": "login", "detail": "expired"}]}],
+    "notifications.subscribe": [{}],
+    "notifications.ack": [{"session": "s1", "seq": 0}],
+    "notifications.reply": [
+        {"session": "s1", "key": key(MSG, 1), "action": 0, "text": "곧 갈게"}
+    ],
+    "notifications.act": [{"session": "s1", "key": key(MSG, 1), "action": 0}],
+    "notifications.media": [{"session": "s1", "seq": 1, "media": "m1", "offset": 0}],
+    "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
+    "sms.subscribe": [{}],
+    "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
+    "lease.open": [{"timeout": 5, "wait": 5}],
+    "lease.close": [{}],
+    "app.start": [{"package": PACKAGE}],
+    "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
+    "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
+    "input.tap": [{"x": 1, "y": 2, "long": False}, {"selector": ROW}],
+    "input.text": [{"selector": {"class": "android.widget.EditText"}, "text": "달걀"}],
+    "input.key": [{"key": "back"}],
+    "input.swipe": [{"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}],
+    "device.observe": [{"device": "phone", "packages": [MSG]}],
+    "device.plan": [{"device": "phone"}],
+    "device.reconcile": [{"device": "phone"}],
+    "device.shell": [{"device": "phone", "argv": ["sh"], "stdin": "getprop\n"}],
+    "audit.verify": [{}],
+    "audit.find": [{"value": NUMBER}],
+}
+OTHER_KIND: dict[str, Any] = {
+    "string": 5,
+    "integer": "5",
+    "boolean": "yes",
+    "array": "x",
+    "object": "x",
+    "selector": 5,
+    "point": "x",
+}
+KINDS: dict[type, set[str]] = {
+    bool: {"boolean"},
+    int: {"integer"},
+    str: {"string"},
+    list: {"array"},
+    dict: {"object", "selector", "point"},
+}
+
+
+def allowed(op: str, peer: str) -> bool:
+    return bool(PEERS[peer][2] & set(OPS[op]["peers"]))
+
+
+def permitted(op: str) -> str:
+    return next(peer for peer in PEERS if allowed(op, peer))
+
+
+class Read(dict[str, Any]):
+    def __init__(self, given: dict[str, Any]):
+        super().__init__(given)
+        self.read: set[str] = set()
+
+    def get(self, name: object, default: Any = None) -> Any:
+        self.read.add(str(name))
+        return super().get(str(name), default)
+
+    def __getitem__(self, name: str) -> Any:
+        self.read.add(name)
+        return super().__getitem__(name)
+
+    def __contains__(self, name: object) -> bool:
+        self.read.add(str(name))
+        return super().__contains__(name)
+
+
+class Owned(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config.json"
+        config.write_text(json.dumps(CONFIG))
+        self.users = Users("plain", "messenger", "texts", "alice")
+        self.enterContext(
+            mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
+        )
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        credentials(self, {"serial-phone": SERIAL})
+        self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
+        self.enterContext(mock.patch.object(companion, "SILENCE", 60))
+        self.adb = FakeAdb(FakePhone(apps={MSG: FakeApp(1)}, settings=NAMESPACES))
+        self.enterContext(mock.patch.object(subprocess, "run", self.adb))
+        self.server = FakeServer("phone")
+        self.server.answers = {
+            DUMP: NOTES,
+            "click": True,
+            "setText": True,
+            "pressKeyCode": True,
+            "swipe": True,
+        }
+        self.recorded = Recorded()
+        self.recorded.to_real_sinks(self)
+        self.writes: list[str] = []
+        self.free = threading.Event()
+        self.free.set()
+        self.running = threading.Event()
+        self.addCleanup(self.free.set)
+        self.link = FakeCompanion()
+        self.owner = Owner(
+            config,
+            root / "state",
+            run=self.run_device,
+            open_link=self.link.open,
+            server=lambda name: self.server,
+            launch=lambda name, package: self.server.launch(package),
+            boot=lambda name: None,
+            uid_of=self.users.uid_of,
+            audit=self.recorded.audit,
+            shell=self.shell,
+        )
+        self.owner.load()
+        self.socket = root / "owner.sock"
+        server = await listen(self.owner, self.socket)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.addCleanup(self.owner.on_devices, {})
+        self.owner.on_devices({SERIAL: "device"})
+        await self.owner.settle()
+        phone = await self.link.phone()
+        self.addCleanup(phone.close)
+        phone.hello()
+        await phone.receive()
+        phone.picture(MSG, "m1", PICTURE)
+        answering = asyncio.create_task(self.answer(phone))
+        self.addCleanup(answering.cancel)
+        feed = self.owner.companions["phone"].feed
+        await self.until(lambda: feed.media("messenger", "s1", 1, "m1") is not None)
+
+    def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
+        self.writes.append("reconcile")
+        self.running.set()
+        self.free.wait(5)
+        return Outcome([])
+
+    def shell(
+        self, device: str, argv: Sequence[str], stdin: str | None
+    ) -> subprocess.CompletedProcess[str]:
+        self.writes.append("shell")
+        return subprocess.CompletedProcess(argv, 0, "35\n", "")
+
+    async def answer(self, phone: Phone) -> None:
+        while line := await phone.reader.readline():
+            asked = json.loads(line)
+            match asked["type"]:
+                case "read":
+                    phone.send(type="rows", id=asked["id"], rows=[])
+                case "reply" | "act":
+                    phone.send(type="result", id=asked["id"], outcome="executed")
+                case "send":
+                    phone.send(type="sent", id=asked["id"], outcome="executed")
+
+    async def until(self, condition: Any) -> None:
+        async with asyncio.timeout(5):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    async def connect(self, peer: str) -> Adapter:
+        user, name, _ = PEERS[peer]
+        self.users.connect_as(user)
+        connection = await Adapter.connect(self.socket, name)
+        self.addAsyncCleanup(connection.close)
+        return connection
+
+    async def leased(self, op: str, peer: str) -> Adapter:
+        connection = await self.connect(peer)
+        named = CONTRACT["aliases"].get(op, op)
+        if OPS[named]["turn"] == "lease" and allowed("lease.open", peer):
+            await connection.call("lease.open")
+        return connection
+
+    async def ask(self, op: str, peer: str, args: dict[str, Any]) -> dict[str, Any]:
+        connection = await self.leased(op, peer)
+        response = await asyncio.wait_for(connection.request(op, **args), 5)
+        await connection.close()
+        await self.owner.settle()
+        return response
+
+    async def hold_turn(self) -> None:
+        self.free.clear()
+        self.running.clear()
+        self.owner.request("phone", "interval")
+        await asyncio.to_thread(self.running.wait, 5)
+
+    def records(self, op: str) -> list[dict[str, Any]]:
+        return [r for r in self.recorded.records() if r.get("op") == op]
+
+
+class Contract(Owned):
+    def test_the_owner_serves_the_ops_the_contract_lists(self):
+        self.assertEqual(set(socket_module.OPS), set(OPS))
+        self.assertEqual(set(EXAMPLES), set(OPS))
+
+    async def test_an_alias_runs_its_op_and_is_recorded_under_it(self):
+        for alias, op in CONTRACT["aliases"].items():
+            with self.subTest(alias=alias):
+                response = await self.ask(alias, permitted(op), EXAMPLES[op][0])
+                self.assertTrue(response["ok"], response)
+                self.assertEqual(self.records(alias), [])
+                self.assertTrue(self.records(op))
+
+    async def test_each_op_answers_the_peers_it_names_and_refuses_the_rest(self):
+        for op, examples in EXAMPLES.items():
+            for peer in PEERS:
+                with self.subTest(op=op, peer=peer):
+                    response = await self.ask(op, peer, examples[0])
+                    self.assertEqual(response["ok"], allowed(op, peer), response)
+
+    async def test_an_op_that_needs_a_lease_is_refused_without_one(self):
+        for op, entry in OPS.items():
+            if entry["turn"] != "lease":
+                continue
+            with self.subTest(op=op):
+                connection = await self.connect(permitted(op))
+                response = await connection.request(op, **EXAMPLES[op][0])
+                self.assertFalse(response["ok"])
+                self.assertIn("lease.open", response["error"])
+        self.assertEqual(self.server.calls, [])
+
+    async def test_an_op_that_takes_the_turn_waits_for_a_run_and_others_do_not(self):
+        for op, entry in OPS.items():
+            if entry["turn"] == "lease":
+                continue
+            with self.subTest(op=op):
+                await self.hold_turn()
+                connection = await self.connect(permitted(op))
+                asked = asyncio.create_task(connection.request(op, **EXAMPLES[op][0]))
+                self.addCleanup(asked.cancel)
+                if entry["turn"] == "none":
+                    self.assertTrue((await asyncio.wait_for(asked, 5))["ok"])
+                    self.assertFalse(self.free.is_set())
+                    self.free.set()
+                else:
+                    await asyncio.sleep(0.2)
+                    self.assertFalse(asked.done())
+                    self.assertEqual(self.writes, ["reconcile"])
+                    self.free.set()
+                    self.assertTrue((await asyncio.wait_for(asked, 5))["ok"])
+                if op == "lease.open":
+                    await connection.call("lease.close")
+                await connection.close()
+                await self.owner.settle()
+                self.writes.clear()
+
+    async def test_each_argument_has_its_kind_and_another_kind_is_refused(self):
+        for op, examples in EXAMPLES.items():
+            listed = OPS[op]["args"]
+            self.assertEqual(set().union(*examples), set(listed), op)
+            for example in examples:
+                for name, value in example.items():
+                    kind = listed[name]["kind"]
+                    with self.subTest(op=op, arg=name):
+                        self.assertIn(kind, KINDS[type(value)])
+                        other = example | {name: OTHER_KIND[kind]}
+                        response = await self.ask(op, permitted(op), other)
+                        self.assertFalse(response["ok"], response)
+
+    async def test_an_op_reads_no_argument_the_contract_does_not_list(self):
+        read: dict[str, set[str]] = {}
+
+        def recording(op: str, handler: Op) -> Op:
+            async def run(connection: Any, args: dict[str, Any]) -> Any:
+                given = Read(args)
+                try:
+                    return await handler(connection, given)
+                finally:
+                    read.setdefault(op, set()).update(given.read)
+
+            return run
+
+        self.enterContext(
+            mock.patch.dict(
+                socket_module.OPS,
+                {op: recording(op, socket_module.OPS[op]) for op in OPS},
+            )
+        )
+        for op, examples in EXAMPLES.items():
+            for example in examples:
+                with self.subTest(op=op):
+                    response = await self.ask(op, permitted(op), example)
+                    self.assertTrue(response["ok"], response)
+            with self.subTest(op=op):
+                self.assertLessEqual(read.get(op, set()), set(OPS[op]["args"]))
+
+    async def test_each_argument_is_recorded_by_its_rule(self):
+        hashed = self.recorded.audit.hash
+        for op, examples in EXAMPLES.items():
+            for example in examples:
+                await self.ask(op, permitted(op), example)
+                record = self.records(op)[-1]
+                for name, value in example.items():
+                    rule = OPS[op]["args"][name]["audit"]
+                    kept = record["args"].get(name)
+                    with self.subTest(op=op, arg=name, rule=rule):
+                        match rule:
+                            case "plain":
+                                self.assertEqual(kept, value)
+                            case "private":
+                                self.assertEqual(kept, hashed(value))
+                            case "text":
+                                self.assertEqual(kept, hashed(value))
+                                self.assertEqual(
+                                    record["args"][f"{name}_len"], len(value)
+                                )
+                            case "selector":
+                                self.assertIsNotNone(kept)
+                                for hidden in ("text", "desc"):
+                                    if hidden in value:
+                                        self.assertNotIn(
+                                            value[hidden],
+                                            json.dumps(record, ensure_ascii=False),
+                                        )
+                            case "count":
+                                self.assertEqual(kept, len(value))
+                            case "device":
+                                self.assertNotIn(name, record["args"])
+                                self.assertEqual(record["device"], value)
+                            case _:
+                                self.fail(f"no rule {rule!r}")
+
+
+if __name__ == "__main__":
+    unittest.main()
