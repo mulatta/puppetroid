@@ -341,6 +341,55 @@ testers.runNixOSTest {
         post("silent", "silent-1")
         machine.wait_until_succeeds(f"[ $({received('silent-1')}) -ge 1 ]", timeout=60)
 
+    with subtest("an app that poses as the companion feeds the adapter nothing"):
+        def pose(extras):
+            machine.succeed(f"({adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Pose --es name puppetroid {extras} >/dev/null 2>&1 &)")
+
+        def posed(count, prefix):
+            said = f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep '^pose {prefix}'"
+            machine.wait_until_succeeds(f"[ $({said} | wc -l) -ge {count} ]", timeout=120)
+            return machine.succeed(said).splitlines()[count - 1]
+
+        def cursor():
+            return json.loads(machine.succeed("journalctl -u puppetroid -n 1 -o json"))["__CURSOR"]
+
+        def owner_since(start):
+            return machine.succeed(f"journalctl -u puppetroid --after-cursor='{start}' -o cat")
+
+        def linked(start):
+            machine.wait_until_succeeds(f"journalctl -u puppetroid --after-cursor='{start}' -o cat | grep -q 'phone: companion link up'", timeout=120)
+
+        start = cursor()
+        pose("--ei duration 0")
+        assert posed(1, "connect") == "pose connect: 1 closed, 0 refused, 0 answered"
+        post("posed", "posed-1")
+        machine.wait_until_succeeds(f"[ $({received('posed-1')}) -ge 1 ]", timeout=30)
+        assert "companion link" not in owner_since(start), owner_since(start)
+
+        start = cursor()
+        pose("--ei duration 20000")
+        machine.sleep(2)
+        machine.succeed("systemctl restart puppetroid.service")
+        flood = posed(2, "connect")
+        assert flood.endswith(" 0 answered"), flood
+        refused = "phone: companion link closed: the first line is not a hello with the token"
+        assert refused in owner_since(start), owner_since(start)
+        linked(start)
+
+        start = cursor()
+        machine.succeed(f"{adb} reverse --remove localabstract:puppetroid")
+        pose("--ez bind true --ei duration 20000")
+        assert posed(1, "bind") == "pose bind: bound"
+        machine.succeed("systemctl restart puppetroid.service")
+        assert posed(2, "bind") == "pose bind: nobody connected"
+        squatted = "phone: companion link closed: adb: error: cannot bind listener: Address already in use"
+        assert squatted in owner_since(start), owner_since(start)
+        linked(start)
+
+        post("posed", "posed-2")
+        machine.wait_until_succeeds(f"[ $({received('posed-2')}) -ge 1 ]", timeout=60)
+        assert machine.succeed(received("posed by an app")).strip() == "0"
+
     with subtest("100 notifications reach the adapter, 95% within 1 second"):
         machine.succeed(
             "for i in $(seq 1 100); do "

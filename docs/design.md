@@ -1324,10 +1324,10 @@ companion never reconnects on its own, so the owner sends a new broadcast with
 a new token after a link breaks. The address may also be `tcp:<port>` on the
 phone's loopback.
 
-An ordinary app may connect to the `localabstract` socket that `adb reverse`
-creates. On the Android 14 emulator image, with SELinux enforcing, the
-companion connected to `localabstract:puppetroid` and logcat showed no `avc`
-denial for it. A real phone is not checked yet.
+Every app may connect to the `localabstract` socket that `adb reverse`
+creates, and may bind its name while no reverse holds it.
+[What apps can reach](boundary.md#what-apps-can-reach) says what such an app
+can and cannot do to the link.
 
 Each line is one JSON object in UTF-8 and at most 262144 bytes before its
 newline. A peer closes the link on a longer line:
@@ -1419,7 +1419,9 @@ the device's apps declares `notifications`, or the device declares `sms`:
 1. It listens on `companion/<device>.sock` in its runtime directory and runs
    `adb reverse localabstract:puppetroid localfilesystem:<that socket>`. adb
    supports a `localfilesystem` socket on the host side of a reverse on every
-   host but Windows, by `socket_spec.cpp`.
+   host but Windows, by `socket_spec.cpp`. When the reverse fails, the owner
+   sends no token, so the companion connects only to the socket that adbd
+   holds.
 2. It sends a new random token through the shell's standard input, so the token
    is not in the host's process list:
    `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:puppetroid`.

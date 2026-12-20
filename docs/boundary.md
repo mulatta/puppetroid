@@ -92,6 +92,33 @@ treats it. An item is added here when it is found.
 - **Traffic the host only carries.** The host sees where the phone connects.
   It does not see inside an encrypted connection.
 
+### What apps can reach
+
+- **The companion's socket.** The companion reaches the owner through
+  `localabstract:puppetroid`, the socket that `adb reverse` opens on the
+  phone. The policy of the Android 14 emulator image, with SELinux enforcing,
+  holds `allow appdomain adbd:unix_stream_socket connectto`, so every app may
+  connect to a socket that adbd listens on. An app may also bind an abstract
+  name itself while adbd does not hold it. The phone stops neither, so the
+  owner decides who holds the link. A real phone is not checked yet.
+
+  The owner gives the link only to a peer whose `hello` carries the token of
+  that connection. The token reaches the companion in a broadcast to a
+  receiver that requires `android.permission.DUMP`, which the adb shell holds
+  and apps cannot get. The `notifications` check runs an app without
+  permissions that tries three things:
+
+  | The app | What happens |
+  | --- | --- |
+  | Connects while the link is up, and sends a `hello` and a `posted` line | adbd accepts and closes the connection at once. The owner accepts one connection for each link and then stops listening, so the link stays up |
+  | Connects again and again while the owner opens a link | The owner takes the app's connection first, reads a `hello` without the token, and closes it. The companion's connection is lost, and the link stays down until the app stops |
+  | Binds `puppetroid` while no reverse exists, as after an unplug or a restart of the adb server | `adb reverse` fails with `Address already in use`. The owner sends no token, so the companion never connects to the app. The link stays down until the app lets go |
+
+  An app can keep the link down. It cannot hold the link, so no line it
+  sends reaches an adapter and no reply or SMS reaches it. While the link is
+  down, the companion keeps notifications, and a reply or an SMS send fails
+  with `not_connected`.
+
 ### People and content
 
 - **Physical access.** A person at the phone can use the screen and the
