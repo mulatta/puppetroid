@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
-from .audit import MAX_REF, OpRecord, summary
+from .audit import MAX_REF, MaintenanceRecord, OpRecord, summary
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
 from .config import DAY
 from .model import Finding, Reason
@@ -45,6 +45,7 @@ MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
+MAINTENANCE = frozenset({"phone.shell"})
 
 
 class RequestError(Exception):
@@ -231,10 +232,11 @@ class Connection:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
         args = request.get("args")
+        kind = MaintenanceRecord if name in MAINTENANCE else OpRecord
         self.owner.audit.record(
-            OpRecord(
+            kind(
                 peer=self.peer_name(),
-                device=self.device(),
+                device=self.device(args),
                 op=name if known else None,
                 args=self.owner.audit.args(name, args)
                 if known and isinstance(args, dict)
@@ -259,10 +261,13 @@ class Connection:
             case None:
                 return f"uid:{self.uid}"
 
-    def device(self) -> str | None:
+    def device(self, args: object) -> str | None:
         peer = self.peer()
         if isinstance(peer, AdapterUser) and peer.adapter in self.owner.adapters:
             return self.owner.adapters[peer.adapter].device
+        if isinstance(peer, Cli) and isinstance(args, dict):
+            device = args.get("device")
+            return device if isinstance(device, str) else None
         return None
 
     def peer(self) -> Peer | None:
@@ -525,6 +530,22 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
+async def phone_shell(connection: Connection, args: dict[str, Any]) -> Message:
+    if connection.peer() != Cli():
+        raise RequestError("phone.shell is for the CLI only")
+    device = _named(args, "device")
+    if device not in connection.owner.devices:
+        raise RequestError(f"device {device!r} is not declared")
+    argv = args.get("argv")
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(arg, str) for arg in argv)
+    ):
+        raise RequestError("argv is not a list of strings")
+    return await connection.owner.run_shell(device, argv)
+
+
 type Op = Callable[[Connection, dict[str, Any]], Awaitable[Message]]
 
 OPS: dict[object, Op] = {
@@ -548,6 +569,7 @@ OPS: dict[object, Op] = {
     "input.text": input_text,
     "input.key": input_key,
     "input.swipe": input_swipe,
+    "phone.shell": phone_shell,
 }
 
 

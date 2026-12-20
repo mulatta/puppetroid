@@ -7,9 +7,17 @@ import secrets
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Generator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -35,6 +43,7 @@ type PanelCheck = Callable[[str], bool]
 type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
 type Boot = Callable[[str], None]
+type Shell = Callable[[str, Sequence[str]], subprocess.CompletedProcess[str]]
 
 LIMIT = 3
 UNCOUNTED = frozenset({"panel"})
@@ -117,6 +126,14 @@ def press_home(name: str) -> None:
         phone.shell("input", "keyevent", "KEYCODE_HOME")
 
 
+def adb_shell(name: str, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    with reached(name) as phone:
+        try:
+            return phone.run_shell(argv)
+        except UnicodeDecodeError:
+            raise CommandFailed(f"{name}: the output is not UTF-8") from None
+
+
 def write_status(directory: Path, status: dict[str, object]) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     temporary = directory / ".status.json.tmp"
@@ -150,6 +167,7 @@ class Owner:
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
         audit: Audit | None = None,
+        shell: Shell = adb_shell,
     ):
         self.config = config
         self.state = state
@@ -161,6 +179,7 @@ class Owner:
         self.launch = launch
         self.boot = boot
         self.uid_of = uid_of
+        self.shell = shell
         self.audit = audit or Audit(secrets.token_bytes(32))
         self.peers = Peers(os.getuid(), {})
         self.panel_failed: set[str] = set()
@@ -408,6 +427,10 @@ class Owner:
         if self.stopping:
             raise Stopping("the owner is stopping")
         return await asyncio.to_thread(work, *args, **kwargs)
+
+    async def run_shell(self, name: str, argv: Sequence[str]) -> dict[str, Any]:
+        ran = await self._write(self.shell, name, argv)
+        return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
     def _restores(self, name: str) -> bool:
         desired = self.devices.get(name)

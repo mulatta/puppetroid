@@ -6,7 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -72,6 +72,9 @@ class Adb:
 
     def shell(self, *args: str) -> str:
         return self._check("shell", shlex.join(args))
+
+    def run_shell(self, argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        return self._run("shell", shlex.join(argv))
 
     def shell_stdin(self, *args: str) -> str:
         return self._check("shell", stdin=shlex.join(args) + "\n")

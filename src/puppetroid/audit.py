@@ -62,6 +62,7 @@ ARGS: dict[str, dict[str, Arg]] = {
     "input.text": {"selector": SELECTOR, "text": TEXT},
     "input.key": {"key": PLAIN},
     "input.swipe": {"from": PLAIN, "to": PLAIN, "ms": PLAIN},
+    "phone.shell": {"argv": PLAIN},
 }
 
 SHOWN = frozenset({"res_id", "class", "package", "index"})
@@ -79,6 +80,11 @@ class OpRecord:
     result: str
     ms: int
     count: int | None = None
+
+
+@dataclass(frozen=True)
+class MaintenanceRecord(OpRecord):
+    kind: ClassVar[str] = "maintenance"
 
 
 @dataclass(frozen=True)
@@ -143,6 +149,8 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
         return outcome, counted
     if "met" in result:
         return ("met" if result["met"] else "not met"), counted
+    if "status" in result:
+        return f"exit {result['status']}", counted
     return "ok", counted
 
 
