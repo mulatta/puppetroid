@@ -66,7 +66,7 @@ puppetroid.adapters.example = {
     permissions."android.permission.POST_NOTIFICATIONS" = "grant";
     notifications = true;
   };
-  conversation = {
+  chat = {
     enable = true;
     listen = "127.0.0.1:7441";
     clients.first.tokenHash = "sha256:<hex>";

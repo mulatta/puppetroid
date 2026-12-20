@@ -122,7 +122,7 @@
           access-point = pkgsFor.${system}.callPackage ./nix/access-point-test.nix {
             module = self.nixosModules.default;
           };
-          conversation = pkgsFor.${system}.callPackage ./nix/conversation-test.nix {
+          chat = pkgsFor.${system}.callPackage ./nix/chat-test.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) puppetroid-adapter;
           };

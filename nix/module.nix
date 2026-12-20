@@ -380,7 +380,7 @@ in
 {
   imports = [
     ./access-point.nix
-    ./conversation.nix
+    ./chat.nix
   ];
 
   options.puppetroid = {
@@ -487,7 +487,7 @@ in
                 default = null;
                 description = ''
                   The adapter's program, which has `bin/puppetroid-<name>`.
-                  {option}`conversation` runs it. Without that, the module does
+                  {option}`chat` runs it. Without that, the module does
                   nothing with it yet.
                 '';
               };
@@ -513,7 +513,7 @@ in
       default = { };
       description = ''
         Adapters by name. The module runs an adapter whose
-        {option}`conversation.enable` is set. Any other adapter's own module
+        {option}`chat.enable` is set. Any other adapter's own module
         defines its service.
       '';
     };
