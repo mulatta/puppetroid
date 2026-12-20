@@ -297,8 +297,39 @@ that service:
   `AF_INET6`, and the system calls of `@system-service` without
   `@privileged` and `@resources`.
 - A command `puppetroid-<name>` on the PATH runs the program as the adapter's
-  user, for root or that user, so `chats` and `account` read the same state
-  directory as the service.
+  user, so `chats` and `account` read the same state directory as the
+  service. Root and the adapter's user run the program directly. An
+  operator's command sends its arguments to the socket
+  `/run/puppetroid-<name>/cli.sock`, see below.
+
+With `operators` set, the module adds a socket unit
+`puppetroid-<name>-cli.socket` with `Accept=yes`, owned by the group
+`puppetroid-operators` with mode 0660, and a template unit
+`puppetroid-<name>-cli@.service` with the adapter's user, its state
+directory, and the sandbox of `puppetroid-<name>.service`. Each connection
+starts one instance of the template, which runs `puppetroid adapter-cli
+serve` with the program. That command reads one line, a JSON list of the
+arguments, runs the program with them, and writes one line,
+`{"status", "stdout", "stderr"}`. `puppetroid adapter-cli call` is the other
+end, and it prints what came back and exits with `status`. journald logs each
+instance with the peer's uid in its name. Nothing logs the arguments, because
+a chat ID can be a phone number.
+
+An operator reaches the adapter's store through this socket and not through
+the group of the store, for these reasons:
+
+- The store is SQLite in WAL mode, and opening it writes. A copy of a store
+  with files that the user can only read refuses `chats list` with `attempt
+  to write a readonly database`. Reading the store needs write access to the
+  database, its `-wal` and `-shm` files, and its directory.
+- `chats allow`, `deny`, `alias`, and `client` write the store, and they are
+  the everyday tasks.
+- Write access to the store hands over every message and every received file
+  in it. Through the socket an operator gets only what the CLI prints, and
+  the store stays readable by the adapter's user alone.
+
+`account reset` refuses through the socket as it does for root, because the
+service holds the store's lock. Stopping the service still needs root.
 
 The check `chat` runs such an adapter in a VM, and `module-eval`
 holds its unit and assertions.
@@ -311,7 +342,7 @@ holds its unit and assertions.
 | `adbKeyFile` | A file outside the store that holds the private key that the phones authorized, as `adb keygen` writes it. The owner's unit loads it as the credential `adb-key`, and the owner names it to the adb server alone. With `null`, the default, adb makes a key of its own in the owner's home. See [The adb key](#the-adb-key) |
 | `audit.hashKeyFile` | A file outside the store that holds the key with which the owner hashes a number or a text in an [audit record](#the-audit). The owner's unit loads it as the credential `audit-hash-key`. With `null`, the default, the owner picks a random key each time it starts |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
-| `operators` | Users who may take a handoff. The module adds them to the group `puppetroid-operators` |
+| `operators` | Users who work on the phones without root. The module adds them to the group `puppetroid-operators`, writes them to `config.json`, and puts `puppetroid` on the PATH. The owner counts them as [the CLI](#the-socket), and each chat adapter opens [a CLI socket](#adapter-options) to them. An adapter's user is no operator, or Nix evaluation fails |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
 | `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, and only when the machine declares an adapter, because only an adapter can open a lease |
 | `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with an app with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
@@ -786,18 +817,27 @@ store that the request concerns, such as `outbox:57`. Any other `ref` is an
 error.
 
 The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
-user, the `user` of each registered adapter, and, for handoff ops only, the
-users in `operators`. The first request of an adapter is `hello` with its
+user, the users in `operators`, and the `user` of each registered adapter.
+The first request of an adapter is `hello` with its
 registered name and the protocol version that it speaks. The owner refuses a
 name whose `user` is not the peer's, a `hello` without a version, and a
 version that it does not know. Root and the owner's user are not an adapter's
 user, so they cannot say `hello` either. The connection can then act on that
-adapter's device only. A connection without `hello` is the CLI, and only root
-and the owner's user may open one.
+adapter's device only. A connection without `hello` is the CLI, and only root,
+the owner's user, and the operators may open one.
 
-The owner turns each `user` into a uid when it reads the config. A user that
-the host lacks, one that is root or the owner's own, and one that two adapters
-share are config errors. It checks the peer again on every request and every
+The owner turns each `user` and each operator into a uid when it reads the
+config. A user that the host lacks, an adapter's user that is root or the
+owner's own, one that two adapters share, and an operator who is an adapter's
+user are config errors. The owner does not read the peer's groups. One table
+of uids decides every peer, and a reload that drops an operator ends that
+operator's ops at the next request, even when an old login of theirs still
+holds the group.
+
+The group `puppetroid-operators` lets an operator open the socket. The
+socket's group is `puppetroid-adapters`, so after the owner signals that it is
+ready, an `ExecStartPost=` step of the unit adds an ACL entry for
+`puppetroid-operators` with `setfacl`. It checks the peer again on every request and every
 event, so an adapter whose `user` changed at a reload loses its open
 connections' ops at once.
 
@@ -821,6 +861,7 @@ joins.
 | `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
 | `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease. See [Phone ops](#phone-ops) |
+| `phone.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `plan`, `apply`, `status` | The CLI's commands, run by the owner. Deferred, see [Open decisions](#open-decisions) |
 
 A request line is at most 262144 bytes before its newline. The owner answers
@@ -930,6 +971,26 @@ ends its lease and refuses its waiting request. A lower `leaseTimeout` applies
 to every lease that has not started yet. The ops of one lease run one at a time, in the
 order of their requests. An op that was running when the lease ended still gets
 its result.
+
+### Maintenance ops
+
+An operator looks at a phone and fixes it by hand with `settings`, `dumpsys`,
+and `getprop`. A maintenance op does that through the owner, so the operator
+needs neither root nor the adb server's socket, and the audit records the
+command.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `phone.shell` | `device`: a declared device. `argv`: the command, a non-empty list of strings | `status`: the exit status. `stdout`, `stderr`: the output as text |
+
+- Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
+  a shell on the phone.
+- The command does not take the write turn. It can run during a lease or a
+  reconcile run, and reconcile puts back a declared item that it changed.
+- Output that is not UTF-8 is an error, and output longer than a response
+  line is an error too. `dumpsys` without a service name is that long.
+- `puppetroid phone <device> shell -- <argv>` sends the op and exits with
+  `status`.
 
 ### Phone ops
 
@@ -1719,23 +1780,25 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `lease`, `link`, or `run` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, or `run` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
 | Kind | When | Fields |
 | --- | --- | --- |
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count` |
+| `maintenance` | The same, for a [maintenance op](#maintenance-ops) | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
 
 The fields of an `op` record:
 
-- `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root or
-  the owner's user, and `uid:<uid>` for a user whose adapter left the config
-  while its connection was open.
-- `device` is the device of the peer's adapter. A CLI peer has none.
+- `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root, the
+  owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
+  operator entry left the config while its connection was open.
+- `device` is the device of the peer's adapter. For a CLI peer it is the
+  request's `device` argument, and a request without one has none.
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
@@ -1745,7 +1808,7 @@ The fields of an `op` record:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
-  | Plain | The value as given | Every argument not below |
+  | Plain | The value as given | Every argument not below, such as the `argv` of `phone.shell`, which a person typed |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, and the `address` of `sms.send` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
@@ -1754,11 +1817,13 @@ The fields of an `op` record:
   A test fails when an op of the socket has no row.
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
-  `not met`, and an op without an outcome gives `ok`. A refusal is `error:`
+  `not met`, `phone.shell` gives `exit` and the status, and an op without an
+  outcome gives `ok`. A refusal is `error:`
   and the error that the caller got. A request whose connection closed before
   its answer is `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait` and the
-  number of rows of `sms.read`. What a read returned is never recorded.
+  number of rows of `sms.read`. What a read returned is never recorded, and
+  neither is the output of `phone.shell`.
 - `ms` is the time from the request to its answer.
 
 A keyed hash is the first 32 hex digits of the HMAC-SHA256 of the value with
@@ -1855,7 +1920,9 @@ holder is a person.
    where the adapter must continue.
 
 `handoff.take` and `handoff.return` are accepted from the users in
-`operators`, by `SO_PEERCRED`.
+`operators`, by `SO_PEERCRED`. The start and the end of the relay of
+[Remote view](#remote-view) are audit records, like a maintenance op. The
+relay is not built yet.
 
 ### Remote view
 
@@ -1940,6 +2007,8 @@ not know.
 | `puppetroid apply <device>` | Runs reconcile once |
 | `puppetroid status [<device>]` | Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
+| `puppetroid phone <device> shell -- <argv>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
@@ -1966,7 +2035,8 @@ Every command prints for people by default and prints JSON with `--json`.
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
 | `puppetroid-<name>.service` | Runs a chat adapter as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
-| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. The runtime directory has mode 0751, so a member of the group can pass through it and cannot list it |
+| `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
+| `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter and the unit that serves one connection as the adapter's user. See [Adapter options](#adapter-options) |
 | `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order
