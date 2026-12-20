@@ -7,9 +7,13 @@
   python3,
   writeShellApplication,
   module,
+  companion-test,
   puppetroid-adapter,
 }:
 let
+  testPackage = "puppetroid.testapp";
+  token = "an-api-token-made-for-this-test";
+
   sdk =
     (androidenv.composeAndroidPackages {
       platformVersions = [ "34" ];
@@ -43,9 +47,13 @@ testers.runNixOSTest {
   name = "puppetroid-operators";
 
   nodes.machine =
-    { lib, ... }:
+    { lib, pkgs, ... }:
     {
       imports = [ module ];
+      environment.systemPackages = [
+        pkgs.android-tools
+        pkgs.curl
+      ];
 
       virtualisation = {
         memorySize = 6144;
@@ -60,14 +68,24 @@ testers.runNixOSTest {
       puppetroid = {
         enable = true;
         adbKeyFile = "/etc/puppetroid-test/adbkey";
+        companion = {
+          keystoreFile = "/run/companion.keystore";
+          keystorePasswordFile = "/run/companion.password";
+        };
         devices.phone.serialFile = "/etc/puppetroid-test/serial-phone";
         operators = [ "alice" ];
         adapters.invented = {
           device = "phone";
           package = invented;
+          requires.apps.${testPackage} = {
+            state = "installed";
+            apk = companion-test;
+            permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+            notifications = true;
+          };
           chat = {
             enable = true;
-            clients.first.tokenHash = "sha256:${lib.strings.replicate 64 "0"}";
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
           };
         };
       };
@@ -126,6 +144,8 @@ testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
     machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+    machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
     machine.succeed("systemctl start puppetroid.service puppetroid-invented.service")
     machine.wait_for_unit("puppetroid-invented.service")
     alice = machine.succeed("id -u alice").strip()
@@ -203,5 +223,43 @@ testers.runNixOSTest {
         ], records
         units = machine.succeed("journalctl -u 'puppetroid-invented-cli*' -o cat")
         assert "5550100" not in units, units
+
+    with subtest("an operator finds the record of a reply and reads its item"):
+        adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+        api = "curl -sf -H 'Authorization: Bearer ${token}' http://127.0.0.1:7441"
+        chat, text = "2002", "an answer made for this test"
+        machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=300)
+        machine.wait_until_succeeds(f"{api}/v1/health | grep -q .", timeout=120)
+        machine.wait_until_succeeds(
+            f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Invented --es chat {chat} --el message 1 >&2"
+            f" && puppetroid-invented chats list | grep -q '^{chat}'",
+            timeout=120,
+        )
+        machine.succeed(as_user("alice", f"puppetroid-invented chats allow {chat}"))
+        machine.succeed(as_user("alice", f"puppetroid-invented chats client {chat} first"))
+        body = json.dumps({"chat_id": chat, "text": text, "client_key": "audit-1"})
+        queued = json.loads(machine.succeed(f"{api}/v1/messages -H 'Content-Type: application/json' -d '{body}'"))
+        machine.wait_until_succeeds(f"{api}/v1/messages/{queued['id']} | grep -q '\"state\": *\"executed\"'", timeout=60)
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'reply: {text}'", timeout=30)
+
+        found = machine.succeed(as_user("alice", f"sh -c 'printf %s \"{text}\" | puppetroid audit find'"))
+        replies = [r for r in map(json.loads, found.splitlines()) if r.get("op") == "notifications.reply"]
+        assert [(r["peer"], r["ref"], r["result"]) for r in replies] == [("adapter:invented", f"outbox:{queued['id']}", "executed")], found
+        by_chat = machine.succeed(as_user("alice", f"sh -c 'printf {chat} | puppetroid audit find'"))
+        print(f"find by the chat ID: {len(by_chat.splitlines())} record(s)")
+
+        verified = machine.succeed(as_user("alice", "puppetroid audit verify"))
+        assert "intact" in verified, verified
+        refused = machine.fail(as_user("mallory", "puppetroid audit verify 2>&1"))
+        assert "Permission denied" in refused, refused
+
+        item = replies[0]["ref"].removeprefix("outbox:")
+        shown = machine.succeed(as_user("alice", f"puppetroid-invented outbox show {item}"))
+        assert shown.rstrip("\n").split("\t") == [item, chat, "first", "executed", "-", text], shown
+
+        records = machine.succeed("journalctl -t puppetroid-audit -o cat")
+        assert text not in records, records
+        finds = [r for r in map(json.loads, records.splitlines()) if r.get("op") == "audit.find"]
+        assert [r["peer"] for r in finds] == [f"cli:{alice}"] * 2, finds
   '';
 }
