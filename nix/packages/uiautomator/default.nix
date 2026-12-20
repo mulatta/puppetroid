@@ -36,7 +36,7 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   postPatch = ''
-    cp -r --no-preserve=mode ${../uiautomator/src}/. app/src/main/java/
+    cp -r --no-preserve=mode ${../../../uiautomator/src}/. app/src/main/java/
   '';
 
   nativeBuildInputs = [
@@ -46,7 +46,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   mitmCache = gradle_8.fetchDeps {
     pkg = finalAttrs.finalPackage;
-    data = ./uiautomator-deps.json;
+    data = ./deps.json;
   };
   __darwinAllowLocalNetworking = true;
 

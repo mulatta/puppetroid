@@ -61,7 +61,7 @@ let
   '';
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
-    builtins.readFile ./lease-adapter.py
+    builtins.readFile ./helpers/lease-adapter.py
   );
 in
 testers.runNixOSTest {
@@ -160,7 +160,7 @@ testers.runNixOSTest {
     import datetime as dt
     import shlex
 
-    ${builtins.readFile ./audit-check.py}
+    ${builtins.readFile ./helpers/audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     setting = f"{adb} shell settings get global puppetroid_test"

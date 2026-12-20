@@ -8,10 +8,10 @@
 }:
 let
   sources = lib.fileset.toSource {
-    root = ../tests/adapter/chat;
+    root = ../../../tests/adapter/chat;
     fileset = lib.fileset.unions [
-      ../tests/adapter/chat/adapter.py
-      ../tests/adapter/chat/fakeowner.py
+      ../../../tests/adapter/chat/adapter.py
+      ../../../tests/adapter/chat/fakeowner.py
     ];
   };
 

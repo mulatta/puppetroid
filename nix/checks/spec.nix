@@ -3,7 +3,7 @@
   quint,
 }:
 runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
-  cp -r ${../spec} spec
+  cp -r ${../../spec} spec
   chmod -R u+w spec
   cd spec
   export HOME=$TMPDIR

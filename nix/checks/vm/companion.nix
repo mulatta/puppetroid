@@ -98,7 +98,7 @@ testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
 
     with subtest("the owner signs the companion with the keystore that only root reads"):
-        machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+        machine.succeed("install -m 0400 ${../../../companion/test.keystore} /run/companion.keystore")
         machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
         machine.succeed("systemctl start puppetroid.service")
         machine.succeed("systemctl stop puppetroid.service")
@@ -112,6 +112,6 @@ testers.runNixOSTest {
     machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
     machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
     machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
-    print(machine.succeed("python3 ${../companion/host_check.py} ${../wire/companion.json} 2>&1"))
+    print(machine.succeed("python3 ${../../../companion/host_check.py} ${../../../wire/companion.json} 2>&1"))
   '';
 }

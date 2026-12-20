@@ -24,11 +24,11 @@ python3Packages.buildPythonPackage {
   pyproject = true;
 
   src = lib.fileset.toSource {
-    root = ../.;
+    root = ../../.;
     fileset = lib.fileset.unions [
-      ../src/puppetroid/__init__.py
-      ../src/puppetroid/adapter
-      ../tests/adapter
+      ../../src/puppetroid/__init__.py
+      ../../src/puppetroid/adapter
+      ../../tests/adapter
     ];
   };
 

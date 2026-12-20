@@ -16,20 +16,20 @@ python3Packages.buildPythonApplication {
   pyproject = true;
 
   src = lib.fileset.toSource {
-    root = ../.;
+    root = ../../.;
     fileset =
       lib.fileset.difference
         (lib.fileset.unions [
-          ../wire
-          ../nix/commands.json
-          ../pyproject.toml
-          ../src
-          ../tests
+          ../../wire
+          ../../nix/modules/commands.json
+          ../../pyproject.toml
+          ../../src
+          ../../tests
         ])
         (
           lib.fileset.unions [
-            ../src/puppetroid/adapter/chat
-            ../tests/adapter/chat
+            ../../src/puppetroid/adapter/chat
+            ../../tests/adapter/chat
           ]
         );
   };

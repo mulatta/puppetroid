@@ -208,7 +208,8 @@ the emulator item.
 ## C6: files and shares
 
 Files: `companion/`, `src/puppetroid/stream.py`, `src/puppetroid/companion.py`,
-`src/puppetroid/socket.py`, `src/puppetroid/owner.py`, `nix/lease-test.nix`.
+`src/puppetroid/socket.py`, `src/puppetroid/owner.py`,
+`nix/checks/vm/lease.nix`.
 
 - [ ] Send a file to the phone as the `piece` messages of C5b, join them in the
       companion, and keep the file in the companion's storage until the lease

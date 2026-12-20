@@ -26,7 +26,7 @@ let
   '';
 
   testAdapter = writers.writePython3Bin "test-adapter" { libraries = [ puppetroid-adapter ]; } (
-    builtins.readFile ./test-adapter.py
+    builtins.readFile ./helpers/test-adapter.py
   );
 
   opens = writers.writePython3Bin "opens" { } ''
@@ -149,7 +149,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
-    ${builtins.readFile ./audit-check.py}
+    ${builtins.readFile ./helpers/audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     events = "/var/lib/test-adapter/events.jsonl"
@@ -237,7 +237,7 @@ testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
     machine.wait_for_console_text("Boot completed", timeout=900)
-    machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+    machine.succeed("install -m 0400 ${../../../companion/test.keystore} /run/companion.keystore")
     machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
     machine.succeed("systemctl start puppetroid.service")
 

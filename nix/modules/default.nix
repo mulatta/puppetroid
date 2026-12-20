@@ -338,7 +338,7 @@ let
       lib.filter (
         d:
         !lib.elem d.file [
-          (toString ./module.nix)
+          (toString ./default.nix)
           (toString ./access-point.nix)
         ]
       ) options.puppetroid.devices.definitionsWithLocations

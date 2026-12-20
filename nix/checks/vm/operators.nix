@@ -29,10 +29,10 @@ let
   '';
 
   sources = lib.fileset.toSource {
-    root = ../tests/adapter/chat;
+    root = ../../../tests/adapter/chat;
     fileset = lib.fileset.unions [
-      ../tests/adapter/chat/adapter.py
-      ../tests/adapter/chat/fakeowner.py
+      ../../../tests/adapter/chat/adapter.py
+      ../../../tests/adapter/chat/fakeowner.py
     ];
   };
 
@@ -136,7 +136,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
-    ${builtins.readFile ./audit-check.py}
+    ${builtins.readFile ./helpers/audit-check.py}
 
     import shlex
 
@@ -152,7 +152,7 @@ testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
     machine.wait_for_console_text("Boot completed", timeout=900)
-    machine.succeed("install -m 0400 ${../companion/test.keystore} /run/companion.keystore")
+    machine.succeed("install -m 0400 ${../../../companion/test.keystore} /run/companion.keystore")
     machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
     machine.succeed("systemctl start puppetroid.service puppetroid-invented.service")
     machine.wait_for_unit("puppetroid-invented.service")

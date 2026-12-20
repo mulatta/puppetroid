@@ -266,10 +266,10 @@ adapter's user and its service. Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
 
-`<name>` is not one of the CLI's own commands, which `nix/commands.json`
-lists, or Nix evaluation fails, because `puppetroid <name>` runs the
-adapter's wrapper only for a name that is no command. A unit test checks
-that file against the CLI's parser.
+`<name>` is not one of the CLI's own commands, which
+`nix/modules/commands.json` lists, or Nix evaluation fails, because
+`puppetroid <name>` runs the adapter's wrapper only for a name that is no
+command. A unit test checks that file against the CLI's parser.
 
 | Option | Rule |
 | --- | --- |
@@ -1759,8 +1759,9 @@ has three effects. They were checked on one Android 14 phone:
 not an accessibility service in an app.
 
 Gradle builds the APK in the Nix sandbox from the dependencies that
-`nix/uiautomator-deps.json` pins. To move to another upstream release, run
-this command, which rewrites the version, the source hash, and that file:
+`nix/packages/uiautomator/deps.json` pins. To move to another upstream
+release, run this command, which rewrites the version, the source hash, and
+that file:
 
 ```
 nix run nixpkgs#nix-update -- --flake uiautomator --version <version>

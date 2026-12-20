@@ -63,7 +63,7 @@ Files each may touch:
 | S3 | the adapters' `kakaotalk/`, `nix/`, `hermes/` only if a test needs it, `flake.lock` |
 | S4 | dots `machines/pint/modules/puppetroid.nix`, `flake.lock` |
 | S5 | `companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
-| S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/package.nix`, `nix/`, `docs/chat.md` |
+| S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/packages/puppetroid.nix`, `nix/`, `docs/chat.md` |
 | S7 | dots `machines/pint/modules/puppetroid.nix`, `machines/citra/` if a client is added |
 | S8 | `src/puppetroid/adapter/chat/`, `tests/adapter/chat/`, `nix/` checks of the chat API, `docs/chat.md` |
 | S9 | the adapters' `hermes/`, `nix/module-test.nix`, `flake.lock` |
@@ -244,8 +244,8 @@ down. S6 waits for A1 to A4 of [audit-plan.md](audit-plan.md), so that its
 sends are audited from the first.
 
 - [ ] Depends on: S2 and S5.
-- [ ] Edits: `chat/sms.py`, its tests, `nix/package.nix` for a `puppetroid-sms`
-      output, `docs/chat.md`.
+- [ ] Edits: `chat/sms.py`, its tests, `nix/packages/puppetroid.nix` for a
+      `puppetroid-sms` output, `docs/chat.md`.
 - [ ] Builds: the channel and the entry point. The adapter has no app code,
       so it lives in this repository.
 - [ ] Result: `puppetroid-sms` serves the same API as the KakaoTalk adapter.

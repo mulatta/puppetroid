@@ -83,7 +83,7 @@ class Options(unittest.TestCase):
                 self.assertTrue(action.help, action)
 
     def test_the_modules_list_of_commands_is_the_parsers(self):
-        listed = Path(__file__).parents[1] / "nix" / "commands.json"
+        listed = Path(__file__).parents[1] / "nix" / "modules" / "commands.json"
         _, builtins, _ = cli._parser()
         self.assertEqual(sorted(builtins), json.loads(listed.read_text()))
 
