@@ -1,3 +1,5 @@
+import logging
+import re
 import sqlite3
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager
@@ -8,17 +10,25 @@ from types import MappingProxyType
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_NOT_ALLOWED,
+    OPERATOR,
     Access,
     AccountMismatch,
     AllowedChat,
+    Arrived,
     Chat,
     ChatSender,
+    Client,
     Kept,
     Message,
     Missing,
+    Newest,
     NotKept,
+    Operator,
+    Page,
     Parsed,
     ParseFailure,
+    Query,
+    Scope,
     State,
     Stored,
     StoredMessage,
@@ -27,7 +37,11 @@ from puppetroid.adapter.chat.model import (
 type File = Kept | NotKept
 type Write = Callable[[sqlite3.Connection], None]
 
-VERSION = 11
+log = logging.getLogger(__name__)
+
+VERSION = 12
+TRIGRAM = 3
+LIKE_ESCAPE = re.compile(r"[\\%_]")
 
 SCHEMA = f"""
 CREATE TABLE account (
@@ -104,6 +118,21 @@ CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
 CREATE INDEX outbox_seq ON outbox (client, seq);
 """
 
+LOOKUP = """
+CREATE INDEX messages_time ON messages (time_ms, seq);
+CREATE INDEX messages_chat_time ON messages (chat_id, time_ms, seq);
+CREATE VIRTUAL TABLE messages_text USING fts5(
+    text, content = 'messages', content_rowid = 'seq', tokenize = 'trigram'
+);
+CREATE TRIGGER messages_text_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_text (rowid, text) VALUES (new.seq, new.text);
+END;
+CREATE TRIGGER messages_text_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_text (messages_text, rowid, text)
+        VALUES ('delete', old.seq, old.text);
+END;
+"""
+
 TO_10 = """
 ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX outbox_seq ON outbox (client, seq);
@@ -115,15 +144,33 @@ ALTER TABLE chats DROP COLUMN reply_key;
 ALTER TABLE chats DROP COLUMN reply_action;
 """
 
-UPGRADES = {9: TO_10, 10: TO_11}
+TO_12 = f"""
+{LOOKUP}
+INSERT INTO messages_text (messages_text) VALUES ('rebuild');
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12}
 
 
-MESSAGES = """
+FOUND = """
 SELECT m.seq, m.chat_id, m.message_id, m.sender, m.sender_key, m.text, m.time_ms,
     c.name, c.is_group, c.alias, (SELECT account_id FROM account) AS account_id,
     f.seq AS file_seq, f.sha256, f.reason, f.mime, f.size
-FROM messages m JOIN chats c USING (chat_id) LEFT JOIN files f ON f.seq = m.seq
+FROM {source} CROSS JOIN chats c USING (chat_id) LEFT JOIN files f ON f.seq = m.seq
 """
+
+MESSAGES = FOUND.format(source="messages m")
+
+BY_TEXT = "messages_text t CROSS JOIN messages m ON m.seq = t.rowid"
+
+SOURCES: dict[tuple[type[Newest | Arrived], bool], str] = {
+    (Newest, False): "messages m INDEXED BY messages_time",
+    (Newest, True): "messages m INDEXED BY messages_chat_time",
+    (Arrived, False): "messages m NOT INDEXED",
+    (Arrived, True): "messages m INDEXED BY messages_chat_seq",
+}
+
+POSITION = "SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = 'messages'"
 
 KEPT = "SELECT DISTINCT sha256, size FROM files WHERE sha256 IS NOT NULL"
 
@@ -169,7 +216,7 @@ SERVED_FILES = f"FROM files f CROSS JOIN messages m USING (seq) WHERE {SERVED_TO
 
 UNSERVED_QUEUED = f"""
 SELECT o.id FROM outbox o
-WHERE o.state = '{State.QUEUED.value}' AND NOT EXISTS (
+WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}' AND NOT EXISTS (
     SELECT 1 FROM chat_clients c
     WHERE c.chat_id = o.chat_id AND c.client = o.client AND c.chat_id IN ({GRANTED})
 )
@@ -255,7 +302,7 @@ class Store:
             with self.transaction() as db:
                 found = self._version()
                 if found == 0:
-                    db.executescript(SCHEMA + schema.tables)
+                    db.executescript(SCHEMA + LOOKUP + schema.tables)
                 elif found not in UPGRADES:
                     raise UnknownVersion(path, found)
                 else:
@@ -309,13 +356,58 @@ class Store:
         )
         return [_stored(row) for row in rows]
 
-    def allowed_after(self, client: str, seq: int, limit: int) -> list[StoredMessage]:
+    def find(self, scope: Scope, query: Query) -> Page:
+        match query.order:
+            case Arrived(after=after):
+                messages, more = self._read(
+                    scope, query, "m.seq", ["m.seq > :after"], {"after": after}
+                )
+                return Page(messages, more, messages[-1].seq if messages else after)
+            case Newest(before=before):
+                position = self.position(scope) if before is None else before.position
+                where, given = ["m.seq <= :position"], {"position": position}
+                if before is not None:
+                    where.append("(m.time_ms, m.seq) < (:before_ms, :before_seq)")
+                    given |= {"before_ms": before.time_ms, "before_seq": before.seq}
+                messages, more = self._read(
+                    scope, query, "m.time_ms DESC, m.seq DESC", where, given
+                )
+                log.info(
+                    "lookup by %s: %s, %d message(s)",
+                    _reader(scope),
+                    "every chat" if query.chat is None else f"chat {query.chat}",
+                    len(messages),
+                )
+                return Page(messages, more, position)
+
+    def _read(
+        self,
+        scope: Scope,
+        query: Query,
+        order: str,
+        where: list[str],
+        given: dict[str, int],
+    ) -> tuple[tuple[StoredMessage, ...], bool]:
+        source, filters, values = _matching(scope, query)
         rows = self.db.execute(
-            f"{MESSAGES} WHERE m.seq > :seq AND {SERVED_TO}"
-            " ORDER BY m.seq LIMIT :limit",
-            {"client": client, "seq": seq, "limit": limit},
+            f"{FOUND.format(source=source)} WHERE {' AND '.join(where + filters)}"
+            f" ORDER BY {order} LIMIT :limit",
+            given | values | {"limit": query.limit + 1},
+        ).fetchall()
+        return (
+            tuple(_stored(row) for row in rows[: query.limit]),
+            len(rows) > query.limit,
         )
-        return [_stored(row) for row in rows]
+
+    def position(self, scope: Scope) -> int:
+        match scope:
+            case Operator():
+                return self.db.execute(POSITION).fetchone()[0]
+            case Client(name=name):
+                changed = self.db.execute(
+                    "SELECT coalesce(max(seq), 0) FROM outbox WHERE client = ?", (name,)
+                ).fetchone()[0]
+                return max(self.latest(name)[0], changed)
 
     def known(self, chat_id: str, message_ids: Collection[str]) -> set[str]:
         rows = self.db.execute(
@@ -405,6 +497,15 @@ class Store:
             )
             for row in self.db.execute(SENDERS, (chat_id,))
         ]
+
+    def sender_keys(self, start: str, chat_id: str | None = None) -> list[str]:
+        rows = self.db.execute(
+            "SELECT DISTINCT sender_key FROM messages"
+            " WHERE substr(sender_key, 1, length(:start)) = :start"
+            " AND (:chat IS NULL OR chat_id = :chat) ORDER BY sender_key",
+            {"start": start, "chat": chat_id},
+        )
+        return [row["sender_key"] for row in rows]
 
     def allowed(self, chat_id: str) -> bool:
         found = self.db.execute(f"{GRANTED} WHERE chat_id = ?", (chat_id,))
@@ -535,6 +636,47 @@ class Store:
     def halted(self) -> bool:
         row = self.db.execute("SELECT mismatch FROM account").fetchone()
         return row is not None and bool(row["mismatch"])
+
+
+def _matching(
+    scope: Scope, query: Query
+) -> tuple[str, list[str], dict[str, int | str]]:
+    source = SOURCES[type(query.order), query.chat is not None]
+    where: list[str] = []
+    given: dict[str, int | str] = {}
+    match scope:
+        case Client(name=name):
+            where.append(SERVED_TO)
+            given["client"] = name
+        case Operator():
+            pass
+    filters = {
+        "chat": ("m.chat_id = :chat", query.chat),
+        "sender": ("m.sender_key = :sender", query.sender),
+        "since": ("m.time_ms >= :since", query.since_ms),
+        "until": ("m.time_ms < :until", query.until_ms),
+    }
+    for name, (clause, value) in filters.items():
+        if value is not None:
+            where.append(clause)
+            given[name] = value
+    if query.text is None:
+        return source, where, given
+    if len(query.text) < TRIGRAM:
+        where.append("m.text LIKE :text ESCAPE '\\'")
+        given["text"] = "%" + LIKE_ESCAPE.sub(r"\\\g<0>", query.text) + "%"
+        return source, where, given
+    where.append("t.messages_text MATCH :text")
+    given["text"] = '"' + query.text.replace('"', '""') + '"'
+    return BY_TEXT, where, given
+
+
+def _reader(scope: Scope) -> str:
+    match scope:
+        case Client(name=name):
+            return f"client {name}"
+        case Operator():
+            return "cli"
 
 
 def fail_unserved(db: sqlite3.Connection) -> None:

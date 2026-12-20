@@ -14,15 +14,23 @@ from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.chat.cli import command, database, files, main, parser
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
+    Arrived,
+    Client,
     Item,
     Kept,
     ParseFailure,
+    Query,
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor, record
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
+
+
+def arrived(store, client, after=0, limit=100):
+    found = store.find(Client(client), Query(Arrived(after), limit=limit))
+    return list(found.messages)
 
 
 class ChatsCase(unittest.TestCase):
@@ -277,10 +285,7 @@ class Senders(unittest.TestCase):
         return {key: state for key, state, *_ in self.rows("senders", "2003")}
 
     def served(self):
-        return [
-            stored.message.sender_key
-            for stored in self.store.allowed_after("first", 0, 100)
-        ]
+        return [stored.message.sender_key for stored in arrived(self.store, "first")]
 
     def test_senders_of_a_chat_are_listed_with_the_start_of_their_keys(self):
         self.say(KEY_A, time_ms=1_800_000_000_000)
@@ -438,7 +443,7 @@ class Reset(unittest.TestCase):
         self.assertEqual(self.reset()[0], 0)
         self.assertEqual(self.store.chats(), [])
         self.assertEqual(self.store.messages("2002"), [])
-        self.assertEqual(self.store.allowed_after("first", 0, 100), [])
+        self.assertEqual(arrived(self.store, "first"), [])
         self.assertIsNone(self.store.account_id())
         self.assertIsNone(item(self.store, "first", self.item.id, 0))
 
@@ -471,7 +476,7 @@ class Reset(unittest.TestCase):
         self.assertEqual(self.store.assigned(), {})
         self.store.assign("2002", "first")
         ingest(self.store, posted(3, 3003, "2002"))
-        self.assertEqual(self.store.allowed_after("first", 0, 100), [])
+        self.assertEqual(arrived(self.store, "first"), [])
 
     def test_reset_gives_the_store_another_generation(self):
         before = self.store.generation()
@@ -659,6 +664,19 @@ class Reported(unittest.TestCase):
         self.assertEqual(
             command(root, root.parse_args(["chats", "client", "5550100", "first"])),
             "chats client",
+        )
+        self.assertEqual(
+            command(
+                root, root.parse_args(["messages", "--chat", "5550100", "-q", "x"])
+            ),
+            "messages",
+        )
+        self.assertEqual(
+            command(root, root.parse_args(["watch", "--sender", "abcdef12"])), "watch"
+        )
+        self.assertEqual(
+            command(root, root.parse_args(["send", "--chat", "5550100", "invented"])),
+            "send",
         )
 
 

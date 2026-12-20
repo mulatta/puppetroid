@@ -9,6 +9,7 @@ import threading
 from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass
 from itertools import groupby
+from types import MappingProxyType
 
 from puppetroid.adapter import Connection, NotSent, Refused, connect, sms
 from puppetroid.adapter.chat import cli
@@ -51,18 +52,25 @@ PREFIX = re.compile(r"\+[1-9][0-9]{0,4}")
 SEPARATORS = str.maketrans("", "", " -.()")
 NUMBER = re.compile(r"\+?[0-9]+")
 
+SENDABLE = """
+CREATE VIEW sendable AS SELECT chat_id FROM (
+    SELECT chat_id FROM chats UNION ALL SELECT chat_id FROM chat_clients
+    UNION ALL SELECT chat_id FROM outbox
+) WHERE chat_id GLOB '[0-9+]*' AND substr(chat_id, 2) GLOB '[0-9]*'
+    AND substr(chat_id, 2) NOT GLOB '*[^0-9]*';
+"""
+
 SCHEMA = Schema(
-    tables="""
+    tables=f"""
 CREATE TABLE sms_cursor (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     sms INTEGER NOT NULL,
     mms INTEGER NOT NULL
 ) STRICT;
-CREATE VIEW sendable AS SELECT chat_id FROM chat_clients
-    WHERE chat_id GLOB '[0-9+]*' AND substr(chat_id, 2) GLOB '[0-9]*'
-        AND substr(chat_id, 2) NOT GLOB '*[^0-9]*';
+{SENDABLE}
 """,
     waiting=READ_ONLY,
+    upgrades=MappingProxyType({11: f"DROP VIEW sendable;{SENDABLE}"}),
 )
 
 

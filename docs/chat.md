@@ -224,13 +224,15 @@ the phone kept; after that it reads from the cursor whenever the owner
 tells it of a new row, and after a restart it neither loses nor repeats a
 row. A row without an address is counted as `no_chat_id`.
 
-A chat of one number can take a reply as soon as it is allowed and has a
-client, also before the number ever wrote:
+A chat of one number can take a client's reply as soon as it is allowed and
+has a client, also before the number ever wrote:
 
 ```sh
 puppetroid-sms chats allow +821000000009
 puppetroid-sms chats client +821000000009 first
 ```
+
+The operator's `send` reaches any one number, with or without a client.
 
 A reply goes to the chat ID with `sms.send` and the `ref` of its outbox
 item. `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
@@ -270,13 +272,80 @@ The `chats` command on the host decides what the API serves.
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
 | `chats client <chat> <client>` | Gives the chat to one client of the API |
+| `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
+| `watch [--chat <chat>] [--sender <key>] [--json]` | Prints each message as the store takes it, until interrupted |
+| `send --chat <chat> [<text>]` | Queues a text for the chat in the outbox and prints the item's ID and state. Without `<text>`, standard input is the text |
 | `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names |
 | `account reset` | Empties the store and the files while the service is stopped |
 
 A client is served a message when the chat is allowed, the chat is the
 client's, the message arrived after both, and a restricted chat allows its
 sender. Nothing from before a chat was allowed, restricted to a sender, or
-given to a client is ever served.
+given to a client is ever served. A lookup, the stream and a file follow
+this one rule, so giving a chat to a client does not open the chat's earlier
+messages to it.
+
+The rule binds clients only. `messages` and `watch` read every chat and all
+its history, and `send` reaches a chat that has no client and is not
+allowed. The allowlist bounds what a client may see, and the operator owns
+the phone.
+
+## Reading and sending on the host
+
+`messages` prints one line for each message: the time, the chat ID, the
+sender's name and the text, with tabs between them and the newest message
+last.
+
+```sh
+puppetroid-sms messages --chat +821000000001 --since 2026-12-01 -q 택배
+```
+
+- `--chat` takes a chat ID or an alias.
+- `--sender` takes the start of a sender key, as `chats allow --sender`
+  does. It must name one sender of `--chat`, or one sender of the store
+  without `--chat`.
+- `--since` and `--until` take a date, or a date and a time, such as
+  `2026-12-01` or `2026-12-01T09:00`. The time is in the machine's time zone
+  unless the value names one. `--since` is the first time that is printed,
+  and `--until` is the first one that is left out.
+- `-q` finds a text as [`q` of a lookup](#lookups) does.
+- `--limit` is the number of messages, counted from the newest. It is 50
+  without the option.
+- `--json` prints each message as a line of the JSON that the API sends.
+
+A message is written by someone else, so a line of text never holds a
+control character. `messages` and `watch` print one as an escape, such as
+`\n` or `\x1b`, and a backslash as `\\`.
+
+`watch` starts at the store's last `seq` and prints each message that the
+store takes after it, in the order of the stream, until it is interrupted.
+It reads the store twice a second.
+
+`send` puts its text in the outbox, and the service sends it as it sends a
+client's reply: after the operator's earlier items for the chat, within the
+10 sends per minute, and with the `ref` `outbox:<id>` in the owner's
+[audit record](design.md#the-audit).
+
+```sh
+puppetroid-sms send --chat +821000000009 'the text'
+puppetroid-sms outbox show 57
+```
+
+- `send` prints the item's ID and its state, `queued`. `outbox show` prints
+  what became of it.
+- The item's client is `@cli`. A client's name starts with a lower-case
+  letter, so no client of the API has this name, and no client reads the
+  operator's items, by `GET /v1/outbox/<id>` or in its stream.
+- The item waits up to 600 seconds for a chat that cannot take a send, such
+  as a chat without a reply target, and `send` names the reason. `send` does
+  not read `serve --reply-lifetime`.
+- A send needs the running service. Without it, the item waits and expires.
+
+An operator who reaches the CLI through
+[the CLI socket](design.md#adapter-options) gets a command's output when the
+command ends, and the command reads no standard input there. `watch`
+refuses to run through the socket, and `send` takes its text as an argument.
+Root and the adapter's user have neither limit.
 
 ## API
 
@@ -284,16 +353,107 @@ Every request but `GET /healthz` carries `Authorization: Bearer <token>`. The
 service hashes the token with SHA-256 and compares it with each client's hash
 from `serve --client <name>=sha256:<hex>`.
 
+A token names a client program, not a channel. One program uses one token on
+every chat adapter that it reaches, and each of those adapters may declare
+the same `tokenHash`. The channels stay apart because each adapter is its
+own process with its own user and its own store. What a client sees on an
+adapter is set by the operator there, with the allowlist and `chats client`,
+and not by the token.
+
 | Request | Does |
 | --- | --- |
-| `GET /v1/events?after=<seq>` or with `Last-Event-ID: <seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
-| `POST /v1/messages` with `chat_id`, `text`, `client_key` | Queues a reply and returns the item. `chat_id` is a chat ID or an alias |
-| `GET /v1/messages/<id>` | Returns an item of the client |
+| `GET /v1/messages?chat=&sender=&since=&until=&q=&limit=&cursor=` | Looks up the client's messages and returns them with the newest first. See [Lookups](#lookups) |
+| `GET /v1/events?after=<seq>&chat=&sender=` or with `Last-Event-ID: <seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
+| `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
+| `GET /v1/outbox/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns the kept file of the message with that `seq` |
 | `GET /v1/chats` | Lists the client's allowed chats |
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
+
+### Lookups
+
+`GET /v1/messages` answers `{"messages": [...], "next": <cursor or null>}`.
+Each message is the JSON of a [`message` event](#the-stream).
+
+| Parameter | Keeps |
+| --- | --- |
+| `chat` | The messages of one chat, named by its chat ID or its alias |
+| `sender` | The messages of one sender, named by the whole `sender_key` |
+| `since` | The messages whose `time_ms` is this number or a later one |
+| `until` | The messages whose `time_ms` is before this number |
+| `q` | The messages whose text holds this text |
+| `limit` | This many messages at most, from 1 to 500. It is 50 without the parameter |
+| `cursor` | The page that follows the one whose `next` this value was |
+
+A parameter without a value filters nothing. A value that cannot be read is
+refused with `invalid_request`. A chat that the client is not served finds
+no message, like a chat that does not exist.
+
+The messages are ordered by `time_ms` and then by `seq`, with the newest
+first. That is the order in which they were written. The stream has
+another order, the `seq` in which the store took them, so that a client that
+follows the store misses no old message that arrives late. Each order has
+its own cursor: a lookup has `cursor`, and the stream has `seq`.
+
+`next` is null on the last page. Otherwise it is the `cursor` of the next
+page, for a request with the same filters. A client does not read it or
+build one.
+
+The response carries `Feed-Position` and `Store-Generation`. The position is
+the last `seq` of the client's messages and items when the lookup ran. A
+client reads the pages of a lookup and then opens the stream with
+`after=<Feed-Position>`, and it gets every message once:
+
+- The cursor carries the position of its first page. No later page holds a
+  message with a higher `seq`, also when an old message arrives between two
+  pages. Every page answers the same `Feed-Position`.
+- The stream after the position holds exactly the messages with a higher
+  `seq`.
+
+A cursor of another generation finds nothing.
+
+`q` finds its text anywhere in a message, also inside a word and across
+spaces, and does not tell upper case from lower case. The store keeps the
+text in an FTS5 table with the trigram tokenizer, which needs three
+characters. A shorter `q`, such as a Korean word of two syllables, is
+matched against the text of each message that passes the other filters, one
+after another, and tells upper case from lower case outside ASCII.
+
+What a lookup costs depends on `q`. Without `q`, the store reads the page
+through an index by time and stops, so the size of the store does not
+matter. With a `q` of three characters or more, it reads every message that
+holds `q` before it orders them. With a shorter `q`, it reads the messages
+that pass the other filters until the page is full, which is all of them
+when few hold `q`. On a made-up store of 100,000 messages, the first took
+0.9 ms, the second 39 ms for a `q` in 47,000 messages and 0.7 ms for one in
+a single message, and the third 37 ms for a `q` in a single message. Each is
+the median of 30 lookups over HTTP, from
+`python3 tests/adapter/chat/test_lookup_performance.py 100000`. `chat`,
+`since` and `until` bound a short `q`.
+
+A lookup without `chat` walks the messages of every chat from the newest
+and keeps the client's. A client whose chats hold fewer messages than
+`limit` makes it walk them all, which took 54 ms on that store.
+
+The service writes one log line for each lookup, with the client, the chat
+filter and the number of messages that it returned, and with neither a text
+nor `q`. `journalctl -u puppetroid-<name>` shows these lines. `messages` on
+the host writes the same line to its standard error, with `cli` in place of
+the client:
+
+```text
+INFO: lookup by client first: chat 2002, 20 message(s)
+INFO: lookup by cli: every chat, 50 message(s)
+```
+
+Through [the CLI socket](design.md#adapter-options), the line of `messages`
+returns to the operator with the rest of the command's standard error. The
+journal then holds the socket's own line, with the caller's `uid` and the
+command `messages`, and neither the chat nor the number of messages.
+
+### The stream
 
 The stream has two kinds of event, named by `event:`. A `message` event
 carries a message:
@@ -308,7 +468,7 @@ data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "ch
 `{"state": "failed", "reason", "mime", "size"}`.
 
 An `item` event carries an outbox item of the client after its state
-changed. Like `GET /v1/messages/<id>`, it reaches only the item's client:
+changed. Like `GET /v1/outbox/<id>`, it reaches only the item's client:
 
 ```text
 event: item
@@ -338,6 +498,19 @@ in the header. A value that is not a `seq`, in either place, is refused with
 The response carries `Store-Generation`. A client keeps it beside its `seq`
 and starts again at `after=0` when it changes.
 
+`chat` and `sender` keep the `message` events of one chat or of one sender,
+as they do in a lookup. An `item` event reaches its client whatever the
+filters are, because a client that resumes relies on the state of each of
+its items.
+
+### The outbox
+
+`POST /v1/outbox` answers 202, because the reply is queued and not yet
+sent. `executed` means that the phone's app took the reply. It does not mean
+that the other party received it. Where the channel reads what the phone
+sent, as `chat.sms` does, the reply then arrives as a message whose sender
+is `me`.
+
 An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
 state is `queued`, `sending`, `executed`, `failed`, or `unknown`. `unknown`
 means the reply was written to the owner and no outcome came back, so it may
@@ -358,9 +531,13 @@ An item stays its client's after the client loses its chat. When a chat is
 denied, loses its last allowed sender, or goes to another client or to none,
 the queued replies of the client that loses it fail as `chat_not_allowed` in
 the same change. A reply that was already leaving keeps its outcome. The
-client still reads each of its items, through `GET /v1/messages/<id>` and
+client still reads each of its items, through `GET /v1/outbox/<id>` and
 the stream, because an item holds what the client sent and nothing that
 arrived in the chat. A chat that comes back does not send a failed reply.
+An item of the operator's `send` is bound to no client and no allowlist, so
+none of these changes fails it.
+
+### Errors
 
 A chat that is not allowed, not the client's, or of another client looks like
 a chat that does not exist. Errors are a status and `{"error": …}`:
@@ -370,10 +547,12 @@ a chat that does not exist. Errors are a status and `{"error": …}`:
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 11`.
-A store at version 0 is created at version 11. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 12`.
+A store at version 0 is created at version 12. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
-target of each chat into `notification_targets`. A store at any other
+target of each chat into `notification_targets`. One at version 11 gains
+the indexes of its messages by time and `messages_text`, which the upgrade
+fills from the messages that the store holds. A store at any other
 version is refused. A lock file beside it keeps a second `serve` or a `reset` out.
 
 | Table | Holds |
@@ -382,10 +561,11 @@ version is refused. A lock file beside it keeps a second `serve` or a `reset` ou
 | `account` | The account ID and whether another one was seen |
 | `chats` | Each chat's name, kind, and alias |
 | `messages` | Each message by `seq` |
+| `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
 | `files` | Each message's file: a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
 | `clients`, `chat_clients` | The clients that `serve` declared, and each chat's client with its `seq` |
-| `outbox` | Each reply, its client, key, state, and expiry |
+| `outbox` | Each reply, its client or `@cli` for the operator, key, state, and expiry |
 
 `chat.notification` adds its own tables:
 
@@ -400,4 +580,4 @@ version is refused. A lock file beside it keeps a second `serve` or a `reset` ou
 | Table | Holds |
 | --- | --- |
 | `sms_cursor` | The last `sms` and `mms` ID that is stored |
-| `sendable` | A view of the chats with a client whose ID is one number |
+| `sendable` | A view of the chat IDs in `chats`, `chat_clients` and `outbox` that are one number |

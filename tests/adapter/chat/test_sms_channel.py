@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import socket
+import sqlite3
 import sys
 import tempfile
 import time
@@ -11,9 +12,11 @@ import unittest
 from pathlib import Path
 
 from fakeowner import SILENT, FakeOwner
+from test_store import ELEVENTH_CORE, layout
 
+from puppetroid.adapter import sms
 from puppetroid.adapter.chat.cli import database
-from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, chat_of
+from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, chat_of, cursor
 from puppetroid.adapter.chat.store import Store
 
 WAIT = 10
@@ -43,6 +46,37 @@ def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+ELEVENTH_LAYOUT = (
+    ELEVENTH_CORE
+    + """
+CREATE TABLE sms_cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    sms INTEGER NOT NULL,
+    mms INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM chat_clients
+    WHERE chat_id GLOB '[0-9+]*' AND substr(chat_id, 2) GLOB '[0-9]*'
+        AND substr(chat_id, 2) NOT GLOB '*[^0-9]*';
+INSERT INTO sms_cursor VALUES (1, 7, 3);
+"""
+)
+
+
+class EleventhLayout(unittest.TestCase):
+    def test_store_moves_to_this_version_with_the_layout_of_a_new_one(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        before = sqlite3.connect(root / "old")
+        before.executescript(ELEVENTH_LAYOUT)
+        before.close()
+        for name in ("old", "new"):
+            Store(root / name, SCHEMA).close()
+        self.assertEqual(layout(root / "new"), layout(root / "old"))
+        self.assertEqual(layout(root / "old")[0], (12,))
+        old = Store(root / "old", SCHEMA)
+        self.addCleanup(old.close)
+        self.assertEqual(cursor(old), sms.Cursor(7, 3))
 
 
 class Normalised(unittest.TestCase):
@@ -157,12 +191,12 @@ class SmsCase(unittest.IsolatedAsyncioTestCase):
 
     async def send(self, chat_id, text="invented answer", key="key-1"):
         body = {"chat_id": chat_id, "text": text, "client_key": key}
-        return await self.call("POST", "/v1/messages", body)
+        return await self.call("POST", "/v1/outbox", body)
 
     async def settled(self, item):
         async with asyncio.timeout(WAIT):
             while True:
-                found = await self.call("GET", f"/v1/messages/{item['id']}")
+                found = await self.call("GET", f"/v1/outbox/{item['id']}")
                 if found["state"] != "queued" and found["state"] != "sending":
                     return found["state"], found["reason"]
                 await asyncio.sleep(0.02)
@@ -307,9 +341,80 @@ class Send(SmsCase):
         group = await self.send(GROUP, key="key-1")
         direct = await self.send(FIRST, key="key-2")
         self.assertEqual(await self.settled(direct), ("executed", None))
-        found = await self.call("GET", f"/v1/messages/{group['id']}")
+        found = await self.call("GET", f"/v1/outbox/{group['id']}")
         self.assertEqual((found["state"], found["reason"]), ("queued", "read_only"))
         self.assertEqual([sent["address"] for sent in self.owner.sends], [FIRST])
+
+    async def run_cli(self, *words, national="+82"):
+        ran = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *("-m", "puppetroid.adapter.chat.sms"),
+            *("--state-dir", str(self.state), *words),
+            env=os.environ | {NATIONAL: national},
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await ran.communicate()
+        return ran.returncode, out.decode(), err.decode()
+
+    async def shown(self, item_id):
+        async with asyncio.timeout(WAIT):
+            while True:
+                _, out, _ = await self.run_cli("outbox", "show", item_id)
+                shown = out.rstrip("\n").split("\t")
+                if shown[3] not in ("queued", "sending"):
+                    return shown
+                await asyncio.sleep(0.02)
+
+    async def test_the_operator_sends_to_a_number_that_has_no_client(self):
+        self.allow(FIRST)
+        await self.start()
+        await self.call("GET", "/v1/health")
+        code, out, err = await self.run_cli(
+            "send", "--chat", NEVER_WROTE, "invented from the operator"
+        )
+        self.assertEqual((code, err), (0, ""))
+        item_id, state = out.rstrip("\n").split("\t")
+        self.assertEqual(state, "queued")
+        self.assertEqual(
+            await self.shown(item_id),
+            [
+                item_id,
+                NEVER_WROTE,
+                "@cli",
+                "executed",
+                "-",
+                "invented from the operator",
+            ],
+        )
+        self.assertEqual(
+            self.owner.sends,
+            [
+                {
+                    "address": NEVER_WROTE,
+                    "text": "invented from the operator",
+                    "ref": f"outbox:{item_id}",
+                }
+            ],
+        )
+
+    async def test_the_operator_sends_from_a_store_of_the_version_before(self):
+        before = sqlite3.connect(database(self.state))
+        before.executescript(ELEVENTH_LAYOUT)
+        before.close()
+        self.allow(FIRST)
+        await self.start()
+        await self.call("GET", "/v1/health")
+        _, out, _ = await self.run_cli("send", "--chat", NEVER_WROTE, "invented text")
+        item_id = out.split("\t")[0]
+        self.assertEqual((await self.shown(item_id))[3], "executed")
+
+    async def test_the_operators_send_to_several_numbers_waits_as_read_only(self):
+        self.allow(FIRST)
+        await self.start()
+        code, out, err = await self.run_cli("send", "--chat", GROUP, "invented text")
+        self.assertEqual((code, out.rstrip("\n").split("\t")[1]), (0, "queued"))
+        self.assertIn("read_only", err)
 
     async def test_a_send_whose_owner_link_breaks_is_unknown(self):
         self.owner.rows.append(row("sms", 1, "010-0000-0001"))

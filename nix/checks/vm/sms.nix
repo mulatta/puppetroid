@@ -247,8 +247,8 @@ testers.runNixOSTest {
 
     with subtest("a reply through the API is sent and audited with its outbox item"):
         body = json.dumps({"chat_id": "${sender}", "text": "puppetroid-chat-sent", "client_key": "vm-1"})
-        item = json.loads(machine.succeed(f"{api}/v1/messages -H 'Content-Type: application/json' -d '{body}'"))
-        machine.wait_until_succeeds(f"{api}/v1/messages/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
+        item = json.loads(machine.succeed(f"{api}/v1/outbox -H 'Content-Type: application/json' -d '{body}'"))
+        machine.wait_until_succeeds(f"{api}/v1/outbox/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
         found = f"select(.op == \"sms.send\" and .ref == \"outbox:{item['id']}\")"
         record = json.loads(machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c '{found}'"))
         assert (record["peer"], record["result"]) == ("adapter:sms", "executed"), record

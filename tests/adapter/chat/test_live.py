@@ -121,15 +121,13 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         body = {"chat_id": "2002", "text": text, "client_key": client_key}
         while True:
             try:
-                return await asyncio.to_thread(
-                    self.request, "POST", "/v1/messages", body
-                )
+                return await asyncio.to_thread(self.request, "POST", "/v1/outbox", body)
             except ConnectionRefusedError:
                 await asyncio.sleep(0.01)
 
     async def shown(self, queued):
         found = await asyncio.to_thread(
-            self.request, "GET", f"/v1/messages/{queued['id']}"
+            self.request, "GET", f"/v1/outbox/{queued['id']}"
         )
         return found["state"], found["reason"]
 
@@ -152,6 +150,31 @@ class Declared(LiveCase):
         self.assertIn(b"WARNING", line)
         self.assertEqual(self.in_store(Store.declared), {"first"})
         self.assertEqual(self.in_store(Store.assigned), {"2002": "gone"})
+
+
+class Journal(LiveCase):
+    async def test_lookup_reaches_the_journal_without_its_text(self):
+        async with asyncio.timeout(WAIT):
+            adapter = await self.start_adapter(stderr=asyncio.subprocess.PIPE)
+            self.owner.post(posted(1, 3001, text="invented secret"))
+            found = []
+            while not found:
+                try:
+                    found = (
+                        await asyncio.to_thread(
+                            self.request, "GET", "/v1/messages?q=secret"
+                        )
+                    )["messages"]
+                except ConnectionRefusedError:
+                    await asyncio.sleep(0.01)
+            adapter.terminate()
+            said = (await adapter.stderr.read()).decode()
+        self.assertEqual(found[0]["text"], "invented secret")
+        self.assertEqual(
+            [line for line in said.splitlines() if "lookup" in line][-1],
+            "INFO: lookup by client first: every chat, 1 message(s)",
+        )
+        self.assertNotIn("secret", said)
 
 
 class Kill(LiveCase):
@@ -394,6 +417,128 @@ class Results(LiveCase):
             while not self.owner.refs:
                 await asyncio.sleep(0.01)
         self.assertEqual(self.owner.refs, [f"outbox:{queued['id']}"])
+
+
+class OperatorSends(LiveCase):
+    async def run_cli(self, *words, text=None):
+        ran = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *(str(ADAPTER), "--state-dir", str(self.state), *words),
+            stdin=asyncio.subprocess.DEVNULL
+            if text is None
+            else asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await ran.communicate(None if text is None else text.encode())
+        return ran.returncode, out.decode(), err.decode()
+
+    async def settled(self, item_id):
+        while True:
+            _, out, _ = await self.run_cli("outbox", "show", item_id)
+            shown = out.rstrip("\n").split("\t")
+            if shown[3] not in ("queued", "sending"):
+                return shown
+            await asyncio.sleep(0.02)
+
+    async def serving(self, *chats):
+        await self.start_adapter()
+        for number, chat_id in enumerate(chats, 1):
+            self.owner.post(posted(number, 3000 + number, chat_id))
+        while len(self.owner.acks) < len(chats):
+            await asyncio.sleep(0.01)
+
+    async def test_send_reaches_the_owner_with_the_ref_of_its_item(self):
+        async with asyncio.timeout(WAIT):
+            await self.serving("2003")
+            code, out, err = await self.run_cli(
+                "send", "--chat", "2003", "invented from the operator"
+            )
+            self.assertEqual((code, err), (0, ""))
+            item_id, state = out.rstrip("\n").split("\t")
+            self.assertEqual(state, "queued")
+            shown = await self.settled(item_id)
+        self.assertEqual(
+            shown,
+            [item_id, "2003", "@cli", "executed", "-", "invented from the operator"],
+        )
+        self.assertEqual(
+            [
+                (reply["text"], ref)
+                for reply, ref in zip(self.owner.replies, self.owner.refs)
+            ],
+            [("invented from the operator", f"outbox:{item_id}")],
+        )
+
+    async def test_send_reads_its_text_from_standard_input(self):
+        async with asyncio.timeout(WAIT):
+            await self.serving("2003")
+            code, out, _ = await self.run_cli(
+                "send", "--chat", "2003", text="invented first line\nsecond line\n"
+            )
+            self.assertEqual(code, 0)
+            await self.settled(out.split("\t")[0])
+        self.assertEqual(
+            [reply["text"] for reply in self.owner.replies],
+            ["invented first line\nsecond line"],
+        )
+
+    async def test_send_names_a_chat_by_its_alias(self):
+        async with asyncio.timeout(WAIT):
+            await self.serving("2003")
+            self.assertEqual(
+                (await self.run_cli("chats", "alias", "2003", "invented-alias"))[0], 0
+            )
+            _, out, _ = await self.run_cli(
+                "send", "--chat", "invented-alias", "invented"
+            )
+            self.assertEqual((await self.settled(out.split("\t")[0]))[1], "2003")
+
+    async def test_send_without_a_text_or_a_chat_queues_nothing(self):
+        for words, text in (
+            (("send", "--chat", "2003"), ""),
+            (("send", "--chat", "2003", ""), None),
+            (("send", "--chat", "invented-nothing", "invented"), None),
+        ):
+            with self.subTest(words=words):
+                code, out, err = await self.run_cli(*words, text=text)
+                self.assertEqual((code, out), (1, ""))
+                self.assertNotEqual(err, "")
+        self.assertEqual((await self.run_cli("send", "invented"))[0], 2)
+        self.assertEqual((await self.run_cli("outbox", "show", "1"))[0], 1)
+
+    async def test_send_to_a_chat_that_cannot_take_one_says_why_it_waits(self):
+        async with asyncio.timeout(WAIT):
+            code, out, err = await self.run_cli("send", "--chat", "2009", "invented")
+            item_id, state = out.rstrip("\n").split("\t")
+            self.assertEqual((code, state), (0, "queued"))
+            self.assertIn("no_reply_target", err)
+            self.assertIn(f"outbox show {item_id}", err)
+
+    async def test_item_of_the_operator_is_no_item_of_a_client(self):
+        async with asyncio.timeout(WAIT):
+            await self.serving("2002")
+            _, out, _ = await self.run_cli("send", "--chat", "2002", "invented")
+            item_id = out.split("\t")[0]
+            await self.settled(item_id)
+            found = await asyncio.to_thread(
+                self.request, "GET", f"/v1/outbox/{item_id}"
+            )
+            mine = await self.answer("invented answer", "key-1")
+            self.assertEqual((await self.settled(str(mine["id"])))[2], "first")
+        self.assertEqual(found, {"error": "not_found"})
+
+    async def test_item_of_the_operator_stays_when_its_chat_is_denied(self):
+        async with asyncio.timeout(WAIT):
+            _, out, _ = await self.run_cli("send", "--chat", "2009", "invented")
+            item_id = out.split("\t")[0]
+            await self.run_cli("chats", "allow", "2009")
+            await self.run_cli("chats", "deny", "2009")
+            await self.run_cli("chats", "client", "2002", "--clear")
+            _, shown, _ = await self.run_cli("outbox", "show", item_id)
+        self.assertEqual(
+            shown.rstrip("\n").split("\t")[2:5], ["@cli", "queued", "no_reply_target"]
+        )
 
 
 if __name__ == "__main__":

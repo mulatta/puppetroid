@@ -308,7 +308,9 @@ Decisions:
 - **`executed` means the phone's app took the send.** It does not mean the
   other party received it. The sent message then appears as `sender: "me"`.
 - **The operator may send.** `send` goes through the outbox like a client's
-  reply, so its audit record names `peer cli` and `ref: outbox:<id>`.
+  reply, so its audit record carries `ref: outbox:<id>`. The service sends
+  it, so the record's peer is the adapter, and the item's client `@cli`
+  tells that the operator queued it.
 
 CLI, the same for every chat adapter:
 
@@ -316,21 +318,22 @@ CLI, the same for every chat adapter:
 - `watch [--chat C] [--sender K] [--json]`, which follows the stream
 - `send --chat C TEXT`, or the text on standard input
 
-- [ ] Depends on: S6.
-- [ ] Builds: the outbox at `/v1/outbox`; `POST /v1/messages` and
+- [x] Depends on: S6.
+- [x] Builds: the outbox at `/v1/outbox`; `POST /v1/messages` and
       `GET /v1/messages/<id>` removed in the same change.
-- [ ] Builds: `GET /v1/messages`, `Feed-Position`, and the stream's `chat`
+- [x] Builds: `GET /v1/messages`, `Feed-Position`, and the stream's `chat`
       and `sender` filters, all over `Store.find`.
-- [ ] Builds: the FTS5 table, filled for the messages the store already holds.
-- [ ] Builds: CLI `messages`, `watch` and `send`.
-- [ ] Unit: a client sees only its chats and senders in a lookup and in the
+- [x] Builds: the FTS5 table, filled for the messages the store already holds.
+- [x] Builds: CLI `messages`, `watch` and `send`.
+- [x] Unit: a client sees only its chats and senders in a lookup and in the
       stream; the operator sees all; history then stream from `Feed-Position`
       gives every message once; a cursor walks a chat whose messages arrived
       out of order; `q` finds a two- and a three-character Korean word; a
       lookup's journal line has no text; `send` from the CLI is audited with
       its outbox item.
-- [ ] Perf: a lookup with and without `q` on a store the size of pint's,
-      timed.
+- [x] Perf: a lookup with and without `q` on a store the size of pint's,
+      timed. It was timed on a made-up store of 100,000 messages, with
+      `tests/adapter/chat/test_lookup_performance.py`, and on no real store.
 
 ## S9: Hermes sends through `/v1/outbox`
 

@@ -7,14 +7,18 @@ from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
     Access,
     AccountMismatch,
+    Arrived,
     Chat,
     ChatSender,
+    Client,
     Item,
     Kept,
     Message,
     Missing,
     NotKept,
+    Operator,
     Parsed,
+    Query,
     State,
     Stored,
 )
@@ -237,6 +241,113 @@ INSERT INTO outbox (
 """
 
 
+ELEVENTH_CORE = """
+CREATE TABLE account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    account_id TEXT NOT NULL,
+    mismatch INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE chats (
+    chat_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_group INTEGER NOT NULL,
+    alias TEXT
+) STRICT;
+CREATE UNIQUE INDEX chats_alias ON chats (alias);
+CREATE TABLE allowlist (
+    chat_id TEXT PRIMARY KEY,
+    since_seq INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL REFERENCES chats,
+    message_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_key TEXT,
+    text TEXT NOT NULL,
+    time_ms INTEGER NOT NULL,
+    UNIQUE (chat_id, message_id)
+) STRICT;
+CREATE INDEX messages_chat_seq ON messages (chat_id, seq);
+CREATE TABLE store (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    generation TEXT NOT NULL
+) STRICT;
+INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
+CREATE TABLE files (
+    seq INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    sha256 TEXT,
+    reason TEXT,
+    mime TEXT,
+    size INTEGER,
+    CHECK ((sha256 IS NULL) != (reason IS NULL)),
+    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+) STRICT;
+CREATE INDEX files_sha256 ON files (sha256);
+CREATE TABLE allowed_senders (
+    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+    sender_key TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, sender_key)
+) STRICT;
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY
+) STRICT;
+CREATE TABLE chat_clients (
+    chat_id TEXT PRIMARY KEY,
+    client TEXT NOT NULL,
+    since_seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'sending', 'executed', 'failed', 'unknown')),
+    reason TEXT,
+    sending_at_ms INTEGER,
+    expires_at_ms INTEGER NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (client, client_key)
+) STRICT;
+CREATE INDEX outbox_state ON outbox (state, id);
+CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+CREATE INDEX outbox_seq ON outbox (client, seq);
+PRAGMA user_version = 11;
+"""
+
+ELEVENTH_LAYOUT = (
+    ELEVENTH_CORE
+    + """
+CREATE TABLE cursor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    session TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) STRICT;
+CREATE TABLE notification_targets (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    key TEXT NOT NULL,
+    action INTEGER NOT NULL
+) STRICT;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+"""
+)
+
+ELEVENTH_ROWS = """
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000);
+INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
+"""
+
+
+def arrived(store, client, after=0, limit=100):
+    found = store.find(Client(client), Query(Arrived(after), limit=limit))
+    return list(found.messages)
+
+
 def message(message_id, chat_id="2002", account_id="1001", **more):
     fields = {
         "chat_id": chat_id,
@@ -267,24 +378,32 @@ def layout(path):
                 " WHERE type IN ('table', 'view') ORDER BY name"
             )
         ]
-        return db.execute("PRAGMA user_version").fetchone(), {
-            table: (
-                db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
-                db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
-                sorted(
-                    (
-                        index[1:],
-                        db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
-                    )
-                    for index in db.execute(f"PRAGMA index_list({table})")
-                ),
-                db.execute(
-                    "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
-                    (table,),
-                ).fetchone(),
-            )
-            for table in tables
-        }
+        written = db.execute(
+            "SELECT name, sql FROM sqlite_master"
+            " WHERE type IN ('trigger', 'view') ORDER BY name"
+        ).fetchall()
+        return (
+            db.execute("PRAGMA user_version").fetchone(),
+            written,
+            {
+                table: (
+                    db.execute(f"PRAGMA table_xinfo({table})").fetchall(),
+                    db.execute(f"PRAGMA foreign_key_list({table})").fetchall(),
+                    sorted(
+                        (
+                            index[1:],
+                            db.execute(f"PRAGMA index_xinfo({index[1]})").fetchall(),
+                        )
+                        for index in db.execute(f"PRAGMA index_list({table})")
+                    ),
+                    db.execute(
+                        "SELECT sql LIKE '%STRICT' FROM sqlite_master WHERE name = ?",
+                        (table,),
+                    ).fetchone(),
+                )
+                for table in tables
+            },
+        )
     finally:
         db.close()
 
@@ -341,7 +460,7 @@ class OldLayout(StoreCase):
                 Chat("2003", "Invented Group", True, Access.RESTRICTED),
             ],
         )
-        served = self.store.allowed_after(CLIENT, 0, 100)
+        served = arrived(self.store, CLIENT)
         self.assertEqual(
             [(s.seq, s.message.message_id, s.file, s.chat_alias) for s in served],
             [
@@ -361,7 +480,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -403,7 +522,7 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
         self.assertEqual(
             targets(self.store),
             [
@@ -423,7 +542,7 @@ class TenthLayout(StoreCase):
             [("2002", True), ("2004", True)],
         )
         self.assertEqual(
-            [s.message.message_id for s in self.store.allowed_after(CLIENT, 0, 10)],
+            [s.message.message_id for s in arrived(self.store, CLIENT, 0, 10)],
             ["3001", "3003"],
         )
 
@@ -431,6 +550,42 @@ class TenthLayout(StoreCase):
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
+
+
+class EleventhLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(ELEVENTH_LAYOUT + ELEVENTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_store_moves_to_this_version_and_keeps_its_rows(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(self.ids(), ["3001"])
+        self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        new = self.path.with_name("new")
+        Store(new, SCHEMA).close()
+        self.assertEqual(layout(new), layout(self.path))
+
+    def found(self, text):
+        page = self.store.find(Operator(), Query(text=text))
+        return [stored.message.message_id for stored in page.messages]
+
+    def test_text_of_a_message_from_before_the_upgrade_is_found(self):
+        self.assertEqual(self.found("vented te"), ["3001"])
+
+    def test_upgraded_store_takes_and_forgets_messages(self):
+        self.store.record(event(message("3002", text="invented later")))
+        self.assertEqual(self.ids(), ["3001", "3002"])
+        self.assertEqual(self.found("later"), ["3002"])
+        self.store.reset()
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(self.found("later"), [])
+        self.store.record(event(message("3003", text="invented again")))
+        self.assertEqual(self.found("again"), ["3003"])
 
 
 class Generation(StoreCase):
@@ -530,8 +685,7 @@ class Chats(StoreCase):
 class Served(StoreCase):
     def served(self, after=0):
         return [
-            stored.message.message_id
-            for stored in self.store.allowed_after(CLIENT, after, 100)
+            stored.message.message_id for stored in arrived(self.store, CLIENT, after)
         ]
 
     def test_message_from_before_its_chat_was_allowed_is_never_served(self):
@@ -727,10 +881,7 @@ class SendersCase(StoreCase):
         return recorded.new[0].seq
 
     def served(self):
-        return [
-            stored.message.message_id
-            for stored in self.store.allowed_after(CLIENT, 0, 100)
-        ]
+        return [stored.message.message_id for stored in arrived(self.store, CLIENT)]
 
     def access(self, chat_id="2002"):
         chat = self.store.chat(chat_id)
@@ -1021,7 +1172,7 @@ class Aliases(SendersCase):
         self.store.allow("2002")
         self.say(1, "3001", "key-a")
         self.assertEqual(
-            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            [stored.chat_alias for stored in arrived(self.store, CLIENT)],
             [None],
         )
         self.store.set_alias("2002", "invented-alias")
@@ -1029,7 +1180,7 @@ class Aliases(SendersCase):
         assert isinstance(recorded, Stored)
         self.assertEqual(recorded.new[0].chat_alias, "invented-alias")
         self.assertEqual(
-            [stored.chat_alias for stored in self.store.allowed_after(CLIENT, 0, 100)],
+            [stored.chat_alias for stored in arrived(self.store, CLIENT)],
             ["invented-alias"] * 2,
         )
 
@@ -1137,7 +1288,7 @@ class ServedToClients(SendersCase):
     chats = ()
 
     def served(self, client=CLIENT):
-        stored = self.store.allowed_after(client, 0, 100)
+        stored = arrived(self.store, client)
         return [s.message.message_id for s in stored]
 
     def test_latest_message_is_the_last_one_that_the_client_is_served(self):

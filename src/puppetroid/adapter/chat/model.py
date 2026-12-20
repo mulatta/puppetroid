@@ -6,6 +6,7 @@ from enum import Enum
 ALIAS = re.compile("[a-z][a-z0-9-]{0,31}")
 CHAT_ID = re.compile(r"\+?[0-9]+(?:,\+?[0-9]+)*")
 CLIENT = re.compile("[a-z][a-z0-9-]{0,31}")
+OPERATOR = "@cli"
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +90,54 @@ class StoredMessage:
     message: Message
     file: Kept | NotKept | None = None
     chat_alias: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Client:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Operator:
+    pass
+
+
+type Scope = Client | Operator
+
+
+@dataclass(frozen=True, slots=True)
+class Cursor:
+    time_ms: int
+    seq: int
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
+class Newest:
+    before: Cursor | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Arrived:
+    after: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Query:
+    order: Newest | Arrived = Newest()
+    chat: str | None = None
+    sender: str | None = None
+    since_ms: int | None = None
+    until_ms: int | None = None
+    text: str | None = None
+    limit: int = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    messages: tuple[StoredMessage, ...]
+    more: bool
+    position: int
 
 
 class Access(Enum):
