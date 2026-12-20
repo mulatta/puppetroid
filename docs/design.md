@@ -98,7 +98,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -1256,6 +1256,15 @@ holds one SMS subscription, beside its notification subscription.
 The owner never repeats a send. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same text twice. Sending MMS is not part of
 the ops.
+
+`puppetroid.adapter.sms` wraps the three ops for an adapter in Python. `read`
+returns a `Batch` of typed `Row`s with the `Cursor` past them, the pair of ids
+to store with the rows. `follow` subscribes, reads from a cursor, and reads
+again after each `row` event, so it yields every row once in the order of the
+reads. It takes the events of its connection, so it needs a connection that
+subscribes to nothing else. `send` returns `Executed`, `Failed`, or `Unknown`.
+The module imports nothing of a chat, so an adapter that only reads a
+verification code uses it alone.
 
 In the companion check on the Android 14 emulator, a text of 200 Korean
 characters left in parts and came back `executed`, and its row reached the
