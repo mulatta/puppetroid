@@ -87,7 +87,10 @@ The plan adds these, and the operator has not confirmed them.
   [open decisions](design.md#open-decisions) of the design.
 - **A call has one holder.** The adapter whose `call.answer` ran holds the
   call. Only the holder gets its audio. One adapter of a device may require
-  `calls`, and Nix evaluation fails on a second.
+  `calls`, and Nix evaluation fails on a second. K1 did not build that
+  check. [claim-plan.md](claim-plan.md) replaces it: several adapters may
+  require `calls`, and only the one that claims `calls` may answer or end a
+  call. That is planned.
 - **No op dials.** The use needs incoming calls only. A three-way hand-back
   would need a dial op, and K6 would have to add it.
 - **A call does not outlive the companion link either.** When USB is lost,
@@ -497,7 +500,7 @@ operator decides the legal ones before a real caller hears the agent.
 
 - [ ] Depends on: K4, and the operator's answers.
 - [ ] Builds, in the adapters' repository: an adapter with its own user and
-      `requires.calls`. It follows `call.subscribe`, answers the calls that
+      the claim `calls` of [claim-plan.md](claim-plan.md). It follows `call.subscribe`, answers the calls that
       its rule names, and joins `call.audio` to a realtime voice model.
 - [ ] Builds: the model's client lives in the adapter. A fault of the model
       then ends the adapter's part of a call and leaves the audio link up.
