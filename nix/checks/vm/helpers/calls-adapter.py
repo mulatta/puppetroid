@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from puppetroid.adapter import connect
+from puppetroid.adapter import Refused, connect
 from puppetroid.adapter.calls import answer, end, event, subscribe
 
 OPS = {"answer": answer, "end": end}
@@ -16,7 +16,7 @@ def show(**entry):
 
 
 async def main():
-    connection = await connect("agent")
+    connection = await connect(sys.argv[2] if len(sys.argv) > 2 else "agent")
     show(op="hello")
     await connection.call("device.wait_ready")
     show(op="device.wait_ready")
@@ -36,7 +36,11 @@ async def main():
                 await asyncio.sleep(0.1)
         else:
             sent = time.time()
-            outcome = await OPS[step](connection, call)
+            try:
+                outcome = await OPS[step](connection, call)
+            except Refused as e:
+                show(op=f"call.{step}", sent=sent, refused=str(e))
+                continue
             show(
                 op=f"call.{step}",
                 sent=sent,
