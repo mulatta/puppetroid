@@ -30,8 +30,8 @@ The audit holds, for each call, its start and end, its duration, the other
 party's number as a keyed hash, the adapter that took it, and how many bytes
 of audio went each way. It never holds the audio.
 
-Nothing in this plan is built, and nothing in it is measured on the phone.
-The Bluetooth stack is not chosen. The unknowns of the hardware come first,
+K0 and K1 are built. Nothing from K2 on is built, and nothing in this plan
+is measured on the phone. The Bluetooth stack is not chosen. The unknowns of the hardware come first,
 so a prototype on an existing stack answers them and is thrown away, and the
 stack of the product is decided from its results in K4.
 
