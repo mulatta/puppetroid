@@ -1,6 +1,6 @@
 from typing import Any
 
-from fakescreen import DUMP, IDLE, NOTES, PACKAGE, element, hierarchy
+from fakescreen import DUMP, IDLE, INFO, NOTES, PACKAGE, TOAST, element, hierarchy
 from test_lease import OnePhone
 
 from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
@@ -312,6 +312,51 @@ class Scrolls(Ops):
         error = await self.error(adapter, "screen.scroll", container=LIST, target=TOFU)
         self.assertIn("lease.open", error)
         self.assertEqual(self.phone.calls, [])
+
+
+class Window(Ops):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.phone.answers |= {"deviceInfo": INFO, "getLastToast": TOAST}
+
+    async def test_info_gives_the_size_the_rotation_and_the_app_in_front(self):
+        adapter = await self.leased()
+        info = await adapter.call("screen.info")
+        self.assertEqual(
+            info,
+            {
+                "width": 320,
+                "height": 640,
+                "rotation": 1,
+                "package": PACKAGE,
+                "version": info["version"],
+            },
+        )
+        self.assertIsInstance(info["version"], int)
+        self.assertEqual(self.writes(), [("deviceInfo", [])])
+
+    async def test_toast_gives_the_last_toast_or_none(self):
+        adapter = await self.leased()
+        toast = await adapter.call("screen.toast")
+        self.assertEqual(toast["text"], TOAST)
+        self.assertIsInstance(toast["version"], int)
+        self.phone.answers["getLastToast"] = None
+        self.assertIsNone((await adapter.call("screen.toast"))["text"])
+        self.assertEqual(self.writes(), [("getLastToast", [])] * 2)
+
+    async def test_an_answer_of_another_shape_is_an_error(self):
+        adapter = await self.leased()
+        for method, answer in (
+            ("deviceInfo", {**INFO, "displayWidth": "320"}),
+            ("deviceInfo", {"displayWidth": 320}),
+            ("deviceInfo", "info"),
+            ("getLastToast", 5),
+        ):
+            with self.subTest(method=method, answer=answer):
+                self.phone.answers[method] = answer
+                op = "screen.info" if method == "deviceInfo" else "screen.toast"
+                self.assertIn(method, await self.error(adapter, op))
+            self.phone.answers |= {"deviceInfo": INFO, "getLastToast": TOAST}
 
 
 class Reads(Ops):

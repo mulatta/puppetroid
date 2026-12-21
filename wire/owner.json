@@ -127,6 +127,16 @@
         "timeout": { "kind": "integer", "audit": "plain" }
       }
     },
+    "screen.info": {
+      "peers": ["screen", "cli"],
+      "turn": "lease or alone",
+      "args": {}
+    },
+    "screen.toast": {
+      "peers": ["screen", "cli"],
+      "turn": "lease or alone",
+      "args": {}
+    },
     "screen.scroll": {
       "peers": ["screen", "cli"],
       "turn": "lease or seen",

@@ -61,6 +61,20 @@ def problems(contract: dict, found: dict) -> list[str]:
         wanted = (method["method"], (tuple(method["params"]), method["result"]))
         if wanted not in offered:
             wrong.append(f"{contract['service']} has no {wanted}")
+        returned = {
+            type.rpartition(")")[2]
+            for name, type in service
+            if name == method["method"] and signature(type) == wanted[1]
+        }
+        getters = {
+            (name, signature(type))
+            for descriptor in returned
+            for name, type in found.get(descriptor, ([], []))[0]
+        }
+        for field, value in method.get("fields", {}).items():
+            getter = (f"get{field[0].upper()}{field[1:]}", ((), value))
+            if getter not in getters:
+                wrong.append(f"the result of {method['method']} has no {getter}")
     selector, _ = found.get(internal(contract["selector"]["class"]), ([], []))
     setters = {(name, signature(type)) for name, type in selector}
     for field, value in contract["selector"]["fields"].items():

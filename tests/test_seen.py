@@ -5,7 +5,7 @@ import unittest
 from typing import Any
 
 from fakecompanion import Adapter
-from fakescreen import DUMP, NOTES, PACKAGE
+from fakescreen import DUMP, INFO, NOTES, PACKAGE, TOAST
 from test_lease import OnePhone
 
 ROW = {"text": "우유"}
@@ -76,6 +76,16 @@ class Count(Seen):
         self.assertIsInstance(read["version"], int)
         self.assertEqual(waited["version"], read["version"])
         self.assertTrue(waited["met"])
+
+    async def test_info_and_toast_outside_a_lease_name_the_count_of_a_read(self):
+        self.phone.answers |= {"deviceInfo": INFO, "getLastToast": TOAST}
+        agent = await self.agent()
+        seen = await self.version(agent)
+        info = await agent.call("screen.info")
+        toast = await agent.call("screen.toast")
+        self.assertEqual((info["version"], toast["version"]), (seen, seen))
+        self.assertEqual((info["package"], toast["text"]), (PACKAGE, TOAST))
+        self.assertEqual(await self.version(agent), seen)
 
     async def test_each_write_of_a_lease_adds_one_and_its_reads_add_nothing(self):
         holder = await self.leased()

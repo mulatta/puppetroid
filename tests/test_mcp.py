@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from fakescreen import PACKAGE
+from fakescreen import INFO, PACKAGE
 from test_seen import Seen
 
 from puppetroid import cli, mcp
@@ -39,6 +39,7 @@ TOOLS = {
     "wait",
     "nodes",
     "scroll",
+    "info",
 }
 LIST = {"className": "android.widget.FrameLayout"}
 
@@ -308,6 +309,16 @@ class Tools(Served):
                 )
                 self.assertTrue("error" in answer or answer["result"]["isError"])
         self.assertEqual(self.phone.calls, [])
+
+    async def test_info_names_the_window_and_the_app_but_is_no_read(self):
+        self.phone.answers["deviceInfo"] = INFO
+        self.assertEqual(
+            await self.tool("info"), (False, f"320x640, rotation 1, {PACKAGE} in front")
+        )
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
 
     async def test_a_selector_key_the_ops_lack_is_refused_before_any_op(self):
         await self.tool("nodes")

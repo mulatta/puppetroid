@@ -31,7 +31,19 @@
       "method": "scrollTo",
       "params": ["selector", "selector", "boolean"],
       "result": "boolean"
-    }
+    },
+    {
+      "method": "deviceInfo",
+      "params": [],
+      "result": "object",
+      "fields": {
+        "displayWidth": "integer",
+        "displayHeight": "integer",
+        "displayRotation": "integer",
+        "currentPackageName": "string"
+      }
+    },
+    { "method": "getLastToast", "params": [], "result": "string" }
   ],
   "selector": {
     "class": "com.github.uiautomator2.stub.Selector",

@@ -3,6 +3,13 @@ from typing import Any
 from puppetroid.uiautomator import MethodFailed, Unanswered
 
 PACKAGE = "org.example.notes"
+INFO = {
+    "displayWidth": 320,
+    "displayHeight": 640,
+    "displayRotation": 1,
+    "currentPackageName": PACKAGE,
+}
+TOAST = "이미 찬 자리입니다"
 
 
 def element(kind: str, *children: str, **attributes: str) -> str:

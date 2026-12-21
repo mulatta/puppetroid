@@ -16,7 +16,7 @@ from credentials import credentials
 from fakeadb import FakeAdb
 from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
 from fakephone import FakeApp, FakePhone
-from fakescreen import DUMP, NOTES, PACKAGE
+from fakescreen import DUMP, INFO, NOTES, PACKAGE, TOAST
 from fakeserver import FakeServer
 from isolation import isolate_user_config
 from recorded import Recorded
@@ -45,6 +45,8 @@ SCREEN = (
     "app.start",
     "screen.read",
     "screen.wait",
+    "screen.info",
+    "screen.toast",
     "screen.scroll",
     "input.tap",
     "input.text",
@@ -134,6 +136,8 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
     "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
+    "screen.info": [{}],
+    "screen.toast": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
         {"container": LIST, "target": ROW, "seen": 0},
@@ -249,6 +253,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "pressKeyCode": True,
             "swipe": True,
             "scrollTo": True,
+            "deviceInfo": INFO,
+            "getLastToast": TOAST,
         }
         self.recorded = Recorded()
         self.recorded.to_real_sinks(self)

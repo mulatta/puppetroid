@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from fakescreen import PACKAGE
+from fakescreen import INFO, PACKAGE, TOAST
 from isolation import isolate_user_config
 from test_hosts import HOSTS, Forwarded
 from test_operator_lease import Operated
@@ -131,6 +131,30 @@ class Scroll(Run):
         )
         self.assertEqual(ran.returncode, cli.ERROR)
         self.assertIn("screen.scroll failed: no_match", ran.stderr)
+
+
+class Window(Run):
+    async def test_the_window_and_the_last_toast_read_as_in_uiautomator2(self):
+        self.phone.answers |= {"deviceInfo": INFO, "getLastToast": TOAST}
+        script = (
+            "print(d.window_size(), d.app_current()['package'],"
+            " d.info['displayRotation'], d.last_toast)"
+        )
+        ran = await self.run_cli("-c", script)
+        self.assertEqual(
+            (ran.returncode, ran.stdout, ran.stderr),
+            (0, f"(320, 640) {PACKAGE} 1 {TOAST}\n", ""),
+        )
+        self.assertEqual(
+            [op for op, _ in self.ops()],
+            [
+                "screen.info",
+                "screen.info",
+                "screen.info",
+                "screen.toast",
+                "lease.close",
+            ],
+        )
 
 
 class Failures(Run):

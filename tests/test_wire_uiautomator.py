@@ -26,7 +26,7 @@ SCREEN = f"""<hierarchy rotation="0">
  long-clickable="false" enabled="true" checked="false" selected="false"/>
 </node>
 </hierarchy>"""
-ANSWERS = {"string": SCREEN, "boolean": True, "null": None}
+ANSWERS = {"string": SCREEN, "boolean": True, "integer": 1, "null": None}
 FIELD = (
     Step(class_name="android.widget.FrameLayout", package=APP),
     Step(
@@ -63,10 +63,16 @@ def selector_fields(value: Any) -> set[tuple[str, str]]:
     return fields
 
 
+def answer(method: dict[str, Any]) -> Any:
+    if "fields" in method:
+        return {name: ANSWERS[kind] for name, kind in method["fields"].items()}
+    return ANSWERS[method["result"]]
+
+
 class Server(socketserver.ThreadingUnixStreamServer):
     def __init__(self, path: str) -> None:
         self.requests: list[tuple[str, dict[str, Any]]] = []
-        self.results = {m["method"]: m["result"] for m in CONTRACT["methods"]}
+        self.results = {m["method"]: answer(m) for m in CONTRACT["methods"]}
         super().__init__(path, Handler)
 
 
@@ -84,7 +90,7 @@ class Handler(socketserver.StreamRequestHandler):
         server.requests.append((path, request))
         answer: dict[str, Any] = {"jsonrpc": "2.0", "id": request["id"]}
         if request["method"] in server.results:
-            answer["result"] = ANSWERS[server.results[request["method"]]]
+            answer["result"] = server.results[request["method"]]
         else:
             answer["error"] = {"code": -32601, "message": "Method not found"}
         body = json.dumps(answer).encode()
@@ -158,6 +164,8 @@ class Owner(unittest.TestCase):
         self.assertEqual(outcomes, [phone.Done()] * len(outcomes))
         self.assertEqual(phone.scroll(call, FIELD[:1], FIELD[1:]), phone.Scrolled(True))
         self.assertEqual(len(phone.read(call, None, every=True)), 2)
+        self.assertEqual(phone.window(call), phone.Window(1, 1, 1, SCREEN))
+        self.assertEqual(phone.last_toast(call), SCREEN)
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
             {(r["jsonrpc"], r["id"]) for _, r in self.server.requests}, {("2.0", 1)}
