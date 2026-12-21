@@ -195,12 +195,16 @@ testers.runNixOSTest {
             assert f"android.permission.{permission}: granted=true" in granted, permission
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
 
-    with subtest("an adapter that requires sms sends an SMS and reads it back as sent"):
+    with subtest("an adapter that reads sms without the claim is refused its send"):
         machine.succeed("systemctl start sms-adapter.service")
-        sent = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.sent)) | first | .sent' {events}", timeout=120))
-        assert sent == {"outcome": "Executed"}, sent
-        mine = row("sent", "puppetroid sent")
-        assert (mine["table"], mine["address"], mine["media"]) == ("sms", "${sender}", []), mine
+        refused = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.refused)) | first' {events}", timeout=120))
+        assert refused["refused"] == "adapter 'texts' holds no claim sms", refused
+        machine.sleep(10)
+        held = machine.succeed(f"{adb} shell \"content query --projection body --uri content://sms\"")
+        assert "puppetroid sent" not in held, held
+        found = "select(.op == \"sms.send\" and .peer == \"adapter:texts\")"
+        record = json.loads(machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c '{found}'"))
+        assert (record["result"], record["claim"]) == ("error: " + refused["refused"], "sms"), record
 
     with subtest("an SMS that arrives reaches the adapter through the store"):
         started = float(machine.succeed(f"date +%s.%N; {adb} emu sms send ${sender} puppetroid-inbound >&2"))
@@ -251,7 +255,9 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{api}/v1/outbox/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
         found = f"select(.op == \"sms.send\" and .ref == \"outbox:{item['id']}\")"
         record = json.loads(machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c '{found}'"))
-        assert (record["peer"], record["result"]) == ("adapter:sms", "executed"), record
+        assert (record["peer"], record["result"], record["claim"]) == ("adapter:sms", "executed", "sms"), record
+        mine = row("sent", "puppetroid-chat-sent")
+        assert (mine["table"], mine["address"], mine["media"]) == ("sms", "${sender}", []), mine
         journal = machine.succeed("journalctl -t puppetroid-audit -o cat")
         assert "puppetroid-chat-sent" not in journal and "${sender}" not in journal
         _, echoed = streamed("puppetroid-chat-sent")

@@ -36,18 +36,32 @@ MSG = "com.example.messenger"
 PICTURE = b"\xff\xd8\xff\xe0" + bytes(64)
 NUMBER = "+15550100123"
 NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
+READS = {"notifications": [MSG], "sms": True, "calls": True}
+KINDS_OF_CLAIM = {"notifications", "sms", "calls"}
 CONFIG = {
     "version": 1,
-    "devices": {"phone": {"notifications": [MSG], "sms": True, "calls": True}},
+    "devices": {"phone": READS},
     "adapters": {
         "plain": {"device": "phone", "user": "plain"},
         "messenger": {
             "device": "phone",
             "user": "messenger",
             "requires": {"notifications": [MSG]},
+            "claims": [f"notifications/{MSG}"],
         },
-        "texts": {"device": "phone", "user": "texts", "requires": {"sms": True}},
-        "agent": {"device": "phone", "user": "agent", "requires": {"calls": True}},
+        "texts": {
+            "device": "phone",
+            "user": "texts",
+            "requires": {"sms": True},
+            "claims": ["sms"],
+        },
+        "agent": {
+            "device": "phone",
+            "user": "agent",
+            "requires": {"calls": True},
+            "claims": ["calls"],
+        },
+        "reader": {"device": "phone", "user": "reader", "requires": READS},
     },
     "operators": ["alice"],
 }
@@ -62,6 +76,16 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
     ),
     "sms": ("texts", "texts", frozenset({"adapter", "sms"})),
     "calls": ("agent", "agent", frozenset({"adapter", "calls"})),
+    "reader": (
+        "reader",
+        "reader",
+        frozenset({"adapter", "notifications", "sms", "calls"}),
+    ),
+}
+CLAIMED: dict[str, str] = {
+    "notifications": "notifications",
+    "sms": "sms",
+    "calls": "calls",
 }
 ROW = {"text": "우유"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
@@ -119,7 +143,14 @@ KINDS: dict[type, set[str]] = {
 
 
 def allowed(op: str, peer: str) -> bool:
-    return bool(PEERS[peer][2] & set(OPS[op]["peers"]))
+    claim = OPS[op].get("claim")
+    held = claim is None or CLAIMED.get(peer) == claim
+    return bool(PEERS[peer][2] & set(OPS[op]["peers"])) and held
+
+
+def claim_of(op: str) -> str:
+    claim = OPS[op]["claim"]
+    return f"notifications/{MSG}" if claim == "notifications" else claim
 
 
 def permitted(op: str) -> str:
@@ -149,7 +180,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
         config.write_text(json.dumps(CONFIG))
-        self.users = Users("plain", "messenger", "texts", "agent", "alice")
+        self.users = Users("plain", "messenger", "texts", "agent", "reader", "alice")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -290,6 +321,33 @@ class Contract(Owned):
                 with self.subTest(op=op, peer=peer):
                     response = await self.ask(op, peer, examples[0])
                     self.assertEqual(response["ok"], allowed(op, peer), response)
+
+    def test_a_claim_names_one_of_the_three_kinds(self):
+        claims = {op: entry["claim"] for op, entry in OPS.items() if "claim" in entry}
+        self.assertTrue(claims)
+        for op, claim in claims.items():
+            with self.subTest(op=op):
+                self.assertIn(claim, KINDS_OF_CLAIM)
+                self.assertEqual(OPS[op]["peers"], [claim])
+
+    async def test_an_op_with_a_claim_answers_its_claimant_and_refuses_a_reader(self):
+        for op, entry in OPS.items():
+            if "claim" not in entry:
+                continue
+            with self.subTest(op=op):
+                example = EXAMPLES[op][0]
+                before = len(self.records(op))
+                response = await self.ask(op, "reader", example)
+                error = f"adapter 'reader' holds no claim {claim_of(op)}"
+                self.assertEqual(response, {"ok": False, "error": error})
+                [record] = self.records(op)[before:]
+                self.assertEqual(
+                    (record["peer"], record["result"], record["claim"]),
+                    ("adapter:reader", f"error: {error}", claim_of(op)),
+                )
+                response = await self.ask(op, entry["claim"], example)
+                self.assertTrue(response["ok"], response)
+                self.assertEqual(self.records(op)[-1]["claim"], claim_of(op))
 
     async def test_an_op_the_contract_does_not_list_is_refused_to_every_peer(self):
         async def unlisted(connection: Any, args: dict[str, Any]) -> Any:

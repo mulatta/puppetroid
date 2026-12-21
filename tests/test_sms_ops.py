@@ -37,11 +37,17 @@ CONFIG = {
     "version": 1,
     "devices": {"phone": {"sms": True}},
     "adapters": {
-        "texts": {"device": "phone", "user": "texts", "requires": {"sms": True}},
+        "texts": {
+            "device": "phone",
+            "user": "texts",
+            "requires": {"sms": True},
+            "claims": ["sms"],
+        },
         "messenger": {
             "device": "phone",
             "user": "messenger",
             "requires": {"notifications": [MSG]},
+            "claims": [f"notifications/{MSG}"],
         },
     },
 }

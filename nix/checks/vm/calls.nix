@@ -70,6 +70,11 @@ testers.runNixOSTest {
           user = "calls-adapter";
           claims = [ "calls" ];
         };
+        adapters.listener = {
+          device = "phone";
+          user = "listener-adapter";
+          requires.calls = true;
+        };
         adapters.test = {
           device = "phone";
           user = "test-adapter";
@@ -87,6 +92,11 @@ testers.runNixOSTest {
         group = "calls-adapter";
       };
       users.groups.calls-adapter = { };
+      users.users.listener-adapter = {
+        isSystemUser = true;
+        group = "listener-adapter";
+      };
+      users.groups.listener-adapter = { };
       users.users.test-adapter = {
         isSystemUser = true;
         group = "test-adapter";
@@ -154,7 +164,8 @@ testers.runNixOSTest {
     sms = "dumpsys package puppetroid.companion | grep -c '_SMS: granted=true'"
     runs = "journalctl -u puppetroid -o cat | grep -c 'run ended'"
     idle, ringing, off_hook = range(3)
-    started = []
+    started = {}
+    users = {"agent": "calls-adapter", "listener": "listener-adapter"}
 
     def call_state(adb=owned):
         registry = machine.succeed(f"{adb} shell dumpsys telephony.registry")
@@ -172,11 +183,11 @@ testers.runNixOSTest {
     def give_up():
         machine.succeed(f"{owned} emu gsm cancel ${caller}")
 
-    def start(name, *steps):
-        started.append(name)
+    def start(name, *steps, adapter="agent"):
+        started[name] = adapter
         machine.succeed(
-            f"systemd-run --unit={name} -p User=calls-adapter -p StandardOutput=file:/run/{name}.jsonl"
-            f" calls-adapter {shlex.quote(json.dumps(steps))}"
+            f"systemd-run --unit={name} -p User={users[adapter]} -p StandardOutput=file:/run/{name}.jsonl"
+            f" calls-adapter {shlex.quote(json.dumps(steps))} {adapter}"
         )
         said(name, 0)
 
@@ -272,6 +283,42 @@ testers.runNixOSTest {
             shown = ", ".join(f"{t:.3f}" for t in took)
             print(f"{name}: median {statistics.median(took):.3f} s of ${toString rounds} ({shown})")
 
+    with subtest("an adapter that reads calls without the claim can neither answer nor end one"):
+        refusal = "adapter 'listener' holds no claim calls"
+        start("listener", ["expect", "ringing"], ["answer"], ["until", "/run/claimant-active"], ["end"], adapter="listener")
+        start(
+            "claimant",
+            ["expect", "ringing"],
+            ["until", "/run/listener-answered"],
+            ["answer"],
+            ["expect", "active"],
+            ["until", "/run/listener-ended"],
+            ["end"],
+            ["expect", "ended"],
+        )
+        ring()
+        rang, answering = said("listener", 2)
+        assert (answering["op"], answering["refused"]) == ("call.answer", refusal), answering
+        machine.succeed("touch /run/listener-answered")
+        _, answered, active = said("claimant", 3)
+        assert (answered["outcome"], active["call"]) == ("executed", rang["call"]), (answered, active)
+        machine.succeed("touch /run/claimant-active")
+        *_, ending = said("listener", 3)
+        assert (ending["op"], ending["refused"]) == ("call.end", refusal), ending
+        machine.sleep(5)
+        assert call_state() == off_hook
+        assert [r["event"] for r in recorded(rang["call"])] == ["ringing", "answered"], recorded(rang["call"])
+        machine.succeed("touch /run/listener-ended")
+        *_, hung_up, ended = said("claimant", 5)
+        assert (hung_up["outcome"], ended["call"], ended["why"]) == ("executed", rang["call"], "adapter"), (hung_up, ended)
+        wait_for_call_state(idle)
+        refused = [
+            (r["op"], r["result"], r["claim"])
+            for r in records()
+            if r["kind"] == "op" and r["peer"] == "adapter:listener" and r.get("op") in ("call.answer", "call.end")
+        ]
+        assert refused == [("call.answer", f"error: {refusal}", "calls"), ("call.end", f"error: {refusal}", "calls")], refused
+
     with subtest("a call that the other party gives up ends with the other party as why"):
         start("missed", ["expect", "ringing"], ["expect", "ended"])
         ring()
@@ -346,7 +393,7 @@ testers.runNixOSTest {
 
     with subtest("the number is in no record and no log line, and audit find finds its calls"):
         def ran():
-            files = " ".join(f"/run/{name}.jsonl" for name in started)
+            files = " ".join(f"/run/{name}.jsonl" for name, adapter in started.items() if adapter == "agent")
             lines = machine.succeed(f"cat {files}").splitlines()
             return Counter(entry["op"] for entry in map(json.loads, lines) if "op" in entry)
 

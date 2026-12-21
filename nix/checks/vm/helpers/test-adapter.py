@@ -5,9 +5,10 @@ import sys
 import time
 from pathlib import Path
 
-from puppetroid.adapter import connect
+from puppetroid.adapter import Refused, connect
 
-log_path, test_package = sys.argv[1], sys.argv[2]
+log_path, test_package, *named = sys.argv[1:]
+name, text = named or ("test", "답장 확인")
 restarted = Path(log_path).exists()
 
 
@@ -41,7 +42,7 @@ def counted(call):
 
 async def main():
     record({"called": "hello"})
-    connection = await connect("test")
+    connection = await connect(name)
     connection.call = counted(connection.call)
     await connection.call("device.wait_ready")
     await connection.call("notifications.subscribe")
@@ -60,19 +61,19 @@ async def main():
         if event["package"] == test_package:
             target = {"session": event["session"], "key": event["key"]}
             for action in event["actions"]:
-                if action["inputs"]:
+                kind, op, args = (
+                    ("reply", "notifications.reply", {"text": text})
+                    if action["inputs"]
+                    else ("act", "notifications.act", {})
+                )
+                try:
                     result = await connection.call(
-                        "notifications.reply",
-                        **target,
-                        action=action["index"],
-                        text="답장 확인",
+                        op, **target, action=action["index"], **args
                     )
-                    record({"reply": result})
+                except Refused as e:
+                    record({"refused": str(e), "op": op})
                 else:
-                    result = await connection.call(
-                        "notifications.act", **target, action=action["index"]
-                    )
-                    record({"act": result})
+                    record({kind: result})
         if event["text"] == "keep-1" and not restarted:
             holding = True
         if not holding and not unread:

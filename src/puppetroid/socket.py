@@ -5,7 +5,7 @@ import socket
 import struct
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict
 from enum import StrEnum
 from functools import partial
@@ -23,7 +23,7 @@ from .audit import (
     summary,
 )
 from .companion import MAX_LINE, Companion, Message, Unanswered, encode
-from .config import DAY, ConfigError, only_device
+from .config import DAY, Claim, ConfigError, only_device
 from .contract import OWNER
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
@@ -70,9 +70,20 @@ class Role(StrEnum):
     CLI = "cli"
 
 
+class Channel(StrEnum):
+    NOTIFICATIONS = "notifications"
+    SMS = "sms"
+    CALLS = "calls"
+
+
 PEERS: dict[object, frozenset[Role]] = {
     op: frozenset(Role(peer) for peer in entry["peers"])
     for op, entry in OWNER["ops"].items()
+}
+CLAIMS: dict[object, Channel] = {
+    op: Channel(entry["claim"])
+    for op, entry in OWNER["ops"].items()
+    if "claim" in entry
 }
 LEASED = frozenset(op for op, entry in OWNER["ops"].items() if entry["turn"] == "lease")
 
@@ -247,13 +258,14 @@ class Connection:
     async def handle(self, request: Message) -> None:
         started = time.monotonic()
         ran: list[int] = []
+        needed: list[Claim] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
-            response = await self.answer(request)
+            response = await self.answer(request, needed)
         except BaseException as e:
             gone = "cancelled" if isinstance(e, asyncio.CancelledError) else None
             failed = gone or f"error: {type(e).__name__}"
-            self.record(request, failed, None, started, ran)
+            self.record(request, failed, None, started, ran, needed=needed)
             raise
         line = encode(response)
         if len(line) > MAX_RESPONSE:
@@ -262,13 +274,13 @@ class Connection:
             line = encode(response)
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
-        written = self.record(request, *summary(response), started, ran, run)
+        written = self.record(request, *summary(response), started, ran, run, needed)
         if isinstance(result, dict) and _scripted(request):
             result["record"] = written
             line = encode(response)
         self.writer.write(line)
 
-    async def answer(self, request: Message) -> Message:
+    async def answer(self, request: Message, needed: list[Claim]) -> Message:
         id = request.get("id")
         try:
             first = FIRST if isinstance(self.peer(), Cli) else PROTOCOL
@@ -280,10 +292,10 @@ class Connection:
                 raise RequestError(f"unknown op {request.get('op')!r}")
             if request.get("ref") is not None and _ref(request) is None:
                 raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
-            self.admit(request["op"])
             args = request.get("args", {})
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
+            self.admit(request["op"], args, needed)
             result = await op(self, args)
         except (RequestError, LeaseError, CommandFailed, OSError) as e:
             return {"id": id, "ok": False, "error": str(e)}
@@ -297,6 +309,7 @@ class Connection:
         started: float,
         ran: list[int] | None = None,
         run: int | None = None,
+        needed: Sequence[Claim] = (),
     ) -> int:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
@@ -317,6 +330,7 @@ class Connection:
                 count=count,
                 adb=tuple(ran) if ran else None,
                 run=run,
+                claim=needed[0] if needed else None,
             )
         )
 
@@ -362,10 +376,13 @@ class Connection:
             case _:
                 return frozenset()
 
-    def admit(self, op: object) -> None:
+    def admit(self, op: object, args: dict[str, Any], needed: list[Claim]) -> None:
         wanted = PEERS.get(op, frozenset())
         roles = self.roles()
         if roles & wanted:
+            channel = CLAIMS.get(op)
+            if channel is not None and Role.ADAPTER in roles:
+                self.hold(channel, args, needed)
             return
         if self.adapter is None and Role.HELLO in wanted:
             raise RequestError("hello is for the user of a registered adapter")
@@ -378,6 +395,23 @@ class Connection:
             if role in wanted:
                 raise RequestError(f"adapter {name!r} requires no {role}")
         raise RequestError(f"{op} is for the CLI only")
+
+    def hold(self, channel: Channel, args: dict[str, Any], needed: list[Claim]) -> None:
+        name, companion = self.companion()
+        claim = Claim(channel.value)
+        if channel is Channel.NOTIFICATIONS:
+            session, key = _arg(args, "session", str), _arg(args, "key", str)
+            posted = companion.posted(session)
+            if posted is None:
+                return
+            if key not in posted:
+                raise RequestError(
+                    f"no notification of session {session!r} has this key"
+                )
+            claim = Claim(f"notifications/{posted[key]}")
+        needed.append(claim)
+        if claim not in self.owner.adapters[name].claims:
+            raise RequestError(f"adapter {name!r} holds no claim {claim}")
 
     def bound(self) -> str:
         if self.adapter is None:

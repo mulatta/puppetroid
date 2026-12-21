@@ -28,7 +28,12 @@ CONFIG = {
     "version": 1,
     "devices": {"phone": {"calls": True}},
     "adapters": {
-        "agent": {"device": "phone", "user": "agent", "requires": {"calls": True}},
+        "agent": {
+            "device": "phone",
+            "user": "agent",
+            "requires": {"calls": True},
+            "claims": ["calls"],
+        },
         "messenger": {
             "device": "phone",
             "user": "messenger",

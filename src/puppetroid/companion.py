@@ -326,6 +326,7 @@ class Companion:
         self.takers: AbstractSet[str] = frozenset()
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
+        self.keys: dict[str, dict[str, str]] = {}
         self.failure = ""
 
     async def run(self, open: Opener) -> None:
@@ -364,6 +365,7 @@ class Companion:
                 raise LinkError(f"unsupported version {hello.get('version')!r}")
             up = Up(_field(hello, "session", str), writer)
             total = _field(hello, "dropped", int)
+            self.keys = {up.session: self.keys.get(up.session, {})}
             self.link = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
@@ -402,8 +404,8 @@ class Companion:
                 seq = _field(message, "seq", int)
                 if seq < 0:
                     raise LinkError(f"posted: seq {seq} is negative")
-                _field(message, "package", str)
-                _field(message, "key", str)
+                key = _field(message, "key", str)
+                self.keys[up.session][key] = _field(message, "package", str)
                 event = {k: v for k, v in message.items() if k != "type"}
                 self.feed.post(
                     {"event": "posted", "session": up.session} | event,
@@ -419,12 +421,14 @@ class Companion:
                 reason = _field(message, "reason", str)
                 if reason not in REMOVAL_REASONS:
                     raise LinkError(f"removed: unknown reason {reason!r}")
+                key = _field(message, "key", str)
+                self.keys[up.session].pop(key, None)
                 self.feed.tell(
                     _field(message, "package", str),
                     {
                         "event": "removed",
                         "session": up.session,
-                        "key": _field(message, "key", str),
+                        "key": key,
                         "reason": reason,
                     },
                 )
@@ -570,6 +574,12 @@ class Companion:
     def ack(self, adapter: str, session: str, seq: int) -> None:
         self.feed.ack(adapter, session, seq)
         self._advance(session)
+
+    def posted(self, session: str) -> Mapping[str, str] | None:
+        link = self.link
+        if not isinstance(link, Up) or link.session != session:
+            return None
+        return self.keys[session]
 
     async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
         return await self._run(

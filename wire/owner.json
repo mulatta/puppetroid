@@ -30,6 +30,7 @@
     },
     "notifications.reply": {
       "peers": ["notifications"],
+      "claim": "notifications",
       "turn": "none",
       "args": {
         "session": { "kind": "string", "audit": "plain" },
@@ -40,6 +41,7 @@
     },
     "notifications.act": {
       "peers": ["notifications"],
+      "claim": "notifications",
       "turn": "none",
       "args": {
         "session": { "kind": "string", "audit": "plain" },
@@ -68,6 +70,7 @@
     "sms.subscribe": { "peers": ["sms"], "turn": "none", "args": {} },
     "sms.send": {
       "peers": ["sms"],
+      "claim": "sms",
       "turn": "none",
       "args": {
         "address": { "kind": "string", "audit": "private" },
@@ -77,11 +80,13 @@
     "call.subscribe": { "peers": ["calls"], "turn": "none", "args": {} },
     "call.answer": {
       "peers": ["calls"],
+      "claim": "calls",
       "turn": "none",
       "args": { "call": { "kind": "string", "audit": "plain" } }
     },
     "call.end": {
       "peers": ["calls"],
+      "claim": "calls",
       "turn": "none",
       "args": { "call": { "kind": "string", "audit": "plain" } }
     },
