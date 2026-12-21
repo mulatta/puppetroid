@@ -306,18 +306,26 @@ class Command(Operated):
                 self.assertEqual(ran, (0, "35\n", ""))
                 self.assertEqual(self.ran, [("phone", ["sh"], SCRIPT)])
 
-    async def test_a_command_with_stdin_gets_it(self):
-        await self.command(
-            "shell",
-            "--socket",
-            str(self.socket),
-            "--",
-            "sh",
-            "-s",
-            "arg1",
-            stdin=SCRIPT.encode(),
+    async def test_a_command_gets_stdin_only_with_i(self):
+        for flags in ([], ["-i"]):
+            await self.command(
+                "shell",
+                "--socket",
+                str(self.socket),
+                *flags,
+                "--",
+                "sh",
+                "-s",
+                "arg1",
+                stdin=SCRIPT.encode(),
+            )
+        self.assertEqual(
+            self.ran,
+            [
+                ("phone", ["sh", "-s", "arg1"], None),
+                ("phone", ["sh", "-s", "arg1"], SCRIPT),
+            ],
         )
-        self.assertEqual(self.ran, [("phone", ["sh", "-s", "arg1"], SCRIPT)])
 
     async def test_a_command_on_a_terminal_reads_no_stdin(self):
         await self.command(

@@ -61,7 +61,7 @@ class Help(Forwarded):
         usage = self.run_cli("shell", "--help").stdout.split("\n\n")[0]
         self.assertRegex(usage, r"-- argv \.\.\.\n")
         self.assertRegex(usage, r"< script\n")
-        self.assertRegex(usage, r"-- argv \.\.\. < input")
+        self.assertRegex(usage, r"-i -- argv \.\.\. < input")
 
     def test_run_usage_shows_one_line_a_file_and_a_script(self):
         ran = self.run_cli("run", "--help")

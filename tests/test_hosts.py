@@ -235,7 +235,7 @@ class Passthrough(Forwarded):
 
     def test_a_script_on_stdin_reaches_the_host(self):
         script = "getprop ro.build.version.sdk\necho \"$HOME\" 'done'\n"
-        for argv in (["shell"], ["shell", "--", "sh", "-s", "arg1"]):
+        for argv in (["shell"], ["shell", "-i", "--", "sh", "-s", "arg1"]):
             with self.subTest(argv=argv):
                 (self.root / "remote.log").unlink(missing_ok=True)
                 self.run_cli(*argv, stdin=script.encode())
@@ -245,6 +245,15 @@ class Passthrough(Forwarded):
 
     def test_a_command_without_input_sends_none(self):
         self.run_cli("shell", "--", "getprop", stdin=subprocess.DEVNULL)
+        self.assertEqual(self.remote()[0]["stdin"], "")
+
+    def test_a_command_without_i_leaves_a_pipe_that_stays_open_unread(self):
+        reading, writing = os.pipe()
+        self.addCleanup(os.close, reading)
+        self.addCleanup(os.close, writing)
+        os.write(writing, b"not the command's input\n")
+        ran = self.run_cli("shell", "--", "getprop", stdin=reading)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(self.remote()[0]["stdin"], "")
 
     def test_input_over_the_limit_is_refused_before_ssh(self):
