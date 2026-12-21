@@ -9,6 +9,7 @@ from puppetroid.config import ConfigError, parse_config
 from puppetroid.model import (
     COMPANION,
     Apk,
+    AppPattern,
     AppSpec,
     AppState,
     Desired,
@@ -122,6 +123,67 @@ class ParseConfig(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._device({"unlistedApps": "report"})
 
+    def test_reads_names_and_prefixes_to_keep(self):
+        desired = self._device(
+            {"unlistedApps": "remove", "keepApps": ["com.example.maps", "com.ex_1.*"]}
+        )
+        self.assertEqual(
+            desired.keep_apps,
+            {AppPattern("com.example.maps"), AppPattern("com.ex_1.*")},
+        )
+        self.assertEqual(self._device({}).keep_apps, frozenset())
+
+    def test_rejects_a_pattern_other_than_a_name_or_a_prefix(self):
+        for pattern in (
+            "*",
+            ".*",
+            "com.example.shop*",
+            "com.*.shop",
+            "*.shop",
+            "com.example.**",
+            "com.example.",
+            "com..shop",
+            "1com.example",
+            "com.example.[ab]",
+            "",
+            7,
+        ):
+            with (
+                self.subTest(pattern=pattern),
+                self.assertRaisesRegex(ConfigError, r"keepApps\[0\]"),
+            ):
+                self._device({"unlistedApps": "remove", "keepApps": [pattern]})
+        with self.assertRaisesRegex(ConfigError, "keepApps: expected a list"):
+            self._device({"unlistedApps": "remove", "keepApps": "com.example.*"})
+
+    def test_rejects_patterns_that_keep_apps_unlisted_apps_keep_anyway(self):
+        for device in (
+            {"keepApps": ["com.example.maps"]},
+            {"unlistedApps": "keep", "keepApps": ["com.example.maps"]},
+        ):
+            with (
+                self.subTest(device=device),
+                self.assertRaisesRegex(ConfigError, "unlistedApps"),
+            ):
+                self._device(device)
+        self.assertEqual(self._device({"keepApps": []}).keep_apps, frozenset())
+
+    def test_an_adapter_cannot_require_patterns_to_keep(self):
+        with self.assertRaises(ConfigError):
+            parse_config(
+                {
+                    "version": 1,
+                    "devices": {"p": {"unlistedApps": "remove"}},
+                    "adapters": {
+                        "a": {
+                            "device": "p",
+                            "user": "a",
+                            "requires": {"keepApps": ["com.example.maps"]},
+                        }
+                    },
+                }
+            )
+
 
 class Diff(unittest.TestCase):
     def test_installs_absent_app_with_apk(self):
@@ -195,6 +257,39 @@ class Diff(unittest.TestCase):
         self.assertEqual(diff(desired, observed), ([], []))
         self.assertEqual(diff(desired, Observed()), ([], []))
 
+    def test_unlisted_remove_keeps_apps_that_a_pattern_matches(self):
+        observed = _observed(
+            com_example_maps=AppState(1, True, True),
+            com_example_shop_app=AppState(1, True, True),
+            com_example_shop=AppState(1, True, True),
+            com_example_shopping=AppState(1, False, True),
+        )
+        desired = Desired(
+            unlisted="remove",
+            keep_apps=frozenset(
+                {AppPattern("com.example.maps"), AppPattern("com.example.shop.*")}
+            ),
+        )
+        self.assertEqual(
+            diff(desired, observed),
+            (
+                [
+                    Uninstall(Package("com.example.shop")),
+                    Uninstall(Package("com.example.shopping"), False),
+                ],
+                [],
+            ),
+        )
+
+    def test_a_pattern_leaves_a_listed_app_to_its_state(self):
+        desired = Desired(
+            apps={APP: AppSpec("absent")},
+            unlisted="remove",
+            keep_apps=frozenset({AppPattern("org.example.*")}),
+        )
+        observed = _observed(org_example_app=AppState(1, True, True))
+        self.assertEqual(diff(desired, observed), ([Uninstall(APP)], []))
+
 
 class Reconcile(unittest.TestCase):
     def test_converges_apps_and_second_run_does_nothing(self):
@@ -232,6 +327,24 @@ class Reconcile(unittest.TestCase):
         phone.writes.clear()
         self.assertEqual(reconcile(phone, desired), [])
         self.assertEqual(phone.writes, [])
+
+    def test_keeps_unlisted_apps_that_a_pattern_matches(self):
+        phone = FakePhone(
+            apps={
+                "com.example.maps": FakeApp(1),
+                "com.example.shop.app": FakeApp(1),
+                "com.example.shopping": FakeApp(1),
+                "org.example.extra": FakeApp(1),
+            }
+        )
+        desired = Desired(
+            unlisted="remove",
+            keep_apps=frozenset(
+                {AppPattern("com.example.maps"), AppPattern("com.example.shop.*")}
+            ),
+        )
+        self.assertEqual(reconcile(phone, desired), [])
+        self.assertEqual(set(phone.apps), {"com.example.maps", "com.example.shop.app"})
 
     def test_never_downgrades(self):
         apk = Path("/apk/app.apk")

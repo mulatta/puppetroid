@@ -1,7 +1,7 @@
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NewType
 
@@ -23,6 +23,7 @@ from .model import (
     Apk,
     AppOpKey,
     AppOpMode,
+    AppPattern,
     AppSpec,
     Desired,
     Package,
@@ -30,11 +31,13 @@ from .model import (
     PermissionKey,
     PermissionTarget,
     SettingKey,
+    Unlisted,
     WifiNetwork,
 )
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
+APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\.\*)?")
 CLAIM = re.compile(
     r"sms|calls|notifications/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)"
 )
@@ -199,6 +202,25 @@ def _notifications(value: Any, where: str) -> frozenset[Package]:
     )
 
 
+def _keep_apps(value: Any, where: str, unlisted: Unlisted) -> frozenset[AppPattern]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    patterns: set[AppPattern] = set()
+    for i, pattern in enumerate(value):
+        if not APP_PATTERN.fullmatch(_string(pattern, f"{where}[{i}]")):
+            raise ConfigError(
+                f"{where}[{i}]: {pattern!r} is not a package name, "
+                "or a package name and .* for the packages under it"
+            )
+        patterns.add(AppPattern(pattern))
+    if patterns and unlisted == "keep":
+        raise ConfigError(
+            f"{where}: unlistedApps is keep, so no unlisted app is removed and "
+            "the patterns would do nothing"
+        )
+    return frozenset(patterns)
+
+
 def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
     if not isinstance(value, list):
         raise ConfigError(f"{where}: expected a list")
@@ -335,7 +357,12 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
-        devices[name] = _device(fields, where, name, environ, apk)
+        keep_apps = fields.pop("keepApps", [])
+        desired = _device(fields, where, name, environ, apk)
+        devices[name] = replace(
+            desired,
+            keep_apps=_keep_apps(keep_apps, f"{where}.keepApps", desired.unlisted),
+        )
     adapters: dict[str, Adapter] = {}
     claimants: dict[tuple[str, Claim], str] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():

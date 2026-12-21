@@ -231,7 +231,8 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 
 | Option | Rule |
 | --- | --- |
-| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package under `apps`, whatever its `state`, and the package of the input method |
+| `unlistedApps` | What to do with apps that the declaration does not list. `keep`, the default, leaves them. `remove` uninstalls the third-party apps among them, the ones that `pm list packages -3` lists. It never touches a system app, and it keeps every package under `apps`, whatever its `state`, the package of the input method, and every package that `keepApps` matches |
+| `keepApps` | A list of patterns of third-party apps that `unlistedApps = "remove"` leaves on the phone, such as apps that a person installs from the store. A pattern is a package name, such as `com.example.maps`, or a package name and `.*`, such as `com.example.shop.*`, which matches every package whose name starts with `com.example.shop.`. That pattern keeps `com.example.shop.app`, and it does not keep `com.example.shop` or `com.example.shopping`. Any other pattern fails evaluation and parsing. Wildcards elsewhere in a name would match apps whose names only look alike, while a prefix of whole name segments stays inside one reverse-domain name. A pattern never installs or removes an app, and an app under `apps` follows its `state`. Patterns beside `unlistedApps = "keep"` fail evaluation and parsing, because they would do nothing. An adapter that sets it in `requires` fails evaluation and parsing, because it narrows a removal that the device declares. An adapter that needs an app lists it under `apps` |
 | `apps.<pkg>.state` | One of `installed`, `disabled`, or `absent`. A `disabled` app without `apk` that is not on the phone needs nothing. An `absent` app is uninstalled for user 0. `null`, the default, leaves the install alone, so an app listed only for its permissions, app ops, or notifications is neither installed nor removed |
 | `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it. An `apk` without a `state` fails evaluation and parsing |
 | `apps.<pkg>.permissions.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
@@ -588,6 +589,7 @@ in the checked formats. The permission parser's test data must include a
 
 ```python
 Package = NewType("Package", str)
+AppPattern = NewType("AppPattern", str)
 Permission = NewType("Permission", str)
 Namespace = Literal["global", "secure", "system"]
 Scope = Literal["uid", "package"]
@@ -596,6 +598,7 @@ Scope = Literal["uid", "package"]
 class Desired:
     apps: Mapping[Package, AppSpec]
     unlisted: Literal["keep", "remove"]
+    keep_apps: AbstractSet[AppPattern]
     permissions: Mapping[tuple[Package, Permission], Literal["grant", "deny"]]
     appops: Mapping[tuple[Package, Scope, str], str]
     settings: Mapping[tuple[Namespace, str], str]

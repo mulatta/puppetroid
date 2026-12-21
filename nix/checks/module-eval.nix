@@ -144,6 +144,21 @@ let
 
   messenger = "notifications/com.example.messenger";
 
+  keeping =
+    settings:
+    machine {
+      devices.phone1 = lib.mkMerge [
+        {
+          unlistedApps = "remove";
+          keepApps = [
+            "com.example.maps"
+            "com.example.shop.*"
+          ];
+        }
+        settings
+      ];
+    };
+
   passes = config: !(fails config) && failed config == [ ];
 
   claimed = machine {
@@ -258,6 +273,57 @@ assert lib.assertMsg (fails (machine {
     requires.apps."com.example.listed".notifications = true;
   };
 })) "two values for the notifications of one app pass evaluation";
+assert expect "the apps that a device keeps"
+  {
+    plain = (json plain).devices.phone1.keepApps;
+    keeping = (json (keeping { })).devices.phone1.keepApps;
+  }
+  {
+    plain = [ ];
+    keeping = [
+      "com.example.maps"
+      "com.example.shop.*"
+    ];
+  };
+assert expect "patterns that keep apps that unlistedApps keeps anyway"
+  (failed (keeping {
+    unlistedApps = lib.mkForce "keep";
+  }))
+  [
+    "puppetroid.devices.phone1.keepApps: unlistedApps is \"keep\", so no unlisted app is removed and the patterns would do nothing. Set unlistedApps = \"remove\" or remove keepApps."
+  ];
+assert expect "patterns other than a package name or a prefix of one"
+  (map
+    (
+      pattern:
+      (builtins.tryEval (
+        builtins.deepSeq (keeping { keepApps = [ pattern ]; }).puppetroid.devices.phone1.keepApps true
+      )).success
+    )
+    [
+      "*"
+      ".*"
+      "com.example.shop*"
+      "com.*.shop"
+      "com.example."
+      "com.example.**"
+    ]
+  )
+  [
+    false
+    false
+    false
+    false
+    false
+    false
+  ];
+assert lib.assertMsg (fails (machine {
+  devices.phone1.unlistedApps = "remove";
+  adapters.messenger = {
+    device = "phone1";
+    requires.keepApps = [ "com.example.maps" ];
+  };
+})) "an adapter's requires sets keepApps";
 assert expect "an APK without a state" (failed (machine {
   devices.phone1.apps."com.example.listed".apk = ./module-eval.nix;
 })) [ "puppetroid.devices.phone1.apps.com.example.listed.apk: an APK needs a state." ];
