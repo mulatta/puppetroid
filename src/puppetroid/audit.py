@@ -137,6 +137,16 @@ class RunRecord:
 
 
 @dataclass(frozen=True)
+class PopupRecord:
+    kind: ClassVar[str] = "popup"
+    device: str
+    app: str
+    popup: str
+    result: str
+    ms: int
+
+
+@dataclass(frozen=True)
 class AdbRecord:
     kind: ClassVar[str] = "adb"
     device: str
@@ -180,7 +190,15 @@ class Work:
     repeats: dict[tuple[str, ...], Repeats] = field(default_factory=dict)
 
 
-type Record = OpRecord | LeaseRecord | LinkRecord | CallRecord | RunRecord | AdbRecord
+type Record = (
+    OpRecord
+    | LeaseRecord
+    | LinkRecord
+    | CallRecord
+    | RunRecord
+    | PopupRecord
+    | AdbRecord
+)
 type Sink = Callable[[str, float], None]
 type Last = tuple[int, str | None]
 type Pending = tuple[int, str, float]

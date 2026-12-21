@@ -1,7 +1,7 @@
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NewType
 
@@ -34,6 +34,7 @@ from .model import (
     Unlisted,
     WifiNetwork,
 )
+from .phone import Popup, Selector, SelectorError, parse_selector
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
@@ -75,6 +76,7 @@ class Config:
     lease_timeouts: dict[str, int]
     media: dict[str, MediaLimits]
     operators: tuple[str, ...] = ()
+    popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -146,6 +148,34 @@ def _apps(value: Any, where: str) -> dict[Package, AppSpec]:
             None if apk is None else _apk(package, apk, f"{where}.{name}.apk"),
         )
     return apps
+
+
+def _in_app(value: Any, where: str, app: Package) -> Selector:
+    try:
+        first, *rest = parse_selector(value, where)
+    except SelectorError as e:
+        raise ConfigError(f"{where}: {e}") from None
+    return (first if first.package else replace(first, package=app), *rest)
+
+
+def _popups(value: Any, where: str) -> tuple[Popup, ...]:
+    popups: list[Popup] = []
+    for app, rules in _object(value, where).items():
+        package = Package(app)
+        for name, rule in _object(rules, f"{where}.{app}").items():
+            at = f"{where}.{app}.{name}"
+            fields = _fields(rule, at, {"when", "tap"})
+            if fields.keys() != {"when", "tap"}:
+                raise ConfigError(f"{at}: needs when and tap")
+            popups.append(
+                Popup(
+                    package,
+                    name,
+                    _in_app(fields["when"], f"{at}.when", package),
+                    _in_app(fields["tap"], f"{at}.tap", package),
+                )
+            )
+    return tuple(popups)
 
 
 def _permissions(value: Any, where: str) -> dict[PermissionKey, PermissionTarget]:
@@ -350,6 +380,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     devices: dict[str, Desired] = {}
     lease_timeouts: dict[str, int] = {}
     media: dict[str, MediaLimits] = {}
+    popups: dict[str, tuple[Popup, ...]] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
@@ -360,6 +391,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         keep_apps = fields.pop("keepApps", [])
+        popups[name] = _popups(fields.pop("popups", {}), f"{where}.popups")
         desired = _device(fields, where, name, environ, apk)
         devices[name] = replace(
             desired,
@@ -390,7 +422,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         isinstance(user, str) and user for user in operators
     ):
         raise ConfigError("operators: expected a list of user names")
-    return Config(devices, adapters, lease_timeouts, media, tuple(operators))
+    return Config(devices, adapters, lease_timeouts, media, tuple(operators), popups)
 
 
 def only_device(names: Iterable[str]) -> str:

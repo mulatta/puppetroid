@@ -29,7 +29,6 @@ from .contract import OWNER
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
-    ATTRIBUTES,
     Done,
     Failed,
     Key,
@@ -38,9 +37,10 @@ from .phone import (
     Point,
     Scrolled,
     Selector,
-    Step,
+    SelectorError,
     Unknown,
     Until,
+    parse_selector,
 )
 from .reconcile import CommandFailed
 from .stream import PIECE
@@ -208,29 +208,10 @@ def _point(value: object, name: str) -> Point:
 
 
 def _selector(value: object, name: str) -> Selector:
-    fields = {attribute.field: attribute.name for attribute in ATTRIBUTES}
-    steps: list[Step] = []
-    while value is not None:
-        if not isinstance(value, dict):
-            raise RequestError(f"{name} is not a selector")
-        given = {field: v for field, v in value.items() if v is not None}
-        unknown = given.keys() - fields.keys() - {"within", "index"}
-        if unknown:
-            raise RequestError(f"{name} has no field {min(unknown)!r}")
-        if not given:
-            raise RequestError(f"{name} names no field")
-        wanted: dict[str, Any] = {
-            fields[field]: _named(given, field) for field in given.keys() & fields
-        }
-        if "index" in given:
-            wanted["index"] = _arg(given, "index", int)
-            if wanted["index"] < 0:
-                raise RequestError("index is below 0")
-        steps.append(Step(**wanted))
-        value = given.get("within")
-    if not steps:
-        raise RequestError(f"{name} is not a selector")
-    return tuple(reversed(steps))
+    try:
+        return parse_selector(value, name)
+    except SelectorError as e:
+        raise RequestError(str(e)) from None
 
 
 def _node(node: Node) -> Message:
@@ -493,7 +474,8 @@ class Connection:
         try:
             outcome, _ = await self.owner.alone(self.screen(), work, seen)
         except Stale as e:
-            return {"outcome": "failed", "reason": "stale", "version": e.version}
+            stale = {"outcome": "failed", "reason": "stale", "version": e.version}
+            return stale if e.popup is None else stale | {"popup": e.popup}
         return _outcome(outcome)
 
     def companion(self) -> tuple[str, Companion]:

@@ -13,9 +13,7 @@ NOTICE = hierarchy(
     element(
         "FrameLayout",
         element("TextView", text=NOTICE_TEXT, bounds="[20,200][300,260]"),
-        element(
-            "Button", text="닫기", clickable="true", bounds="[200,280][300,320]"
-        ),
+        element("Button", text="닫기", clickable="true", bounds="[200,280][300,320]"),
         bounds="[0,180][320,340]",
     )
 )
@@ -118,7 +116,12 @@ class Known(Seen):
         seen = await self.version(agent)
         self.assertEqual(
             await agent.call("input.tap", **TAP, seen=seen),
-            {"outcome": "failed", "reason": "stale", "version": seen + 1, "popup": "notice"},
+            {
+                "outcome": "failed",
+                "reason": "stale",
+                "version": seen + 1,
+                "popup": "notice",
+            },
         )
         self.assertEqual(self.clicks(), [CLOSE])
         self.assertEqual(self.closed(), [("phone", PACKAGE, "notice", "done")])
