@@ -24,6 +24,7 @@ def element(kind: str, *children: str, **attributes: str) -> str:
         "clickable": "false",
         "long-clickable": "false",
         "enabled": "true",
+        "checkable": "false",
         "checked": "false",
         "selected": "false",
         "bounds": "[0,0][0,0]",

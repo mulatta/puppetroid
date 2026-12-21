@@ -45,6 +45,7 @@ from puppetroid.reconcile import CommandFailed
 from puppetroid.uiautomator import Unanswered
 
 DELETE = Step(text="지우기")
+FRAME = "android.widget.FrameLayout"
 SECOND_ROW = Step(desc="둘째 줄")
 ROW = Step(res_id=f"{PACKAGE}:id/row")
 
@@ -74,6 +75,10 @@ class ParseScreen(unittest.TestCase):
         row = parse_screen(NOTES)[2]
         self.assertEqual(row.res_id, f"{PACKAGE}:id/row")
         self.assertEqual(row.desc, "첫째 줄")
+        self.assertFalse(button.checkable)
+        box = element("CheckBox", text="매일", checkable="true", checked="true")
+        [checked] = parse_screen(hierarchy(box))
+        self.assertTrue(checked.checkable and checked.checked)
 
     def test_a_dump_that_is_no_hierarchy_fails(self):
         for dump in (None, "", "<hierarchy>", hierarchy('<node bounds="[0,0]"/>')):
@@ -211,8 +216,8 @@ class Tap(unittest.TestCase):
         assert isinstance(outcome, Failed)
         self.assertEqual(outcome.reason, Failure.AMBIGUOUS)
         self.assertEqual(
-            [node.bounds for node in outcome.nodes],
-            [(240, 56, 320, 104), (240, 104, 320, 152)],
+            [(node.bounds, node.parent) for node in outcome.nodes],
+            [((240, 56, 320, 104), None), ((240, 104, 320, 152), None)],
         )
         self.assertEqual(screen.writes(), [])
 
@@ -361,6 +366,18 @@ class Read(unittest.TestCase):
             phone.read(Screen(NOTES).call, (Step(text="없는 것"),), True), []
         )
 
+    def test_a_parent_is_the_place_of_the_nearest_node_above_it_in_the_list(self):
+        def parents(within: tuple[Step, ...] | None, every: bool) -> list[int | None]:
+            return [n.parent for n in phone.read(Screen(NOTES).call, within, every)]
+
+        self.assertEqual(parents(None, True), [None, 0, 0, 2, 2, 0, 5, 5, 0])
+        self.assertEqual(parents(None, False), [None, None, 1, 1, None, 4, 4, None])
+        self.assertEqual(parents((ROW,), True), [None, None, None, None])
+        self.assertEqual(
+            parents((Step(class_name=FRAME),), True),
+            [None, None, 1, 1, None, 4, 4, None],
+        )
+
 
 class Wait(unittest.TestCase):
     def setUp(self):
@@ -371,7 +388,11 @@ class Wait(unittest.TestCase):
     def test_present_returns_the_matches_at_once(self):
         screen = Screen(NOTES)
         waited = phone.wait(screen.call, self.title, Until.PRESENT, 5)
-        self.assertEqual(waited, Waited(True, find(parse_screen(NOTES), self.title)))
+        self.assertTrue(waited.met)
+        self.assertEqual(
+            [(n.text, n.bounds, n.parent) for n in waited.nodes or []],
+            [("장보기", (0, 24, 320, 56), None)],
+        )
         self.assertEqual(dumps(screen), 1)
 
     def test_present_asks_the_phone_again_until_a_node_matches(self):

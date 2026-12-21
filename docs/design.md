@@ -1320,10 +1320,15 @@ one word, never inside a shell string. The category `BROWSABLE` limits the
 link to the activities that accept links from outside their app, as a link
 tapped in a chat does.
 
-A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checked", "selected"}`.
+A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checkable", "checked", "selected", "parent"}`.
 `bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
 node that is visible. `res_id`, `text`, and `desc` are empty strings when the
-node has none.
+node has none. `parent` is the place, from 0, of the nearest node above it in
+the same list, or null when the list holds none. A reader rebuilds the tree
+of the screen from `parent`, without the nodes the list leaves out, and so
+tells which texts lie inside a clickable node. Without `all`, a node's
+`parent` is the nearest node above it that has a text, a description or a
+resource ID.
 
 While a window opens or closes, `bounds` is not where the node comes to rest.
 Android animates the window and reports each node where one frame of that

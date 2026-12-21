@@ -237,8 +237,10 @@ def _node(node: Node) -> Message:
         "clickable": node.clickable,
         "long_clickable": node.long_clickable,
         "enabled": node.enabled,
+        "checkable": node.checkable,
         "checked": node.checked,
         "selected": node.selected,
+        "parent": node.parent,
     }
 
 

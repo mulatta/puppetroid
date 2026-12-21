@@ -20,10 +20,11 @@ APP = "puppetroid.testapp"
 SCREEN = f"""<hierarchy rotation="0">
 <node text="" resource-id="" class="android.widget.FrameLayout" package="{APP}"
  content-desc="" bounds="[0,0][100,200]" clickable="false" long-clickable="false"
- enabled="true" checked="false" selected="false">
+ enabled="true" checkable="false" checked="false" selected="false">
 <node text="name" resource-id="{APP}:id/name" class="android.widget.EditText"
  package="{APP}" content-desc="name" bounds="[0,0][100,50]" clickable="true"
- long-clickable="false" enabled="true" checked="false" selected="false"/>
+ long-clickable="false" enabled="true" checkable="false" checked="false"
+ selected="false"/>
 </node>
 </hierarchy>"""
 ANSWERS = {

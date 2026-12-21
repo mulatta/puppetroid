@@ -160,8 +160,10 @@ class Writes(Ops):
                     "clickable": True,
                     "long_clickable": False,
                     "enabled": True,
+                    "checkable": False,
                     "checked": False,
                     "selected": False,
+                    "parent": None,
                 }
                 for top in (56, 104)
             ],
@@ -249,8 +251,10 @@ class Writes(Ops):
                         "clickable": False,
                         "long_clickable": False,
                         "enabled": False,
+                        "checkable": False,
                         "checked": False,
                         "selected": False,
+                        "parent": None,
                     }
                 ],
             },
@@ -424,9 +428,14 @@ class Reads(Ops):
                 "clickable": False,
                 "long_clickable": False,
                 "enabled": True,
+                "checkable": False,
                 "checked": False,
                 "selected": False,
+                "parent": None,
             },
+        )
+        self.assertEqual(
+            [node["parent"] for node in nodes], [None, None, 1, 1, None, 4, 4, None]
         )
         every = (await adapter.call("screen.read", all=True))["nodes"]
         self.assertEqual(len(every), 9)

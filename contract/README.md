@@ -108,7 +108,7 @@ config decides which adapter is `screen`. `seen` on the writes, `version`
 in the results of the reads, and the reason `stale` keep it too: an
 optional argument and fields that an old caller does not read. `then` and
 `rest` on the writes, and `screen` in their results, keep it for the same
-reason.
+reason. `checkable` and `parent` in a node keep it too.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 

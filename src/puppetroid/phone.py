@@ -2,7 +2,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
 from typing import Any, NamedTuple
 
@@ -75,6 +75,7 @@ class Node:
     clickable: bool
     long_clickable: bool
     enabled: bool
+    checkable: bool
     checked: bool
     selected: bool
     parent: int | None
@@ -161,6 +162,7 @@ def _node(element: ET.Element, parent: int | None) -> Node:
         clickable=element.attrib["clickable"] == "true",
         long_clickable=element.attrib["long-clickable"] == "true",
         enabled=element.attrib["enabled"] == "true",
+        checkable=element.attrib["checkable"] == "true",
         checked=element.attrib["checked"] == "true",
         selected=element.attrib["selected"] == "true",
         parent=parent,
@@ -258,6 +260,18 @@ def find(screen: Sequence[Node], selector: Selector) -> list[Node]:
     return [screen[place] for place in found]
 
 
+def _forest(screen: Sequence[Node], picked: Sequence[Node]) -> list[Node]:
+    places = {id(node): place for place, node in enumerate(picked)}
+
+    def nearest(node: Node) -> int | None:
+        above = node.parent
+        while above is not None and id(screen[above]) not in places:
+            above = screen[above].parent
+        return None if above is None else places[id(screen[above])]
+
+    return [replace(node, parent=nearest(node)) for node in picked]
+
+
 def _server_step(step: Step, instance: int | None) -> dict[str, Any]:
     wanted = _wanted(step)
     selector: dict[str, Any] = {
@@ -286,7 +300,8 @@ def server_selector(selector: Selector, every: bool = False) -> dict[str, Any]:
 
 
 def _resolve(call: Call, selector: Selector) -> Node | Failed:
-    found = find(read_screen(call), selector)
+    screen = read_screen(call)
+    found = _forest(screen, find(screen, selector))
     if not found:
         return Failed(Failure.NO_MATCH)
     if len(found) > 1:
@@ -400,9 +415,9 @@ def _started(phone: Adb, *intent: str) -> Outcome:
 def read(call: Call, within: Selector | None, every: bool) -> list[Node]:
     screen = read_screen(call)
     nodes = screen if within is None else find(screen, (*within, Step()))
-    if every:
-        return nodes
-    return [node for node in nodes if node.text or node.desc or node.res_id]
+    if not every:
+        nodes = [node for node in nodes if node.text or node.desc or node.res_id]
+    return _forest(screen, nodes)
 
 
 def window(call: Call) -> Window:
@@ -437,7 +452,8 @@ def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited
         time.sleep(min(POLL, left))
     if until is Until.ABSENT:
         return Waited(met, None)
-    nodes = find(read_screen(call), selector) if met else []
+    screen = read_screen(call) if met else []
+    nodes = _forest(screen, find(screen, selector))
     return Waited(bool(nodes), nodes)
 
 
