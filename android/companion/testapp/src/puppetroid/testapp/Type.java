@@ -1,6 +1,7 @@
 package puppetroid.testapp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -73,6 +74,9 @@ public final class Type extends Activity implements TextWatcher {
             gap.getLayoutParams().height = Math.max(0, scroll.getHeight() - gap.getTop());
             gap.requestLayout();
         });
+        if (getIntent().getData() != null && "notice".equals(getIntent().getData().getHost())) {
+            new AlertDialog.Builder(this).setMessage("새 소식이 있습니다").setPositiveButton("닫기", null).show();
+        }
     }
 
     private LinearLayout row(String name, String description, TextView picked) {
