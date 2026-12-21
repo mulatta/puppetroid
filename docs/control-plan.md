@@ -194,6 +194,67 @@ asks for; none is built.
   that service. A credential must not go through `input.text`, which the
   audit records, as the unlock with a password must not.
 
+### The server's own methods
+
+The owner calls six of the server's methods: `dumpWindowHierarchy`,
+`waitForIdle`, `click` by point, `setText`, `pressKeyCode` and `swipe`.
+Every op on a selector dumps the whole window and finds the node in the
+owner, which keeps three rules: an ambiguous selector taps nothing, the
+record names the node that was tapped, and each write moves R4's
+`version`. The server's `click` by selector takes the first match in
+silence and breaks the first two, so writes keep resolving in the owner.
+
+Measured on the real phone, on a map app's home screen at rest, five reads
+and three taps each: a read took 0.37 s at the median, a tap by point
+0.17 s, and a tap by selector 0.63 s, which is the dump, the click, and
+about 0.1 s of `waitForIdle`. The taps of 2 to 3 seconds earlier in the
+tests came right after a screen changed, while `waitForIdle` waited up to
+its 2 seconds for the screen to load. That wait does useful work; the dump
+is what a tap by selector can lose.
+
+| Methods | Decision | Why |
+| --- | --- | --- |
+| `objInfoOfAllInstances` | adopt, for the check before a write | it returns every match with its bounds and `enabled`, so the owner keeps the ambiguity check, names the node, and refuses a disabled one, without the dump |
+| `waitForExists`, `waitUntilGone`, `exist`, `count`, `getText` | adopt, for `screen.wait` and the reads of `run` | they search on the phone and answer once, where the owner now dumps every 0.5 s |
+| `waitForWindowUpdate` | adopt, for `then: "read"` and a `wait_idle` | a list that draws late is the case it covers |
+| `getLastToast` | adopt, read only | a toast, such as one that says a slot is taken, is not in the tree |
+| `deviceInfo` | adopt, read only | the window's size and the app in front, for R3's rows and R4's Open list |
+| `takeScreenshot` | adopt, as R4's `screen.capture` | |
+| `scrollTo`, `scrollForward`, `scrollToEnd`, `clearTextField`, `dragTo`, `longClick` with a length | adopt as writes | each takes the turn, moves `version`, and records the container and the target |
+| `click` by selector | refuse | it breaks the ambiguity check and the record of the node |
+| `executeShellCommand` | refuse | it goes around `device.shell` and its record |
+| `getClipboard`, `setClipboard` | refuse | the clipboard can hold a secret |
+| the watchers | refuse; see below | |
+
+### Known popups
+
+The server's watchers, such as `registerClickUiObjectWatcher`, click a
+node when a condition matches. They run only when a lookup through
+`UiObject` fails, which the owner's dumps never are, and their click
+happens on the phone, outside the turn, the record and `version`.
+
+The same idea fits the owner. A device's app declares the popups it is
+known to show, from a flow the operator has met:
+
+```nix
+puppetroid.devices.phone.apps."com.example.shop".popups = [
+  { when = { text = "Do not show for 7 days"; }; tap = { text = "Do not show for 7 days"; }; }
+];
+```
+
+The owner dumps the window before each write anyway. When the app in
+front matches a declared `when`, the owner taps its `tap` as an op of its
+own, recorded with the rule and moving `version`, and the write it was
+about to run finds its node on the screen after. A write with R4's `seen`
+is refused with `stale` and the name of the popup. The rules act only in a
+lease or for a `screen` adapter, never while a person uses the phone. A
+popup that stops a script leaves its screen in the record, so the
+operator can add a rule for it.
+
+- [ ] Measure: the tap by selector with `objInfoOfAllInstances` in place
+      of the dump, on the same screen as above.
+
+
 ## R4: an MCP adapter
 
 An agent thinks for seconds between two tool calls, while a model answers.
