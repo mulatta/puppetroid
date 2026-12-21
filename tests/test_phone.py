@@ -32,6 +32,7 @@ from puppetroid.phone import (
     Failure,
     Key,
     Point,
+    Scrolled,
     Step,
     Unknown,
     Until,
@@ -320,6 +321,21 @@ class Others(unittest.TestCase):
             outcome = phone.swipe(screen.call, Point(160, 400), Point(160, 100), ms)
             self.assertEqual(outcome, Done())
             self.assertEqual(screen.calls, [("swipe", [160, 400, 160, 100, steps])])
+
+    def test_a_scroll_gets_the_wait_of_the_servers_longest_search(self):
+        waits: dict[str, float] = {}
+        screen = Screen(NOTES)
+        screen.answers["scrollTo"] = True
+
+        def call(method: str, params: list[Any], timeout: float) -> Any:
+            waits[method] = timeout
+            return screen.call(method, params, timeout)
+
+        container = (Step(class_name="android.widget.FrameLayout"),)
+        target = (Step(text="두부"),)
+        self.assertEqual(phone.scroll(call, container, target), Scrolled(True))
+        self.assertGreater(waits.pop("scrollTo"), (30 + 30) * 1.24)
+        self.assertEqual(set(waits.values()), {60})
 
     def test_a_swipe_that_gets_no_answer_is_unknown(self):
         screen = Screen(NOTES)
