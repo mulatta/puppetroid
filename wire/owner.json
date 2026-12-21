@@ -74,6 +74,17 @@
         "text": { "kind": "string", "audit": "text" }
       }
     },
+    "call.subscribe": { "peers": ["calls"], "turn": "none", "args": {} },
+    "call.answer": {
+      "peers": ["calls"],
+      "turn": "none",
+      "args": { "call": { "kind": "string", "audit": "plain" } }
+    },
+    "call.end": {
+      "peers": ["calls"],
+      "turn": "none",
+      "args": { "call": { "kind": "string", "audit": "plain" } }
+    },
     "lease.open": {
       "peers": ["adapter", "cli"],
       "turn": "takes",

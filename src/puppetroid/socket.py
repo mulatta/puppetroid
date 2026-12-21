@@ -66,6 +66,7 @@ class Role(StrEnum):
     ADAPTER = "adapter"
     NOTIFICATIONS = "notifications"
     SMS = "sms"
+    CALLS = "calls"
     CLI = "cli"
 
 
@@ -231,6 +232,7 @@ class Connection:
         self.adapter: str | None = None
         self.subscribed = False
         self.watching = False
+        self.following = False
         self.lease: Lease | None = None
         self.tasks: set[asyncio.Task[None]] = set()
 
@@ -354,6 +356,8 @@ class Connection:
                         roles.add(Role.NOTIFICATIONS)
                     if spec.requires.sms:
                         roles.add(Role.SMS)
+                    if spec.requires.calls:
+                        roles.add(Role.CALLS)
                 return frozenset(roles)
             case _:
                 return frozenset()
@@ -370,7 +374,7 @@ class Connection:
             raise RequestError(f"adapter {name!r} is no longer registered to this user")
         if Role.HELLO in wanted:
             raise RequestError("hello was already said")
-        for role in (Role.NOTIFICATIONS, Role.SMS):
+        for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS):
             if role in wanted:
                 raise RequestError(f"adapter {name!r} requires no {role}")
         raise RequestError(f"{op} is for the CLI only")
@@ -522,6 +526,27 @@ async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message
 async def sms_send(connection: Connection, args: dict[str, Any]) -> Message:
     _, companion = connection.companion()
     return await companion.send_sms(_named(args, "address"), _named(args, "text"))
+
+
+async def call_subscribe(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.companion()
+    if connection.following:
+        raise RequestError("this connection already subscribed to calls")
+    connection.following = True
+    queue = companion.follow(name)
+    stop = partial(companion.unfollow, name, queue)
+    connection.spawn(connection.stream(name, queue, stop))
+    return {}
+
+
+async def call_answer(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.companion()
+    return await companion.answer_call(name, _named(args, "call"))
+
+
+async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
+    _, companion = connection.companion()
+    return await companion.end_call(_named(args, "call"))
 
 
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
@@ -697,6 +722,9 @@ OPS: dict[object, Op] = {
     "sms.read": sms_read,
     "sms.subscribe": sms_subscribe,
     "sms.send": sms_send,
+    "call.subscribe": call_subscribe,
+    "call.answer": call_answer,
+    "call.end": call_end,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,

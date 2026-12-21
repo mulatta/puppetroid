@@ -38,7 +38,7 @@ NUMBER = "+15550100123"
 NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
 CONFIG = {
     "version": 1,
-    "devices": {"phone": {"notifications": [MSG], "sms": True}},
+    "devices": {"phone": {"notifications": [MSG], "sms": True, "calls": True}},
     "adapters": {
         "plain": {"device": "phone", "user": "plain"},
         "messenger": {
@@ -47,6 +47,7 @@ CONFIG = {
             "requires": {"notifications": [MSG]},
         },
         "texts": {"device": "phone", "user": "texts", "requires": {"sms": True}},
+        "agent": {"device": "phone", "user": "agent", "requires": {"calls": True}},
     },
     "operators": ["alice"],
 }
@@ -60,6 +61,7 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
         frozenset({"adapter", "notifications"}),
     ),
     "sms": ("texts", "texts", frozenset({"adapter", "sms"})),
+    "calls": ("agent", "agent", frozenset({"adapter", "calls"})),
 }
 ROW = {"text": "우유"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
@@ -76,6 +78,9 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
     "sms.subscribe": [{}],
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
+    "call.subscribe": [{}],
+    "call.answer": [{"call": "c7"}],
+    "call.end": [{"call": "c7"}],
     "lease.open": [
         {"timeout": 5, "wait": 5},
         {"device": "phone", "script": "d.press('home')\n"},
@@ -144,7 +149,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
         config.write_text(json.dumps(CONFIG))
-        self.users = Users("plain", "messenger", "texts", "alice")
+        self.users = Users("plain", "messenger", "texts", "agent", "alice")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -195,6 +200,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         phone.hello()
         await phone.receive()
         phone.picture(MSG, "m1", PICTURE)
+        phone.call("c7", "ringing", NUMBER)
         answering = asyncio.create_task(self.answer(phone))
         self.addCleanup(answering.cancel)
         feed = self.owner.companions["phone"].feed
@@ -218,7 +224,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             match asked["type"]:
                 case "read":
                     phone.send(type="rows", id=asked["id"], rows=[])
-                case "reply" | "act":
+                case "reply" | "act" | "answer" | "end":
                     phone.send(type="result", id=asked["id"], outcome="executed")
                 case "send":
                     phone.send(type="sent", id=asked["id"], outcome="executed")
