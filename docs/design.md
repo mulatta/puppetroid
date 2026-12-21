@@ -1419,17 +1419,21 @@ follow were chosen for what their answer says:
   The server wraps Android's `UiScrollable.scrollIntoView`, which searches on
   the phone and answers once. When the target is in view already, it does
   not scroll. Otherwise it scrolls the container back to its beginning, up to
-  30 swipes, and then forward, up to 30 swipes, and checks after each swipe
+  15 swipes, and then forward, up to 15 swipes, and checks after each swipe
   whether a visible node under the container matches the target. A target
-  more than 30 swipes from the beginning is not found. The rewind cannot be
+  more than 15 swipes from the beginning is not found. The rewind cannot be
   turned off, so a target below the current place costs the swipes back to
   the beginning too. A target with an `index` takes that match among the
   nodes in view, not in the whole list. `found` false comes after the
-  container stopped moving at its end, or after the 30th swipe. On the
+  container stopped moving at its end, or after the 15th swipe. On the
   emulator of the `operators` check each swipe took about 1.24 seconds:
   0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
   one. The owner waits 60 seconds for the answer, as for every call, so a
-  search of about 48 swipes or more answers `unknown` there.
+  search of about 48 swipes or more would answer `unknown` there. The
+  server's own limit is 30 swipes each way, 60 in all, and its `scrollTo`
+  takes no limit, so the build sets 15 in that method: 30 swipes, about
+  37 seconds on that emulator, which leaves room for an app that takes
+  longer to settle between swipes.
 - A wait asks the server's `exist` and names an instance on the last step of
   its selector, as a text does. With an instance the server searches only the
   window in front. Without one, it searches every window for a selector of
@@ -2356,9 +2360,9 @@ The fields of an `op` record:
   A test fails when an op of the socket has no entry.
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
-  `not met`, `device.shell` gives `exit` and the status, and an op without an
-  outcome gives `ok`. A refusal is `error:`
-  and the error that the caller got. A request whose connection closed before
+  `not met`, a `screen.scroll` that is `done` gives `found` or `not found`,
+  `device.shell` gives `exit` and the status, and an op without an outcome
+  gives `ok`. A refusal is `error:` and the error that the caller got. A request whose connection closed before
   its answer is `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`

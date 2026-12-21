@@ -578,6 +578,12 @@ class Results(unittest.TestCase):
             audit.summary({"ok": True, "result": {"met": False}}), ("not met", None)
         )
 
+    def test_a_scroll_says_whether_the_target_came_into_view(self):
+        for found, expected in ((True, "found"), (False, "not found")):
+            with self.subTest(found=found):
+                scrolled = {"ok": True, "result": {"outcome": "done", "found": found}}
+                self.assertEqual(audit.summary(scrolled), (expected, None))
+
 
 class Files(unittest.TestCase):
     def setUp(self):

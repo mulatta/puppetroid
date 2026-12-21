@@ -37,6 +37,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   postPatch = ''
     cp -r --no-preserve=mode ${../../../android/uiautomator/src}/. app/src/main/java/
+    substituteInPlace app/src/main/java/com/github/uiautomator2/stub/AutomatorServiceImpl.java \
+      --replace-fail "return scrollable.scrollIntoView(" "return scrollable.setMaxSearchSwipes(15).scrollIntoView("
   '';
 
   nativeBuildInputs = [

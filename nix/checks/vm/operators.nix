@@ -302,7 +302,7 @@ testers.runNixOSTest {
         records = kept()
         run = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-1]
         scrolls = [r for r in records if r.get("ref") == f"run:{run['id']}" and r["op"] == "screen.scroll"]
-        assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, "done")] * 2, scrolls
+        assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, result) for result in ("found", "not found")], scrolls
         assert "줄 60" not in json.dumps(scrolls, ensure_ascii=False), scrolls
 
     with subtest("an operator's run waits until a screen that draws comes to rest"):

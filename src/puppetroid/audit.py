@@ -280,6 +280,8 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
     )
     if "intact" in result:
         return ("intact" if result["intact"] else f"broken: id {result['id']}"), None
+    if "found" in result:
+        return ("found" if result["found"] else "not found"), counted
     if "outcome" in result:
         reason = result.get("reason")
         outcome = (

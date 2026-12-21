@@ -139,7 +139,7 @@ shell. Each lands only when a script needs it.
 | `app.current` | `app_current` | landed as the `package` of `screen.info`, and `d.app_current()` in `run` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
-| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
+| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 15 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
 | ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
 | the window's size | `window_size`, `info` | landed: `screen.info` gives `width`, `height` and `rotation`, and `run` has `d.window_size()` and `d.info` |
@@ -171,10 +171,9 @@ before any op.
       is round trips: one op and one record where the loop sent 23 for 11
       swipes, each read a screen of nodes. A line the list lacks took
       19.8 s, 16 swipes to the end of 100 lines.
-- [ ] Builds: the record of `screen.scroll` says whether the target came
-      into view. It says `done` either way today, because a scroll that
-      misses still moved the screen, so the audit alone cannot tell a hit
-      from a miss.
+- [x] Builds: the record of `screen.scroll` says whether the target came
+      into view, `found` or `not found` where it said `done` either way,
+      because a scroll that misses still moved the screen.
 - [x] Builds: `screen.wait` with `until` `idle` and no selector, which ends
       when no window has changed its content for one second and answers
       `met` and `version`, `d.wait_idle(timeout=10)` in `run`, and the MCP
@@ -201,13 +200,14 @@ before any op.
       `operators` runs it against the 0.3 s screen and against one that
       draws for 6 s with a timeout of 2 s, and the check `mcp` through
       the tool.
-- [ ] Builds: a bound on the swipes of `screen.scroll`, so that the op
+- [x] Builds: a bound on the swipes of `screen.scroll`, so that the op
       ends within the owner's wait for a server call. The server rewinds up
       to 30 swipes and goes forward up to 30, about 76 s at worst on the
       emulator, past that wait of 60 s: the op would answer `unknown` and
-      the server restart. The same 60 s is the default lease. Lists that
-      scroll sideways are not covered either; the op fixes the vertical
-      direction.
+      the server restart. The same 60 s is the default lease. The server's
+      `scrollTo` takes no limit, so the build sets 15 each way in it: 30
+      swipes, about 37 s. Lists that scroll sideways are not covered
+      either; the op fixes the vertical direction.
 
 ### Found in the first live tests
 
