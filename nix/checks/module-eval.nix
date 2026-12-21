@@ -127,6 +127,14 @@ let
       requires.sms = true;
     };
   };
+
+  agent = machine {
+    adapters.agent = {
+      device = "phone1";
+      user = "puppetroid-agent";
+      requires.calls = true;
+    };
+  };
 in
 assert expect "the apps of a device"
   (lib.getAttrs [
@@ -188,6 +196,25 @@ assert lib.assertMsg (fails (machine {
     requires.sms = true;
   };
 })) "two values for the sms of one device pass evaluation";
+assert expect "calls, off by default so that the owner takes the dialer role away"
+  {
+    device = (json plain).devices.phone1.calls;
+    required = (json agent).devices.phone1.calls;
+    adapter = (json agent).adapters.agent.requires.calls;
+  }
+  {
+    device = false;
+    required = true;
+    adapter = true;
+  };
+assert lib.assertMsg (fails (machine {
+  devices.phone1.calls = false;
+  adapters.agent = {
+    device = "phone1";
+    user = "puppetroid-agent";
+    requires.calls = true;
+  };
+})) "two values for the calls of one device pass evaluation";
 assert lib.assertMsg (fails (machine {
   devices.phone1.apps."com.example.messenger".state = "disabled";
 })) "two states for one app pass evaluation";

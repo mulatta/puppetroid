@@ -8,12 +8,14 @@ from typing import Any, Protocol, assert_never
 from .model import (
     ADMIN,
     COMPANION,
+    DIALER,
     NAMESPACES,
     SCOPES,
     ZEN_MODE,
     ZEN_MODE_ETAG,
     Action,
     ActivateAdmin,
+    AddRoleHolder,
     AddWifi,
     AllowListener,
     AppOpKey,
@@ -33,6 +35,7 @@ from .model import (
     Phase,
     PutSetting,
     Reason,
+    RemoveRoleHolder,
     RemoveWifi,
     Revoke,
     Scope,
@@ -54,6 +57,7 @@ from .parse import (
     parse_package_versions,
     parse_panel,
     parse_permissions,
+    parse_role_holders,
     parse_settings_get,
     parse_settings_list,
     parse_suggestions,
@@ -140,6 +144,12 @@ def read_admin(phone: Phone) -> bool:
     return ADMIN in parse_admins(phone.shell("dumpsys", "device_policy"))
 
 
+def read_dialers(phone: Phone) -> frozenset[Package]:
+    return parse_role_holders(
+        phone.shell("cmd", "role", "get-role-holders", "--user", USER, DIALER)
+    )
+
+
 def read_panel(phone: Phone) -> PanelState:
     return parse_panel(phone.shell("dumpsys", "SurfaceFlinger", "--displays"))
 
@@ -210,6 +220,9 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         if desired.notifications or desired.lock_on_unplug
         else frozenset(),
         admin_active=read_admin(phone),
+        dialers=read_dialers(phone)
+        if desired.calls or COMPANION in apps
+        else frozenset(),
     )
 
 
@@ -297,6 +310,12 @@ def apply(phone: Phone, action: Action) -> None:
                 if time.monotonic() >= deadline:
                     raise CommandFailed(f"{ADMIN} is still active")
                 time.sleep(ADMIN_POLL)
+        case AddRoleHolder(role, package):
+            phone.shell("cmd", "role", "add-role-holder", "--user", USER, role, package)
+        case RemoveRoleHolder(role, package):
+            phone.shell(
+                "cmd", "role", "remove-role-holder", "--user", USER, role, package
+            )
         case SetInputMethod(component):
             phone.shell("ime", "enable", "--user", USER, component)
             phone.shell("ime", "set", "--user", USER, component)
@@ -390,7 +409,7 @@ def _run(
             todo = _panel(phone, desired, skip)
         applied |= {a.path for a in todo}
         failed += _apply_all(phone, todo)
-        if todo and phase is Phase.APPS:
+        if todo and phase in (Phase.APPS, Phase.ROLES):
             actions, _ = diff(desired, observe(phone, desired))
             actions = [a for a in actions if a.path not in hold]
     actions, findings = diff(desired, observe(phone, desired))

@@ -5,6 +5,8 @@ from pathlib import Path
 from puppetroid.reconcile import CommandFailed
 
 ZEN_MODES = {"off": "0", "priority": "1", "none": "2", "alarms": "3"}
+DIALER = "android.app.role.DIALER"
+VENDOR_DIALER = "com.android.dialer"
 
 
 @dataclass
@@ -33,6 +35,8 @@ class FakePhone:
         listeners: AbstractSet[str] = frozenset(),
         admins: AbstractSet[str] = frozenset(),
         dnd: str = "off",
+        dialer: str = VENDOR_DIALER,
+        unqualified: AbstractSet[str] = frozenset(),
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -50,6 +54,9 @@ class FakePhone:
         self.listeners = set(listeners)
         self.admins = set(admins)
         self.dnd = dnd
+        self.dialer = dialer
+        self.unqualified = unqualified
+        self.by_role: set[str] = set()
         self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
         self.reads: list[tuple[str, ...]] = []
@@ -118,6 +125,15 @@ class FakePhone:
                     f"{ssid:<32} {security}\n"
                     for ssid, (security, _) in self.suggestions.items()
                 )
+            case (
+                "cmd",
+                "role",
+                "get-role-holders",
+                "--user",
+                "0",
+                "android.app.role.DIALER",
+            ):
+                return f"{self.dialer}\n"
             case ("dumpsys", "device_policy"):
                 return (
                     "Enabled Device Admins (User 0, provisioningState: 0):\n"
@@ -187,6 +203,22 @@ class FakePhone:
                     self.dnd = state
                     self.settings.setdefault("global", {})["zen_mode_config_etag"] = (
                         f"etag-{state}"
+                    )
+            case ("cmd", "role", "add-role-holder", "--user", "0", role, package):
+                app = self._app(package)
+                if package in self.unqualified:
+                    raise CommandFailed("Error: see logcat for details.")
+                if role not in self.stuck:
+                    self.dialer = package
+                    self.by_role = {
+                        p for p, granted in app.runtime.items() if not granted
+                    }
+                    app.runtime.update(dict.fromkeys(self.by_role, True))
+            case ("cmd", "role", "remove-role-holder", "--user", "0", role, package):
+                if self.dialer == package and role not in self.stuck:
+                    self.dialer = VENDOR_DIALER
+                    self._app(package).runtime.update(
+                        dict.fromkeys(self.by_role, False)
                     )
             case ("dpm", "set-active-admin", "--user", "0", admin):
                 self._app(admin.split("/")[0])

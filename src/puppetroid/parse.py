@@ -26,6 +26,10 @@ def parse_listeners(text: str) -> frozenset[str]:
     return frozenset(value.split(":")) if value else frozenset()
 
 
+def parse_role_holders(text: str) -> frozenset[Package]:
+    return frozenset(Package(holder) for holder in text.strip().split(";") if holder)
+
+
 def parse_panel(text: str) -> PanelState:
     modes = [
         line.strip().removeprefix("powerMode=")

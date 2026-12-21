@@ -188,6 +188,17 @@ let
           `SEND_SMS`. `false` revokes them.
         '';
       };
+      calls = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Let adapters see, answer, and end the phone's calls. The owner
+          installs the companion and makes it Android's default dialer, so
+          the phone shows no call screen and no dial pad. Android gives the
+          holder of that role the SMS permissions as well. `false` takes the
+          role away, and Android gives it back to the phone's own dialer.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -306,6 +317,7 @@ let
         settings
         lockOnUnplug
         sms
+        calls
         ;
       wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
       apps = lib.mapAttrs (
@@ -410,8 +422,8 @@ in
         defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.companion";
         description = ''
           The unsigned APK of the companion app, which an app with
-          `notifications` or a device with `lockOnUnplug` or `sms` needs. The owner's
-          unit signs it each time it starts.
+          `notifications` or a device with `lockOnUnplug`, `sms`, or `calls`
+          needs. The owner's unit signs it each time it starts.
         '';
       };
       keystoreFile = mkOption {

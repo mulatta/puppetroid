@@ -41,6 +41,7 @@ WIFI_SECURITIES: tuple[WifiSecurity, ...] = ("open", "owe", "wpa2", "wpa3")
 COMPANION = Package("puppetroid.companion")
 LISTENER = f"{COMPANION}/{COMPANION}.Listener"
 ADMIN = f"{COMPANION}/.Admin"
+DIALER = "android.app.role.DIALER"
 SMS_PERMISSIONS = tuple(
     Permission(f"android.permission.{name}")
     for name in ("READ_SMS", "RECEIVE_SMS", "SEND_SMS")
@@ -93,6 +94,7 @@ class Desired:
     lock_on_unplug: bool = False
     idle_screen: IdleScreen | None = None
     sms: bool = False
+    calls: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,16 +111,18 @@ class Observed:
     wifi: AbstractSet[str] = frozenset()
     listeners: AbstractSet[str] = frozenset()
     admin_active: bool = False
+    dialers: AbstractSet[Package] = frozenset()
 
 
 class Phase(IntEnum):
     RELEASE = 1
     APPS = 2
-    GRANTS = 3
-    INPUT_METHOD = 4
-    SETTINGS = 5
-    NETWORK = 6
-    PANEL = 7
+    ROLES = 3
+    GRANTS = 4
+    INPUT_METHOD = 5
+    SETTINGS = 6
+    NETWORK = 7
+    PANEL = 8
 
 
 @dataclass(frozen=True)
@@ -279,6 +283,40 @@ class DeactivateAdmin:
 
 
 @dataclass(frozen=True)
+class AddRoleHolder:
+    phase: ClassVar[Phase] = Phase.ROLES
+    verb: ClassVar[str] = "add_role_holder"
+    role: str
+    package: Package
+    current: str
+
+    @property
+    def path(self) -> str:
+        return f"roles.{self.role}"
+
+    @property
+    def desired(self) -> str:
+        return self.package
+
+
+@dataclass(frozen=True)
+class RemoveRoleHolder:
+    phase: ClassVar[Phase] = Phase.ROLES
+    verb: ClassVar[str] = "remove_role_holder"
+    desired: ClassVar[str] = "released"
+    role: str
+    package: Package
+
+    @property
+    def path(self) -> str:
+        return f"roles.{self.role}"
+
+    @property
+    def current(self) -> str:
+        return self.package
+
+
+@dataclass(frozen=True)
 class SetInputMethod:
     phase: ClassVar[Phase] = Phase.INPUT_METHOD
     verb: ClassVar[str] = "set_input_method"
@@ -352,6 +390,8 @@ type Action = (
     | AllowListener
     | ActivateAdmin
     | DeactivateAdmin
+    | AddRoleHolder
+    | RemoveRoleHolder
     | SetInputMethod
     | PutSetting
     | SetDnd
@@ -423,6 +463,9 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         companion_actions.append(AllowListener(LISTENER))
     if desired.lock_on_unplug and not observed.admin_active:
         companion_actions.append(ActivateAdmin())
+    if desired.calls and COMPANION not in observed.dialers:
+        holders = ";".join(sorted(observed.dialers))
+        companion_actions.append(AddRoleHolder(DIALER, COMPANION, holders))
     if COMPANION in observed.apps or COMPANION in installing:
         actions += companion_actions
     else:
@@ -432,6 +475,8 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         ]
     if observed.admin_active and not desired.lock_on_unplug:
         actions.append(DeactivateAdmin())
+    if COMPANION in observed.dialers and not desired.calls:
+        actions.append(RemoveRoleHolder(DIALER, COMPANION))
     for permission in SMS_PERMISSIONS:
         if desired.sms:
             sms_actions, finding = _permission(
@@ -439,7 +484,7 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
             )
             actions += sms_actions
             findings += finding
-        elif observed.permissions.get((COMPANION, permission)):
+        elif not desired.calls and observed.permissions.get((COMPANION, permission)):
             actions.append(Revoke(COMPANION, permission, "grant"))
     if desired.input_method and desired.input_method != observed.input_method:
         actions.append(SetInputMethod(desired.input_method, observed.input_method))
@@ -483,6 +528,7 @@ def paths(desired: Desired) -> frozenset[str]:
         ("dnd", desired.dnd),
         ("notifications", desired.notifications),
         ("admin", desired.lock_on_unplug),
+        (f"roles.{DIALER}", desired.calls),
     ):
         if declared:
             items.add(path)
