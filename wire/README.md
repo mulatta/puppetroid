@@ -87,7 +87,10 @@ that moved. The version changes when a peer of the last version would be
 refused or misread: an op or an argument that goes away or is renamed, a
 kind that changes, an argument that becomes required, or a peer that may no
 longer call an op. A new op, a new optional argument, or a new peer of an op
-keeps it.
+keeps it. A `claim` on an op keeps it too. It changes no request and no
+result, and the host's config, which the version cannot describe, decides
+whom the owner refuses. A new version would make every adapter fail at
+`hello` until it is rebuilt, the adapters that act on nothing included.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 
@@ -104,6 +107,27 @@ An adapter with `notifications`, `sms` or `calls` is an `adapter` too. The owner
 works out which of these a connection is at each request, and answers the op
 when its `peers` names one of them. No handler checks the peer again, so who
 may call an op changes here and nowhere else.
+
+`claim` marks an op that acts on a channel, and names the kind of claim it
+needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.
+After the peer check, the owner works out the key of the claim and refuses
+the op to an adapter whose `claims` in the owner's config lack it, with the
+error `adapter '<name>' holds no claim <key>`:
+
+| `claim` | The key |
+| --- | --- |
+| `sms` | `sms` |
+| `calls` | `calls` |
+| `notifications` | `notifications/<package>`, where the package is that of the notification that `session` and `key` name, as the companion posted it |
+
+The owner keeps the package of each key that the companion posted and did
+not remove, for the session of the link that is up. A key outside that map
+is refused with `no notification of session '<session>' has this key`,
+because the owner cannot tell which claim it needs. When the link is down
+or `session` is another one, the owner names no key, and the op answers
+`not_connected` or `session_ended` as it would without claims. A `cli` peer
+is not checked against claims. The op's record carries the key in `claim`
+whenever the owner named one.
 
 `turn` says how the op meets the write turn of its device:
 
@@ -136,6 +160,10 @@ that:
   fails, and the owner refuses such an op to every peer;
 - each op answers its example from each peer it lists, and refuses the same
   request from every other peer;
+- each op with a `claim` names one of the three kinds and lists that kind as
+  its only peer, refuses its example to an adapter that has the peer and not
+  the claim with one record that carries `claim` and the error, and answers
+  the claimant;
 - an op whose turn is `lease` is refused without a lease;
 - while a reconcile run holds the turn, an op whose turn is `takes` does not
   answer and writes nothing until the run ends, and every other op answers;

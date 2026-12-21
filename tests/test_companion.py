@@ -22,6 +22,7 @@ from puppetroid.socket import Role, listen
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
 SMS = "com.example.sms"
+KEY = key(MSG, 1)
 UNREAD = "com.example.weather"
 CONFIG = {
     "version": 1,
@@ -31,6 +32,7 @@ CONFIG = {
             "device": "phone",
             "user": "messenger",
             "requires": {"notifications": [MSG]},
+            "claims": [f"notifications/{MSG}"],
         },
         "sms": {"device": "phone", "user": "sms", "requires": {"notifications": [SMS]}},
     },
@@ -88,6 +90,15 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         adapter = await self.adapter(name)
         await adapter.call("notifications.subscribe")
         return adapter
+
+    async def posted(
+        self, messenger: Adapter | None = None, session: str = "s1"
+    ) -> tuple[Adapter, Phone]:
+        messenger = messenger or await self.subscribed()
+        phone = await self.up(session)
+        phone.post(MSG)
+        await messenger.event()
+        return messenger, phone
 
 
 class Link(OwnerSocket):
@@ -249,7 +260,7 @@ class Subscribe(OwnerSocket):
         await sms.call("notifications.ack", session="s1", seq=second)
         reply = asyncio.create_task(
             messenger.call(
-                "notifications.reply", session="s1", key="k", action=0, text="t"
+                "notifications.reply", session="s1", key=KEY, action=0, text="t"
             )
         )
         sent = await phone.receive()
@@ -339,26 +350,24 @@ class Reply(OwnerSocket):
     async def reply(self, messenger: Adapter) -> asyncio.Task:
         return asyncio.create_task(
             messenger.call(
-                "notifications.reply", session="s1", key="k", action=0, text="답장"
+                "notifications.reply", session="s1", key=KEY, action=0, text="답장"
             )
         )
 
     async def test_an_executed_reply_carries_the_text(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         reply = await self.reply(messenger)
         sent = await phone.receive()
         assert sent is not None
         self.assertEqual(
             {k: sent[k] for k in ("type", "key", "action", "text")},
-            {"type": "reply", "key": "k", "action": 0, "text": "답장"},
+            {"type": "reply", "key": KEY, "action": 0, "text": "답장"},
         )
         phone.send(type="result", id=sent["id"], outcome="executed")
         self.assertEqual(await reply, {"outcome": "executed"})
 
     async def test_a_link_that_breaks_after_reply_gives_unknown(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         reply = await self.reply(messenger)
         self.assertIsNotNone(await phone.receive())
         phone.close()
@@ -366,27 +375,25 @@ class Reply(OwnerSocket):
 
     async def test_a_reply_without_a_result_gives_unknown(self):
         self.enterContext(mock.patch.object(companion, "REPLY_TIMEOUT", 0.1))
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         reply = await self.reply(messenger)
         self.assertIsNotNone(await phone.receive())
         self.assertEqual(await reply, {"outcome": "unknown"})
 
     async def test_an_action_that_is_not_an_index_is_an_error(self):
-        messenger = await self.adapter()
-        await self.up()
+        messenger, _ = await self.posted()
         response = await messenger.request(
-            "notifications.reply", session="s1", key="k", action="Reply", text="t"
+            "notifications.reply", session="s1", key=KEY, action="Reply", text="t"
         )
         self.assertFalse(response["ok"])
 
     async def test_a_reply_while_the_link_is_down_may_be_sent_again(self):
-        messenger = await self.adapter()
+        messenger = await self.subscribed()
         self.assertEqual(
             await (await self.reply(messenger)),
             {"outcome": "failed", "reason": "not_connected"},
         )
-        phone = await self.up()
+        _, phone = await self.posted(messenger)
         again = await self.reply(messenger)
         sent = await phone.receive()
         assert sent is not None
@@ -394,8 +401,7 @@ class Reply(OwnerSocket):
         self.assertEqual(await again, {"outcome": "executed"})
 
     async def test_a_failure_from_the_companion_keeps_its_reason(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         reply = await self.reply(messenger)
         sent = await phone.receive()
         assert sent is not None
@@ -406,15 +412,14 @@ class Reply(OwnerSocket):
         )
 
     async def test_a_reply_to_an_old_session_fails_without_sending(self):
-        messenger = await self.adapter()
-        phone = await self.up("s2")
+        messenger, phone = await self.posted(session="s2")
         self.assertEqual(
             await (await self.reply(messenger)),
             {"outcome": "failed", "reason": "session_ended"},
         )
         current = asyncio.create_task(
             messenger.call(
-                "notifications.reply", session="s2", key="k", action=0, text="t2"
+                "notifications.reply", session="s2", key=KEY, action=0, text="t2"
             )
         )
         sent = await phone.receive()
@@ -426,24 +431,22 @@ class Reply(OwnerSocket):
 class Act(OwnerSocket):
     async def act(self, messenger: Adapter, session: str = "s1") -> asyncio.Task:
         return asyncio.create_task(
-            messenger.call("notifications.act", session=session, key="k", action=1)
+            messenger.call("notifications.act", session=session, key=KEY, action=1)
         )
 
     async def test_an_action_runs_without_a_text(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         act = await self.act(messenger)
         sent = await phone.receive()
         assert sent is not None
         self.assertEqual(
-            sent, {"type": "act", "id": sent["id"], "key": "k", "action": 1}
+            sent, {"type": "act", "id": sent["id"], "key": KEY, "action": 1}
         )
         phone.send(type="result", id=sent["id"], outcome="executed")
         self.assertEqual(await act, {"outcome": "executed"})
 
     async def test_an_action_with_an_input_is_refused(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         act = await self.act(messenger)
         sent = await phone.receive()
         assert sent is not None
@@ -460,20 +463,19 @@ class Act(OwnerSocket):
         )
 
     async def test_a_link_that_breaks_after_act_gives_unknown(self):
-        messenger = await self.adapter()
-        phone = await self.up()
+        messenger, phone = await self.posted()
         act = await self.act(messenger)
         self.assertIsNotNone(await phone.receive())
         phone.close()
         self.assertEqual(await act, {"outcome": "unknown"})
 
     async def test_an_act_on_an_old_session_fails_without_sending(self):
-        messenger = await self.adapter()
+        messenger = await self.subscribed()
         self.assertEqual(
             await (await self.act(messenger)),
             {"outcome": "failed", "reason": "not_connected"},
         )
-        phone = await self.up("s2")
+        _, phone = await self.posted(messenger, "s2")
         self.assertEqual(
             await (await self.act(messenger)),
             {"outcome": "failed", "reason": "session_ended"},
@@ -485,10 +487,9 @@ class Act(OwnerSocket):
         current.cancel()
 
     async def test_an_action_that_is_not_an_index_is_an_error(self):
-        messenger = await self.adapter()
-        await self.up()
+        messenger, _ = await self.posted()
         response = await messenger.request(
-            "notifications.act", session="s1", key="k", action="Read"
+            "notifications.act", session="s1", key=KEY, action="Read"
         )
         self.assertFalse(response["ok"])
 

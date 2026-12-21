@@ -3,7 +3,7 @@ import json
 from typing import Any
 
 from test_phone_ops import Ops
-from test_sms_ops import OwnerSocket
+from test_sms_ops import MSG, OwnerSocket
 
 from puppetroid.adapter import sms
 from puppetroid.audit import MAX_REF
@@ -129,7 +129,11 @@ class Companion(OwnerSocket):
         written = self.recorded.to_real_sinks(self)
         texts = await self.adapter()
         messenger = await self.adapter("messenger")
+        await messenger.call("notifications.subscribe")
         phone = await self.up()
+        held = f"0|sms|{NUMBER}"
+        phone.send(type="posted", seq=1, package=MSG, key=held)
+        await messenger.event()
         sending = asyncio.create_task(texts.call("sms.send", address=NUMBER, text=TEXT))
         request = await self.asked(phone, "send")
         phone.send(type="sent", id=request["id"], outcome="executed")
@@ -138,7 +142,7 @@ class Companion(OwnerSocket):
             messenger.call(
                 "notifications.reply",
                 session="s1",
-                key=f"0|sms|{NUMBER}",
+                key=held,
                 action=0,
                 text=TEXT,
             )
