@@ -142,6 +142,17 @@ let
     };
   };
 
+  drivers = machine {
+    adapters.agent = {
+      device = "phone1";
+      requires.screen = true;
+    };
+    adapters.helper = {
+      device = "phone1";
+      requires.screen = true;
+    };
+  };
+
   messenger = "notifications/com.example.messenger";
 
   keeping =
@@ -262,6 +273,22 @@ assert lib.assertMsg (fails (machine {
     requires.calls = true;
   };
 })) "two values for the calls of one device pass evaluation";
+assert expect "screen, off by default, and shared by two adapters of one device"
+  {
+    device = (json plain).devices.phone1.screen;
+    plain = (json texts).adapters.texts.requires.screen;
+    required = (json drivers).devices.phone1.screen;
+    agent = (json drivers).adapters.agent.requires.screen;
+    helper = (json drivers).adapters.helper.requires.screen;
+  }
+  {
+    device = false;
+    plain = false;
+    required = true;
+    agent = true;
+    helper = true;
+  };
+assert lib.assertMsg (passes drivers) "two adapters that require the screen of one device fail";
 assert lib.assertMsg (fails (machine {
   devices.phone1.apps."com.example.messenger".state = "disabled";
 })) "two states for one app pass evaluation";

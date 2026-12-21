@@ -199,6 +199,16 @@ let
           role away, and Android gives it back to the phone's own dialer.
         '';
       };
+      screen = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Let adapters lease the phone and read and drive its screen. Any
+          number of adapters may set it in {option}`requires`, and the write
+          turn lets one of them act at a time. It changes nothing on the
+          phone. The CLI leases without it.
+        '';
+      };
       panel = mkOption {
         type = types.nullOr (
           types.enum [
@@ -341,6 +351,7 @@ let
         lockOnUnplug
         sms
         calls
+        screen
         ;
       wifi = lib.mapAttrs (_: w: { inherit (w) security; }) d.wifi;
       apps = lib.mapAttrs (
