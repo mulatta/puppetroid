@@ -4,7 +4,7 @@ import json
 import sys
 import time
 
-from puppetroid.adapter import connect
+from puppetroid.adapter import Refused, connect
 from puppetroid.adapter.sms import Cursor, follow, send
 
 log_path, address = sys.argv[1], sys.argv[2]
@@ -25,9 +25,13 @@ async def main():
     sender = await connect("texts")
     await sender.call("device.wait_ready")
     reading = asyncio.create_task(follow_rows(await connect("texts")))
-    outcome = await send(sender, address, "puppetroid sent")
-    kind = type(outcome).__name__
-    record({"sent": dataclasses.asdict(outcome) | {"outcome": kind}})
+    try:
+        outcome = await send(sender, address, "puppetroid sent")
+    except Refused as e:
+        record({"refused": str(e), "at": time.time()})
+    else:
+        kind = type(outcome).__name__
+        record({"sent": dataclasses.asdict(outcome) | {"outcome": kind}})
     await reading
 
 
