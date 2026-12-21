@@ -278,6 +278,24 @@ class Tools(Served):
         self.assertIn("ambiguous", text)
         self.assertEqual(self.clicks(), [])
 
+    async def test_an_ambiguous_selector_lists_its_candidates_by_instance(self):
+        await self.tool("nodes")
+        _, text = await self.tool("click", text="지우기")
+        candidates = text.splitlines()[1:]
+        self.assertEqual(len(candidates), 2)
+        for instance, candidate in enumerate(candidates):
+            self.assertTrue(
+                candidate.startswith(
+                    f'instance={instance}: Button text="지우기" clickable ['
+                ),
+                candidate,
+            )
+        self.assertNotEqual(*(c.rsplit(" ", 1)[1] for c in candidates))
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool("click", text="지우기", instance=1), (False, "done")
+        )
+
     async def test_scroll_says_whether_the_node_came_into_view(self):
         self.phone.answers["scrollTo"] = True
         await self.tool("nodes")
