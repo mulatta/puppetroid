@@ -19,19 +19,21 @@ on top of its library.
                  (a parser)             (no app code)        │
 2  chat          chat.notification      chat.sms             │
                        │                    │                │
-1  libraries     adapter.notifications  adapter.sms ─────────┘
-                       └─────────┬──────────┘
+1  libraries     adapter.notifications  adapter.sms ─────────┤
+                       │                    │          adapter.calls
+                       └─────────┬──────────┴────────────────┘
 0  socket                adapter.Connection
 ```
 
-A layer never imports a layer above it. `adapter.notifications` and
-`adapter.sms` do not import each other. The chat core imports neither: only
-its channels do.
+A layer never imports a layer above it. `adapter.notifications`,
+`adapter.sms` and `adapter.calls` do not import one another. The chat core
+imports none of them: only its channels do.
 
-Calls, the MCP adapters and screen scripts are later plans. S1 to S7 leave
-the owner's existing ops and the conversation API's wire format unchanged;
-S8 to S10 then change the API so that a client and the operator can look up
-what the store holds, not only follow it.
+Calls and screen scripts have their own plans, [call-plan.md](call-plan.md)
+and [control-plan.md](control-plan.md). The MCP adapters are a later plan. S1
+to S7 leave the owner's existing ops and the conversation API's wire format
+unchanged; S8 to S10 then change the API so that a client and the operator can
+look up what the store holds, not only follow it.
 
 ## Order
 
@@ -58,12 +60,12 @@ Files each may touch:
 
 | ID | Files |
 | --- | --- |
-| S1 | `src/puppetroid/adapter/conversation/` → `chat/`, `tests/adapter/conversation/` → `chat/`, `nix/conversation*.nix`, `nix/module.nix`, `nix/module-eval.nix`, `nix/adapter.nix`, `nix/package.nix`, `flake.nix`, `docs/conversation.md` → `docs/chat.md`, `docs/design.md` |
+| S1 | `src/puppetroid/adapter/conversation/` → `chat/`, `tests/adapter/conversation/` → `chat/`, `nix/checks/vm/chat.nix`, `nix/modules/default.nix`, `nix/modules/chat.nix`, `nix/checks/module-eval.nix`, `nix/packages/adapter.nix`, `nix/packages/puppetroid.nix`, `flake.nix`, `docs/conversation.md` → `docs/chat.md`, `docs/design.md` |
 | S2 | `src/puppetroid/adapter/notifications.py`, `src/puppetroid/adapter/chat/`, `tests/adapter/`, `docs/chat.md`, `docs/design.md` |
 | S3 | the adapters' `kakaotalk/`, `nix/`, `hermes/` only if a test needs it, `flake.lock` |
 | S4 | dots `machines/pint/modules/puppetroid.nix`, `flake.lock` |
-| S5 | `companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
-| S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/packages/puppetroid.nix`, `nix/`, `docs/chat.md` |
+| S5 | `android/companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/modules/default.nix`, `tests/`, `docs/design.md` |
+| S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/packages/sms.nix`, `nix/`, `docs/chat.md` |
 | S7 | dots `machines/pint/modules/puppetroid.nix`, `machines/citra/` if a client is added |
 | S8 | `src/puppetroid/adapter/chat/`, `tests/adapter/chat/`, `nix/` checks of the chat API, `docs/chat.md` |
 | S9 | the adapters' `hermes/`, `nix/module-test.nix`, `flake.lock` |
@@ -71,14 +73,14 @@ Files each may touch:
 
 ## S1: rename the conversation core to `chat`
 
-- [ ] Depends on: nothing.
-- [ ] Edits: the files listed above. No behavior change.
-- [ ] Builds: `puppetroid.adapter.chat`, `adapters.<n>.chat.*` options, the
+- [x] Depends on: nothing.
+- [x] Edits: the files listed above. No behavior change.
+- [x] Builds: `puppetroid.adapter.chat`, `adapters.<n>.chat.*` options, the
       flake check `chat` in place of `conversation`. The old option path gets
       `mkRenamedOptionModule`, so dots keeps evaluating until S4.
 - [ ] Result: a grep for `conversation` in `src/` and `nix/` finds only
       Android's own term in `chat.notification` docs.
-- [ ] Unit: the adapter suite and the root suite pass unchanged apart from
+- [x] Unit: the adapter suite and the root suite pass unchanged apart from
       imports; ruff and ty pass.
 - [ ] Live: the x86 `chat` VM test passes; pint's toplevel built from dots
       with puppetroid overridden to this branch evaluates with a rename
@@ -105,18 +107,9 @@ The code comes out of the core's `service.py` and `notification.py`, which
 hold it today.
 
 The core keeps chats, messages, senders, the allowlist, aliases, clients, the
-outbox, the API and the CLI. It asks a channel for two things:
-
-```python
-class Channel(Protocol):
-    async def receive(self, store: Store) -> AsyncIterator[Batch]: ...
-    def send(self, chat_id: str, text: str) -> SendResult: ...
-```
-
-A `Batch` holds parsed messages and the channel's own cursor, which the core
-commits in the same transaction as the messages. `SendResult` is the outcome
-the outbox already records: `executed`, `failed` with a reason, or
-`unknown`, plus `retry` for a send the channel could not attempt yet.
+outbox, the API and the CLI. It reads and sends through a channel. The
+`Channel` protocol that S2 built is described in
+[chat.md](chat.md#channels).
 
 `chat.notification` is the layer 2 glue on top of the library. It takes what
 ties notifications to chats:
@@ -132,16 +125,16 @@ ties notifications to chats:
 - The `App` with `parse`, `kind` and `truncated`.
 - The account check, because it reads the account from the parser.
 
-- [ ] Depends on: S1.
-- [ ] Edits: `src/puppetroid/adapter/chat/`, its tests, `docs/chat.md`.
-- [ ] Builds: `adapter.notifications`, the `Channel` protocol,
+- [x] Depends on: S1.
+- [x] Edits: `src/puppetroid/adapter/chat/`, its tests, `docs/chat.md`.
+- [x] Builds: `adapter.notifications`, the `Channel` protocol,
       `chat.notification`, and a store
       upgrade that moves the reply target columns into the channel's table
       without losing a target.
-- [ ] Result: `chat/` outside `notification.py` imports nothing that names a
+- [x] Result: `chat/` outside `notification.py` imports nothing that names a
       notification, a session or a reply target, and `adapter.notifications`
       imports nothing from `chat`. A test fails if either does.
-- [ ] Unit: the existing service, outbox, API, store and CLI tests pass with
+- [x] Unit: the existing service, outbox, API, store and CLI tests pass with
       the test app's parser; a new store test upgrades a v10 file with reply
       targets and finds them in the new table; the outbox model in
       `spec/outbox.qnt` is checked against the renamed states if any state
@@ -210,14 +203,14 @@ counterpart of `adapter.notifications`: typed rows, a read loop that resumes
 from a pair of ids, and `send`. It knows nothing of chats, so an adapter that
 only reads a verification code uses it alone.
 
-- [ ] Depends on: nothing.
-- [ ] Edits: the files listed above, and `wire/companion.json` for the new
+- [x] Depends on: nothing.
+- [x] Edits: the files listed above, and `wire/companion.json` for the new
       link messages.
-- [ ] Builds: the three ops, the device option `sms`, the owner's check that
+- [x] Builds: the three ops, the device option `sms`, the owner's check that
       only adapters that require `sms` may call them, and `adapter.sms`.
-- [ ] Result: an adapter without `requires.sms` gets `not_allowed` from every
-      SMS op.
-- [ ] Unit: fakecompanion tests for each op and each send outcome; the wire
+- [x] Result: an adapter without `requires.sms` gets the error
+      `adapter '<name>' requires no sms` from every SMS op.
+- [x] Unit: fakecompanion tests for each op and each send outcome; the wire
       checks on both sides; a module eval test that `sms = false` revokes;
       `adapter.sms` against a fake owner, and a test that it imports nothing
       from `chat`.
@@ -234,22 +227,22 @@ only reads a verification code uses it alone.
 ## S6: the SMS chat channel and `puppetroid-sms`
 
 `chat.sms` is layer 2 glue on `adapter.sms`. A chat is the other party's
-number in E.164; a chat with several numbers uses the sorted numbers joined
-and is read-only in this plan. A sender key is the number. A message ID is
-`sms:<id>` or `mms:<id>`. The channel's cursor is the pair of last ids, kept
-in its own table. A number that never wrote can be allowed with `chats allow`
-before the first send. The channel backfills the store from the oldest row on
-first start, so nothing that the phone keeps is lost while the adapter was
-down. S6 waits for A1 to A4 of [audit-plan.md](audit-plan.md), so that its
-sends are audited from the first.
+number in E.164. The companion reads one address of an MMS, so a group MMS
+lands in the chat of its sender or of its first recipient. A sender key is the
+number. A message ID is `sms:<id>` or `mms:<id>`. The channel's cursor is the
+pair of last ids, kept in its own table. A number that never wrote can be
+allowed with `chats allow` before the first send. The channel backfills the
+store from the oldest row on first start, so nothing that the phone keeps is
+lost while the adapter was down. S6 waits for A1 to A4 of
+[audit-plan.md](audit-plan.md), so that its sends are audited from the first.
 
-- [ ] Depends on: S2 and S5.
-- [ ] Edits: `chat/sms.py`, its tests, `nix/packages/puppetroid.nix` for a
+- [x] Depends on: S2 and S5.
+- [x] Edits: `chat/sms.py`, its tests, `nix/packages/sms.nix` for a
       `puppetroid-sms` output, `docs/chat.md`.
-- [ ] Builds: the channel and the entry point. The adapter has no app code,
+- [x] Builds: the channel and the entry point. The adapter has no app code,
       so it lives in this repository.
-- [ ] Result: `puppetroid-sms` serves the same API as the KakaoTalk adapter.
-- [ ] Unit: the channel against fakecompanion: backfill, a new row, a send
+- [x] Result: `puppetroid-sms` serves the same API as the KakaoTalk adapter.
+- [x] Unit: the channel against fakecompanion: backfill, a new row, a send
       that is `executed`, `failed` and `unknown`, a restart that resumes from
       the cursor without duplicates.
 - [ ] Live on pint's phone: the adapter backfills, counts match `sms.read`;
@@ -271,17 +264,17 @@ This PR changes a live interaction and waits for the operator's review.
 
 ## S8: look up messages, and one shape for sends and the stream
 
-Today the API serves one client, which follows the store: the only read is
-`GET /v1/events`, everything after a `seq`. A client cannot ask for a chat's
-last messages, and the operator's CLI shows none on purpose. `/v1/messages`
-names the send queue, not the messages, so the messages have no resource of
-their own. S8 makes the API what it would have been with lookups from the
-first day.
+Before S8 the API served one client, which followed the store: the only read
+was `GET /v1/events`, everything after a `seq`. A client could not ask for a
+chat's last messages, and the operator's CLI showed none on purpose.
+`/v1/messages` named the send queue, not the messages, so the messages had no
+resource of their own. S8 makes the API what it would have been with lookups
+from the first day.
 
 | Use | Request | Answer |
 | --- | --- | --- |
 | Look up | `GET /v1/messages?chat=&sender=&since=&until=&q=&limit=&cursor=` | `{"messages": [...], "next": <cursor or null>}`, newest first, with a `Feed-Position` header |
-| Send | `POST /v1/outbox` with `{chat_id, text, client_key}`, as today | 202 and the item `{id, state}`; the same `client_key` gives the same item |
+| Send | `POST /v1/outbox` with `{chat_id, text, client_key}`, as today | 202 and the item `{id, chat_id, client_key, state, reason}`; the same `client_key` gives the same item |
 | Follow a send | `GET /v1/outbox/<id>` | `queued`, `sending`, `executed`, `failed` or `unknown` |
 | Follow the store | `GET /v1/events?after=<seq>&chat=&sender=` | server-sent `message` and `item` events, as today |
 | Chats and files | `GET /v1/chats`, `/v1/chats/<id>`, `/v1/files/<id>` | unchanged |
@@ -353,8 +346,8 @@ This PR is pushed with the operator's approval.
 
 ## Open
 
-- Group MMS threads are read-only. Sending to several addresses needs MMS
-  sending, which a later plan takes up.
+- A group MMS lands in the chat of one number. Sending to several addresses
+  needs MMS sending, which a later plan takes up.
 - `rcs_user_setting = 0` keeps Chat+ off on pint's phone. RCS messages never
   reach the SMS store, so Chat+ must stay off for S6 to see every message.
 - Whether the carrier joins a multipart SMS into one message is measured in
