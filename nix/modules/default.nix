@@ -739,9 +739,7 @@ in
       description = "puppetroid owner";
       wantedBy = [ "multi-user.target" ];
       reloadTriggers = [ configFile ];
-      environment = lib.mkIf (cfg.adapters != { }) {
-        PUPPETROID_UIAUTOMATOR_APK = "${cfg.uiautomator.apk}";
-      };
+      environment.PUPPETROID_UIAUTOMATOR_APK = "${cfg.uiautomator.apk}";
       serviceConfig = {
         Type = "notify";
         ExecStartPre = [

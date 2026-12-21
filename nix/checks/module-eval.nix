@@ -307,6 +307,9 @@ assert expect "a chat adapter's unit"
     Group = "puppetroid-invented";
     StateDirectory = "puppetroid-invented";
   };
+assert expect "the uiautomator server of a machine without adapters, for puppetroid run"
+  (plain.systemd.services.puppetroid.environment.PUPPETROID_UIAUTOMATOR_APK or null)
+  "${plain.puppetroid.uiautomator.apk}";
 assert expect "the command on the PATH" (lib.any (
   p: p.name == "puppetroid-invented"
 ) served.environment.systemPackages) true;
