@@ -10,6 +10,7 @@
 }:
 let
   testPackage = "puppetroid.testapp";
+  ownerId = 960;
 
   sdk =
     (androidenv.composeAndroidPackages {
@@ -53,6 +54,16 @@ testers.runNixOSTest {
         memorySize = 6144;
         cores = 4;
         diskSize = 8192;
+        fileSystems."/var/lib/puppetroid/audit" = {
+          device = "tmpfs";
+          fsType = "tmpfs";
+          options = [
+            "size=1M"
+            "mode=0700"
+            "uid=${toString ownerId}"
+            "gid=${toString ownerId}"
+          ];
+        };
       };
       boot.kernelModules = [
         "kvm-amd"
@@ -90,6 +101,9 @@ testers.runNixOSTest {
           requires.apps.${testPackage}.notifications = true;
         };
       };
+
+      users.users.puppetroid.uid = ownerId;
+      users.groups.puppetroid.gid = ownerId;
 
       users.users.test-adapter = {
         isSystemUser = true;
@@ -497,5 +511,49 @@ testers.runNixOSTest {
             return Counter(json.loads(line) for line in lines)
 
         check_audit(machine, "adapter:test", called, {"op", "link", "run", "adb"}, ["답장 확인"])
+
+    with subtest("while the audit file cannot be written, the ops that act are refused"):
+        audit = "/var/lib/puppetroid/audit"
+        unavailable = f"jq -e '.audit == \"unavailable\"' {status}"
+
+        def replies():
+            return machine.succeed(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep -c '^reply: ' || true").strip()
+
+        def outcomes(kind):
+            return int(machine.succeed(f"jq -s 'map(select(.{kind})) | length' {events}"))
+
+        assert machine.succeed(f"findmnt -no FSTYPE {audit}").strip() == "tmpfs"
+        machine.fail(f"dd if=/dev/zero of={audit}/zeros bs=4096")
+        machine.wait_until_succeeds(f"puppetroid audit verify >/dev/null; {unavailable}", timeout=60)
+        assert "No space left on device" in json.loads(machine.succeed(f"cat {status}"))["auditError"]
+
+        replied, refused = replies(), outcomes("refused")
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
+        machine.wait_until_succeeds(f"[ $(jq -s 'map(select(.refused)) | length' {events}) -gt {refused} ]", timeout=60)
+        last = json.loads(machine.succeed(f"jq -sc 'map(select(.refused)) | last' {events}"))
+        assert last["op"] == "notifications.reply", last
+        assert last["refused"].startswith("audit unavailable: "), last
+        status_code, out = machine.execute("puppetroid shell -- true 2>&1")
+        assert status_code != 0 and "audit unavailable: " in out, (status_code, out)
+        machine.sleep(2)
+        assert replies() == replied, (replies(), replied)
+
+        machine.succeed(f"rm {audit}/zeros")
+        machine.execute("puppetroid audit verify")
+        machine.wait_until_fails(unavailable, timeout=30)
+        machine.succeed(f"jq -e 'has(\"audit\") | not' {status}")
+
+        executed = outcomes("reply")
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
+        machine.wait_until_succeeds(f"[ $(jq -s 'map(select(.reply)) | length' {events}) -gt {executed} ]", timeout=60)
+        assert json.loads(machine.succeed(f"jq -sc 'map(select(.reply)) | last' {events}"))["reply"]["outcome"] == "executed"
+
+        journal = {json.loads(line)["id"] for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()}
+        kept = {json.loads(line)["id"] for line in machine.succeed(f"cat {audit}/metadata-*.jsonl").splitlines()}
+        missing = sorted(journal - kept)
+        assert missing and max(kept) > max(missing), (missing, max(kept))
+        status_code, out = machine.execute("puppetroid audit verify")
+        print(f"audit verify after the full disk: {out.strip()}; ids missing from the file: {missing[0]} to {missing[-1]}")
+        assert status_code != 0 and f"broken at id {missing[0]}:" in out, (status_code, out)
   '';
 }
