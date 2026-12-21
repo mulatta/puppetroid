@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import traceback
 from collections.abc import Callable
 from dataclasses import asdict
@@ -20,6 +21,8 @@ from .adapter import COMMAND_FD
 from .adb import Adb, connect
 from .config import ConfigError, only_device, parse_config
 from .hosts import Host, hosts_path, load_hosts, over_ssh
+from .mcp import read_token_hash
+from .mcp import serve as serve_mcp
 from .model import Desired, Finding, Package
 from .owner import serve
 from .reconcile import CommandFailed, plan, reconcile, snapshot
@@ -341,6 +344,29 @@ def relay(
     answers.flush()
 
 
+def _address(value: str) -> tuple[str, int]:
+    host, _, port = value.rpartition(":")
+    if not host or not port.isascii() or not port.isdigit():
+        raise argparse.ArgumentTypeError("an address is HOST:PORT")
+    return host.removeprefix("[").removesuffix("]"), int(port)
+
+
+def _client(value: str) -> tuple[str, bytes]:
+    name, _, digest = value.partition("=")
+    try:
+        if not name:
+            raise ValueError("a client has a name")
+        return name, read_token_hash(digest)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{value}: {e}") from None
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    serve_mcp(args.adapter, args.listen, dict(args.clients), args.socket)
+    threading.Event().wait()
+    return 0
+
+
 def _relay(args: argparse.Namespace) -> int:
     with socket.socket(fileno=os.dup(sys.stdin.fileno())) as caller:
         uid = peer_uid(caller)
@@ -581,6 +607,29 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
     call.add_argument("socket", type=Path)
     call.add_argument("argv", nargs="+", help="the arguments, after --")
     call.set_defaults(run=_call, here=True)
+    served = commands.add_parser(
+        "adapter-mcp",
+        description="serve the screen of a device as MCP tools, as an adapter",
+    )
+    served.add_argument("adapter", help="the adapter's name in the owner's config")
+    served.add_argument(
+        "--listen",
+        type=_address,
+        required=True,
+        metavar="HOST:PORT",
+        help="the address of the MCP endpoint, which has no TLS",
+    )
+    served.add_argument(
+        "--client",
+        action="append",
+        type=_client,
+        required=True,
+        dest="clients",
+        metavar="NAME=sha256:HEX",
+        help="a client and the SHA-256 hash of its bearer token; repeat it",
+    )
+    served.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    served.set_defaults(run=_mcp, here=True)
     builtins = frozenset(commands.choices)
     parser.builtins = builtins
     return parser, builtins, shown

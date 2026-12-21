@@ -1,0 +1,513 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import math
+import socket
+import threading
+from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from .adapter import MAX_REQUEST, SOCKET, Connection, Refused, connect
+from .audit import MAX_REF
+from .script import WAIT, Device, Element, Failed, Selector, Unsupported
+from .script import _selector as step
+
+LATEST = "2025-11-25"
+VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", LATEST})
+PATH = "/mcp"
+WRITES = frozenset({"app.start", "input.tap", "input.text", "input.key"})
+READS = frozenset({"screen.read", "screen.wait"})
+HASH_PREFIX = "sha256:"
+INSTRUCTIONS = (
+    "Drive one Android phone. Read the screen with nodes before each write:"
+    " a write acts only on a screen that you read after the last write."
+    " Name a node by the fields that nodes shows."
+)
+UNREAD = (
+    "Read the screen with nodes first. A write acts only on a screen that you"
+    " read after the last write."
+)
+STALE = (
+    "The screen changed since your last read: another writer acted on the"
+    " phone. Read it again with nodes, then act on what it shows."
+)
+UNKNOWN = (
+    "unknown: the phone may still have done it. Read the screen with nodes"
+    " before you act again."
+)
+
+type Message = dict[str, Any]
+type Call = Callable[..., Any]
+
+
+def read_token_hash(value: str) -> bytes:
+    digest = value.removeprefix(HASH_PREFIX)
+    if not value.startswith(HASH_PREFIX) or len(digest) != 64:
+        raise ValueError("the token hash is not sha256: and 64 hex digits")
+    return bytes.fromhex(digest)
+
+
+class Unread(Exception):
+    pass
+
+
+class Invalid(Exception):
+    pass
+
+
+class Link:
+    def __init__(self, adapter: str, path: Path):
+        self.adapter = adapter
+        self.path = path
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+        self.lock = threading.Lock()
+        self.connection: Connection | None = None
+
+    def run[T](self, work: Coroutine[Any, Any, T]) -> T:
+        return asyncio.run_coroutine_threadsafe(work, self.loop).result()
+
+    def connected(self) -> Connection:
+        with self.lock:
+            if self.connection is None:
+                self.connection = self.run(connect(self.adapter, self.path))
+            return self.connection
+
+    def call(self, op: str, ref: str, **args: Any) -> Any:
+        connection = self.connected()
+        try:
+            return self.run(connection.call(op, ref=ref, **args))
+        except ConnectionError:
+            with self.lock:
+                if self.connection is connection:
+                    self.connection = None
+            raise
+
+    def close(self) -> None:
+        with self.lock:
+            if self.connection is not None:
+                self.run(self.connection.close())
+                self.connection = None
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join()
+
+
+@dataclass
+class Agent:
+    seen: int | None = None
+
+
+def caller(link: Link, agent: Agent, ref: str) -> Call:
+    def call(op: str, **args: Any) -> Any:
+        if op in WRITES:
+            seen, agent.seen = agent.seen, None
+            if seen is None:
+                raise Unread(UNREAD)
+            args["seen"] = seen
+        result = link.call(op, ref, **args)
+        if op in READS:
+            agent.seen = result["version"]
+        return result
+
+    return call
+
+
+def line(node: Message, bounds: bool) -> str | None:
+    named = node["text"] or node["desc"] or node["res_id"]
+    acts = (
+        node["clickable"]
+        or node["long_clickable"]
+        or node["checked"]
+        or node["class"].endswith("EditText")
+    )
+    if not (named or acts):
+        return None
+    parts = [node["class"].rsplit(".", 1)[-1]]
+    for key, field in (
+        ("text", "text"),
+        ("description", "desc"),
+        ("resourceId", "res_id"),
+    ):
+        if node[field]:
+            parts.append(f"{key}={json.dumps(node[field], ensure_ascii=False)}")
+    for flag, on in (
+        ("clickable", node["clickable"]),
+        ("long-clickable", node["long_clickable"]),
+        ("checked", node["checked"]),
+        ("selected", node["selected"]),
+        ("disabled", not node["enabled"]),
+    ):
+        if on:
+            parts.append(flag)
+    if bounds:
+        parts.append(f"[{','.join(str(edge) for edge in node['bounds'])}]")
+    return " ".join(parts)
+
+
+def _flag(arguments: Message, name: str, default: bool) -> bool:
+    value = arguments.get(name, default)
+    if not isinstance(value, bool):
+        raise Invalid(f"{name} is not a boolean")
+    return value
+
+
+def _string(arguments: Message, name: str) -> str:
+    value = arguments.get(name)
+    if not isinstance(value, str):
+        raise Invalid(f"{name} is not a string")
+    return value
+
+
+def selector(arguments: Message, own: frozenset[str]) -> Selector:
+    keys = {key: value for key, value in arguments.items() if key not in own}
+    within = keys.pop("within", None)
+    if within is not None and not isinstance(within, dict):
+        raise Invalid("within is not a selector")
+    try:
+        return step(keys, None if within is None else selector(within, frozenset()))
+    except Unsupported as e:
+        raise Invalid(str(e)) from None
+
+
+def nodes(call: Call, arguments: Message) -> str:
+    bounds = _flag(arguments, "bounds", False)
+    within = arguments.get("within")
+    if within is not None and not isinstance(within, dict):
+        raise Invalid("within is not a selector")
+    if within is None:
+        found = Device(call).nodes(all=True)
+    else:
+        found = Element(call, selector(within, frozenset())).nodes(all=True)
+    lines = [text for node in found if (text := line(node, bounds)) is not None]
+    return "\n".join(lines) if lines else "no node"
+
+
+def click(call: Call, arguments: Message) -> str:
+    Element(call, selector(arguments, frozenset())).click()
+    return "done"
+
+
+def long_click(call: Call, arguments: Message) -> str:
+    Element(call, selector(arguments, frozenset())).long_click()
+    return "done"
+
+
+def set_text(call: Call, arguments: Message) -> str:
+    text = _string(arguments, "text")
+    Element(call, selector(arguments, frozenset({"text"}))).set_text(text)
+    return "done"
+
+
+def wait(call: Call, arguments: Message) -> str:
+    exists = _flag(arguments, "exists", True)
+    timeout = arguments.get("timeout", WAIT)
+    if not isinstance(timeout, int | float) or isinstance(timeout, bool) or timeout < 0:
+        raise Invalid("timeout is not a number of seconds")
+    found = selector(arguments, frozenset({"exists", "timeout"}))
+    met = Element(call, found).wait(exists=exists, timeout=math.ceil(timeout))
+    return "present" if met == exists else "absent"
+
+
+def press(call: Call, arguments: Message) -> str:
+    Device(call).press(_string(arguments, "key"))
+    return "done"
+
+
+def app_start(call: Call, arguments: Message) -> str:
+    Device(call).app_start(_string(arguments, "package_name"))
+    return "done"
+
+
+SELECTOR: Message = {
+    "text": {"type": "string", "description": "the node's text"},
+    "description": {"type": "string", "description": "the node's content description"},
+    "resourceId": {"type": "string", "description": "the node's resource ID"},
+    "className": {"type": "string", "description": "the node's full class name"},
+    "packageName": {"type": "string"},
+    "instance": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "which of several matches, in the order of nodes, from 0",
+    },
+    "within": {
+        "type": "object",
+        "description": "a selector, with the same fields, of a node that holds this one",
+    },
+}
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    properties: Message
+    required: tuple[str, ...]
+    run: Callable[[Call, Message], str]
+
+    def listed(self) -> Message:
+        schema: Message = {
+            "type": "object",
+            "properties": self.properties,
+            "additionalProperties": False,
+        }
+        if self.required:
+            schema["required"] = list(self.required)
+        return {
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": schema,
+        }
+
+
+TOOLS = {
+    tool.name: tool
+    for tool in (
+        Tool(
+            "nodes",
+            "Read the window in front: one line for each node that has a text, a"
+            " description or a resource ID, or that can be clicked, edited or"
+            " checked, in document order. Each write needs a read after the"
+            " last write. Bounds are for your information only: there is no tap"
+            " by point.",
+            {
+                "bounds": {
+                    "type": "boolean",
+                    "description": "add each node's bounds in pixels",
+                },
+                "within": SELECTOR["within"],
+            },
+            (),
+            nodes,
+        ),
+        Tool("click", "Tap the one node that the selector names.", SELECTOR, (), click),
+        Tool(
+            "long_click",
+            "Press the one node that the selector names for a second.",
+            SELECTOR,
+            (),
+            long_click,
+        ),
+        Tool(
+            "set_text",
+            "Replace the content of the one field that the selector names. Name"
+            " the field by resourceId, description, className, instance or"
+            " within, since text is what goes in.",
+            {
+                **{key: value for key, value in SELECTOR.items() if key != "text"},
+                "text": {"type": "string", "description": "the text to put in"},
+            },
+            ("text",),
+            set_text,
+        ),
+        Tool(
+            "wait",
+            "Wait until the node that the selector names is present, or absent"
+            " with exists false, and say which it is at the end.",
+            {
+                **SELECTOR,
+                "exists": {"type": "boolean", "default": True},
+                "timeout": {"type": "number", "minimum": 0, "default": WAIT},
+            },
+            (),
+            wait,
+        ),
+        Tool(
+            "press",
+            "Press a key.",
+            {"key": {"type": "string", "enum": ["home", "back", "enter"]}},
+            ("key",),
+            press,
+        ),
+        Tool(
+            "app_start",
+            "Start an app on its first screen.",
+            {"package_name": {"type": "string"}},
+            ("package_name",),
+            app_start,
+        ),
+    )
+}
+
+
+def _failure(e: Failed) -> str:
+    if e.reason == "stale":
+        return STALE
+    if e.reason == "unknown":
+        return UNKNOWN
+    if e.reason == "ambiguous":
+        many = len(e.result.get("nodes", []))
+        return (
+            f"{e}: the selector names {many} nodes. Add instance, or within"
+            " a node that holds only one."
+        )
+    return str(e)
+
+
+@dataclass(frozen=True)
+class Mcp:
+    link: Link
+    clients: Mapping[str, bytes]
+    agents: Mapping[str, Agent]
+
+    def client(self, header: str | None) -> str | None:
+        if header is None or not header.startswith("Bearer "):
+            return None
+        given = hashlib.sha256(header.removeprefix("Bearer ").encode()).digest()
+        found = None
+        for name, digest in self.clients.items():
+            if hmac.compare_digest(given, digest):
+                found = name
+        return found
+
+    def answer(self, client: str, request: Message) -> Message:
+        id = request.get("id")
+        method = request.get("method")
+        params = request.get("params") or {}
+        if not isinstance(params, dict):
+            return _error(id, -32602, "params is not an object")
+        match method:
+            case "initialize":
+                asked = params.get("protocolVersion")
+                return _result(
+                    id,
+                    {
+                        "protocolVersion": asked if asked in VERSIONS else LATEST,
+                        "capabilities": {"tools": {"listChanged": False}},
+                        "serverInfo": {"name": "puppetroid", "version": "0.1.0"},
+                        "instructions": INSTRUCTIONS,
+                    },
+                )
+            case "ping":
+                return _result(id, {})
+            case "tools/list":
+                return _result(id, {"tools": [t.listed() for t in TOOLS.values()]})
+            case "tools/call":
+                name = params.get("name")
+                tool = TOOLS.get(name) if isinstance(name, str) else None
+                if tool is None:
+                    return _error(id, -32602, f"no tool {params.get('name')!r}")
+                arguments = params.get("arguments") or {}
+                if not isinstance(arguments, dict):
+                    return _error(id, -32602, "arguments is not an object")
+                ref = f"{client}:{json.dumps(id)}"[:MAX_REF]
+                call = caller(self.link, self.agents[client], ref)
+                return _result(id, self.call(tool, call, arguments))
+        return _error(id, -32601, f"no method {method!r}")
+
+    def call(self, tool: Tool, call: Call, arguments: Message) -> Message:
+        try:
+            text, error = tool.run(call, arguments), False
+        except Failed as e:
+            text, error = _failure(e), True
+        except (Unread, Invalid, Refused, ValueError) as e:
+            text, error = str(e), True
+        except ConnectionError as e:
+            text, error = f"the owner is not reachable: {e}", True
+        return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def _result(id: object, result: Message) -> Message:
+    return {"jsonrpc": "2.0", "id": id, "result": result}
+
+
+def _error(id: object, code: int, message: str) -> Message:
+    return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], mcp: Mcp) -> None:
+        if ":" in address[0]:
+            self.address_family = socket.AF_INET6
+        super().__init__(address, Handler)
+        self.mcp = mcp
+
+    def close(self) -> None:
+        self.mcp.link.close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
+
+    def do_DELETE(self) -> None:
+        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
+
+    def do_POST(self) -> None:
+        assert isinstance(self.server, Server)
+        mcp = self.server.mcp
+        length = self.headers.get("Content-Length") or "0"
+        if not length.isascii() or not length.isdigit():
+            self.close_connection = True
+            self._send(HTTPStatus.BAD_REQUEST, None)
+            return
+        length = int(length)
+        if length > MAX_REQUEST:
+            self.close_connection = True
+            self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, None)
+            return
+        body = self.rfile.read(length)
+        if self.path != PATH:
+            self._send(HTTPStatus.NOT_FOUND, None)
+            return
+        if self.headers.get("Origin") is not None:
+            self._send(HTTPStatus.FORBIDDEN, None)
+            return
+        client = mcp.client(self.headers.get("Authorization"))
+        if client is None:
+            self._send(HTTPStatus.UNAUTHORIZED, None, **{"WWW-Authenticate": "Bearer"})
+            return
+        try:
+            request = json.loads(body)
+        except ValueError:
+            self._send(HTTPStatus.BAD_REQUEST, _error(None, -32700, "not JSON"))
+            return
+        if not isinstance(request, dict):
+            self._send(HTTPStatus.BAD_REQUEST, _error(None, -32600, "not one request"))
+            return
+        if "method" not in request or "id" not in request:
+            self._send(HTTPStatus.ACCEPTED, None)
+            return
+        self._send(HTTPStatus.OK, mcp.answer(client, request))
+
+    def _send(self, status: HTTPStatus, body: Message | None, **headers: str) -> None:
+        data = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        if body is not None:
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def serve(
+    adapter: str,
+    address: tuple[str, int],
+    clients: Mapping[str, bytes],
+    path: Path = SOCKET,
+) -> Server:
+    link = Link(adapter, path)
+    try:
+        link.connected()
+        agents = {name: Agent() for name in clients}
+        server = Server(address, Mcp(link, clients, agents))
+    except BaseException:
+        link.close()
+        raise
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server

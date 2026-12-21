@@ -1,0 +1,285 @@
+import asyncio
+import contextlib
+import hashlib
+import io
+import json
+import unittest
+import urllib.error
+import urllib.request
+from typing import Any
+
+from fakescreen import PACKAGE
+from test_seen import Seen
+
+from puppetroid import cli, mcp
+
+TOKEN = "a" * 64
+OTHER = "b" * 64
+CLIENTS = {
+    "alice": hashlib.sha256(TOKEN.encode()).digest(),
+    "bob": hashlib.sha256(OTHER.encode()).digest(),
+}
+LINES = [
+    'TextView text="장보기" resourceId="org.example.notes:id/title"',
+    'LinearLayout description="첫째 줄" resourceId="org.example.notes:id/row"',
+    'TextView text="우유"',
+    'Button text="지우기" clickable',
+    'LinearLayout description="둘째 줄" resourceId="org.example.notes:id/row"',
+    'TextView text="두부"',
+    'Button text="지우기" clickable',
+    'EditText resourceId="org.example.notes:id/new_item" clickable long-clickable',
+]
+ROW = {"text": "우유"}
+TOOLS = {"app_start", "press", "click", "long_click", "set_text", "wait", "nodes"}
+
+
+class Served(Seen):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.users.connect_as("agent")
+        self.server = await asyncio.to_thread(
+            mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
+        )
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.close)
+        self.addCleanup(self.server.shutdown)
+        self.port = self.server.server_address[1]
+        self.ids = 0
+
+    async def post(
+        self, body: Any, token: str | None = TOKEN, **headers: str
+    ) -> tuple[int, Any]:
+        sent = {"Content-Type": "application/json", **headers}
+        if token is not None:
+            sent["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/mcp",
+            data=json.dumps(body).encode(),
+            headers=sent,
+            method="POST",
+        )
+        return await asyncio.to_thread(self.send, request)
+
+    def send(self, request: urllib.request.Request) -> tuple[int, Any]:
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                data = response.read()
+                return response.status, json.loads(data) if data else None
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    async def rpc(self, method: str, **params: Any) -> dict[str, Any]:
+        self.ids += 1
+        status, answer = await self.post(
+            {"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["id"], self.ids)
+        return answer
+
+    async def tool(self, name: str, **arguments: Any) -> tuple[bool, str]:
+        answer = await self.rpc("tools/call", name=name, arguments=arguments)
+        result = answer["result"]
+        [content] = result["content"]
+        return result["isError"], content["text"]
+
+
+class Transport(Served):
+    async def test_a_request_without_a_known_token_is_refused(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        for token in (None, "c" * 64, ""):
+            with self.subTest(token=token):
+                self.assertEqual((await self.post(request, token))[0], 401)
+        self.assertEqual(
+            await self.post(request), (200, {"jsonrpc": "2.0", "id": 1, "result": {}})
+        )
+
+    async def test_a_request_from_a_page_is_refused(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        status, _ = await self.post(request, Origin="http://example.com")
+        self.assertEqual(status, 403)
+
+    async def test_initialize_answers_the_version_asked_for_and_the_tools(self):
+        answer = await self.rpc(
+            "initialize",
+            protocolVersion="2025-06-18",
+            capabilities={},
+            clientInfo={"name": "test", "version": "1"},
+        )
+        self.assertEqual(answer["result"]["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", answer["result"]["capabilities"])
+        unknown = await self.rpc("initialize", protocolVersion="1999-01-01")
+        self.assertEqual(unknown["result"]["protocolVersion"], mcp.LATEST)
+        status, _ = await self.post(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        )
+        self.assertEqual(status, 202)
+
+    async def test_the_tools_are_the_run_functions_without_points_or_a_shell(self):
+        tools = (await self.rpc("tools/list"))["result"]["tools"]
+        self.assertEqual({tool["name"] for tool in tools}, TOOLS)
+        for tool in tools:
+            with self.subTest(tool=tool["name"]):
+                properties = tool["inputSchema"]["properties"]
+                self.assertFalse({"x", "y", "fx", "fy"} & properties.keys())
+        answer = await self.rpc("tools/call", name="shell", arguments={"argv": ["id"]})
+        self.assertEqual(answer["error"]["code"], -32602)
+        self.assertEqual(self.phone.calls, [])
+
+    async def test_a_method_it_does_not_know_is_not_found(self):
+        answer = await self.rpc("server/discover")
+        self.assertEqual(answer["error"]["code"], -32601)
+
+    async def test_a_request_of_another_shape_gets_an_answer(self):
+        for name in ({}, ["click"], None):
+            with self.subTest(name=name):
+                answer = await self.rpc("tools/call", name=name, arguments={})
+                self.assertEqual(answer["error"]["code"], -32602)
+        status, _ = await self.post(
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"}, **{"Content-Length": "x"}
+        )
+        self.assertEqual(status, 400)
+
+
+class Tools(Served):
+    async def test_nodes_lists_named_and_actionable_nodes_one_per_line(self):
+        error, text = await self.tool("nodes")
+        self.assertFalse(error)
+        self.assertEqual(text.splitlines(), LINES)
+        error, text = await self.tool("nodes", bounds=True)
+        self.assertEqual(
+            text.splitlines()[0],
+            f"{LINES[0]} [0,24,320,56]",
+        )
+        error, text = await self.tool("nodes", within={"description": "둘째 줄"})
+        self.assertEqual(text.splitlines(), LINES[5:7])
+
+    async def test_each_tool_call_is_one_record_of_the_adapter_with_its_id(self):
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool(
+                "set_text", className="android.widget.EditText", text="달걀"
+            ),
+            (False, "done"),
+        )
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("press", key="back"), (False, "done"))
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool("app_start", package_name=PACKAGE), (False, "done")
+        )
+        error, text = await self.tool("wait", text="두부", timeout=0)
+        self.assertEqual((error, text), (False, "present"))
+        ops = [
+            (record["op"], record["peer"], record.get("ref"))
+            for record in self.recorded.records()
+            if record.get("op")
+        ]
+        self.assertEqual(
+            [op for op, _, _ in ops],
+            [
+                "hello",
+                "screen.read",
+                "input.tap",
+                "screen.read",
+                "input.text",
+                "screen.read",
+                "input.key",
+                "screen.read",
+                "app.start",
+                "screen.wait",
+            ],
+        )
+        self.assertEqual({peer for _, peer, _ in ops}, {"adapter:agent"})
+        self.assertEqual(
+            [ref for _, _, ref in ops[1:]], [f"alice:{n}" for n in range(1, 10)]
+        )
+
+    async def test_a_write_before_any_read_asks_for_one(self):
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_write_after_another_writer_says_to_read_again(self):
+        await self.tool("nodes")
+        holder = await self.leased()
+        await holder.call("input.key", key="back")
+        await holder.call("lease.close")
+        self.phone.calls.clear()
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("changed", text)
+        self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
+
+    async def test_each_client_has_its_own_read(self):
+        await self.tool("nodes")
+        _, answer = await self.post(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "click", "arguments": ROW},
+            },
+            OTHER,
+        )
+        self.assertTrue(answer["result"]["isError"])
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_selector_that_names_two_nodes_fails_and_taps_nothing(self):
+        await self.tool("nodes")
+        error, text = await self.tool("click", text="지우기")
+        self.assertTrue(error)
+        self.assertIn("ambiguous", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_selector_key_the_ops_lack_is_refused_before_any_op(self):
+        await self.tool("nodes")
+        answer = await self.rpc("tools/call", name="click", arguments={"label": "x"})
+        self.assertTrue("error" in answer or answer["result"]["isError"])
+        self.assertEqual(self.clicks(), [])
+
+
+class Command(unittest.TestCase):
+    def test_the_command_reads_its_address_and_its_clients(self):
+        parser, _, shown = cli._parser()
+        digest = "sha256:" + CLIENTS["alice"].hex()
+        args = parser.parse_args(
+            [
+                "adapter-mcp",
+                "agent",
+                "--listen",
+                "[::1]:7442",
+                "--client",
+                f"alice={digest}",
+            ]
+        )
+        self.assertEqual(
+            (args.adapter, args.listen, args.clients),
+            ("agent", ("::1", 7442), [("alice", CLIENTS["alice"])]),
+        )
+        self.assertNotIn("adapter-mcp", shown)
+
+    def test_a_client_without_a_hash_is_refused(self):
+        parser, _, _ = cli._parser()
+        for client in ("alice", "alice=sha256:00", "=sha256:" + "0" * 64):
+            with (
+                self.subTest(client=client),
+                self.assertRaises(SystemExit),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                parser.parse_args(
+                    [
+                        "adapter-mcp",
+                        "agent",
+                        "--listen",
+                        "127.0.0.1:1",
+                        "--client",
+                        client,
+                    ]
+                )

@@ -58,4 +58,7 @@ python3Packages.buildPythonApplication {
   ];
 
   meta.mainProgram = "puppetroid";
+
+  # The tests serve MCP on the loopback address.
+  __darwinAllowLocalNetworking = true;
 }
