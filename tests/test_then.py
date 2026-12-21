@@ -1,9 +1,12 @@
 import time
 import unittest
 from typing import Any
+from unittest import mock
 
 from fakescreen import DUMP, FIELD, TITLE, element, hierarchy, row
 from test_seen import ROW, SEEN, TAP, Seen
+
+from puppetroid import socket as socket_module
 
 QUIET = "waitForWindowUpdate"
 WRITES = ("click", "setText", "pressKeyCode", "swipe", "scrollTo", "am start")
@@ -154,6 +157,16 @@ class Owner(Then):
         self.phone.log.clear()
         await holder.call("input.key", key="back")
         self.assertIn("start", self.phone.log)
+
+    async def test_a_screen_too_large_for_the_answer_keeps_the_outcome(self):
+        agent = await self.agent()
+        seen = await self.version(agent)
+        self.phone.calls.clear()
+        with mock.patch.object(socket_module, "MAX_RESPONSE", 1000):
+            tapped = await agent.call("input.key", key="back", seen=seen, then="read")
+        self.assertEqual(tapped, {"outcome": "done", "unread": "too_large"})
+        self.assertEqual(self.methods().count("pressKeyCode"), 1)
+        self.assertEqual(await self.version(agent), seen + 1)
 
     async def test_then_and_rest_are_checked_before_the_write(self):
         agent = await self.agent()

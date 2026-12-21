@@ -68,24 +68,32 @@ class Declared(unittest.TestCase):
             parse({}, {"popups": {"com.example.shop": {"notice": RULE}}})
 
 
+def declare(test: Seen, popups: dict[str, Any]) -> None:
+    devices = {"phone": {"popups": popups}}
+    test.config.write_text(json.dumps(DECLARED | {"devices": devices}))
+    test.assertTrue(test.owner.load(), test.owner.config_error)
+
+
+def cover(test: Seen) -> None:
+    declare(test, {PACKAGE: {"notice": RULE}})
+    test.phone.answers[DUMP] = NOTICE
+    call = test.phone.call
+
+    def closing(method: str, params: list[Any], timeout: float) -> Any:
+        if (method, params) == CLOSE:
+            test.phone.answers[DUMP] = NOTES
+        return call(method, params, timeout)
+
+    test.phone.call = closing
+
+
 class Known(Seen):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.declare({PACKAGE: {"notice": RULE}})
-        self.phone.answers[DUMP] = NOTICE
-        call = self.phone.call
-
-        def closing(method: str, params: list[Any], timeout: float) -> Any:
-            if (method, params) == CLOSE:
-                self.phone.answers[DUMP] = NOTES
-            return call(method, params, timeout)
-
-        self.phone.call = closing
+        cover(self)
 
     def declare(self, popups: dict[str, Any]) -> None:
-        devices = {"phone": {"popups": popups}}
-        self.config.write_text(json.dumps(DECLARED | {"devices": devices}))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
+        declare(self, popups)
 
     def closed(self) -> list[tuple[str, str, str, str]]:
         return [
@@ -129,6 +137,27 @@ class Known(Seen):
         self.assertEqual(
             await agent.call("input.tap", **TAP, seen=seen), {"outcome": "done"}
         )
+        self.assertEqual(self.clicks(), [CLOSE, WRITE])
+
+    async def test_a_write_with_then_behind_a_popup_is_stale_with_the_screen_after(
+        self,
+    ):
+        self.phone.answers["waitForWindowUpdate"] = False
+        agent = await self.agent()
+        seen = await self.version(agent)
+        stale = await agent.call("input.tap", **TAP, seen=seen, then="read")
+        self.assertEqual(
+            (stale["outcome"], stale["reason"], stale["popup"]),
+            ("failed", "stale", "notice"),
+        )
+        read = await agent.call("screen.read", all=True)
+        self.assertEqual(stale["screen"], read | {"rested": True})
+        self.assertEqual(stale["screen"]["version"], stale["version"])
+        self.assertEqual(self.clicks(), [CLOSE])
+        tapped = await agent.call(
+            "input.tap", **TAP, seen=stale["screen"]["version"], then="read"
+        )
+        self.assertEqual(tapped["outcome"], "done")
         self.assertEqual(self.clicks(), [CLOSE, WRITE])
 
     async def test_a_read_closes_nothing(self):

@@ -10,6 +10,7 @@ from typing import Any
 from unittest import mock
 
 from fakescreen import INFO, PACKAGE
+from test_popups import CLOSE, WRITE, cover
 from test_seen import Seen
 
 from puppetroid import cli, mcp
@@ -300,6 +301,29 @@ class Tools(Served):
         self.assertEqual(self.clicks(), [])
         await self.tool("nodes")
         self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+
+    async def test_a_write_behind_a_known_popup_names_it_and_shows_the_screen(self):
+        cover(self)
+        await self.tool("nodes")
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("notice", text)
+        self.assertNotIn("another writer", text)
+        self.assertTrue(text.endswith("\n".join(LINES)), text)
+        self.assertEqual(self.clicks(), [CLOSE])
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        self.assertEqual(self.clicks(), [CLOSE, WRITE])
+
+    async def test_a_screen_too_large_for_the_answer_says_to_read_a_part(self):
+        await self.tool("nodes")
+        with mock.patch.object(socket_module, "MAX_RESPONSE", 1000):
+            error, text = await self.tool("press", key="back")
+        self.assertFalse(error)
+        self.assertTrue(text.startswith("done."), text)
+        self.assertIn("within", text)
+        error, text = await self.tool("press", key="back")
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
 
     async def test_each_client_has_its_own_read(self):
         await self.tool("nodes")
