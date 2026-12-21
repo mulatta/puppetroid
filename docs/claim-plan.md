@@ -46,6 +46,11 @@ The operator made these. The plan does not reopen them.
   hand means to, even when an agent covers the same chat. Claims bind
   adapter peers only. See [The operator's send](#the-operators-send) for
   what that covers today.
+- **The screen is a capability, not a claim.** An adapter drives the
+  screen only when its `requires` sets `screen = true`. Any number of
+  adapters of a device may set it, and the write turn orders them. The CLI
+  keeps the screen ops without it. See
+  [L5](#l5-only-an-adapter-with-the-screen-capability-leases).
 
 The plan adds these from the code, and the operator has not confirmed them.
 
@@ -200,7 +205,7 @@ it posted. An op without `claim` needs no claim.
 | `call.subscribe` | No | | Reads |
 | `call.answer` | Yes | `calls` | Takes a call |
 | `call.end` | Yes | `calls` | Ends or declines a call |
-| `lease.open`, `lease.close`, `app.start`, `screen.*`, `input.*` | On the screen | | The write turn governs the screen, not a claim. See [Open](#open) |
+| `lease.open`, `lease.close`, `app.start`, `screen.*`, `input.*` | On the screen | | The write turn orders the screen, and from L5 the capability `screen` decides who may lease it. See [L5](#l5-only-an-adapter-with-the-screen-capability-leases) |
 | `device.*`, `audit.*` | For the CLI only | | The CLI is not subject to claims |
 
 `call.audio`, planned in K4 of [call-plan.md](call-plan.md), goes to the
@@ -303,16 +308,19 @@ So, once L2 lands:
 | L2 | puppetroid | The gate, the contract's `claim`, the record's `claim`, and the VM scenarios | L1 | Review before merge: it changes what adapters may do |
 | L3 | puppetroid-adapters | `kakaotalk` claims `notifications/com.kakao.talk` | L2 | Yes: every push to puppetroid-adapters |
 | L4 | dots | Lock puppetroid at L2 or later and puppetroid-adapters at L3, and deploy | L2, L3 | Yes: the operator locks and deploys |
+| L5 | puppetroid | The peer `screen`, `requires.screen`, and the test adapters that lease | L2 | Review before merge: it changes what adapters may do |
 
 ```text
  trunk ─▶ L1 ─▶ L2 ─┬────────▶ L4 (dots: lock both, deploy once)
-                    └─▶ L3 ──┘
+                    ├─▶ L3 ──┘
+                    └─▶ L5 (the screen as a capability)
 ```
 
 L1 branches from trunk. L2 waits for L1, because the gate reads the claims
 that L1 parses. L3 needs the option of L1 to evaluate. It waits for L2 as
 well, so that its VM check runs under the gate and the lock it moves to
-already enforces claims. L4 waits for both.
+already enforces claims. L4 waits for both. L5 waits for L2, because it
+adds a peer to the gate that L2 changes, and it does not wait for L3 or L4.
 
 Nothing that is deployed stops replying at any step:
 
@@ -322,6 +330,10 @@ Nothing that is deployed stops replying at any step:
   The host therefore takes L2 only in L4, in the same deploy as L3.
 - The SMS adapter of this repository gets its claim in L1, before the gate
   exists.
+- L5 refuses `lease.open` to an adapter without `requires.screen`. No
+  adapter that a host runs opens a lease: the KakaoTalk adapter never calls
+  `lease.open`, and neither do the SMS adapter and the chat core of this
+  repository. A host can therefore take L5 with any later lock.
 
 Files each PR may touch:
 
@@ -331,6 +343,7 @@ Files each PR may touch:
 | L2 | `src/puppetroid/socket.py`, `src/puppetroid/companion.py`, `src/puppetroid/audit.py`, `wire/owner.json`, `wire/README.md`, `tests/test_wire_owner.py`, a new `tests/test_claims.py`, `nix/checks/vm/notifications.nix`, `sms.nix`, `calls.nix`, `nix/checks/vm/helpers/test-adapter.py`, `sms-adapter.py`, `calls-adapter.py`, `docs/design.md`, `docs/call-plan.md`, this plan |
 | L3 | in puppetroid-adapters: `nix/module.nix`, `nix/module-eval.nix`, `nix/module-test.nix`, `flake.lock`, `kakaotalk/docs/design.md` |
 | L4 | in dots: `flake.lock`, and the host's adapter declarations if one of them acts without a claim |
+| L5 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/model.py`, `src/puppetroid/config.py`, `src/puppetroid/socket.py`, `wire/owner.json`, `wire/README.md`, `tests/test_wire_owner.py`, the tests that lease as an adapter, `nix/checks/vm/lease.nix`, `calls.nix`, `docs/design.md`, `docs/control-plan.md`, this plan |
 
 ## L1: claims in Nix and in the config
 
@@ -500,6 +513,99 @@ operator does it, because it changes dots and deploys the phone's host.
       record for `adapter:kakaotalk` or `adapter:sms` in the first day.
 - [ ] Measure: none.
 
+## L5: only an adapter with the screen capability leases
+
+Today every adapter may open a lease and drive the whole screen of its
+device: `lease.open`, `lease.close`, `app.start`, `screen.read`,
+`screen.wait`, `input.tap`, `input.text`, `input.key` and `input.swipe`
+list the peers `adapter` and `cli` in `wire/owner.json`. An adapter that
+only reads notifications therefore has the screen as well. L5 moves these
+nine ops from the peer `adapter` to a new peer `screen`. The peer `cli`
+keeps them, so an operator's lease and `puppetroid run` do not change.
+
+An adapter is the peer `screen` when its `requires` sets `screen = true`:
+
+```nix
+puppetroid.adapters.agent = {
+  device = "phone";
+  requires.screen = true;
+};
+```
+
+The screen is a capability and not a claim, for these reasons:
+
+- A device has one screen, and the write turn already lets one writer act
+  on it at a time. Two adapters that both need the screen, such as a chat
+  adapter that replies through it and the MCP adapter of R4 in
+  [control-plan.md](control-plan.md#r4-an-mcp-adapter), take turns. A
+  claim would let only one of them hold the screen at all.
+- A claim keeps two adapters from acting on one inbound channel, so that
+  one message does not get two answers. The screen has no inbound channel,
+  and the turn orders its writes.
+- `requires` merges two `true` values without a failure, which is the rule
+  of a shared capability. A claim needs the opposite rule, which is why it
+  is an option of its own.
+
+`screen` is a boolean of `requires` and so of the device, as `sms` and
+`calls` are. It changes nothing on the phone, and reconcile does not read
+it. Unlike the roles `sms` and `calls`, the peer `screen` does not need a
+companion, because the screen ops go through
+[the uiautomator server](design.md#the-uiautomator-server) and adb. A
+refused op gets the error of a missing role, as `sms.send` does today:
+
+```json
+{"id": 7, "ok": false, "error": "adapter 'reader' requires no screen"}
+```
+
+The protocol version stays, for the reason that
+[Decisions](#decisions) gives for claims: no request and no result
+changes, and the host's config decides who is refused.
+
+Limiting the screen to the packages that an adapter may touch is not part
+of L5. It stays "What an adapter may touch" in the
+[open decisions](design.md#open-decisions) of the design.
+
+- [ ] Depends on: L2.
+- [ ] Builds: the option `screen` of a device and of `requires`, a
+      boolean, false by default, in `nix/modules/default.nix`, and in the
+      owner's config.
+- [ ] Builds: `screen` in `Desired` of `model.py`, read by `config.py`,
+      and the role `screen` of `Role` in `socket.py`, which
+      `Connection.roles` gives an adapter whose `requires` sets it.
+- [ ] Builds: the peers of the nine ops in `wire/owner.json` change from
+      `adapter` and `cli` to `screen` and `cli`. `wire/README.md` names the
+      peer `screen`.
+- [ ] Edits: the test adapters that lease set `requires.screen = true`:
+      `test` of the VM checks `lease` and `calls`. The unit tests that open
+      a lease as an adapter give that adapter the same.
+- [ ] Edits: `docs/design.md`, the `requires` row of
+      [Adapter options](design.md#adapter-options), the gate in
+      [The socket](design.md#the-socket), and
+      [Phone ops](design.md#phone-ops), to say that an adapter needs
+      `screen`. `docs/control-plan.md`, the line of R4 that says which
+      adapter writes with `seen`.
+- [ ] Unit: an adapter without `requires.screen` gets
+      `adapter '<name>' requires no screen` from each of the nine ops, and
+      the owner opens no lease and sends nothing to the phone. An adapter
+      with it leases, reads and taps as today. A CLI peer leases without
+      it. Each refusal writes one `op` record with the error.
+- [ ] Unit, in `nix/checks/module-eval.nix`: two adapters of one device
+      that both set `requires.screen = true` pass, and the owner's config
+      holds `screen = true` for each of them and for the device.
+- [ ] Unit, in `tests/test_wire_owner.py`: each of the nine ops refuses its
+      example from an adapter without `screen` and answers it from one with
+      `screen`.
+- [ ] Live, in the VM check `lease`: a second adapter `reader` requires the
+      test app and not the screen. Its `lease.open` gets
+      `adapter 'reader' requires no screen`, and the audit holds one
+      refused `op` record of `adapter:reader` and no `lease` record of it.
+      The adapter `test`, with `requires.screen = true`, then opens a
+      lease, starts the test app and taps as today. Passes when both hold
+      and every other subtest of the check passes unchanged.
+- [ ] Live: every other VM check passes unchanged, the check `calls` with
+      `requires.screen` on its adapter `test`.
+- [ ] Measure: none. The gate reads one more boolean.
+
 ## Open
 
 - **The operator's send through an adapter without the claim.** It is
@@ -509,10 +615,12 @@ operator does it, because it changes dots and deploys the phone's host.
   `sms.send` itself. That is the open item of
   [control-plan.md](control-plan.md#open) about these ops from a run.
   Until then the operator sends through the claimant.
-- **The screen.** A lease can open KakaoTalk and type a reply, and no
-  claim stops it. Claims cover the ops that act on a channel. Limiting an
-  adapter's taps to the packages it may touch is "What an adapter may
-  touch" in the [open decisions](design.md#open-decisions) of the design.
+- **The screen within an app.** After L5, an adapter with
+  `requires.screen` can still open KakaoTalk in a lease and type a reply,
+  and no claim stops it. Claims cover the ops that act on a channel, and
+  the capability covers the whole screen. Limiting an adapter's taps to
+  the packages it may touch is "What an adapter may touch" in the
+  [open decisions](design.md#open-decisions) of the design.
 - **Handing a claim over at run time.** A claim moves only with the
   config, through a deploy or a reload. Whether a second adapter should
   take over when the claimant is down is not decided.
