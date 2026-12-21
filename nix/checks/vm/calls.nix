@@ -1,0 +1,365 @@
+{
+  testers,
+  runCommand,
+  android-tools,
+  androidenv,
+  writers,
+  module,
+  companion-test,
+  puppetroid-adapter,
+}:
+let
+  caller = "5550111";
+  testPackage = "puppetroid.testapp";
+  rounds = 5;
+
+  sdk =
+    (androidenv.composeAndroidPackages {
+      platformVersions = [ "34" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "default" ];
+      abiVersions = [ "x86_64" ];
+    }).androidsdk;
+
+  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
+    mkdir $out
+    HOME=$TMPDIR adb keygen $out/adbkey
+  '';
+
+  callsAdapter = writers.writePython3Bin "calls-adapter" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/calls-adapter.py
+  );
+
+  leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/lease-adapter.py
+  );
+in
+testers.runNixOSTest {
+  name = "puppetroid-calls";
+
+  nodes.machine =
+    { lib, pkgs, ... }:
+    {
+      imports = [ module ];
+
+      virtualisation = {
+        memorySize = 6144;
+        cores = 4;
+        diskSize = 8192;
+      };
+      boot.kernelModules = [
+        "kvm-amd"
+        "kvm-intel"
+      ];
+
+      puppetroid = {
+        enable = true;
+        adbKeyFile = "/etc/puppetroid-test/adbkey";
+        audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
+        companion = {
+          keystoreFile = "/run/companion.keystore";
+          keystorePasswordFile = "/run/companion.password";
+        };
+        devices.phone = {
+          serialFile = "/etc/puppetroid-test/serial-phone";
+          dnd = "none";
+        };
+        adapters.agent = {
+          device = "phone";
+          user = "calls-adapter";
+          requires.calls = true;
+        };
+        adapters.test = {
+          device = "phone";
+          user = "test-adapter";
+          requires.apps.${testPackage} = {
+            state = "installed";
+            apk = companion-test;
+          };
+        };
+      };
+
+      specialisation.off.configuration.puppetroid.adapters = lib.mkForce { };
+
+      users.users.calls-adapter = {
+        isSystemUser = true;
+        group = "calls-adapter";
+      };
+      users.groups.calls-adapter = { };
+      users.users.test-adapter = {
+        isSystemUser = true;
+        group = "test-adapter";
+      };
+      users.groups.test-adapter = { };
+
+      # adb scans emulator ports only when its server starts.
+      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
+
+      environment.etc = {
+        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
+        "puppetroid-test/serial-phone".text = "emulator-5554";
+        "puppetroid-test/audit-key".text = "a test hash key";
+      };
+
+      environment.systemPackages = [
+        pkgs.android-tools
+        pkgs.jq
+        callsAdapter
+        leaseAdapter
+      ];
+
+      systemd.services.emulator = {
+        environment = {
+          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
+          ANDROID_USER_HOME = "/var/lib/emulator";
+          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+          HOME = "/var/lib/emulator";
+        };
+        serviceConfig.StateDirectory = "emulator";
+        script = ''
+          # An empty token lets adb emu use the console without authentication.
+          : > $HOME/.emulator_console_auth_token
+          mkdir -p $ANDROID_AVD_HOME/phone.avd
+          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
+          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/phone.avd
+          target=android-34
+          EOF
+          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.ramSize=2048
+          disk.dataPartition.size=2G
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          target=android-34
+          EOF
+          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+        '';
+      };
+    };
+
+  testScript = ''
+    import shlex
+    import statistics
+
+    ${builtins.readFile ./helpers/audit-check.py}
+
+    owned = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+    alone = "ADB_VENDOR_KEYS=/etc/puppetroid-test/adbkey adb -s emulator-5554"
+    status = "/var/lib/puppetroid/phone/status.json"
+    holders = "cmd role get-role-holders --user 0 android.app.role.DIALER"
+    sms = "dumpsys package puppetroid.companion | grep -c '_SMS: granted=true'"
+    runs = "journalctl -u puppetroid -o cat | grep -c 'run ended'"
+    idle, ringing, off_hook = range(3)
+    started = []
+
+    def call_state(adb=owned):
+        registry = machine.succeed(f"{adb} shell dumpsys telephony.registry")
+        return int(registry.split("mCallState=", 1)[1].split()[0])
+
+    def wait_for_call_state(state, adb=owned, timeout=60):
+        machine.wait_until_succeeds(f"{adb} shell dumpsys telephony.registry | grep -q 'mCallState={state}'", timeout=timeout)
+
+    def now():
+        return float(machine.succeed("date +%s.%N"))
+
+    def ring():
+        return float(machine.succeed(f"date +%s.%N; {owned} emu gsm call ${caller} >&2"))
+
+    def give_up():
+        machine.succeed(f"{owned} emu gsm cancel ${caller}")
+
+    def start(name, *steps):
+        started.append(name)
+        machine.succeed(
+            f"systemd-run --unit={name} -p User=calls-adapter -p StandardOutput=file:/run/{name}.jsonl"
+            f" calls-adapter {shlex.quote(json.dumps(steps))}"
+        )
+        said(name, 0)
+
+    def said(name, count):
+        machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {3 + count} ]", timeout=90)
+        lines = machine.succeed(f"cat /run/{name}.jsonl").splitlines()
+        return [json.loads(line) for line in lines][3:]
+
+    def records():
+        kept = machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()
+        return [json.loads(line) for line in kept]
+
+    def recorded(call):
+        dropped = ("id", "time", "prev", "kind", "device", "call", "number")
+        return [
+            {k: v for k, v in record.items() if k not in dropped}
+            for record in records()
+            if record["kind"] == "call" and record["call"] == call
+        ]
+
+    def front():
+        return machine.succeed(f"{owned} shell dumpsys activity activities | grep -m1 ResumedActivity")
+
+    def type_in_test_app(text):
+        ids = "${testPackage}:id"
+        done, met = {"outcome": "done"}, {"met": True}
+
+        def present(selector):
+            return ["screen.wait", {"selector": selector, "until": "present", "timeout": 20}, met]
+
+        steps = [
+            ["lease.open", {}, {}],
+            ["app.start", {"package": "${testPackage}"}, done],
+            present({"res_id": f"{ids}/send"}),
+            ["input.text", {"selector": {"res_id": f"{ids}/field"}, "text": text}, done],
+            ["input.tap", {"selector": {"res_id": f"{ids}/send"}}, done],
+            present({"res_id": f"{ids}/shown", "text": text}),
+        ]
+        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter {shlex.quote(json.dumps(steps))}")
+        answers = [json.loads(line) for line in output.splitlines()]
+        assert len(answers) == 1 + len(steps) and answers[-1]["result"]["met"], answers
+        assert "${testPackage}" in front(), front()
+        machine.succeed(f"{owned} shell logcat -d -s PuppetroidTestApp | grep -q 'typed: {text}$'")
+
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("systemctl start emulator.service")
+    machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("install -m 0400 ${../../../android/companion/test.keystore} /run/companion.keystore")
+    machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
+    machine.succeed("systemctl start puppetroid.service")
+
+    with subtest("the owner installs the companion and gives it the dialer role"):
+        machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=300)
+        assert machine.succeed(f"{owned} shell {holders}").strip() == "puppetroid.companion"
+        machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
+
+    with subtest("the next run leaves the SMS permissions that Android gave with the role"):
+        before = int(machine.succeed(runs))
+        machine.succeed("systemctl reload puppetroid")
+        machine.wait_until_succeeds(f"[ $({runs}) -gt {before} ]", timeout=300)
+        machine.succeed(f"jq -e '.findings == []' {status}")
+        assert int(machine.succeed(f"{owned} shell \"{sms}\"")) == 3
+        revokes = [r for r in records() if r["kind"] == "adb" and "revoke" in r["argv"]]
+        assert not revokes, revokes
+
+    with subtest("with Do Not Disturb at none, a call still reaches the adapter, which declines it"):
+        assert machine.succeed(f"{owned} shell settings get global zen_mode").strip() == "2"
+        start("declined", ["expect", "ringing"], ["end"], ["expect", "ended"])
+        ring()
+        rang, declined, ended = said("declined", 3)
+        assert (rang["event"], rang["number"]) == ("ringing", "${caller}"), rang
+        assert declined["outcome"] == "executed", declined
+        assert (ended["call"], ended["why"]) == (rang["call"], "adapter"), ended
+        wait_for_call_state(idle)
+        assert recorded(rang["call"]) == [{"event": "ringing"}, {"event": "ended", "why": "adapter"}], recorded(rang["call"])
+
+    with subtest("an adapter answers a call, sees it active, and ends it"):
+        to_ringing, to_active = [], []
+        for n in range(${toString rounds}):
+            start(f"round{n}", ["expect", "ringing"], ["answer"], ["expect", "active"], ["end"], ["expect", "ended"])
+            placed = ring()
+            rang, answered, active, hung_up, ended = said(f"round{n}", 5)
+            assert rang["number"] == "${caller}", rang
+            assert (answered["outcome"], hung_up["outcome"]) == ("executed", "executed"), (answered, hung_up)
+            assert (active["call"], ended["call"], ended["why"]) == (rang["call"], rang["call"], "adapter"), (active, ended)
+            to_ringing.append(rang["time"] - placed)
+            to_active.append(active["time"] - answered["sent"])
+            wait_for_call_state(idle)
+        rung, picked_up, over = recorded(rang["call"])
+        assert (rung, picked_up) == ({"event": "ringing"}, {"event": "answered", "peer": "adapter:agent"}), (rung, picked_up)
+        assert over.pop("ms") >= 0 and over == {"event": "ended", "peer": "adapter:agent", "why": "adapter"}, over
+        for name, took in (("the console's call to ringing", to_ringing), ("call.answer to active", to_active)):
+            shown = ", ".join(f"{t:.3f}" for t in took)
+            print(f"{name}: median {statistics.median(took):.3f} s of ${toString rounds} ({shown})")
+
+    with subtest("a call that the other party gives up ends with the other party as why"):
+        start("missed", ["expect", "ringing"], ["expect", "ended"])
+        ring()
+        said("missed", 1)
+        give_up()
+        _, ended = said("missed", 2)
+        assert ended["why"] == "remote", ended
+        assert recorded(ended["call"])[-1] == {"event": "ended", "why": "remote"}, recorded(ended["call"])
+        wait_for_call_state(idle)
+        start("hung", ["expect", "ringing"], ["answer"], ["expect", "active"], ["expect", "ended"])
+        ring()
+        said("hung", 3)
+        assert call_state() == off_hook
+        give_up()
+        *_, ended = said("hung", 4)
+        assert ended["why"] == "remote", ended
+        wait_for_call_state(idle)
+
+    with subtest("an adapter that starts while a call rings learns of it"):
+        ring()
+        wait_for_call_state(ringing)
+        start("late", ["expect", "ringing"], ["end"], ["expect", "ended"])
+        rang, _, _ = said("late", 3)
+        assert rang["number"] == "${caller}", rang
+        wait_for_call_state(idle)
+
+    with subtest("the taps of another adapter's lease reach its app while a call rings and while it is active"):
+        start(
+            "beside",
+            ["expect", "ringing"],
+            ["until", "/run/answer"],
+            ["answer"],
+            ["expect", "active"],
+            ["until", "/run/end"],
+            ["end"],
+            ["expect", "ended"],
+        )
+        ring()
+        said("beside", 1)
+        type_in_test_app("ringing")
+        assert call_state() == ringing
+        machine.succeed("touch /run/answer")
+        said("beside", 3)
+        type_in_test_app("active")
+        assert call_state() == off_hook
+        machine.succeed("touch /run/end")
+        said("beside", 5)
+        wait_for_call_state(idle)
+
+    with subtest("a call that an adapter answered ends once the link was down for the grace time"):
+        grace = ${toString (builtins.fromJSON (builtins.readFile ../../../wire/companion.json)).call_grace}
+        start("cut", ["expect", "ringing"], ["answer"], ["expect", "active"])
+        ring()
+        rang, _, _ = said("cut", 3)
+        stopping = now()
+        machine.succeed("systemctl stop puppetroid")
+        machine.succeed(f"{alone} wait-for-device")
+        assert call_state(alone) == off_hook
+        wait_for_call_state(idle, alone, grace + 30)
+        took = now() - stopping
+        print(f"the call ended {took:.1f} s after the owner began to stop")
+        assert grace - 1 <= took <= grace + 20, took
+        machine.succeed("adb kill-server")
+        machine.succeed("systemctl start puppetroid")
+        machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
+        for _ in range(60):
+            if len(recorded(rang["call"])) == 3:
+                break
+            machine.sleep(1)
+        *_, cut = recorded(rang["call"])
+        assert cut.pop("ms") >= grace * 1000 and cut == {"event": "ended", "why": "link"}, cut
+
+    with subtest("the number is in no record and no log line, and audit find finds its calls"):
+        def ran():
+            files = " ".join(f"/run/{name}.jsonl" for name in started)
+            lines = machine.succeed(f"cat {files}").splitlines()
+            return Counter(entry["op"] for entry in map(json.loads, lines) if "op" in entry)
+
+        check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}"])
+        assert "${caller}" not in machine.succeed("journalctl -u puppetroid -o cat")
+        found = machine.succeed("printf %s ${caller} | puppetroid audit find").splitlines()
+        calls = [record for record in records() if record["kind"] == "call"]
+        assert [json.loads(line) for line in found] == calls and len(calls) >= 3 * ${toString rounds}, (len(found), len(calls))
+
+    with subtest("without calls the owner takes the dialer role away, and Android takes the SMS permissions"):
+        machine.succeed("/run/current-system/specialisation/off/bin/switch-to-configuration test")
+        machine.wait_until_succeeds(f"{owned} shell {holders} | grep -qx com.android.dialer", timeout=180)
+        machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=180)
+        assert int(machine.succeed(f"{owned} shell \"{sms}\" || true")) == 0
+  '';
+}

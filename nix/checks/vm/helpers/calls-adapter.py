@@ -1,0 +1,48 @@
+import asyncio
+import dataclasses
+import json
+import sys
+import time
+from pathlib import Path
+
+from puppetroid.adapter import connect
+from puppetroid.adapter.calls import answer, end, event, subscribe
+
+OPS = {"answer": answer, "end": end}
+
+
+def show(**entry):
+    print(json.dumps({"time": time.time(), **entry}), flush=True)
+
+
+async def main():
+    connection = await connect("agent")
+    show(op="hello")
+    await connection.call("device.wait_ready")
+    show(op="device.wait_ready")
+    await subscribe(connection)
+    show(op="call.subscribe")
+    call = ""
+    for step, *args in json.loads(sys.argv[1]):
+        if step == "expect":
+            told = await event(connection)
+            kind = type(told).__name__.lower()
+            show(event=kind, **dataclasses.asdict(told))
+            if kind != args[0]:
+                sys.exit(f"expected {args[0]}, got {kind}")
+            call = told.call
+        elif step == "until":
+            while not Path(args[0]).exists():
+                await asyncio.sleep(0.1)
+        else:
+            sent = time.time()
+            outcome = await OPS[step](connection, call)
+            show(
+                op=f"call.{step}",
+                sent=sent,
+                outcome=type(outcome).__name__.lower(),
+                **dataclasses.asdict(outcome),
+            )
+
+
+asyncio.run(main())

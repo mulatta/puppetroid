@@ -127,6 +127,10 @@
             smsModule = self.nixosModules.sms;
             inherit (packages.${system}) puppetroid-adapter;
           };
+          calls = (androidPkgsFor system).callPackage ./nix/checks/vm/calls.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
+          };
           lock = (androidPkgsFor system).callPackage ./nix/checks/vm/lock.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
