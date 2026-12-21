@@ -8,6 +8,8 @@ import threading
 import unittest
 from pathlib import Path
 
+from isolation import isolate_user_config
+
 from puppetroid import cli
 from puppetroid.adapter import COMMAND_FD
 
@@ -15,6 +17,10 @@ ECHO = (
     "import sys; print(' '.join(sys.argv[1:])); print('to stderr', file=sys.stderr);"
     " raise SystemExit(len(sys.argv) - 1)"
 )
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 def reporting(command: str) -> str:

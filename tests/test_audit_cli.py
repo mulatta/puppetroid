@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from isolation import isolate_user_config
 from test_sms_ops import OwnerSocket
 
 from puppetroid import cli
@@ -16,6 +17,10 @@ from puppetroid.audit import kept
 NUMBER = "+15550100123"
 UNUSED = "+15550100999"
 TEXT = "meet me at the north gate"
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 class Audited(OwnerSocket):

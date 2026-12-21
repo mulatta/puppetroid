@@ -9,6 +9,7 @@ from typing import Any
 from unittest import mock
 
 from fakephone import FakeApp, FakePhone
+from isolation import isolate_user_config
 
 from puppetroid import cli
 from puppetroid.config import parse_config
@@ -17,6 +18,7 @@ from puppetroid.reconcile import reconcile
 
 
 def setUpModule() -> None:
+    isolate_user_config()
     directory = Path(unittest.enterModuleContext(tempfile.TemporaryDirectory()))
     unittest.enterModuleContext(
         mock.patch.object(cli, "OWNER_SOCKET", directory / "owner.sock")

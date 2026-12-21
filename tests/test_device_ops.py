@@ -10,6 +10,7 @@ from unittest import mock
 
 from fakeadb import FakeAdb
 from fakephone import FakeApp, FakePhone
+from isolation import isolate_user_config
 from test_maintenance import CONFIG, Operated
 
 from puppetroid import cli
@@ -26,6 +27,10 @@ DEVICE_OPS: dict[str, dict[str, Any]] = {
 }
 NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
 LEFT = Finding("apps.org.example.gone", Reason.NOT_INSTALLABLE)
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 class Declared(Operated):

@@ -18,6 +18,7 @@ from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
 from fakephone import FakeApp, FakePhone
 from fakescreen import DUMP, NOTES, PACKAGE
 from fakeserver import FakeServer
+from isolation import isolate_user_config
 from recorded import Recorded
 
 from puppetroid import adapter, cli, companion
@@ -163,6 +164,10 @@ KINDS: dict[type, set[str]] = {
     list: {"array"},
     dict: {"object", "selector", "point"},
 }
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 def allowed(op: str, peer: str) -> bool:

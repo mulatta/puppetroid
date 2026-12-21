@@ -14,6 +14,7 @@ from unittest import mock
 from credentials import credentials
 from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
+from isolation import isolate_user_config
 from recorded import Recorded
 
 from puppetroid import cli
@@ -32,6 +33,10 @@ CONFIG = {
     },
     "operators": ["alice"],
 }
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 class Operated(unittest.IsolatedAsyncioTestCase):

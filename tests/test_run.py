@@ -11,6 +11,7 @@ from typing import Any
 from unittest import mock
 
 from fakescreen import PACKAGE
+from isolation import isolate_user_config
 from test_hosts import HOSTS, Forwarded
 from test_operator_lease import Operated
 
@@ -30,6 +31,10 @@ d(text="없는 줄").click()
 d.press("home")
 """
 CLOSED = "the lease was closed"
+
+
+def setUpModule() -> None:
+    isolate_user_config()
 
 
 class Run(Operated):
