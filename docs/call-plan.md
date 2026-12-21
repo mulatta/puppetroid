@@ -1,0 +1,565 @@
+# Plan: calls answered by an agent
+
+At the end, a call to the operator's own number that the operator does not
+answer, or declines, is forwarded by the carrier to this phone's number, and
+an agent answers it. The agent handles part of the conversation and then ends
+the call, continues it, or hands it back to the operator. The phone uses its
+own SIM and its own number. No SIP account and no VoIP number takes part.
+
+Every part of a call goes through the owner. An adapter sees a ringing call
+with its number, answers it and ends it through ops, and the owner sends each
+op to the companion over USB. The audio of the call crosses a Bluetooth
+hands-free link between the phone and the host. This plan calls that link the
+audio link. The owner holds the audio link, declares it and audits it. An
+adapter gets the audio from the owner and never opens the audio link or a
+Bluetooth socket. The owner sends no operation over the audio link.
+
+```text
+ caller ─▶ carrier ─▶ the operator's number, unanswered or declined
+                         └─ forwarded ─▶ this phone's SIM
+
+                                      ┌─ USB ─▶ companion, default dialer:
+ agent adapter ─▶ owner.sock ─▶ owner ┤          see, answer, end
+   call.* ops, and the audio          └─ helper ◀─ Bluetooth ─▶ phone:
+                                                 audio both ways. Ring,
+                                                 caller ID and call state
+                                                 read, nothing sent
+```
+
+The audit holds, for each call, its start and end, its duration, the other
+party's number as a keyed hash, the adapter that took it, and how many bytes
+of audio went each way. It never holds the audio.
+
+Nothing in this plan is built, and nothing in it is measured on the phone.
+The Bluetooth stack is not chosen. The unknowns of the hardware come first,
+so a prototype on an existing stack answers them and is thrown away, and the
+stack of the product is decided from its results in K4.
+
+This plan follows [audit-plan.md](audit-plan.md), so the first call an agent
+answers is already audited. The agent is an adapter of the kind that R4 of
+[control-plan.md](control-plan.md) describes. It has its own user and its own
+`requires`, and it holds no lease while a model thinks.
+
+## Decisions
+
+The operator made these. The plan does not reopen them.
+
+- **The phone's own SIM and number.** The carrier forwards a call to the
+  operator's number when it stays unanswered for a while or when the operator
+  declines it. The call arrives on this phone as an ordinary incoming call.
+  Bluetooth is the audio path.
+- **Everything through the owner, with no exception.**
+  [hermes-phone-hfp](https://github.com/virusz4274/hermes-phone-hfp) does the
+  same job with one daemon that holds the hands-free link and controls the
+  call over it. It is not used as it is. K4 takes ideas from it and lists
+  them.
+- **Control is ops through the companion over USB.** The companion holds
+  Android's default dialer role, and the owner declares that role like other
+  device state. With the role, Android tells the companion about each call
+  and lets it answer and end one.
+- **The audio link carries audio.** A hands-free link also brings a ring
+  signal, the caller's number and the call's state, whether the host wants
+  them or not. The owner records them as a second observation beside what
+  the companion reports. The helper that holds the audio link sends no dial,
+  answer or hang-up command.
+- **A call does not outlive the audio link.** When the audio link drops
+  during a call, the owner ends the call through the companion.
+- **Rule 2 of [boundary.md](boundary.md) changes.** Its second sentence
+  becomes "Every operation on the phone starts on the host and travels over
+  USB. Call audio alone travels over a Bluetooth link that the owner holds,
+  declares and audits, and no operation is sent over it." K0 makes the
+  change.
+- **The audit never holds audio.** It holds what the opening lists.
+- **The stack is decided after the prototype.** See
+  [The stack is not chosen](#the-stack-is-not-chosen).
+- **BlueZ is shared with the host.** That is preferred to a controller
+  that one process takes whole. A dedicated USB Bluetooth dongle is the
+  fallback, for stronger isolation and for an onboard chip that fails K2 or
+  K3.
+- **Hand-back and the agent's behaviour stay open.** Their questions are in
+  [Open](#open). The operator decides the legal ones.
+
+The plan adds these, and the operator has not confirmed them.
+
+- **Call ops take no write turn.** A call lasts minutes, and it does not
+  touch the screen. A lease or a reconcile run goes on beside it. This is
+  the first case of "one turn per kind of work" in the
+  [open decisions](design.md#open-decisions) of the design.
+- **A call has one holder.** The adapter whose `call.answer` ran holds the
+  call. Only the holder gets its audio. One adapter of a device may require
+  `calls`, and Nix evaluation fails on a second.
+- **No op dials.** The use needs incoming calls only. A three-way hand-back
+  would need a dial op, and K6 would have to add it.
+- **A call does not outlive the companion link either.** When USB is lost,
+  the owner can no longer end a call. The companion then ends a call that
+  an adapter answered, once its link to the owner has been down for a grace
+  time that K1 sets. The companion already acts alone in one case, for
+  [locking on unplug](design.md#locking-on-unplug).
+- **The helper is a process of its own.** It parses what arrives over the
+  radio, as the owner parses what the phone sends over adb. A bug in one
+  parser then does not run with the other's privileges, which is the reason
+  the [access point](design.md#access-point) is no part of the owner.
+
+## What is known
+
+### The host
+
+The phone's host is a Raspberry Pi that runs NixOS. The facts below were
+read on it, except where a line names another source.
+
+- The kernel recognises the onboard Bluetooth chip and loads its firmware.
+- No BlueZ service is enabled.
+- The kernel reports the chip's default device address. A unique address has
+  to be set before the host pairs with anything.
+- The device tree has no parameter that routes SCO, the Bluetooth channel
+  that carries call audio.
+- The kernel's Broadcom driver reads such a parameter,
+  `brcm,bt-pcm-int-params`. Its first byte says whether SCO goes to the
+  chip's PCM pins or to the host. Read in the kernel's source and its
+  binding document.
+- Raspberry Pi OS runs a helper at boot that sets the address and routes SCO
+  to the host with a vendor command. Read in that helper's source. NixOS has
+  no such helper.
+- The chip's default SCO routing is unverified. Raspberry Pi OS still sends
+  the command, so this plan does not rely on the default.
+- The access point that serves the phone runs on the host at 5 GHz, on the
+  same chip. Bluetooth uses 2.4 GHz. Whether the two disturb each other is
+  unverified.
+
+### Who can reach a hands-free link
+
+Whoever holds a hands-free link to a phone can place a call, answer one, end
+one, redial, send keypad tones, and switch between calls, each with one AT
+command. The phone does not know which process sent the command. None of
+these commands is an op of the owner, and none reaches the audit.
+
+On Linux, user separation does not keep the link with the owner.
+
+- The kernel creates a SCO socket and an RFCOMM socket, the serial channel
+  that carries the AT commands, for any user. It asks for no capability.
+  Read in the kernel's source.
+- The link key of a bonded phone is held by the kernel and by BlueZ. A
+  process that opens such a socket to the bonded phone therefore needs no
+  key of its own. Inferred, not tried.
+- The D-Bus policy that BlueZ ships lets every local user call `org.bluez`.
+  That covers the calls that register a profile, register a pairing agent,
+  make the host pairable, and remove a device. Read in BlueZ's policy file.
+
+So "only the owner holds the link" needs each of these, and K2 to K4 add
+them.
+
+- The adapters' units allow no `AF_BLUETOOTH` in `RestrictAddressFamilies`.
+  The chat adapters' units already allow `AF_UNIX`, `AF_INET` and
+  `AF_INET6` only.
+- A D-Bus policy lets only root and the user that holds the audio link
+  call `org.bluez`.
+- The helper accepts one peer address, the phone's, which the host keeps in
+  a file outside the store like the phone's serial. It closes a connection
+  from any other address.
+- The host is not pairable and not discoverable. An operator opens a pairing
+  window with a command, for a limited time.
+- The host and the phone both refuse the contact and the message profiles,
+  which a phone may offer during pairing.
+
+These stay open after all of that, and K0 writes them into
+[boundary.md](boundary.md).
+
+- Root on the host.
+- A local user outside a sandboxed unit, such as an operator, who can still
+  open a Bluetooth socket.
+- The bond key on the host's disk. Whoever reads it can pose as the host.
+- Anyone in radio range, who may try to connect, and who may bond first
+  while a pairing window is open. Attacks that weaken the session key of
+  classic Bluetooth are published. Whether the phone and the chip's firmware
+  are patched against them is unverified.
+- Another hands-free device bonded to the phone, which has the same
+  commands. Whether reconcile can read the phone's list of bonds is
+  unverified.
+- Whether the phone accepts a second hands-free connection while the owner
+  holds one is unverified. While the audio link is down, another process on
+  the host could connect first. Inferred.
+
+Pairing compares the passkey that both sides show. hermes-phone-hfp accepts
+the pairing without the comparison, and this plan does not. Whether
+the owner can read the phone's side of the passkey, from the pairing dialog
+in a lease, is unverified. If it cannot, an operator compares the two.
+
+## The stack is not chosen
+
+The prototype of K3 uses PipeWire's native hands-free backend or oFono,
+whichever comes up first on the host, and is deleted after K3. Its only job
+is to answer the hardware questions. The product then takes one of three
+shapes.
+
+| | Own minimal hands-free over BlueZ, raw SCO socket | An existing stack, fenced by D-Bus policy | A controller held whole through an HCI user channel |
+| --- | --- | --- | --- |
+| A dial path | None. The code that would build the command does not exist | A second API that has `Dial`. Policy must close it to every user but the owner's | None that another process can call. The library has call commands, and our code calls none |
+| The wideband codec, mSBC at 16 kHz | We add it. Without it, calls use the narrowband codec, CVSD at 8 kHz | PipeWire has it. oFono hands over the SCO socket, and the codec is ours | Unverified |
+| Processes that hold the link | One | Two or more: the stack's daemons and our client | One |
+| Other local users | Closed by the sandbox and the D-Bus policy above. A user outside a sandbox stays | The same, plus the stack's own bus name and sockets | Cannot reach the controller, because the kernel's Bluetooth sockets no longer see it. Inferred |
+| Privileges | None beyond the D-Bus policy | oFono's daemon runs as root. PipeWire runs as a user | `CAP_NET_ADMIN` for the helper |
+| BlueZ shared with the host | Yes | Yes | No. The host's BlueZ loses that controller |
+| Code we write and keep | The hands-free handshake, the SCO loop, and the codec if wideband is needed. A guess from hermes-phone-hfp, whose Bluetooth part is about 3,500 lines of Python | Glue. The stack's maintainers keep the rest | Glue over a user-space Bluetooth stack such as Bumble |
+| Unverified | SCO timing on this chip | How PipeWire behaves under a service user with no login session. Who may call `org.ofono` | Whether SCO audio through a user-space stack is stable on this chip, or on a dongle |
+
+The first and the third shape leave no dial path to close, and the first
+keeps BlueZ shared. The second gives the codec and the upkeep, and adds an
+API that the plan then has to fence and keep fenced across updates. K3
+supplies what the table lacks: whether the narrowband codec is enough for a
+voice model, whether SCO is stable on the onboard chip, and whether an
+adapter's user is refused on a shared BlueZ.
+
+The owner and the CLI use the Python standard library only, and the standard
+library has no D-Bus. The first two shapes talk to BlueZ over D-Bus, so K4
+also decides whether the helper may have a dependency, writes the D-Bus
+messages itself, or avoids BlueZ.
+
+## Order
+
+| ID | Repository | Change | Depends on | Real phone, with approval |
+| --- | --- | --- | --- | --- |
+| K0 | puppetroid | Rule 2 of `boundary.md`, and the call rows of `audit-plan.md` | | No |
+| K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
+| K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
+| K3 | dots, removed after | The prototype on an existing stack | K1, K2 | Yes, every row |
+| K4 | puppetroid | The stack decision, the helper, and `call.audio` | K1, K3 | Yes, for the live step |
+| K5 | puppetroid-adapters | The agent adapter | K4 | Yes |
+| K6 | not decided | Handing a call back to the operator | K5 | Yes |
+
+K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
+so that the host turns a radio on only after the boundary allows it. K3 needs
+K2's host, and K1 for the rows in which the companion answers and ends a
+call. Its other rows start once K2 is deployed, with a person who answers on
+the phone's screen. K2 changes dots, and the operator deploys it.
+
+## The record
+
+A `call` record is written when a call rings, when an adapter answers it, and
+when it ends. The values below are made by hand.
+
+```json
+{"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200,"audio_in":2947200,"audio_out":2947200}
+```
+
+- `number` is the keyed hash of the other party's number, the same hash that
+  `audit find` computes. A call without a number has no `number`.
+- `peer` is the adapter that holds the call. A call that nobody answered has
+  none.
+- `why` says who ended the call: the adapter, the other party, the owner
+  after the audio link dropped, or the companion after its link dropped.
+- `ms` is the time from the answer to the end.
+- `audio_in` and `audio_out` count the bytes of audio from the phone and to
+  it. The narrowband codec, as 16-bit samples at 8 kHz, gives 16,000 bytes a
+  second each way.
+
+`call.answer` and `call.end` are ops, so each also leaves an `op` record. K4
+adds a record for the audio link coming up and closing, as the companion link
+has, and one for each signal that the audio link brings: a ring, a caller's
+number as a keyed hash, a change of call state. When the two observations
+disagree about a call, the owner records that too.
+
+## K0: the boundary says what the plan does
+
+K0 proves nothing about hardware. It makes the documents say what the
+operator decided before any radio is turned on. If K3 finds no Bluetooth
+path that works, K0 is taken back together with this plan.
+
+- [ ] Depends on: nothing.
+- [ ] Edits: rule 2 of `docs/boundary.md`, in the words under
+      [Decisions](#decisions).
+- [ ] Edits: the consequences under the rules. The host still has no spare
+      path to the phone, and a lost USB cable now also ends an agent's call.
+- [ ] Edits: "Other radios" under "The phone acts without the host". A phone
+      that declares calls has Bluetooth on. The items that stay open under
+      [Who can reach a hands-free link](#who-can-reach-a-hands-free-link)
+      become items of "What the host does not control".
+- [ ] Edits: in `docs/audit-plan.md`, the row "A call over Bluetooth to the
+      phone" and the Open item about it point to this plan. The call goes
+      through the owner and is recorded, once K4 lands.
+- [ ] Edits: every sentence about a part that is not built says "planned".
+- [ ] Live: none. `nix build .#checks.<system>.formatting` passes.
+
+## K1: call ops through the companion
+
+K1 proves that the owner sees, answers and ends a call over USB on the
+Android 14 emulator, and that the dialer role can be declared. It proves
+nothing about audio, because the check has no Bluetooth link. It does not
+prove that the real phone's vendor build gives the companion the role and
+leaves it there, or what number a forwarded call shows.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null |
+| `call.answer` | `call`: the ID from a `ringing` event | `outcome`: `executed`, `failed` with a reason, or `unknown`, as a reply has. The adapter then holds the call |
+| `call.end` | `call` | `outcome`. On a ringing call it declines. An end names one call, so a repeated end ends nothing else |
+
+The ops need `hello` with an adapter whose `requires` sets `calls`, as the
+SMS ops need `sms`.
+
+- [ ] Depends on: nothing.
+- [ ] Builds: in the companion, the service through which Android hands a
+      default dialer its calls, and whatever else Android asks of an app
+      before it grants the role. K1 records that list. The companion draws
+      as little of a call screen as Android allows.
+- [ ] Builds: link messages for a call's state, for answer and for end, with
+      one result line for each request. The link's `version` rises, and
+      `wire/companion.json` gains an example of each line.
+- [ ] Builds: the device option `calls` and a resource for a default role.
+      With `calls`, the owner installs the companion and gives it the dialer
+      role. Without it, the owner takes the role away. How adb reads and
+      sets the role is checked on the emulator first.
+- [ ] Builds: the three ops in `wire/owner.json`, with a peer class for
+      adapters that require `calls`, and no write turn.
+- [ ] Builds: the `call` record of [The record](#the-record), without the
+      audio counts. The number reaches neither sink in clear.
+- [ ] Builds: the owner refuses `call.answer` while another call of the
+      device is active.
+- [ ] Builds: the companion ends an answered call once its link has been
+      down for the grace time.
+- [ ] Builds: `puppetroid.adapter.calls`, a library over the ops with typed
+      events, beside `adapter.sms`. It knows nothing of audio or of a model.
+- [ ] Edits: `docs/design.md` gains the call ops, the `calls` option, the
+      role resource and the `call` record.
+- [ ] Unit: a fake companion drives each op and each outcome. An adapter
+      without `requires.calls` is refused by every call op. The wire checks
+      pass on both sides. A module evaluation test shows that `calls = false`
+      takes the role away. A hand-made number appears in neither sink. A
+      second answer is refused.
+- [ ] Live, in a VM check `calls` on the emulator: the emulator console's
+      `gsm call` places an incoming call. The test adapter gets `ringing`
+      with the number, answers, gets `active`, ends, and gets `ended`. A
+      call that the console cancels ends with the other party as `why`. A
+      ringing call is declined. A link that the check breaks during a call
+      ends the call after the grace time.
+- [ ] Live: during a ringing call and an active call, the taps of another
+      adapter's lease still reach the app under the lease.
+- [ ] Live: with `dnd = "none"`, a call still reaches the companion.
+- [ ] Measure: the time from the console's call to the `ringing` event, and
+      from `call.answer` to `active`.
+
+## K2: the host's Bluetooth, without the phone
+
+K2 proves that NixOS can bring the onboard chip up by declaration, with an
+address of its own and SCO routed to the host. It does not prove that audio
+flows, which needs a peer. It does not prove how the chip and the access
+point share the radio under load. No phone takes part, and nothing pairs.
+
+- [ ] Depends on: K0.
+- [ ] Builds, in dots: BlueZ's service on the phone's host, with the
+      controller powered, not discoverable and not pairable.
+- [ ] Builds: a unique controller address that survives a reboot, read from
+      a file outside the repository. Whether a device tree property or a
+      management command at boot sets it on NixOS is found out here.
+- [ ] Builds: a device tree overlay that sets `brcm,bt-pcm-int-params` so
+      that SCO goes to the host. The kernel's binding document gives an
+      example value for that. An overlay is preferred to the vendor command,
+      which needs a raw HCI socket and `CAP_NET_ADMIN` at each boot.
+- [ ] Builds: a D-Bus policy that lets only root and one named user call
+      `org.bluez`. Whether an added policy file can close what BlueZ's own
+      file opens, or BlueZ's file has to be replaced, is found out here.
+- [ ] Live, after the operator deploys the host: the controller shows the
+      set address after two reboots.
+- [ ] Live: the SCO routing is read back from the chip, if the chip answers
+      such a read. If it does not, K2 says so, and P1 of K3 is the only
+      evidence.
+- [ ] Live: an adapter's user cannot call `org.bluez`, and a process in an
+      adapter's unit cannot create a Bluetooth socket.
+- [ ] Live: the phone still reaches the network through the access point,
+      and the owner still reaches the phone over USB.
+- [ ] Measure: none. K3 measures.
+
+If the onboard chip takes no address or no routing, K2 is done again for a
+USB dongle, and the rest of the plan uses the dongle.
+
+## K3: the prototype on the real phone
+
+K3 answers the hardware questions with the fastest existing stack. It proves
+what its table lists, for one phone and one host. It proves nothing about
+the product's code, which does not exist yet, and nothing about how well an
+agent talks. Each row needs the real phone and the operator's approval.
+
+The prototype's stack has a dial API, and nothing fences it yet. So the
+operator is present for each run, and nothing calls that API. The prototype
+is not packaged in puppetroid and is removed from the host when K3 ends.
+
+The operator approves each of these before its row runs:
+
+- Bluetooth on for the phone, which changes its declaration.
+- The bond, which stays on the phone and on the host.
+- The dialer role on the real phone.
+- Each test call over the SIM, the hour-long one among them.
+- The carrier's forwarding setting.
+
+The table is the prototype's pass list. K2 comes before every row. K1 comes
+before P10, and before the run of P7 in which the companion answers.
+
+| ID | Question | Passes when |
+| --- | --- | --- |
+| P1 | Does SCO reach the host on this chip under NixOS | The controller's SCO counters rise in both directions during a call. The row records whether K2's overlay was needed |
+| P2 | Does the phone pair with the host as a hands-free device and nothing more | The phone's settings for the host show the call profile only. No contact or message access is on |
+| P3 | Does the hands-free handshake finish | The features the phone reports, its indicators, and one caller's number are recorded |
+| P4 | Does audio flow both ways | Thirty seconds of the other party's voice are captured and played back. A tone that the host sends is heard on the other party's phone |
+| P5 | Which codec | The call works with the narrowband codec. The row records whether the phone offers codec negotiation, and so the wideband codec |
+| P6 | Is an hour stable | Over a 60 minute call: the count of SCO drops, the frames received against the frames expected, and the errors on the AT channel. Measured while the access point and adb are in use |
+| P7 | Does the audio come to the host when the companion answers | After `call.answer`, SCO comes up without a tap on the phone. The row records the time from the answer to the first frame. Before K1 lands, a person answers on the screen |
+| P8 | Does the link come back | After a restart of the phone, of the host, and of BlueZ, and after the phone was out of range: the time until the handshake finishes again |
+| P9 | Is an adapter's user refused | As an adapter's user, in its unit: a SCO socket, an RFCOMM socket, a call to `org.bluez` and a call to the prototype stack's own API each fail while the link is up |
+| P10 | What happens when the link drops in a call | The host's Bluetooth is turned off during a call. The row records where the phone sends the audio, and that the owner ends the call through the companion |
+| P11 | Can the owner check the pairing | The owner reads the passkey on the host and the one on the phone's pairing dialog, in a lease, and compares them |
+
+- [ ] Depends on: K1 and K2.
+- [ ] Builds: nothing that is kept.
+- [ ] Live: each row of the table, with its result written beside it.
+- [ ] Measure: each number that a row names, written into this document
+      with the date and the stack it was measured on.
+- [ ] Measure: whether reconcile can read the phone's list of bonds, and
+      which command turns the phone's Bluetooth on and reads it back.
+- [ ] Measure: what a forwarded call shows as its number, and whether
+      anything marks it as forwarded.
+- [ ] Result: for each of the three shapes of
+      [The stack is not chosen](#the-stack-is-not-chosen), what K3 found for
+      it and against it.
+
+## K4: the stack, the helper, and `call.audio`
+
+K4 proves that the audio of a call reaches an adapter through the owner and
+by no other way, on the one phone and the one host. It does not prove that
+a voice model understands the audio, or that another phone model behaves the
+same.
+
+- [ ] Depends on: K1 and K3.
+- [ ] Decides: the stack, from K3's results, written into this document and
+      into `docs/design.md` with the reasons. With it, whether the helper
+      may have a dependency, and whether the helper is the owner's child, as
+      the adb server is, or a unit of its own.
+- [ ] Builds: the helper. One process holds the profile, the AT channel and
+      the SCO socket, and a second instance does not start. It sends the
+      commands of the handshake and no other. It accepts the pinned address
+      only. It exits when BlueZ goes away, and the owner starts it again.
+- [ ] Builds: the pairing. The host is pairable only inside a window that an
+      operator opens. The pairing compares the passkey, by the owner if P11
+      passed and by the operator if not. The contact and the message
+      profiles are refused.
+- [ ] Builds: `call.audio`, for the holder of an active call only. The owner
+      moves the audio between the helper and the adapter, counts the bytes,
+      and stops when the call ends. The adapter never gets the SCO socket.
+      Whether the audio travels as frames on the owner's socket or over a
+      socket pair that the owner hands to the adapter is measured first.
+- [ ] Builds: when the audio link drops during a call, the owner ends the
+      call through the companion.
+- [ ] Builds: the audio counts in the `call` record, the records of the
+      audio link and of its signals, and the record of a disagreement.
+- [ ] Builds: a model of a call in `spec/`: ringing, active, ended, with the
+      two exits for a lost link. Audio flows only to the holder of an active
+      call, and an active call without an audio link ends.
+- [ ] Builds: the module's options for the audio link, the sandbox, and the
+      D-Bus policy, moved from dots into puppetroid's module.
+- [ ] Unit: against a fake helper. Audio reaches the holder only, and
+      another adapter is refused. The byte counts match what was sent. A
+      dropped audio link sends one `end` to the companion. A hand-made byte
+      pattern in the audio appears in neither sink.
+- [ ] Live, on the real phone with approval: the operator calls the phone
+      from another phone. A test adapter answers and plays a tone, which the
+      operator hears. What the operator says is checked as byte counts only.
+- [ ] Live: P9 and P10 of K3 again, on the product's stack.
+- [ ] Measure: the delay that the owner adds to the audio in each direction,
+      the frames lost over an hour, and the owner's CPU time during a call.
+
+Ideas that K4 takes from hermes-phone-hfp, as ideas and not as code:
+
+- One process holds everything, and a lock keeps a second one out.
+- The process exits when BlueZ goes away. It does not report a link that it
+  no longer has.
+- It connects the hands-free profile by name, not the device as a whole, so
+  the phone picks no other profile.
+- It sends one AT command at a time.
+- It listens for SCO and connects SCO at once, and uses whichever comes
+  first. With the companion answering, the phone opens SCO, so the listener
+  is the main path. Inferred.
+- It sets the voice format on the socket and reads it back.
+- It paces what it writes to SCO by what it reads.
+- Its buffers have limits, and a full buffer is an error, not a silent drop.
+- It advertises no codec that it does not implement.
+
+K4 does not take these: a pairing accepted without comparison, call control
+by AT command, audio served on a loopback TCP port, the voice model's client
+inside the process that holds the link, and an install script that edits
+`/etc`.
+
+## K5: the agent adapter
+
+K5 proves that an agent can hold a conversation over the path of K4. It
+does not prove that the agent is fit to talk to a stranger, which the
+operator judges. Its questions in [Open](#open) are answered first, and the
+operator decides the legal ones before a real caller hears the agent.
+
+- [ ] Depends on: K4, and the operator's answers.
+- [ ] Builds, in the adapters' repository: an adapter with its own user and
+      `requires.calls`. It follows `call.subscribe`, answers the calls that
+      its rule names, and joins `call.audio` to a realtime voice model.
+- [ ] Builds: the model's client lives in the adapter. A fault of the model
+      then ends the adapter's part of a call and leaves the audio link up.
+- [ ] Builds: the agent ends the call, continues it, or starts the hand-back
+      that K6 chose. It has no other power over the phone. What a caller
+      says is data to the agent, as message content is in
+      [boundary.md](boundary.md).
+- [ ] Builds: what the agent keeps of a call goes to the adapter's store,
+      and the `ref` of its ops points there. The audit holds none of it.
+- [ ] Live, with approval: the caller's voice goes to the model's vendor, so
+      the first calls are the operator's own.
+- [ ] Measure: the time from `ringing` to the agent's first word, the time
+      from the end of the caller's sentence to the agent's answer, and
+      whether the caller can interrupt the agent.
+
+## K6: handing a call back
+
+K6 is not designed. Its three candidates are in [Open](#open), and the
+operator picks one. Only the first needs nothing beyond K5.
+
+- [ ] Depends on: K5, and the operator's choice.
+
+## Open
+
+- **How a call goes back to the operator.** Three candidates:
+  - The agent ends the call with a summary for the operator and a promise
+    to the caller that the operator calls back. Nothing new on the phone.
+    The caller waits.
+  - A three-way call through the carrier. The phone calls the operator and
+    joins the two calls. It needs a dial op, which this plan has none of,
+    and the carrier's conference service on this SIM, which is unverified.
+    A call to the operator's number that the operator does not answer would
+    itself be forwarded to this phone. Inferred.
+  - The adapter bridges the audio to the operator over another channel. The
+    call stays on the audio link for the whole conversation, and the
+    operator needs a client for that channel.
+- **The stack**, until K4.
+- **The chip's default SCO routing**, and whether the chip answers a read
+  of it.
+- **Whether the owner can read the phone's side of the passkey.**
+- **Whether the phone accepts a second hands-free connection**, and whether
+  reconcile can read the phone's bonds.
+- **Whether the phone and the chip are patched** against the published
+  attacks on classic Bluetooth's session key.
+- **Whether the phone offers the wideband codec**, and whether the
+  narrowband codec is enough for a voice model.
+- **What the dialer role changes for a person at the phone.** The
+  companion's call screen, or none, replaces the vendor's. Whether a person
+  can still place a call, an emergency call among them, and whether the
+  vendor's build gives the role back to its own dialer, are unverified.
+- **A second call during a call.** K1 refuses a second answer. Whether the
+  second caller hears a busy signal, rings on, or is forwarded again is the
+  carrier's behaviour and is unverified.
+- **Where a call goes when this phone does not answer**, such as while the
+  owner is down. The carrier decides, and what it does is unverified.
+- **Which calls the agent answers.** Whether a forwarded call can be told
+  from a call to this phone's own number is measured in K3.
+- **The agent.** Which realtime voice model. How the agent's own voice is
+  kept from coming back to it as the caller's. How a caller interrupts it.
+  What the agent may say and promise.
+- **Notice and the law.** Whether and how a caller is told that an agent
+  answers, whether the call may be recorded or transcribed, and whether the
+  caller's voice may go to a model's vendor. The operator decides.
+- **How the operator learns of a call.** The summary lives in the adapter's
+  store. Which consumer tells the operator is not part of this plan.
+- **A check without a radio.** Whether a VM check can cover the helper, for
+  example with a pair of virtual controllers, is not known.
