@@ -215,16 +215,21 @@ asks for; none is built.
 - **`puppetroid shell` waits for standard input.** With a command after
   `--` and an input that stays open, as in an agent's tool or a pipe that
   never closes, the shell waited more than two minutes for input that
-  never came. With `</dev/null` it ran at once. The shell reads standard
-  input only when it is asked to, such as with `-`.
+  never came. With `</dev/null` it ran at once. The shell now reads
+  standard input for a command only with `-i`.
 - **A link opens only through the shell.** A shared map link arrived by
   KakaoTalk. Tapping it in the chat would have opened the chat and cleared
   its notifications, which the KakaoTalk adapter reads, so the run opened
   the link with `am start -a android.intent.action.VIEW` through
   `device.shell`. `app.start` with `url`, in the table above, is the op
   for this, and an MCP agent, which cannot reach `device.shell`, needs it.
-- **Emoji arrive broken.** A place name with an emoji read back as U+FFFD.
-  Whether the server's dump or the owner's parse breaks it is not checked.
+- **A name can end in U+FFFD.** A place name read back with U+FFFD where
+  the screen showed an emoji. On the test app every emoji, from one outside
+  the BMP to a ZWJ sequence, came through the server's dump, the owner's
+  parse and `puppetroid run` intact, so nothing in puppetroid breaks it.
+  The likely source is the app: Jetpack Compose's `appendInlineContent`
+  puts U+FFFD in the text when an inline image has no alternate text. Not
+  checked on the phone. A read keeps the character as the app gave it.
 - **A link is not always what the request names.** A link sent as "an
   address" opened a saved list of places. An agent reads what a link opened
   before it picks the action, here "save the list".
