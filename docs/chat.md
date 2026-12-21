@@ -373,6 +373,10 @@ and not by the token.
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
 
+[`contract/chat-api.json`](../contract/chat-api.json) lists each route with
+the fields of its request and the shape of its answer, and a test checks the
+API against it.
+
 ### Lookups
 
 `GET /v1/messages` answers `{"messages": [...], "next": <cursor or null>}`.

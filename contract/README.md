@@ -1,7 +1,9 @@
 # What the two sides of a link agree on
 
 The owner (Python) and the apps it runs on the phone (Java) are built
-separately and talk over a link. The files here write down what each side
+separately and talk over a link. The chat adapter's HTTP API and the MCP
+adapter's tools have clients that live elsewhere: the Hermes plugin in the
+adapters repository, and agents. The files here write down what each side
 sends and expects of the other. Both sides test against them, so a change on
 one side fails a test until the other side and the file agree again.
 
@@ -10,6 +12,8 @@ one side fails a test until the other side and the file agree again.
 | `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
+| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
+| `mcp.json` | the MCP adapter's tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
 ## companion.json
 
@@ -197,3 +201,56 @@ that:
 
 To change an op, change its handler and its entry. The test then says
 whether the two agree.
+
+## chat-api.json
+
+[The chat core's API](../docs/chat.md#api) says what each route does. This
+file lists what a client such as the Hermes plugin reads and sends.
+
+`routes` holds one entry per route. `path` is the path, with `{name}` for a
+part that `params` names. `token` says whether the request needs
+`Authorization: Bearer <token>`. `query`, `headers` and `body` name the
+fields a request may carry, each with its kind. Every field of `body` is
+required. `response` holds the status of an answer that worked and the
+shape of its body. A route that streams names the kind of each event in
+`events`, and the shape of its `data`. A route whose `content_type` is
+`file` answers the bytes of a file with the file's own type. `headers` in
+`response` lists the headers the answer carries.
+
+A kind is one of these:
+
+| Kind | A value that |
+| --- | --- |
+| `string`, `integer`, `boolean`, `null` | has that JSON type |
+| `chat_or_alias` | is a string that names a chat by its chat ID or its alias |
+| a name in `shapes` | has that shape |
+| an object of fields | is an object with exactly these fields, each of its kind |
+| `{"one_of": [...]}` | has one of the kinds |
+| `{"array": kind}` | is a list whose entries have the kind |
+| `{"map": kind}` | is an object with any names whose values have the kind |
+
+`example` and `examples` hold a body of each answer and a `data` of each
+event, which a client's tests can serve in place of the adapter. Each error
+answers `{"error": <name>}` with the status that `errors` gives it.
+
+The adapter's test checks that:
+
+- the routes of the adapter are the routes listed, by method and by path,
+  and the routes without a token are the ones listed with `token` false;
+- each example has the shape listed;
+- each route answers with its status and a body of its shape, and the
+  stream sends each kind of event with `data` of its shape;
+- a body without one of the listed fields, and a query integer that is no
+  number, are refused with `invalid_request`;
+- each listed error comes with its status.
+
+A new field in an answer, a field that goes away, or a kind that changes
+fails the test. Change the file with the API, and tell the clients.
+
+## mcp.json
+
+`tools` is the answer of `tools/list`: each tool's name, its description,
+and its input schema. An agent reads the descriptions to choose a tool, so
+they are part of the file. The adapter's test asks a running MCP adapter
+for the list and compares it with the file, so a tool, an argument, or a
+description that changes on one side alone fails it.
