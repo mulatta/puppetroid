@@ -11,7 +11,19 @@ import xml.etree.ElementTree as ET
 from typing import Any
 from unittest import mock
 
-from fakescreen import DUMP, INFO, LONG, NOTES, PACKAGE, SHOP, element, hierarchy
+from fakescreen import (
+    DUMP,
+    FIELD,
+    INFO,
+    LONG,
+    NOTES,
+    PACKAGE,
+    SHOP,
+    TITLE,
+    element,
+    hierarchy,
+    row,
+)
 from test_popups import CLOSE, WRITE, cover
 from test_seen import Seen
 
@@ -41,13 +53,13 @@ SHOP_LINES = [
     "button [2] hint=menu",
     'button "찾기" [3]',
     "textbox [4] hint=query",
-    'button "사과 한 상자 12,000원" [5]',
-    'button "찜" [6]',
-    'checkbox "무료 배송만" [7]',
-    'switch "알림" [8] checked',
-    'button "홈" [9] selected',
-    'button "주문" [10]',
-    'button "결제" [11] disabled',
+    'button "사과 한 상자 12,000원"',
+    'button "찜" [5]',
+    'checkbox "무료 배송만" [6]',
+    'switch "알림" [7] checked',
+    'button "홈" [8] selected',
+    'button "주문" [9]',
+    'button "결제" [10] disabled',
     f'text "{LONG[:79]}…"',
     'image "오늘의 할인"',
 ]
@@ -66,6 +78,45 @@ TOOLS = {
 }
 LIST = {"className": "android.widget.FrameLayout"}
 AT_REST = "The screen after it, at rest:\n" + "\n".join(LINES)
+ADDED = hierarchy(
+    element(
+        "FrameLayout",
+        TITLE,
+        row("새 줄", "달걀", 56),
+        row("첫째 줄", "우유", 104),
+        row("둘째 줄", "두부", 152),
+        FIELD,
+        bounds="[0,0][320,480]",
+    )
+)
+LEFT = hierarchy(
+    element("FrameLayout", TITLE, row("첫째 줄", "우유", 56), bounds="[0,0][320,480]")
+)
+OTHER_SCREEN = hierarchy(
+    element("Button", text="다음", clickable="true", bounds="[0,0][320,48]")
+)
+
+
+def unnumbered(text: str) -> str:
+    return re.sub(r" \[\d+\]", "", text)
+
+
+def twins(count: int) -> str:
+    return hierarchy(
+        element(
+            "FrameLayout",
+            *(
+                element(
+                    "Button",
+                    text="더 보기",
+                    clickable="true",
+                    bounds=f"[0,{48 * n}][320,{48 * n + 48}]",
+                )
+                for n in range(count)
+            ),
+            bounds=f"[0,0][320,{48 * count}]",
+        )
+    )
 
 
 class Served(Seen):
@@ -204,6 +255,8 @@ class Form(Served):
         error, text = await self.tool("nodes")
         self.assertFalse(error)
         self.assertEqual(text.splitlines(), LINES)
+
+    async def test_a_node_that_nothing_names_alone_shows_no_ref(self):
         self.phone.answers[DUMP] = SHOP
         error, text = await self.tool("nodes")
         self.assertFalse(error)
@@ -249,9 +302,12 @@ class Form(Served):
         self.assertLessEqual(len("\n".join(lines)), 3000)
         self.assertEqual(await self.tool("nodes"), (False, "\n".join(lines)))
 
-    async def test_a_read_within_a_node_numbers_its_refs_from_one(self):
+    async def test_a_read_within_a_node_numbers_from_the_same_table(self):
+        await self.tool("nodes")
         _, text = await self.tool("nodes", within={"description": "둘째 줄"})
-        self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기" [1]'])
+        self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기" [4]'])
+        self.assertEqual(await self.tool("click", ref=4), (False, f"done. {AT_REST}"))
+        self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
 
 
 class Refs(Served):
@@ -272,38 +328,102 @@ class Refs(Served):
             (typed[0]["resourceId"], typed[1]), (f"{PACKAGE}:id/new_item", "달걀")
         )
 
-    async def test_a_ref_names_a_node_without_a_name_or_a_twin_of_another(self):
-        twins = hierarchy(
-            element(
-                "FrameLayout",
-                *(
-                    element(
-                        "Button",
-                        text="더 보기",
-                        clickable="true",
-                        bounds=f"[0,{top}][320,{top + 48}]",
-                    )
-                    for top in (0, 48)
-                ),
-                bounds="[0,0][320,96]",
-            )
-        )
-        for dump, ref, centre in ((SHOP, 5, [160, 144]), (twins, 2, [160, 72])):
-            with self.subTest(ref=ref):
-                self.phone.answers[DUMP] = dump
-                self.phone.calls.clear()
-                await self.tool("nodes")
-                error, _ = await self.tool("click", ref=ref)
-                self.assertFalse(error)
-                self.assertEqual(self.clicks(), [("click", [*centre, 100])])
-
-    async def test_a_write_shows_new_refs_for_the_next_write(self):
+    async def test_a_write_by_ref_sends_the_identity_of_its_node(self):
         await self.tool("nodes")
-        await self.tool("click", ref=1)
-        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
-        self.assertEqual(self.clicks()[1], ("click", [280, 128, 100]))
+        self.phone.calls.clear()
+        await self.tool("click", ref=2)
+        [row] = [p[0] for m, p in self.phone.calls if m == "objInfoOfAllInstances"]
+        [button] = row["childOrSiblingSelector"]
+        self.assertEqual(
+            (row["description"], row["resourceId"], row["className"]),
+            ("둘째 줄", f"{PACKAGE}:id/row", "android.widget.LinearLayout"),
+        )
+        self.assertEqual(
+            (button["text"], button["className"]), ("지우기", "android.widget.Button")
+        )
+        self.assertNotIn("instance", row | button)
 
-    async def test_a_ref_that_the_last_read_lacks_acts_on_nothing(self):
+    async def test_a_read_within_one_of_several_nodes_by_instance_gives_no_ref(self):
+        row = {"resourceId": f"{PACKAGE}:id/row", "instance": 1}
+        _, text = await self.tool("nodes", within=row)
+        self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기"'])
+
+    async def test_a_node_without_any_field_shows_no_ref(self):
+        self.phone.answers[DUMP] = hierarchy(
+            element("", clickable="true", bounds="[0,0][320,48]", **{"class": ""})
+        )
+        self.assertEqual(await self.tool("nodes"), (False, "button"))
+
+    async def test_a_ref_names_a_node_without_a_name_by_its_resource_id(self):
+        self.phone.answers[DUMP] = SHOP
+        await self.tool("nodes")
+        error, _ = await self.tool("click", ref=2)
+        self.assertFalse(error)
+        self.assertEqual(self.clicks(), [("click", [248, 24, 100])])
+
+    async def test_a_tap_never_lands_on_the_twin_of_a_node_without_a_ref(self):
+        self.phone.answers[DUMP] = twins(2)
+        _, text = await self.tool("nodes")
+        self.assertEqual(text.splitlines(), ['button "더 보기"'] * 2)
+        self.phone.answers[DUMP] = twins(3)
+        for ref in (1, 2):
+            with self.subTest(ref=ref):
+                error, text = await self.tool("click", ref=ref)
+                self.assertTrue(error)
+                self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_ref_keeps_its_number_while_a_read_shows_its_node(self):
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = ADDED
+        _, text = await self.tool("nodes")
+        self.assertEqual(
+            [line for line in text.splitlines() if "[" in line],
+            [
+                'button "지우기" [4]',
+                'button "지우기" [1]',
+                'button "지우기" [2]',
+                "textbox [3] hint=new_item",
+            ],
+        )
+        error, _ = await self.tool("click", ref=2)
+        self.assertFalse(error)
+        self.assertEqual(self.clicks(), [("click", [280, 176, 100])])
+
+    async def test_a_ref_from_an_earlier_read_acts_on_its_node_by_identity(self):
+        await self.tool("nodes")
+        await self.tool("click", ref=3)
+        self.phone.answers[DUMP] = ADDED
+        error, _ = await self.tool("click", ref=2)
+        self.assertFalse(error)
+        self.assertEqual(self.clicks()[1:], [("click", [280, 176, 100])])
+
+    async def test_a_ref_whose_node_left_the_screen_taps_nothing(self):
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = LEFT
+        error, text = await self.tool("click", ref=2)
+        self.assertTrue(error)
+        self.assertIn("no_match", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_dropped_ref_says_to_read_again_and_its_number_stays_unused(self):
+        self.enterContext(mock.patch.object(mcp, "REFS", 3))
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = OTHER_SCREEN
+        _, text = await self.tool("nodes")
+        self.assertEqual(text, 'button "다음" [4]')
+        error, text = await self.tool("click", ref=1)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+        self.phone.answers[DUMP] = NOTES
+        _, text = await self.tool("nodes")
+        self.assertEqual(
+            [line for line in text.splitlines() if "[" in line],
+            ['button "지우기" [5]', 'button "지우기" [2]', "textbox [3] hint=new_item"],
+        )
+
+    async def test_a_ref_never_shown_acts_on_nothing(self):
         await self.tool("nodes", within={"description": "둘째 줄"})
         for arguments in ({"ref": 2}, {"ref": 0}, {"ref": "1"}, {"ref": 1, **ROW}):
             with self.subTest(arguments=arguments):
@@ -312,18 +432,16 @@ class Refs(Served):
         error, text = await self.tool("click", ref=2)
         self.assertIn("nodes", text)
         self.assertEqual(self.clicks(), [])
-        self.assertEqual(await self.tool("click", ref=1), (False, f"done. {AT_REST}"))
+        error, _ = await self.tool("click", ref=1)
+        self.assertFalse(error)
         self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
 
-    async def test_refs_of_a_screen_before_a_write_act_on_nothing_after_it(self):
+    async def test_a_ref_needs_a_read_after_the_last_write(self):
         await self.tool("nodes")
         self.phone.fails.add("click")
         error, _ = await self.tool("click", ref=1)
         self.assertTrue(error)
         self.phone.fails.discard("click")
-        self.assertEqual(
-            await self.tool("wait", text="두부", timeout=0), (False, "present")
-        )
         error, text = await self.tool("click", ref=1)
         self.assertTrue(error)
         self.assertIn("nodes", text)
@@ -460,9 +578,12 @@ class Tools(Served):
         self.assertTrue(error)
         self.assertIn("notice", text)
         self.assertNotIn("another writer", text)
-        self.assertTrue(text.endswith("\n".join(LINES)), text)
+        self.assertTrue(unnumbered(text).endswith(unnumbered("\n".join(LINES))), text)
         self.assertEqual(self.clicks(), [CLOSE])
-        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        error, text = await self.tool("click", **ROW)
+        self.assertEqual(
+            (error, unnumbered(text)), (False, f"done. {unnumbered(AT_REST)}")
+        )
         self.assertEqual(self.clicks(), [CLOSE, WRITE])
 
     async def test_a_screen_too_large_for_the_answer_says_to_read_a_part(self):

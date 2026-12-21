@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "nodes",
-      "description": "Read the window in front, in document order: a line for each node that can be tapped, edited or checked, with its role (button, textbox, checkbox or switch), its name, a number in brackets and its states, and a line for each text or image outside such a node. A button without a name of its own is named by the texts inside it. hint names a node that has no name by its resource ID. The number is the node's ref, which click, long_click and set_text take, until the next read or write. Each write needs a read after the last write, and each write shows the screen after it in these lines.",
+      "description": "Read the window in front, in document order: a line for each node that can be tapped, edited or checked, with its role (button, textbox, checkbox or switch), its name, a number in brackets and its states, and a line for each text or image outside such a node. A button without a name of its own is named by the texts inside it. hint names a node that has no name by its resource ID. The number is the node's ref, which click, long_click and set_text take, and the node keeps it in later reads. A node that acts has no number when no selector names it alone: name it by a selector instead. Each write needs a read after the last write, and each write shows the screen after it in these lines.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -23,7 +23,7 @@
           "ref": {
             "type": "integer",
             "minimum": 1,
-            "description": "the number in brackets of a node on the screen you read last, in place of a selector"
+            "description": "the number in brackets of a node on a screen you read, in place of a selector"
           },
           "text": {
             "type": "string",
@@ -66,7 +66,7 @@
           "ref": {
             "type": "integer",
             "minimum": 1,
-            "description": "the number in brackets of a node on the screen you read last, in place of a selector"
+            "description": "the number in brackets of a node on a screen you read, in place of a selector"
           },
           "text": {
             "type": "string",
@@ -109,7 +109,7 @@
           "ref": {
             "type": "integer",
             "minimum": 1,
-            "description": "the number in brackets of a node on the screen you read last, in place of a selector"
+            "description": "the number in brackets of a node on a screen you read, in place of a selector"
           },
           "description": {
             "type": "string",

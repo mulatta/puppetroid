@@ -5,7 +5,7 @@ import json
 import math
 import socket
 import threading
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -29,12 +29,13 @@ READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
 NAME = 80
 BUDGET = 3000
+REFS = 4096
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes before the first"
     " write: a write acts only on a screen that you read after the last"
     " write. Each write shows the screen after it comes to rest, which counts"
     " as a read. Name the node of a write by its ref, the number in brackets"
-    " on the screen you read last, or by a selector."
+    " on a screen you read, or by a selector."
 )
 UNREAD = (
     "Read the screen with nodes first. A write acts only on a screen that you"
@@ -53,8 +54,8 @@ UNREAD_AFTER = (
     "The screen after {} was not read. Read it with nodes before the next write."
 )
 NO_REF = (
-    "The screen you read last has no ref {}. Read it with nodes, and name a"
-    " node by a ref that it shows."
+    "No screen you read lately has a ref {}. Read the screen with nodes, and"
+    " name a node by a ref that it shows."
 )
 LEFT_OUT = "{} lines left out here. Read them with nodes within a node that holds them."
 TOO_LARGE = (
@@ -120,10 +121,45 @@ class Link:
         self.loop.close()
 
 
+class Refs:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.numbers: OrderedDict[str, int] = OrderedDict()
+        self.selectors: dict[int, Selector] = {}
+        self.last = 0
+
+    def number(self, nodes: list[Message], scope: Selector | None) -> list[Message]:
+        found = identities(nodes, scope)
+        with self.lock:
+            numbered = []
+            for node, identity in zip(nodes, found, strict=True):
+                if identity is None:
+                    numbered.append(node)
+                    continue
+                key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+                if key in self.numbers:
+                    self.numbers.move_to_end(key)
+                else:
+                    self.last += 1
+                    self.numbers[key] = self.last
+                    self.selectors[self.last] = identity
+                numbered.append(node | {"ref": self.numbers[key]})
+            while len(self.numbers) > REFS:
+                _, dropped = self.numbers.popitem(last=False)
+                del self.selectors[dropped]
+            return numbered
+
+    def selector(self, ref: int) -> Selector:
+        with self.lock:
+            if ref not in self.selectors:
+                raise Invalid(NO_REF.format(ref))
+            return self.selectors[ref]
+
+
 @dataclass
 class Agent:
     seen: int | None = None
-    refs: dict[int, Selector] = field(default_factory=dict)
+    refs: Refs = field(default_factory=Refs)
 
 
 @dataclass(frozen=True)
@@ -135,7 +171,7 @@ class Caller:
     def __call__(self, op: str, **args: Any) -> Any:
         agent = self.agent
         if op in WRITES:
-            seen, agent.seen, agent.refs = agent.seen, None, {}
+            seen, agent.seen = agent.seen, None
             if seen is None:
                 raise Unread(UNREAD)
             args |= {"seen": seen, "then": "read"}
@@ -143,10 +179,11 @@ class Caller:
         if op in READS and args.get("until") != "idle":
             agent.seen = result["version"]
         if op == "screen.read":
-            agent.refs = refs(result["nodes"], args.get("within"))
+            result["nodes"] = agent.refs.number(result["nodes"], args.get("within"))
         if "screen" in result:
-            agent.seen = result["screen"]["version"]
-            agent.refs = refs(result["screen"]["nodes"], None)
+            screen = result["screen"]
+            agent.seen = screen["version"]
+            screen["nodes"] = agent.refs.number(screen["nodes"], None)
         return result
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:
@@ -159,9 +196,7 @@ class Caller:
             raise Invalid("ref is not a whole number")
         if self.agent.seen is None:
             raise Unread(UNREAD)
-        if ref not in self.agent.refs:
-            raise Invalid(NO_REF.format(ref))
-        return self.agent.refs[ref]
+        return self.agent.refs.selector(ref)
 
 
 def _name(node: Message) -> str:
@@ -214,10 +249,6 @@ def _line(node: Message, acts: bool, name: str, ref: int | None) -> str:
     return " ".join(parts)
 
 
-def number(nodes: list[Message]) -> list[int]:
-    return [place for place, node in enumerate(nodes) if _acts(node)]
-
-
 def _step(node: phone.Node) -> Selector:
     values = {
         "text": node.text,
@@ -228,18 +259,19 @@ def _step(node: phone.Node) -> Selector:
     return {key: value for key, value in values.items() if value}
 
 
-def _target(screen: list[phone.Node], place: int) -> Selector:
+def _identity(screen: list[phone.Node], place: int) -> Selector:
     node = screen[place]
-    own = _step(node)
+    path: list[Selector] = []
     above = node.parent
-    while above is not None and not _step(screen[above]).keys() - {"class"}:
+    while above is not None:
+        step = _step(screen[above])
+        if step.keys() - {"class"}:
+            path.append(step)
         above = screen[above].parent
-    tried = [own] if above is None else [own, own | {"within": _step(screen[above])}]
-    for wanted in tried:
-        if len(phone.find(screen, phone.parse_selector(wanted, "ref"))) == 1:
-            return wanted
-    matches = phone.find(screen, phone.parse_selector(own, "ref"))
-    return own | {"index": next(at for at, m in enumerate(matches) if m is node)}
+    identity = _step(node)
+    for step in path:
+        identity = _under(identity, step)
+    return identity
 
 
 def _under(wanted: Selector, scope: Selector | None) -> Selector:
@@ -249,7 +281,11 @@ def _under(wanted: Selector, scope: Selector | None) -> Selector:
     return wanted | {"within": scope if inner is None else _under(inner, scope)}
 
 
-def refs(nodes: list[Message], scope: Selector | None) -> dict[int, Selector]:
+def _indexed(wanted: Selector | None) -> bool:
+    return wanted is not None and ("index" in wanted or _indexed(wanted.get("within")))
+
+
+def identities(nodes: list[Message], scope: Selector | None) -> list[Selector | None]:
     screen = [
         phone.Node(
             text=node["text"],
@@ -268,10 +304,18 @@ def refs(nodes: list[Message], scope: Selector | None) -> dict[int, Selector]:
         )
         for node in nodes
     ]
-    return {
-        ref: _under(_target(screen, place), scope)
-        for ref, place in enumerate(number(nodes), 1)
-    }
+    if _indexed(scope):
+        return [None] * len(nodes)
+    found: list[Selector | None] = []
+    for place, node in enumerate(nodes):
+        identity = _identity(screen, place)
+        alone = _acts(node) and bool(identity) and _names_one(screen, identity)
+        found.append(_under(identity, scope) if alone else None)
+    return found
+
+
+def _names_one(screen: list[phone.Node], wanted: Selector) -> bool:
+    return len(phone.find(screen, phone.parse_selector(wanted, "ref"))) == 1
 
 
 def _take(lines: list[str], room: int) -> list[str]:
@@ -294,8 +338,7 @@ def _fit(lines: list[str]) -> list[str]:
 
 
 def show(nodes: list[Message]) -> str:
-    numbered = {place: ref for ref, place in enumerate(number(nodes), 1)}
-    acts = [place in numbered for place in range(len(nodes))]
+    acts = [_acts(node) for node in nodes]
     names = [_name(node) if _sized(node) else "" for node in nodes]
     holders: list[int | None] = []
     for node in nodes:
@@ -310,7 +353,7 @@ def show(nodes: list[Message]) -> str:
         name, holder = names[place], holders[place]
         if acts[place]:
             label = name or " ".join(inner[place])
-            lines.append(_line(node, True, label, numbered[place]))
+            lines.append(_line(node, True, label, node.get("ref")))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
             lines.append(_line(node, False, name, None))
     return "\n".join(_fit(lines)) if lines else "no node"
@@ -461,8 +504,8 @@ SELECTOR: Message = {
 REF: Message = {
     "type": "integer",
     "minimum": 1,
-    "description": "the number in brackets of a node on the screen you read"
-    " last, in place of a selector",
+    "description": "the number in brackets of a node on a screen you read,"
+    " in place of a selector",
 }
 
 
@@ -501,7 +544,9 @@ TOOLS = {
             " node. A button without a name of its own is named by the texts"
             " inside it. hint names a node that has no name by its resource ID."
             " The number is the node's ref, which click, long_click and"
-            " set_text take, until the next read or write. Each write needs a"
+            " set_text take, and the node keeps it in later reads. A node that"
+            " acts has no number when no selector names it alone: name it by a"
+            " selector instead. Each write needs a"
             " read after the last write, and each write shows the screen after"
             " it in these lines.",
             {"within": SELECTOR["within"]},
