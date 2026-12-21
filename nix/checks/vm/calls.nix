@@ -197,7 +197,7 @@ testers.runNixOSTest {
         return [json.loads(line) for line in lines][3:]
 
     def records():
-        kept = machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()
+        kept = ledger(machine)
         return [json.loads(line) for line in kept]
 
     def recorded(call):

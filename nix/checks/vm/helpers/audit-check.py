@@ -3,12 +3,16 @@ import json
 from collections import Counter
 
 
+def ledger(machine):
+    return machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").split(
+        "\n"
+    )[:-1]
+
+
 def check_audit(machine, peer, ran, kinds, absent):
     for _ in range(30):
         journal = machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()
-        kept = machine.succeed(
-            "cat /var/lib/puppetroid/audit/metadata-*.jsonl"
-        ).splitlines()
+        kept = ledger(machine)
         records = [json.loads(line) for line in kept]
         ops = Counter(
             r.get("op") for r in records if r["kind"] == "op" and r["peer"] == peer

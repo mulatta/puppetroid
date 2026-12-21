@@ -313,7 +313,7 @@ testers.runNixOSTest {
         machine.sleep(2)
         replies = machine.succeed(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep '^reply: ' || true").splitlines()
         assert replies == ["reply: 답장 확인"], replies
-        kept = [json.loads(line) for line in machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()]
+        kept = [json.loads(line) for line in ledger(machine)]
         replied = sorted((r["peer"], r["result"], r.get("claim")) for r in kept if r.get("op") == "notifications.reply")
         assert replied == [
             ("adapter:reader", f"error: {refusal}", claim),
