@@ -143,6 +143,9 @@ testers.runNixOSTest {
     answered = []
     ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "info": "screen.info"}
 
+    def said(answer):
+        return answer["text"].split(". ", 1)[0]
+
     def show(lines):
         for line in lines:
             print(json.dumps(line, ensure_ascii=False))
@@ -213,7 +216,9 @@ testers.runNixOSTest {
         )
         assert unread["isError"] and "nodes" in unread["text"], unread
         assert not any(answer["isError"] for answer in (home, started, opened, typed, read, tapped, waited, bounded))
-        assert (started["text"], opened["text"], typed["text"], tapped["text"], waited["text"]) == ("done", "present", "done", "done", "present")
+        assert [said(a) for a in (started, opened, typed, tapped, waited)] == ["done", "present", "done", "done", "present"], (started, opened, typed, tapped, waited)
+        assert typed["text"].startswith("done. The screen after it, at rest:\n"), typed["text"]
+        assert f'EditText text="{korean}" resourceId="{ids}/field"' in typed["text"], typed["text"]
         assert f'EditText text="{korean}" resourceId="{ids}/field"' in read["text"], read["text"]
         assert f'Button text="보내기" resourceId="{ids}/send" clickable' in read["text"], read["text"]
         assert all("[" not in line for line in read["text"].splitlines()), read["text"]
@@ -223,6 +228,7 @@ testers.runNixOSTest {
         assert [made[i]["result"] for i in (1, 2, 3, 5, 6)] == ["done", "met", "done", "done", "met"], made
         assert all(r["ref"].startswith("first:") for r in made) and len({r["ref"] for r in made}) == len(made), made
         assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
+        assert [r["args"].get("then") for r in made] == [None, "read", None, "read", None, "read", None, None], made
 
     with subtest("an ambiguous selector taps nothing and lists its candidates by instance"):
         before = len(calls("adapter:agent"))
@@ -232,9 +238,10 @@ testers.runNixOSTest {
             ["wait", {**send, "timeout": 20}],
             ["click", {"text": "고르기"}],
         )
-        head, *candidates = refused["text"].splitlines()
+        head, *rest = refused["text"].splitlines()
+        candidates = [c for c in rest if c.startswith("instance=")]
         assert refused["isError"] and "ambiguous" in head, refused
-        assert len(candidates) == 2, refused
+        assert len(candidates) == 2 and rest[2] == "The screen after it, at rest:", refused
         assert all(c.startswith(f"instance={n}: ") and 'text="고르기"' in c and c.endswith("]") for n, c in enumerate(candidates)), refused
         assert candidates[0].rsplit(" ", 1)[1] != candidates[1].rsplit(" ", 1)[1], refused
         made = calls("adapter:agent")[before:]
@@ -253,20 +260,25 @@ testers.runNixOSTest {
         _, read = answers("thinking", 2)
         assert not read["isError"], read
         machine.sleep(5)
-        _, opened, typed, closed = adapter(
+        _, opened, typed, reread, closed = adapter(
             "test-adapter",
             "test",
             ["lease.open", {"wait": 0}, {"timeout": 60}],
-            ["input.text", {"selector": {"res_id": f"{ids}/field"}, "text": cut_in}, {"outcome": "done"}],
+            ["input.text", {"selector": {"res_id": f"{ids}/field"}, "text": cut_in, "then": "read"}, {"outcome": "done"}],
+            ["screen.read", {"all": True}],
             ["lease.close", {}, {}],
         )
+        screen = typed["result"]["screen"]
+        assert screen["rested"] and screen["version"] == reread["result"]["version"], (screen, reread)
+        assert screen["nodes"] == reread["result"]["nodes"], (screen, reread)
+        assert any(node["text"] == cut_in for node in screen["nodes"]), screen
         thought = answers("thinking", 6)
         answered.extend(show(thought))
         _, _, stale, again, tapped, waited = thought
         assert read["time"] < opened["time"] < closed["time"] < stale["time"], (read, opened, closed, stale)
         assert stale["isError"] and "changed" in stale["text"] and "nodes" in stale["text"], stale
         assert not again["isError"] and f'text="{cut_in}"' in again["text"], again
-        assert (tapped["isError"], tapped["text"], waited["text"]) == (False, "done", "present"), (tapped, waited)
+        assert (tapped["isError"], said(tapped), waited["text"]) == (False, "done", "present"), (tapped, waited)
         taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
         assert [r["result"] for r in taps[-2:]] == ["failed: stale", "done"], taps
 
@@ -283,22 +295,20 @@ testers.runNixOSTest {
             ["nodes", {}],
         )
         assert line not in hidden["text"], hidden["text"]
-        assert (scrolled["isError"], scrolled["text"]) == (False, "in view"), scrolled
-        assert line in read["text"], read["text"]
+        assert (scrolled["isError"], said(scrolled)) == (False, "in view"), scrolled
+        assert line in scrolled["text"] and line in read["text"], (scrolled, read)
         [scroll] = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
-    with subtest("an agent names the window and the app in front, and info is no read"):
+    with subtest("an agent names the window and the app in front"):
         before = len(calls("adapter:agent"))
-        _, _, _, info, unread = agent(
+        _, _, _, info = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
             ["info", {}],
-            ["click", send],
         )
         assert not info["isError"] and info["text"].endswith(", rotation 0, ${testPackage} in front"), info
-        assert unread["isError"] and "nodes" in unread["text"], unread
         made = calls("adapter:agent")[before:]
         assert [(r["op"], r["result"]) for r in made] == [("screen.read", "ok"), ("app.start", "done"), ("screen.info", "ok")], made
 
@@ -316,7 +326,7 @@ testers.runNixOSTest {
             ["nodes", {}],
             ["app_start", {"url": "puppetroid-nothing://open-link-of-the-test"}],
         )
-        assert (opened["text"], shown_alone["text"], aimed_opened["text"], shown_aimed["text"]) == ("done", "present", "done", "present"), (opened, shown_alone, aimed_opened, shown_aimed)
+        assert [said(a) for a in (opened, shown_alone, aimed_opened, shown_aimed)] == ["done", "present", "done", "present"], (opened, shown_alone, aimed_opened, shown_aimed)
         assert local["isError"] and "scheme file" in local["text"], local
         assert nothing["isError"] and "no_handler" in nothing["text"], nothing
         made = calls("adapter:agent")[before:]
@@ -326,22 +336,36 @@ testers.runNixOSTest {
         assert all(made[i]["args"]["url"].startswith("h:") for i in (1, 3, 5, 7)), made
         assert made[3]["args"]["package"] == "${testPackage}", made[3]
 
-    with subtest("an agent waits until a screen that draws comes to rest, then reads all of it"):
+    with subtest("a write shows the screen that draws once it comes to rest, and one still drawing after five seconds"):
+        draw = "puppetroid-draw://lines?every=300&count="
         before = len(calls("adapter:agent"))
-        _, _, started, rested, unread, read = agent(
+        _, _, started, tapped, rested, again, busy = agent(
             ["nodes", {}],
-            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-draw://lines?every=300&count=7"}],
+            ["app_start", {"package_name": "${testPackage}", "url": f"{draw}7"}],
+            ["click", {"text": "칸 1"}],
             ["wait_idle", {"timeout": 10}],
             ["click", {"text": "칸 1"}],
-            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": f"{draw}30"}],
         )
-        assert (started["text"], rested["text"]) == ("done", "at rest"), (started, rested)
-        assert unread["isError"] and "nodes" in unread["text"], unread
-        assert all(f'TextView text="칸 {n}"' in read["text"] for n in range(1, 8)), read["text"]
+        assert started["text"].startswith("done. The screen after it, at rest:\n"), started["text"]
+        assert all(f'TextView text="칸 {n}"' in started["text"] for n in range(1, 8)), started["text"]
+        assert [(a["isError"], said(a)) for a in (tapped, rested, again)] == [(False, "done"), (False, "at rest"), (False, "done")], (tapped, rested, again)
+        assert busy["text"].startswith("done. The screen after it, still changing:\n"), busy["text"]
+        assert 4 <= busy["took"] < 8, busy
         made = calls("adapter:agent")[before:]
-        assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "screen.read"], made
-        assert (made[2]["args"], made[2]["result"]) == ({"until": "idle", "timeout": 10}, "met"), made[2]
-        print(f"wait_idle: {rested['took']:.2f} s after app.start answered, for 7 lines drawn over 2.1 s")
+        assert [r["op"] for r in made] == ["screen.read", "app.start", "input.tap", "screen.wait", "input.tap", "app.start"], made
+        assert [r["args"].get("then") for r in made] == [None, "read", "read", None, "read", "read"], made
+        print(f"then read: app.start answered {started['took']:.2f} s for 7 lines drawn over 2.1 s, and {busy['took']:.2f} s for a screen still drawing")
+
+    with subtest("an agent's step is one click that shows the screen after it"):
+        prefix = [["nodes", {}], ["app_start", {"package_name": "${testPackage}"}]]
+        steps = [["click", send]]
+        answers_of = agent(*prefix, *steps * 6)[1 + len(prefix):]
+        assert not any(a["isError"] for a in answers_of), answers_of
+        per_step = [sum(a["took"] for a in answers_of[i:i + len(steps)]) for i in range(len(steps), len(answers_of), len(steps))]
+        owned = [r["ms"] for r in calls("adapter:agent") if r["op"] == "input.tap"][-5:]
+        print(f"owner's input.tap of each step: {owned} ms")
+        print(f"agent step of click: median {statistics.median(per_step):.2f} s of {len(per_step)}, from {min(per_step):.2f} to {max(per_step):.2f}, each " + ", ".join(f"{t:.2f}" for t in per_step))
 
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
