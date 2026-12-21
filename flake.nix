@@ -86,7 +86,7 @@
         {
           puppetroid.adapters.sms = {
             package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-sms;
-            requires.sms = true;
+            claims = [ "sms" ];
           };
         };
 

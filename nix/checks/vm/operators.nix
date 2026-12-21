@@ -77,11 +77,11 @@ testers.runNixOSTest {
         adapters.invented = {
           device = "phone";
           package = invented;
+          claims = [ "notifications/${testPackage}" ];
           requires.apps.${testPackage} = {
             state = "installed";
             apk = companion-test;
             permissions."android.permission.POST_NOTIFICATIONS" = "grant";
-            notifications = true;
           };
           chat = {
             enable = true;

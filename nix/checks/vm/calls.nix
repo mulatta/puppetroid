@@ -68,7 +68,7 @@ testers.runNixOSTest {
         adapters.agent = {
           device = "phone";
           user = "calls-adapter";
-          requires.calls = true;
+          claims = [ "calls" ];
         };
         adapters.test = {
           device = "phone";
