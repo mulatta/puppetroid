@@ -17,7 +17,7 @@ from puppetroid.config import MediaLimits
 from puppetroid.reconcile import CommandFailed
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[1] / "wire" / "companion.json").read_text()
+    (Path(__file__).resolve().parents[1] / "contract" / "companion.json").read_text()
 )
 SESSION = "s1"
 

@@ -152,7 +152,7 @@
             inherit (packages.${system}) companion-test uiautomator;
           };
           uiautomator-unit = packages.${system}.uiautomator.overrideAttrs { doCheck = true; };
-          uiautomator-wire = (androidPkgsFor system).callPackage ./nix/checks/uiautomator-wire.nix {
+          uiautomator-contract = (androidPkgsFor system).callPackage ./nix/checks/uiautomator-contract.nix {
             inherit (packages.${system}) uiautomator;
           };
           access-point = pkgsFor.${system}.callPackage ./nix/checks/vm/access-point.nix {

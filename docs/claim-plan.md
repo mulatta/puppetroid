@@ -41,7 +41,7 @@ The operator made these. The plan does not reopen them.
 - **Nix and the owner enforce it.** Nix evaluation fails when two adapters
   of one device claim the same channel. The owner's gate,
   `Connection.admit` in `src/puppetroid/socket.py`, which reads who may
-  call an op from `wire/owner.json` through `src/puppetroid/contract.py`,
+  call an op from `contract/owner.json` through `src/puppetroid/contract.py`,
   refuses an op that acts from an adapter that does not hold its claim.
 - **The operator's CLI is not subject to claims.** A person who sends by
   hand means to, even when an agent covers the same chat. Claims bind
@@ -70,13 +70,13 @@ The plan adds these from the code, and the operator has not confirmed them.
   key that the companion posted and has not removed. It does not read the
   package from the request, and it does not parse it from the key.
   Android's key format holds the package today, and it is no part of the
-  wire contract.
+  contract.
 - **The protocol version stays.** A claim changes no request and no
   result on the wire. An adapter built for this version is refused or
   admitted by the host's config, which the version cannot describe. A
   version bump would make every adapter fail at `hello` until it is
   rebuilt, including the adapters that act on nothing. L2 adds this
-  reasoning to the version rule in `wire/README.md`.
+  reasoning to the version rule in `contract/README.md`.
 
 ## What the code does today
 
@@ -341,10 +341,10 @@ Files each PR may touch:
 | ID | Files |
 | --- | --- |
 | L1 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `flake.nix`, `src/puppetroid/config.py`, a new `tests/test_claims_config.py`, the adapter declarations of `nix/checks/vm/notifications.nix`, `lock.nix`, `operators.nix`, `calls.nix` and `sms.nix`, `docs/design.md` |
-| L2 | `src/puppetroid/socket.py`, `src/puppetroid/companion.py`, `src/puppetroid/audit.py`, `wire/owner.json`, `wire/README.md`, `tests/test_wire_owner.py`, a new `tests/test_claims.py`, `nix/checks/vm/notifications.nix`, `sms.nix`, `calls.nix`, `nix/checks/vm/helpers/test-adapter.py`, `sms-adapter.py`, `calls-adapter.py`, `docs/design.md`, `docs/call-plan.md`, this plan |
+| L2 | `src/puppetroid/socket.py`, `src/puppetroid/companion.py`, `src/puppetroid/audit.py`, `contract/owner.json`, `contract/README.md`, `tests/test_contract_owner.py`, a new `tests/test_claims.py`, `nix/checks/vm/notifications.nix`, `sms.nix`, `calls.nix`, `nix/checks/vm/helpers/test-adapter.py`, `sms-adapter.py`, `calls-adapter.py`, `docs/design.md`, `docs/call-plan.md`, this plan |
 | L3 | in puppetroid-adapters: `nix/module.nix`, `nix/module-eval.nix`, `nix/module-test.nix`, `flake.lock`, `kakaotalk/docs/design.md` |
 | L4 | in dots: `flake.lock`, and the host's adapter declarations if one of them acts without a claim |
-| L5 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/model.py`, `src/puppetroid/config.py`, `src/puppetroid/socket.py`, `wire/owner.json`, `wire/README.md`, `tests/test_wire_owner.py`, the tests that lease as an adapter, `nix/checks/vm/lease.nix`, `calls.nix`, `docs/design.md`, `docs/control-plan.md`, this plan |
+| L5 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/model.py`, `src/puppetroid/config.py`, `src/puppetroid/socket.py`, `contract/owner.json`, `contract/README.md`, `tests/test_contract_owner.py`, the tests that lease as an adapter, `nix/checks/vm/lease.nix`, `calls.nix`, `docs/design.md`, `docs/control-plan.md`, this plan |
 
 ## L1: claims in Nix and in the config
 
@@ -404,8 +404,8 @@ prove anything on the real phone, and it does not cover the screen.
 
 - [x] Depends on: L1.
 - [x] Builds: `claim` on `notifications.reply`, `notifications.act`,
-      `sms.send`, `call.answer` and `call.end` in `wire/owner.json`, and
-      the field's description in `wire/README.md`, with the sentence on
+      `sms.send`, `call.answer` and `call.end` in `contract/owner.json`, and
+      the field's description in `contract/README.md`, with the sentence on
       the protocol version from [Decisions](#decisions).
 - [x] Builds: the package map of the companion object, filled by `posted`,
       emptied by `removed` and by a new session.
@@ -435,7 +435,7 @@ prove anything on the real phone, and it does not cover the screen.
       `sms.subscribe` and `call.subscribe` still answer it.
 - [x] Unit: a reload that moves a claim from one adapter to another
       applies to the next request of each.
-- [x] Unit, in `tests/test_wire_owner.py`: each op with `claim` refuses
+- [x] Unit, in `tests/test_contract_owner.py`: each op with `claim` refuses
       its example from a peer that has the role and lacks the claim, and
       answers it from a peer that holds the claim. Each refusal writes one
       record with `claim` and the error. A `claim` value outside the three
@@ -520,7 +520,7 @@ operator does it, because it changes dots and deploys the phone's host.
 Today every adapter may open a lease and drive the whole screen of its
 device: `lease.open`, `lease.close`, `app.start`, `screen.read`,
 `screen.wait`, `input.tap`, `input.text`, `input.key` and `input.swipe`
-list the peers `adapter` and `cli` in `wire/owner.json`. An adapter that
+list the peers `adapter` and `cli` in `contract/owner.json`. An adapter that
 only reads notifications therefore has the screen as well. L5 moves these
 nine ops from the peer `adapter` to a new peer `screen`. The peer `cli`
 keeps them, so an operator's lease and `puppetroid run` do not change.
@@ -574,8 +574,8 @@ of L5. It stays "What an adapter may touch" in the
 - [x] Builds: `screen` in `Desired` of `model.py`, read by `config.py`,
       and the role `screen` of `Role` in `socket.py`, which
       `Connection.roles` gives an adapter whose `requires` sets it.
-- [x] Builds: the peers of the nine ops in `wire/owner.json` change from
-      `adapter` and `cli` to `screen` and `cli`. `wire/README.md` names the
+- [x] Builds: the peers of the nine ops in `contract/owner.json` change from
+      `adapter` and `cli` to `screen` and `cli`. `contract/README.md` names the
       peer `screen`.
 - [x] Edits: the test adapters that lease set `requires.screen = true`:
       `test` of the VM checks `lease` and `calls`. The unit tests that open
@@ -594,7 +594,7 @@ of L5. It stays "What an adapter may touch" in the
 - [x] Unit, in `nix/checks/module-eval.nix`: two adapters of one device
       that both set `requires.screen = true` pass, and the owner's config
       holds `screen = true` for each of them and for the device.
-- [x] Unit, in `tests/test_wire_owner.py`: each of the nine ops refuses its
+- [x] Unit, in `tests/test_contract_owner.py`: each of the nine ops refuses its
       example from an adapter without `screen` and answers it from one with
       `screen`.
 - [x] Live, in the VM check `lease`: a second adapter `reader` requires the

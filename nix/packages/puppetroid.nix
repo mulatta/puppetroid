@@ -20,7 +20,7 @@ python3Packages.buildPythonApplication {
     fileset =
       lib.fileset.difference
         (lib.fileset.unions [
-          ../../wire
+          ../../contract
           ../../nix/modules/commands.json
           ../../pyproject.toml
           ../../spec/owner.qnt

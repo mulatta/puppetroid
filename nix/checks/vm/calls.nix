@@ -372,7 +372,7 @@ testers.runNixOSTest {
         wait_for_call_state(idle)
 
     with subtest("a call that an adapter answered ends once the link was down for the grace time"):
-        grace = ${toString (builtins.fromJSON (builtins.readFile ../../../wire/companion.json)).call_grace}
+        grace = ${toString (builtins.fromJSON (builtins.readFile ../../../contract/companion.json)).call_grace}
         start("cut", ["expect", "ringing"], ["answer"], ["expect", "active"])
         ring()
         rang, _, _ = said("cut", 3)

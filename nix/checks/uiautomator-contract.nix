@@ -14,7 +14,7 @@ let
       includeEmulator = false;
     }).androidsdk;
 in
-runCommand "puppetroid-uiautomator-wire"
+runCommand "puppetroid-uiautomator-contract"
   {
     nativeBuildInputs = [
       python3
@@ -26,6 +26,6 @@ runCommand "puppetroid-uiautomator-wire"
     for dex in classes*.dex; do
       ${sdk}/libexec/android-sdk/build-tools/${buildTools}/dexdump -d "$dex"
     done > dump.txt
-    python3 ${../../android/uiautomator/check_wire.py} ${../../wire/uiautomator.json} dump.txt
+    python3 ${../../android/uiautomator/check_contract.py} ${../../contract/uiautomator.json} dump.txt
     touch $out
   ''

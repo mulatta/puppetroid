@@ -74,9 +74,9 @@ do not wait for A7 or H2. A8 waits for A1 only.
 | A2 | `src/puppetroid/adb.py`, `src/puppetroid/audit.py`, `tests/`, `docs/design.md` |
 | A3 | `src/puppetroid/audit.py`, `src/puppetroid/cli.py`, `src/puppetroid/adapter/`, `tests/`, `docs/design.md`, `docs/chat.md` |
 | A4 | `src/puppetroid/socket.py`, `src/puppetroid/peer.py`, `src/puppetroid/cli.py`, `nix/modules/default.nix`, `nix/modules/chat.nix`, `tests/`, `docs/design.md` |
-| A5 | `android/companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
+| A5 | `android/companion/`, `src/puppetroid/companion.py`, `contract/`, `nix/`, `tests/`, `docs/boundary.md` |
 | A6 | dots `machines/pint/`, `clanServices/monitoring/` or `machines/cask/modules/grafana/` |
-| A7 | `android/companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
+| A7 | `android/companion/`, `src/puppetroid/companion.py`, `contract/`, `tests/`, `docs/boundary.md` |
 | A8 | `src/puppetroid/audit.py`, `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, `tests/`, a VM check, `docs/design.md` |
 | H2 | dots `machines/pint/`, `nixosModules/users.nix` |
 
@@ -97,7 +97,7 @@ do not wait for A7 or H2. A8 waits for A1 only.
   by `h:` and a keyed hash. The key is a host secret, so the same number has
   the same hash on one host and no list of numbers can be hashed to find it.
   Which argument of which op is private is the audit rule of that argument
-  in `wire/owner.json`, and a test fails when an op has no entry.
+  in `contract/owner.json`, and a test fails when an op has no entry.
 - `ref` is an optional string the caller puts in its request, up to 128
   characters, recorded as given. The chat core sends `outbox:<item id>` with a
   reply, so a record leads to the reply's text and chat in the adapter's

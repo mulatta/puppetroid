@@ -64,7 +64,7 @@ Files each may touch:
 | S2 | `src/puppetroid/adapter/notifications.py`, `src/puppetroid/adapter/chat/`, `tests/adapter/`, `docs/chat.md`, `docs/design.md` |
 | S3 | the adapters' `kakaotalk/`, `nix/`, `hermes/` only if a test needs it, `flake.lock` |
 | S4 | dots `machines/pint/modules/puppetroid.nix`, `flake.lock` |
-| S5 | `android/companion/`, `wire/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/modules/default.nix`, `tests/`, `docs/design.md` |
+| S5 | `android/companion/`, `contract/companion.json`, `src/puppetroid/owner.py`, `socket.py`, `config.py`, `model.py`, `src/puppetroid/adapter/sms.py`, `nix/modules/default.nix`, `tests/`, `docs/design.md` |
 | S6 | `src/puppetroid/adapter/chat/sms.py`, `tests/adapter/chat/`, `nix/packages/sms.nix`, `nix/`, `docs/chat.md` |
 | S7 | dots `machines/pint/modules/puppetroid.nix`, `machines/citra/` if a client is added |
 | S8 | `src/puppetroid/adapter/chat/`, `tests/adapter/chat/`, `nix/` checks of the chat API, `docs/chat.md` |
@@ -204,13 +204,13 @@ from a pair of ids, and `send`. It knows nothing of chats, so an adapter that
 only reads a verification code uses it alone.
 
 - [x] Depends on: nothing.
-- [x] Edits: the files listed above, and `wire/companion.json` for the new
+- [x] Edits: the files listed above, and `contract/companion.json` for the new
       link messages.
 - [x] Builds: the three ops, the device option `sms`, the owner's check that
       only adapters that require `sms` may call them, and `adapter.sms`.
 - [x] Result: an adapter without `requires.sms` gets the error
       `adapter '<name>' requires no sms` from every SMS op.
-- [x] Unit: fakecompanion tests for each op and each send outcome; the wire
+- [x] Unit: fakecompanion tests for each op and each send outcome; the contract
       checks on both sides; a module eval test that `sms = false` revokes;
       `adapter.sms` against a fake owner, and a test that it imports nothing
       from `chat`.

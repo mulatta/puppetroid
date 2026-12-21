@@ -72,10 +72,10 @@ R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
 
 Before R1 the ops lived in `socket.py` and `audit.py`, and who may call each
 one was spread over checks in their handlers (`bound`, `cli_only`,
-`listening`, `texting`). `wire/` held contracts for the companion and the
+`listening`, `texting`). `contract/` held contracts for the companion and the
 uiautomator server, not for `owner.sock`.
 
-- [x] Builds: `wire/owner.json`, one entry per op: its arguments and types,
+- [x] Builds: `contract/owner.json`, one entry per op: its arguments and types,
       which peers may call it (adapter, adapter with a `requires` entry, CLI),
       whether it needs a lease or the device's write turn, and the audit rule of
       each argument. A test fails when the handlers, the `ARGS` table or the
@@ -98,7 +98,7 @@ uiautomator server, not for `owner.sock`.
 
 - [x] Builds: a CLI peer opens a lease and calls the screen ops inside it.
       One gate now reads who may call an op from the contract, so this was an
-      edit of `wire/owner.json`. An operator has no `requires`; `device.shell`
+      edit of `contract/owner.json`. An operator has no `requires`; `device.shell`
       already gives more. An operator lease waits its turn like an adapter's
       and has no priority. The notification and SMS ops stay with adapters,
       and [Open](#open) says why.
@@ -144,7 +144,7 @@ shell. Each lands only when a script needs it.
 | `app.current` | `app_current` | landed as the `package` of `screen.info`, and `d.app_current()` in `run` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
-| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
+| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `contract/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
 | ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
 | the window's size | `window_size`, `info` | landed: `screen.info` gives `width`, `height` and `rotation`, and `run` has `d.window_size()` and `d.info` |
@@ -429,7 +429,7 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       earlier owner does not match. A screen adapter reads outside a
       lease in the same way, taking the turn for the one read, and the
       owner stops the uiautomator server after each op outside a lease.
-      `tests/test_seen.py` and `tests/test_wire_owner.py` cover it.
+      `tests/test_seen.py` and `tests/test_contract_owner.py` cover it.
 - [x] Builds: `spec/write_turn.qnt` adds a party that takes the turn for one
       op with `seen`. The invariant stays one writer at a time, and a new one:
       an op with `seen` runs only when no write ran since that version.

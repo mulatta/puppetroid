@@ -902,7 +902,7 @@ error. `call` of `puppetroid.adapter` sends it as `ref`, and
 its script.
 
 A request may also carry `protocol`, the version of the socket's contract
-[`wire/owner.json`](../wire/owner.json). The CLI sends it with each request.
+[`contract/owner.json`](../contract/owner.json). The CLI sends it with each request.
 A request whose `protocol` is not the owner's gets an error that names both
 versions, whatever its op. A CLI request without `protocol` counts as
 protocol 1, which the CLIs before the field spoke: such a CLI keeps working
@@ -920,7 +920,7 @@ adapter's device only. A connection without `hello` is the CLI, and only root,
 the owner's user, and the operators may open one.
 
 One gate decides who may call an op. At each request the owner works out
-which peers of [`wire/owner.json`](../wire/owner.json) the connection is: a
+which peers of [`contract/owner.json`](../contract/owner.json) the connection is: a
 connection before its `hello`, an adapter, an adapter with `notifications`,
 with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
@@ -992,10 +992,10 @@ joins.
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
-[`wire/owner.json`](../wire/owner.json) lists each op with the peers that may
+[`contract/owner.json`](../contract/owner.json) lists each op with the peers that may
 call it, whether it needs a lease or takes the write turn, and the kind and
 the audit rule of each argument. The owner reads the audit rules from it, and
-`tests/test_wire_owner.py` checks the owner's answers against the rest.
+`tests/test_contract_owner.py` checks the owner's answers against the rest.
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
@@ -1822,7 +1822,7 @@ event.
 
 A call ends whatever happens to the owner. The companion ends a call that an
 adapter answered once its link to the owner has been down for 30 seconds,
-`call_grace` in [`wire/companion.json`](../wire/companion.json). A link that
+`call_grace` in [`contract/companion.json`](../contract/companion.json). A link that
 comes back within that time keeps the call. A call that ended while the link
 was down reaches the owner when the next link comes up, with its `why`. The
 companion keeps up to 16 such ends. When a new link lists the calls that are
@@ -2327,7 +2327,7 @@ current, and apart from it whether any write started, or still ran on the
 phone, since the agent's read. The invariant `seenOnItsVersion` says that no
 write with `seen` starts after such a write. Which ops
 take the turn comes from `spec/owner.qnt`, and a unit test compares that set
-with the ops whose `turn` is `takes` in `wire/owner.json`. The flake check
+with the ops whose `turn` is `takes` in `contract/owner.json`. The flake check
 `spec` checks the first three properties with TLC for two devices, two
 adapters, an operator and an agent per device, in 32940 distinct states. It
 checks the fourth for one device, two adapters and an operator, because the
@@ -2403,7 +2403,7 @@ The fields of an `op` record:
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
 - `args` holds the arguments that the op's entry in
-  [`wire/owner.json`](../wire/owner.json) names, and drops the others. The
+  [`contract/owner.json`](../contract/owner.json) names, and drops the others. The
   audit rule of each argument there says how to record it:
 
   | Rule | Recorded as | Arguments |

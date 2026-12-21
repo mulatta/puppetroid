@@ -29,7 +29,7 @@ from puppetroid.reconcile import Outcome
 from puppetroid.socket import Op, listen
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = json.loads((ROOT / "wire" / "owner.json").read_text())
+CONTRACT = json.loads((ROOT / "contract" / "owner.json").read_text())
 OPS: dict[str, dict[str, Any]] = CONTRACT["ops"]
 VERSION: int = CONTRACT["version"]
 SERIAL = "TESTSERIAL01"

@@ -307,12 +307,12 @@ SMS ops need `sms`.
       as little of a call screen as Android allows.
 - [x] Builds: link messages for a call's state, for answer and for end, with
       one result line for each request. The link's `version` rises, and
-      `wire/companion.json` gains an example of each line.
+      `contract/companion.json` gains an example of each line.
 - [x] Builds: the device option `calls` and a resource for a default role.
       With `calls`, the owner installs the companion and gives it the dialer
       role. Without it, the owner takes the role away. How adb reads and
       sets the role is checked on the emulator first.
-- [x] Builds: the three ops in `wire/owner.json`, with a peer class for
+- [x] Builds: the three ops in `contract/owner.json`, with a peer class for
       adapters that require `calls`, and no write turn.
 - [x] Builds: the `call` record of [The record](#the-record), without the
       audio counts. The number reaches neither sink in clear.
@@ -325,7 +325,7 @@ SMS ops need `sms`.
 - [x] Edits: `docs/design.md` gains the call ops, the `calls` option, the
       role resource and the `call` record.
 - [x] Unit: a fake companion drives each op and each outcome. An adapter
-      without `requires.calls` is refused by every call op. The wire checks
+      without `requires.calls` is refused by every call op. The contract checks
       pass on both sides. A module evaluation test shows that `calls = false`
       takes the role away. A hand-made number appears in neither sink. A
       second answer is refused.
