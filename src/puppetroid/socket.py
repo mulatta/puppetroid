@@ -710,9 +710,16 @@ async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
-    selector = _selector(args.get("selector"), "selector")
     until = _choice(args, "until", {until.value: until for until in Until})
     timeout = _whole(args, "timeout", connection.longest())
+    if until is Until.IDLE:
+        if args.get("selector") is not None:
+            raise RequestError("a wait until idle takes no selector")
+        rested, version = await connection.look(
+            lambda server: phone.rest(server.call, timeout)
+        )
+        return {"met": rested, "version": version}
+    selector = _selector(args.get("selector"), "selector")
     waited, version = await connection.look(
         lambda server: phone.wait(server.call, selector, until, timeout)
     )

@@ -59,6 +59,9 @@ each param, and the kind of the result the owner reads. A `selector` param is
 an object with the fields in `selector`, each set through its setter on that
 class. An `object` result lists in `fields` the fields the owner reads and the
 kind of each, which the server writes from a getter of the result's class.
+A `string` param may be null, which Java takes for any object. The owner
+sends null as the package of `waitForWindowUpdate`, so that it hears every
+window.
 
 The owner's test runs the owner's calls against a fake server and compares
 the methods, the kinds of their params, and the fields of each selector with

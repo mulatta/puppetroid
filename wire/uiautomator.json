@@ -12,6 +12,11 @@
     },
     { "method": "waitForIdle", "params": ["integer"], "result": "null" },
     {
+      "method": "waitForWindowUpdate",
+      "params": ["string", "integer"],
+      "result": "boolean"
+    },
+    {
       "method": "click",
       "params": ["integer", "integer", "integer"],
       "result": "boolean"

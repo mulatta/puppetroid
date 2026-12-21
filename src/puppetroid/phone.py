@@ -35,6 +35,7 @@ TAP_MS = 100
 LONG_TAP_MS = 1000
 STEP_MS = 5
 SETTLE_MS = 2000
+QUIET_MS = 1000
 POLL = 0.5
 
 
@@ -82,6 +83,7 @@ class Key(IntEnum):
 class Until(StrEnum):
     PRESENT = "present"
     ABSENT = "absent"
+    IDLE = "idle"
 
 
 class Failure(StrEnum):
@@ -350,6 +352,16 @@ def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited
         if met or left <= 0:
             return Waited(met, nodes if until is Until.PRESENT else None)
         time.sleep(min(POLL, left))
+
+
+def rest(call: Call, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    left = timeout
+    while left >= QUIET_MS / 1000:
+        if not call("waitForWindowUpdate", [None, QUIET_MS], CALL_TIMEOUT):
+            return True
+        left = deadline - time.monotonic()
+    return False
 
 
 def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:
