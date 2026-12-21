@@ -326,6 +326,9 @@ class Audit:
         done.set_result(None)
         return done
 
+    def unavailable(self) -> str | None:
+        return None if self.ledger is None else self.ledger.error
+
     def verify(self) -> Verdict:
         until = self.last()
         return verify([(m, _lines(p)) for m, p in self._kept(until[0])], until)
@@ -520,7 +523,7 @@ def kept(directory: Path) -> list[tuple[str, Path]]:
     return sorted(
         (f"{found[1]}-{found[2]}", path)
         for path in directory.iterdir()
-        if (found := FILE.fullmatch(path.name))
+        if (found := FILE.fullmatch(path.name)) and path.is_file()
     )
 
 
@@ -556,6 +559,7 @@ class Ledger:
         self.closed = False
         self.through = 0
         self.waiting: list[tuple[int, Future[None]]] = []
+        self.error: str | None = None
 
     def last(self) -> Last:
         for _, path in reversed(kept(self.directory)):
@@ -615,15 +619,20 @@ class Ledger:
                 return
 
     def _take(self, pending: list[Pending]) -> None:
+        error = None
         try:
             for month, lines in itertools.groupby(pending, lambda p: _month(p[2])):
                 self._append(month, b"".join(f"{p[1]}\n".encode() for p in lines))
         except OSError as e:
+            error = str(e)
+        if (error is None) != (self.error is None):
             self.log(
-                f"audit records {pending[0][0]} to {pending[-1][0]}"
-                f" were not written: {e}"
+                f"audit: the file takes no records from id {pending[0][0]}: {error}"
+                if error
+                else f"audit: the file takes records again from id {pending[0][0]}"
             )
         with self.lock:
+            self.error = error
             self.through = pending[-1][0]
             ready = [future for id, future in self.waiting if id <= self.through]
             self.waiting = [(id, f) for id, f in self.waiting if id > self.through]

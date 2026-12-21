@@ -86,6 +86,12 @@ CLAIMS: dict[object, Channel] = {
     if "claim" in entry
 }
 LEASED = frozenset(op for op, entry in OWNER["ops"].items() if entry["turn"] == "lease")
+LOOKS = frozenset({"lease.close", "screen.read", "screen.wait"})
+WRITES = frozenset(
+    op
+    for op, entry in OWNER["ops"].items()
+    if entry["turn"] == "takes" or "claim" in entry
+) | (LEASED - LOOKS)
 
 
 class RequestError(Exception):
@@ -297,6 +303,9 @@ class Connection:
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
             self.admit(request["op"], args, needed)
+            unavailable = self.owner.audit.unavailable()
+            if unavailable is not None and request["op"] in WRITES:
+                raise RequestError(f"audit unavailable: {unavailable}")
             result = await op(self, args)
         except (RequestError, LeaseError, CommandFailed, OSError) as e:
             return {"id": id, "ok": False, "error": str(e)}

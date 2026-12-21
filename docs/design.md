@@ -2362,15 +2362,49 @@ delay, and the line would be lost. So does every file on a system without
 A line that is removed or changed breaks the chain at the record after it.
 The last line of the newest file has no record after it, so only the owner,
 which holds the last record it wrote, sees its removal, and only until it
-restarts. A record that cannot be written to one place is still written to the
-other, and the owner logs the failure. A power loss can cut the last record
-short. When the newest file ends in a line that is not a record, the owner
-cuts that line off, logs how many bytes it dropped, and goes on from the
-record before it, so a lost power supply does not keep the phone's adapters
-down. Root on the host can still
+restarts. A power loss can cut the last record short. When the newest file
+ends in a line that is not a record, the owner cuts that line off, logs how
+many bytes it dropped, and goes on from the record before it, so a lost power
+supply does not keep the phone's adapters down. Root on the host can still
 reach the adb server's socket and stop the owner, and the records show such
 an act only as a gap. [What the host's operator adds](#what-the-hosts-operator-adds)
 says what closes that gap from outside.
+
+#### When the file cannot be written
+
+A record that journald does not take is still written to the file, and the
+owner logs the failure. The owner never waits for journald, and a full
+journal refuses nothing.
+
+While the month's file takes no record, for example on a full disk, the
+owner refuses each new request for an op that takes the write turn, writes
+inside a lease, or acts on a channel:
+
+| Kind | Ops |
+| --- | --- |
+| Takes the write turn | `lease.open`, `device.reconcile`, `device.shell` |
+| Writes inside a lease | `app.start`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end` |
+
+The error is `audit unavailable:` and the error of the file, and the owner
+refuses the op before it takes the turn or sends anything to the phone. The
+refusal writes its record like any other refusal. Every other op stays open,
+`screen.read`, `screen.wait` and `lease.close` among them, so a lease that
+was open can still read the screen and give the turn back. An op that the
+owner admitted before the file failed cannot be undone. It runs to its end
+and gets its answer.
+
+The state starts when a write to the file fails, and it ends at the next
+record that the file takes. Every request writes a record, a refused one
+included, so the record of the first request after the disk has room again
+ends the state. That request is still answered by the state that it met. The
+owner logs one line when the state starts and one when it ends. The periodic reconcile run and the
+return to `idleScreen` after a lease are not requests, and they still run
+while the file fails.
+
+A record that the file did not take is missing from it, and the ids go on in
+the owner. `audit.verify` names the first missing id as the break, and the
+journal holds the missing records when journald took them.
 
 #### What the host's operator adds
 
