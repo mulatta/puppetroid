@@ -248,6 +248,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `dnd` | Do Not Disturb, as `cmd notification set_dnd` names its states: `off`, `priority`, `alarms`, or `none`. `none` silences every notification, alarm, and call, so a phone that only feeds adapters makes no sound. Notification listeners, the companion among them, still receive every notification, and a reply still runs. `null`, the default, leaves Do Not Disturb alone and does not read it |
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
+| `cliLeaseTimeout` | The longest time in seconds that the CLI may ask for with one lease, as [`puppetroid run --lease`](#run) does. The default is 600, and the most is 86400. A value below `leaseTimeout` counts as `leaseTimeout`. A lease of the CLI that asks for no time still gets `leaseTimeout`. An operator is trusted with the turn, as with `device.shell`, so the CLI may hold it longer than an adapter. An adapter that sets it in `requires` fails evaluation and parsing |
 | `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 | `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone and the device does not declare `calls`, so a companion keeps none that the declaration does not ask for. With `calls`, Android grants the three with the dialer role, and the owner leaves them. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
@@ -1014,7 +1015,7 @@ be that large, and reading `within` a selector makes it smaller.
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 | `notifications.act` | `session`, `key`, `action`: the `index` of an action whose `inputs` is empty | The same result as `notifications.reply` |
 | `notifications.media` | `session` and `seq` of the event. `media`: the `id` in the entry's `media`. `offset`: the byte to start at, from 0 to the file's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the file. An error when the owner holds no such file for the adapter |
-| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, which is also the default. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli) | `timeout`: the seconds until the lease ends, counted from this response. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
+| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli) | `timeout`: the seconds until the lease ends, counted from this response. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
 | `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
 An event line has `event` and no `id`, so a client tells it from a response.
@@ -1100,8 +1101,8 @@ request that still waits when its connection closes never gets a lease.
 
 An op that needs a lease gets an error without one. After a timeout, the error
 says that the lease timed out. A config that no longer registers the adapter
-ends its lease and refuses its waiting request. A lower `leaseTimeout` applies
-to every lease that has not started yet. The ops of one lease run one at a time, in the
+ends its lease and refuses its waiting request. A lower `leaseTimeout` or `cliLeaseTimeout`
+applies to every lease that has not started yet. The ops of one lease run one at a time, in the
 order of their requests. An op that was running when the lease ended still gets
 its result.
 
@@ -2991,8 +2992,11 @@ EOF
   the script ends, raises, or exits. When the CLI dies, its connection
   closes, and the owner ends the lease.
 - The run waits for the write turn without a limit, and an interrupt gives
-  up its place. The lease lasts the device's `leaseTimeout`. A run that
-  takes longer loses the lease, and its next function fails.
+  up its place. The lease lasts the device's `leaseTimeout`, or the seconds
+  of `--lease`, which the owner refuses above the device's
+  `cliLeaseTimeout`. The lease's record and the run's record keep the
+  length. A run that takes longer loses the lease, and its next function
+  fails.
 - `d` is the phone. Its functions have the names of
   [uiautomator2](https://github.com/openatx/uiautomator2)'s client, so a
   script written for that client reads the same. The client itself is not
@@ -3165,6 +3169,7 @@ place that says where commands go.
 | The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
+| The default of `cliLeaseTimeout` | 600 seconds. A run of one flow in a real app took 58 seconds, so ten times that leaves room for longer flows and still ends a forgotten run within minutes |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, 120 for the server's `scrollTo`, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The numbers of the phone ops | A long press holds for 1 second, a wait asks the server every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |

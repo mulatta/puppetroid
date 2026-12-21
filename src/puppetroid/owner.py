@@ -40,7 +40,7 @@ from .audit import (
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
-from .peer import AdapterUser, Cli, Lookup, Peers, label, resolve, uid_of
+from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
 from .phone import (
     Done,
     Failed,
@@ -244,6 +244,7 @@ class Owner:
         self.adapters: dict[str, Adapter] = {}
         self.lease_timeouts: dict[str, int] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
+        self.cli_lease_timeouts: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
         self.connected: set[str] = set()
@@ -276,6 +277,7 @@ class Owner:
         self.peers = peers
         self.lease_timeouts = config.lease_timeouts
         self.popups = config.popups
+        self.cli_lease_timeouts = config.cli_lease_timeouts
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():
@@ -407,12 +409,17 @@ class Owner:
                 single.answer.set_exception(Stopping("the owner is stopping"))
         self.audit.stop()
 
+    def longest_leases(self, holder: Peer) -> dict[str, int]:
+        return (
+            self.cli_lease_timeouts if isinstance(holder, Cli) else self.lease_timeouts
+        )
+
     def _advance(self, name: str) -> None:
         if self.stopping:
             return
         party = self.turns[name].grant()
         if isinstance(party, Lease):
-            longest = self.lease_timeouts.get(name, party.timeout)
+            longest = self.longest_leases(party.holder).get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {_who(party)} for {party.timeout} s")
             party.opened = self.audit.record(
