@@ -43,8 +43,13 @@ UNKNOWN = (
     "unknown: the phone may still have done it. Read the screen with nodes"
     " before you act again."
 )
+CLOSED = "The owner closed the known popup {} before this write, which did not run."
 UNREAD_AFTER = (
-    "The screen after it was not read. Read it with nodes before the next write."
+    "The screen after {} was not read. Read it with nodes before the next write."
+)
+TOO_LARGE = (
+    "The screen after {} is too large for one answer. Read it with nodes within"
+    " a node that holds a part of it before the next write."
 )
 
 type Message = dict[str, Any]
@@ -189,12 +194,13 @@ def lines(found: list[Message], bounds: bool) -> str:
     return "\n".join(shown) if shown else "no node"
 
 
-def after(result: Message) -> str:
+def after(result: Message, event: str = "it") -> str:
     screen = result.get("screen")
     if screen is None:
-        return UNREAD_AFTER
+        unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
+        return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
-    return f"The screen after it, {state}:\n{lines(screen['nodes'], False)}"
+    return f"The screen after {event}, {state}:\n{lines(screen['nodes'], False)}"
 
 
 def nodes(call: Call, arguments: Message) -> str:
@@ -445,7 +451,11 @@ TOOLS = {
 
 def _failure(e: Failed) -> str:
     if e.reason == "stale":
-        return STALE
+        popup = e.result.get("popup")
+        if popup is None:
+            return STALE
+        closed = CLOSED.format(json.dumps(popup, ensure_ascii=False))
+        return f"{closed}\n{after(e.result, 'the popup closed')}"
     if e.reason == "unknown":
         return UNKNOWN
     said = str(e)
