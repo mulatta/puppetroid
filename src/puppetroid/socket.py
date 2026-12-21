@@ -579,10 +579,14 @@ async def reply(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def act(connection: Connection, args: dict[str, Any]) -> Message:
-    _, companion = connection.companion()
-    return await companion.act(
-        _arg(args, "session", str), _arg(args, "key", str), _arg(args, "action", int)
-    )
+    name, companion = connection.companion()
+    session, key = _arg(args, "session", str), _arg(args, "key", str)
+    action = _arg(args, "action", int)
+    try:
+        return await companion.act(session, key, action)
+    finally:
+        owner = connection.owner
+        owner.turns[owner.adapters[name].device].version += 1
 
 
 async def media(connection: Connection, args: dict[str, Any]) -> Message:
