@@ -320,6 +320,22 @@ testers.runNixOSTest {
         made = calls("adapter:agent")[before:]
         assert [(r["op"], r["result"]) for r in made] == [("screen.read", "ok"), ("app.start", "done"), ("screen.info", "ok")], made
 
+    with subtest("while a dialog is up, a read shows the dialog alone, and its close shows the screen behind"):
+        notice = 'text "새 소식이 있습니다"'
+        _, _, started, read, closed = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-test://notice"}],
+            ["nodes", {}],
+            ["click", {"text": "닫기"}],
+        )
+        def unnumbered(text):
+            return [line.split(" [", 1)[0] for line in text.splitlines()]
+
+        dialog = [notice, 'button "닫기"']
+        assert (started["isError"], unnumbered(started["text"])) == (False, ["done. The screen after it, at rest:", *dialog]), started
+        assert (read["isError"], unnumbered(read["text"])) == (False, dialog), read
+        assert not closed["isError"] and 'button "보내기" [' in closed["text"] and notice not in closed["text"], closed
+
     with subtest("an agent opens a link alone and in the test app, and a link nothing opens or of a local scheme opens nothing"):
         before = len(calls("adapter:agent"))
         alone = "puppetroid-test://open-link-of-the-test/a?b=1&c=it's$(id);`x`|y"
