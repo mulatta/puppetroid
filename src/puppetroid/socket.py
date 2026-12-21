@@ -286,6 +286,11 @@ class Connection:
             self.record(request, failed, None, started, ran, needed=needed)
             raise
         line = encode(response)
+        result = response.get("result")
+        if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
+            del result["screen"]
+            result["unread"] = "too_large"
+            line = encode(response)
         if len(line) > MAX_RESPONSE:
             error = f"the result is over the {MAX_RESPONSE} bytes of a line"
             response = {"id": response["id"], "ok": False, "error": error}
