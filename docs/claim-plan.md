@@ -20,7 +20,7 @@ would not stop an adapter that does not use the library.
    both read the notifications of com.kakao.talk
 ```
 
-L1 and L2 are built. L3, L4 and L5 are planned, and so is every part of
+L1, L2 and L5 are built. L3 and L4 are planned, and so is every part of
 them that this document describes as the owner's, the module's or the
 contract's behaviour.
 
@@ -567,46 +567,46 @@ Limiting the screen to the packages that an adapter may touch is not part
 of L5. It stays "What an adapter may touch" in the
 [open decisions](design.md#open-decisions) of the design.
 
-- [ ] Depends on: L2.
-- [ ] Builds: the option `screen` of a device and of `requires`, a
+- [x] Depends on: L2.
+- [x] Builds: the option `screen` of a device and of `requires`, a
       boolean, false by default, in `nix/modules/default.nix`, and in the
       owner's config.
-- [ ] Builds: `screen` in `Desired` of `model.py`, read by `config.py`,
+- [x] Builds: `screen` in `Desired` of `model.py`, read by `config.py`,
       and the role `screen` of `Role` in `socket.py`, which
       `Connection.roles` gives an adapter whose `requires` sets it.
-- [ ] Builds: the peers of the nine ops in `wire/owner.json` change from
+- [x] Builds: the peers of the nine ops in `wire/owner.json` change from
       `adapter` and `cli` to `screen` and `cli`. `wire/README.md` names the
       peer `screen`.
-- [ ] Edits: the test adapters that lease set `requires.screen = true`:
+- [x] Edits: the test adapters that lease set `requires.screen = true`:
       `test` of the VM checks `lease` and `calls`. The unit tests that open
       a lease as an adapter give that adapter the same.
-- [ ] Edits: `docs/design.md`, the `requires` row of
+- [x] Edits: `docs/design.md`, the `requires` row of
       [Adapter options](design.md#adapter-options), the gate in
       [The socket](design.md#the-socket), and
       [Phone ops](design.md#phone-ops), to say that an adapter needs
       `screen`. `docs/control-plan.md`, the line of R4 that says which
       adapter writes with `seen`.
-- [ ] Unit: an adapter without `requires.screen` gets
+- [x] Unit: an adapter without `requires.screen` gets
       `adapter '<name>' requires no screen` from each of the nine ops, and
       the owner opens no lease and sends nothing to the phone. An adapter
       with it leases, reads and taps as today. A CLI peer leases without
       it. Each refusal writes one `op` record with the error.
-- [ ] Unit, in `nix/checks/module-eval.nix`: two adapters of one device
+- [x] Unit, in `nix/checks/module-eval.nix`: two adapters of one device
       that both set `requires.screen = true` pass, and the owner's config
       holds `screen = true` for each of them and for the device.
-- [ ] Unit, in `tests/test_wire_owner.py`: each of the nine ops refuses its
+- [x] Unit, in `tests/test_wire_owner.py`: each of the nine ops refuses its
       example from an adapter without `screen` and answers it from one with
       `screen`.
-- [ ] Live, in the VM check `lease`: a second adapter `reader` requires the
+- [x] Live, in the VM check `lease`: a second adapter `reader` requires the
       test app and not the screen. Its `lease.open` gets
       `adapter 'reader' requires no screen`, and the audit holds one
       refused `op` record of `adapter:reader` and no `lease` record of it.
       The adapter `test`, with `requires.screen = true`, then opens a
       lease, starts the test app and taps as today. Passes when both hold
       and every other subtest of the check passes unchanged.
-- [ ] Live: every other VM check passes unchanged, the check `calls` with
+- [x] Live: every other VM check passes unchanged, the check `calls` with
       `requires.screen` on its adapter `test`.
-- [ ] Measure: none. The gate reads one more boolean.
+- [x] Measure: none. The gate reads one more boolean.
 
 ## Open
 
