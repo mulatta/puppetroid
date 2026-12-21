@@ -228,32 +228,35 @@ testers.runNixOSTest {
         assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
         assert [r["args"].get("then") for r in made] == [None, "read", None, "read", None, "read", None], made
 
-    with subtest("an ambiguous selector taps nothing and lists its candidates by instance, and a ref taps the second"):
+    with subtest("an ambiguous selector taps nothing and lists its candidates by instance in the order the server counts, and a ref keeps its number"):
         before = len(calls("adapter:agent"))
-        _, _, _, _, refused = agent(
+        _, _, _, _, refused, second, picked_second = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
             ["wait", {**send, "timeout": 20}],
             ["click", {"text": "고르기"}],
+            ["click", {"text": "고르기", "instance": 1}],
+            ["wait", {"resourceId": f"{ids}/picked", "text": "second", "timeout": 20}],
         )
         head, *rest = refused["text"].splitlines()
         candidates = [c for c in rest if c.startswith("instance=")]
         assert refused["isError"] and "ambiguous" in head, refused
         assert len(candidates) == 2 and rest[2] == "The screen after it, at rest:", refused
         assert candidates == [f'instance={n}: button "고르기"' for n in range(2)], refused
+        assert (second["isError"], said(second), picked_second["text"]) == (False, "done", "present"), (second, picked_second)
         made = calls("adapter:agent")[before:]
-        assert [(r["op"], r["result"]) for r in made][-1] == ("input.tap", "failed: ambiguous"), made
-        picks = [line for line in rest if line.startswith('button "고르기" [')]
-        second = int(picks[1].split("[", 1)[1].split("]", 1)[0])
+        assert [(r["op"], r["result"]) for r in made if r["op"] == "input.tap"] == [("input.tap", "failed: ambiguous"), ("input.tap", "done")], made
+        picks = [line for line in second["text"].splitlines() if line.startswith('button "고르기" [')]
         _, read, tapped, picked = agent(
             ["nodes", {}],
-            ["click", {"ref": second}],
-            ["wait", {"resourceId": f"{ids}/picked", "text": "second", "timeout": 20}],
+            ["click", {"ref": int(picks[0].split("[", 1)[1].split("]", 1)[0])}],
+            ["wait", {"resourceId": f"{ids}/picked", "text": "first", "timeout": 20}],
         )
-        assert f'button "고르기" [{second}]' in read["text"], read
+        assert len(picks) == 2 and all(line in read["text"] for line in picks), (second, read)
         assert (tapped["isError"], said(tapped), picked["text"]) == (False, "done", "present"), (tapped, picked)
         [tap] = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"][-1:]
         assert tap["result"] == "done" and "within" in tap["args"]["selector"], tap
+        assert "index" not in json.dumps(tap["args"]["selector"]), tap
 
     with subtest("while the agent thinks, another adapter's lease opens and closes without waiting, and the agent reads again"):
         start_agent(
