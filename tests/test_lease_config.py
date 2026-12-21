@@ -28,6 +28,25 @@ class IdleScreen(unittest.TestCase):
         self.assertEqual(config.adapters["a"].requires.idle_screen, "home")
 
 
+class Screen(unittest.TestCase):
+    def test_an_adapter_may_require_it_and_it_is_off_by_default(self):
+        config = parse({"screen": True}, {"screen": True})
+        self.assertTrue(config.adapters["a"].requires.screen)
+        self.assertTrue(config.devices["p"].screen)
+        config = parse({})
+        self.assertFalse(config.adapters["a"].requires.screen)
+        self.assertFalse(config.devices["p"].screen)
+
+    def test_needs_nothing_on_the_phone(self):
+        config = parse({"screen": True}, {"screen": True})
+        self.assertEqual(config.devices["p"].apps, {})
+        self.assertEqual(config.adapters["a"].requires.apps, {})
+
+    def test_rejects_a_value_that_is_not_a_boolean(self):
+        with self.assertRaises(ConfigError):
+            parse({}, {"screen": "yes"})
+
+
 class LeaseTimeout(unittest.TestCase):
     def test_seconds_with_a_default(self):
         self.assertEqual(parse({"leaseTimeout": 5}).lease_timeouts, {"p": 5})

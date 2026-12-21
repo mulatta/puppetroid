@@ -296,6 +296,7 @@ def _device(
             "idleScreen",
             "sms",
             "calls",
+            "screen",
         },
     )
     input_method = fields.get("inputMethod")
@@ -336,6 +337,7 @@ def _device(
         else _choice(idle_screen, IDLE_SCREENS, f"{where}.idleScreen"),
         sms=sms,
         calls=calls,
+        screen=_boolean(fields.get("screen", False), f"{where}.screen"),
     )
 
 

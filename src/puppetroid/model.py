@@ -97,6 +97,7 @@ class Desired:
     idle_screen: IdleScreen | None = None
     sms: bool = False
     calls: bool = False
+    screen: bool = False
 
 
 @dataclass(frozen=True)
