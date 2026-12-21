@@ -287,10 +287,10 @@ asks for.
   the BMP to a ZWJ sequence, came through the server's dump, the owner's
   parse and `puppetroid run` intact, so nothing in puppetroid breaks it.
   The likely source is the app: Jetpack Compose's `appendInlineContent`
-  puts U+FFFD in the text when an inline image has no alternate text. Not
-  checked on the phone. A read keeps the character as the app gave it.
-  A check on the phone, a read of that node printed with `ascii()` next
-  to a plain `uiautomator dump` that skips the owner, settles it.
+  puts U+FFFD in the text when an inline image has no alternate text. On
+  the phone, a plain `uiautomator dump`, which skips the owner and its
+  server, showed the same U+FFFD at the end of four names of the list, so
+  the app writes it. A read keeps the character as the app gave it.
 - **A link is not always what the request names.** A link sent as "an
   address" opened a saved list of places. An agent reads what a link opened
   before it picks the action, here "save the list".
@@ -734,6 +734,15 @@ Open questions of the draft:
   reads the first three in one server call. Whether the owner compares those
   at the op as well, and how a node ID finds its node in a window that
   changed without a write, is not decided.
+  Measured on the real phone, with plain dumps about 4 s apart and no
+  input: a map app's home (108 named or clickable nodes, 6 dumps), a saved
+  list of places in it (39 nodes, 4 dumps) and a shopping app's home (44
+  nodes, 6 dumps) never changed, so a node ID checked by its node alone, by
+  its node with its ancestors and the siblings of its row, or by the whole
+  tree stayed valid on every screen at rest. A short swipe on the list moved
+  the bounds of 37 of its 39 nodes, so every check refused them alike. The
+  three checks differ only where one part of a screen moves while the rest
+  stays, and none of these screens did that within the 20 s of the dumps.
 - What a `screen` adapter may reach. It acts on the whole screen of its
   device, and a real phone showed actions that cannot be taken back: a
   map app's "전화" button on a place calls the number outside the `calls`
