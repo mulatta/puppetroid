@@ -170,6 +170,17 @@ from this table raises before any op.
       is round trips: one op and one record where the loop sent 23 for 11
       swipes, each read a screen of nodes. A line the list lacks took
       19.8 s, 16 swipes to the end of 100 lines.
+- [ ] Builds: the record of `screen.scroll` says whether the target came
+      into view. It says `done` either way today, because a scroll that
+      misses still moved the screen, so the audit alone cannot tell a hit
+      from a miss.
+- [ ] Builds: a bound on the swipes of `screen.scroll`, so that the op
+      ends within the owner's wait for a server call. The server rewinds up
+      to 30 swipes and goes forward up to 30, about 76 s at worst on the
+      emulator, past that wait of 60 s: the op would answer `unknown` and
+      the server restart. The same 60 s is the default lease. Lists that
+      scroll sideways are not covered either; the op fixes the vertical
+      direction.
 
 ### Found in the first live tests
 
@@ -245,6 +256,8 @@ asks for; none is built.
   The likely source is the app: Jetpack Compose's `appendInlineContent`
   puts U+FFFD in the text when an inline image has no alternate text. Not
   checked on the phone. A read keeps the character as the app gave it.
+  A check on the phone, a read of that node printed with `ascii()` next
+  to a plain `uiautomator dump` that skips the owner, settles it.
 - **A link is not always what the request names.** A link sent as "an
   address" opened a saved list of places. An agent reads what a link opened
   before it picks the action, here "save the list".
@@ -476,6 +489,14 @@ items is built in puppetroid.
   `click`; the check does not split it. In the check `lease` on the same
   host, a `screen.read` inside a lease, with the server running, took a
   median of 0.027 s, so the start of the server is most of a `nodes` call.
+- [ ] Builds: the MCP adapter closes its event loop when it stops.
+      `Link.close` stops the loop and joins its thread but never closes the
+      loop, and a run of the unit tests under `-X dev` warns of the unclosed
+      loop. A unit test that stops the adapter and finds the loop closed
+      proves it.
+- [ ] Builds: `notifications.act` moves the `version`. It can open an app
+      without the turn and so change the screen, but the count does not
+      move, and an agent's write with an older `seen` passes after it.
 
 ## R5: a screen read in parts
 
@@ -606,6 +627,17 @@ Open questions of the draft:
   server is attached. Keeping it until another party takes the turn, or for
   a few idle seconds, would save that time and leave those services unbound
   for as long.
+- How the operator watches and takes over a device, as `puppetroid attach
+  [device]` with `--view`, `--hold` and `--control` and keys behind a
+  prefix. The video goes through the owner, which starts scrcpy's server
+  for a client whose adb calls a stand-in turns into owner ops, so it is
+  recorded and needs no tunnel to the adb socket. One gap must close
+  first: scrcpy's touches reach the phone over its control socket, not
+  through owner ops, so they do not move the `version`, and an agent's
+  write with an older `seen` would still pass after the operator's hand
+  changed the screen. The owner relays the control socket and counts each
+  touch, or moves the `version` once when a `--control` lease ends. The
+  operator takes this up again once the items above are built.
 - How long a run may hold the turn. Its lease lasts the device's
   `leaseTimeout`, 60 seconds by default, and a script that takes longer
   loses the lease midway.
