@@ -602,8 +602,8 @@ in
                   channel, and one adapter of a device may claim it, or
                   evaluation fails. A claim adds its read requirement to
                   {option}`requires`: `sms = true`, `calls = true`, or
-                  `apps.<package>.notifications = true`. The owner does not
-                  check claims yet.
+                  `apps.<package>.notifications = true`. The owner refuses an
+                  op that acts on a channel to an adapter without its claim.
                 '';
               };
             };
