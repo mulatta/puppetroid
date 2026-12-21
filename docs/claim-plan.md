@@ -20,8 +20,9 @@ would not stop an adapter that does not use the library.
    both read the notifications of com.kakao.talk
 ```
 
-Nothing in this plan is built. Every part that this document describes as
-the owner's, the module's or the contract's behaviour is planned.
+L1 and L2 are built. L3, L4 and L5 are planned, and so is every part of
+them that this document describes as the owner's, the module's or the
+contract's behaviour.
 
 ## Decisions
 
@@ -401,69 +402,70 @@ L2 proves, on the Android 14 emulator, that two adapters read one channel
 and only the claimant acts on it, for each of the three kinds. It does not
 prove anything on the real phone, and it does not cover the screen.
 
-- [ ] Depends on: L1.
-- [ ] Builds: `claim` on `notifications.reply`, `notifications.act`,
+- [x] Depends on: L1.
+- [x] Builds: `claim` on `notifications.reply`, `notifications.act`,
       `sms.send`, `call.answer` and `call.end` in `wire/owner.json`, and
       the field's description in `wire/README.md`, with the sentence on
       the protocol version from [Decisions](#decisions).
-- [ ] Builds: the package map of the companion object, filled by `posted`,
+- [x] Builds: the package map of the companion object, filled by `posted`,
       emptied by `removed` and by a new session.
-- [ ] Builds: the claim check in `admit`, as [The gate](#the-gate)
+- [x] Builds: the claim check in `admit`, as [The gate](#the-gate)
       describes, with the errors of
       [The refusal on the wire](#the-refusal-on-the-wire).
-- [ ] Builds: the field `claim` of `OpRecord`, and its rule in the audit
+- [x] Builds: the field `claim` of `OpRecord`, and its rule in the audit
       section of `docs/design.md`.
-- [ ] Edits: `docs/design.md`, the sections on the socket, the SMS ops and
+- [x] Edits: `docs/design.md`, the sections on the socket, the SMS ops and
       the call ops, to say who may act. The `claims` row loses "evaluation
       only".
-- [ ] Edits: `docs/call-plan.md`, the lines that point to this plan, to
+- [x] Edits: `docs/call-plan.md`, the lines that point to this plan, to
       say that the gate enforces one claimant, and this plan, to mark L1
       and L2 built.
-- [ ] Unit, against the fake companion: an adapter that reads
+- [x] Unit, against the fake companion: an adapter that reads
       `com.example.messenger` without the claim gets the claim error from
       `notifications.reply` and `notifications.act`, and the fake
       companion receives no message for either. The claimant's reply
       reaches it.
-- [ ] Unit: a key that the companion never posted in the current session,
+- [x] Unit: a key that the companion never posted in the current session,
       and a key that it removed, are refused with the second error. A stale
       session answers `session_ended`, and a link that is down answers
       `not_connected`, to the claimant and to the other adapter alike.
-- [ ] Unit: `sms.send`, `call.answer` and `call.end` refuse an adapter with
+- [x] Unit: `sms.send`, `call.answer` and `call.end` refuse an adapter with
       the read requirement and without the claim. `notifications.subscribe`,
       `notifications.ack`, `notifications.media`, `sms.read`,
       `sms.subscribe` and `call.subscribe` still answer it.
-- [ ] Unit: a reload that moves a claim from one adapter to another
+- [x] Unit: a reload that moves a claim from one adapter to another
       applies to the next request of each.
-- [ ] Unit, in `tests/test_wire_owner.py`: each op with `claim` refuses
+- [x] Unit, in `tests/test_wire_owner.py`: each op with `claim` refuses
       its example from a peer that has the role and lacks the claim, and
       answers it from a peer that holds the claim. Each refusal writes one
       record with `claim` and the error. A `claim` value outside the three
       kinds fails the test.
-- [ ] Live, in the VM check `notifications`: a second adapter `reader`
+- [x] Live, in the VM check `notifications`: a second adapter `reader`
       requires the test app's notifications and claims nothing. The test
       app posts one notification. Both adapters receive it. `reader` sends
       `notifications.reply` with the text `reader-reply` and gets the claim
-      error. `test` replies with `claimant-reply` and gets `executed`.
-      Passes when the test app's log holds `claimant-reply` once and
-      `reader-reply` never, and the audit holds one refused record of
+      error. `test` replies with its Korean text `답장 확인` and gets
+      `executed`. Passes when the test app's log holds that reply once and
+      no other, and the audit holds one refused record of
       `adapter:reader` and one executed record of `adapter:test`, both with
       `claim` set to `notifications/<the test app>`.
-- [ ] Live, in the VM check `sms`: `texts` keeps reading and its
+- [x] Live, in the VM check `sms`: `texts` keeps reading and its
       `sms.send` gets `adapter 'texts' holds no claim sms`. Passes when no
       row with the text `puppetroid sent` reaches the phone's store within
       10 seconds, the refused record names `adapter:texts`, and the reply
       through the API of the adapter `sms` is still `executed`. The first
       subtest of the check changes to this scenario, and its read-back of
       a sent row moves to the reply through the API.
-- [ ] Live, in the VM check `calls`: a second adapter `listener` requires
+- [x] Live, in the VM check `calls`: a second adapter `listener` requires
       `calls` and claims nothing. The console places a call. Both adapters
       get `ringing`. `listener`'s `call.answer` gets the claim error, and
       `agent`'s answer gets `executed` and then `active`. `listener`'s
-      `call.end` on the active call gets the claim error. Passes when
-      `agent` sees no `ended` for 5 seconds after that refusal, the call
-      ends with `why` `adapter` after `agent`'s own `call.end`, and the
-      audit holds the two refused records of `adapter:listener`.
-- [ ] Live: every other VM check passes unchanged.
+      `call.end` on the active call gets the claim error. Passes when the
+      call is still off hook and has no `ended` record 5 seconds after
+      that refusal, the call ends with `why` `adapter` after `agent`'s own
+      `call.end`, and the audit holds the two refused records of
+      `adapter:listener`.
+- [x] Live: every other VM check passes unchanged.
 - [ ] Measure: the `ms` of `notifications.reply` records of the claimant
       in the check `notifications`, over 20 replies, first on trunk and
       then on L2. L2 fails when the median grows by more than 10 ms.
