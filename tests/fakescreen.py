@@ -79,8 +79,7 @@ NOTES = hierarchy(
 DUMP = "dumpWindowHierarchy"
 IDLE = "waitForIdle"
 INFOS = "objInfoOfAllInstances"
-EXISTS = "waitForExists"
-GONE = "waitUntilGone"
+EXIST = "exist"
 ATTRIBUTES = {
     "text": "text",
     "description": "content-desc",
@@ -147,13 +146,11 @@ class Screen:
             return self.answers[method]
         if method == INFOS:
             return [info(node) for node in matches(self.dumps[0], params[0])]
-        if method in (EXISTS, GONE):
-            selector, timeout = params
-            while bool(matches(self.dumps[0], selector)) != (method == EXISTS):
-                if timeout == 0 or len(self.dumps) == 1:
-                    return False
+        if method == EXIST:
+            found = bool(matches(self.dumps[0], params[0]))
+            if len(self.dumps) > 1:
                 self.dumps.pop(0)
-            return True
+            return found
         return True
 
     def writes(self) -> list[tuple[str, list[Any]]]:

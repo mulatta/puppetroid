@@ -12,7 +12,7 @@ from unittest import mock
 from credentials import credentials
 from fakescreen import (
     DUMP,
-    EXISTS,
+    EXIST,
     FIELD,
     IDLE,
     INFOS,
@@ -348,6 +348,7 @@ class Read(unittest.TestCase):
 
 class Wait(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(phone, "POLL", 0.01))
         self.empty = hierarchy(element("FrameLayout", FIELD))
         self.title = (Step(text="장보기"),)
 
@@ -357,7 +358,7 @@ class Wait(unittest.TestCase):
         self.assertEqual(waited, Waited(True, find(parse_screen(NOTES), self.title)))
         self.assertEqual(dumps(screen), 1)
 
-    def test_present_waits_on_the_phone_until_a_node_matches(self):
+    def test_present_asks_the_phone_again_until_a_node_matches(self):
         screen = Screen(
             self.empty, self.empty, hierarchy(element("FrameLayout", TITLE))
         )
@@ -365,22 +366,29 @@ class Wait(unittest.TestCase):
         self.assertTrue(waited.met)
         self.assertEqual(texts(waited.nodes or []), ["장보기"])
         self.assertEqual(dumps(screen), 1)
+        self.assertEqual(screen.calls[:3], [(EXIST, [server_selector(self.title)])] * 3)
+
+    def test_present_asks_the_phone_once_a_poll(self):
+        screen = Screen(self.empty)
+        with mock.patch.object(phone, "POLL", 0.05):
+            phone.wait(screen.call, self.title, Until.PRESENT, 0.2)
+        self.assertLessEqual(len(screen.calls), 5)
 
     def test_present_gives_up_at_the_timeout_without_a_read(self):
         screen = Screen(self.empty)
-        for timeout in (0, 3):
-            self.assertEqual(
-                phone.wait(screen.call, self.title, Until.PRESENT, timeout),
-                Waited(False, []),
-            )
         self.assertEqual(
-            screen.calls,
-            [(EXISTS, [server_selector(self.title), ms]) for ms in (0, 3000)],
+            phone.wait(screen.call, self.title, Until.PRESENT, 0), Waited(False, [])
         )
+        self.assertEqual(screen.calls, [(EXIST, [server_selector(self.title)])])
+        self.assertEqual(
+            phone.wait(screen.call, self.title, Until.PRESENT, 0.05),
+            Waited(False, []),
+        )
+        self.assertEqual(dumps(screen), 0)
 
     def test_present_is_met_only_by_nodes_that_the_read_after_it_shows(self):
         screen = Screen(self.empty)
-        screen.answers[EXISTS] = True
+        screen.answers[EXIST] = True
         self.assertEqual(
             phone.wait(screen.call, self.title, Until.PRESENT, 5), Waited(False, [])
         )

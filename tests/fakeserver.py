@@ -1,7 +1,7 @@
 import threading
 from typing import Any
 
-from fakescreen import DUMP, EXISTS, GONE, INFOS, Screen
+from fakescreen import DUMP, EXIST, INFOS, Screen
 
 from puppetroid.adb import PhoneGone
 from puppetroid.model import Finding, Reason
@@ -59,7 +59,7 @@ class FakeServer(Uiautomator):
             raise Unanswered(f"{method} timed out")
         if method in self.answers_error:
             raise MethodFailed("not found")
-        if method in (INFOS, EXISTS, GONE) and method not in self.answers:
+        if method in (INFOS, EXIST) and method not in self.answers:
             return Screen(self.answers[DUMP]).call(method, params, timeout)
         return self.answers.get(method, params)
 

@@ -2,8 +2,7 @@ from typing import Any
 
 from fakescreen import (
     DUMP,
-    EXISTS,
-    GONE,
+    EXIST,
     IDLE,
     INFO,
     INFOS,
@@ -50,7 +49,7 @@ class Ops(OnePhone):
         }
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        reads = (DUMP, IDLE, INFOS, EXISTS, GONE)
+        reads = (DUMP, IDLE, INFOS, EXIST)
         return [call for call in self.phone.calls if call[0] not in reads]
 
 

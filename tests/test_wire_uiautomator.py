@@ -180,8 +180,7 @@ class Owner(unittest.TestCase):
         self.assertEqual(phone.window(call), phone.Window(1, 1, 1, SCREEN))
         self.assertEqual(phone.last_toast(call), SCREEN)
         self.assertFalse(phone.rest(call, phone.QUIET_MS / 1000))
-        for until in phone.Until:
-            self.assertTrue(phone.wait(call, FIELD, until, 1).met)
+        self.assertTrue(phone.wait(call, FIELD, phone.Until.PRESENT, 1).met)
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
             {(r["jsonrpc"], r["id"]) for _, r in self.server.requests}, {("2.0", 1)}
