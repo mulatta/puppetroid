@@ -300,12 +300,35 @@ let
     };
   };
 
+  keepModule = {
+    options.keepApps = mkOption {
+      type = types.listOf (types.strMatching "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*(\\.\\*)?");
+      default = [ ];
+      example = [
+        "com.example.maps"
+        "com.example.shop.*"
+      ];
+      description = ''
+        Third-party apps that {option}`unlistedApps` = `"remove"` leaves on
+        the phone, such as apps that a person installs from the store. A
+        pattern is a package name, or a package name and `.*` for every
+        package under it: `com.example.shop.*` keeps
+        `com.example.shop.app` and not `com.example.shop` or
+        `com.example.shopping`. A pattern never installs or removes an app,
+        and an app under {option}`apps` follows its {option}`state`.
+        Patterns beside {option}`unlistedApps` = `"keep"` fail evaluation.
+        An adapter's `requires` cannot set it.
+      '';
+    };
+  };
+
   device = types.submoduleWith {
     modules = [
       deviceModule
       serialModule
       leaseModule
       mediaModule
+      keepModule
     ];
   };
 
@@ -396,7 +419,9 @@ let
   configFile = (pkgs.formats.json { }).generate "puppetroid-config.json" {
     version = 1;
     companion = if signsCompanion then signedCompanion else null;
-    devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout media; }) cfg.devices;
+    devices = lib.mapAttrs (
+      _: d: deviceJson d // { inherit (d) leaseTimeout media keepApps; }
+    ) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
       inherit (a) device user;
       claims = lib.sort lib.lessThan (lib.unique a.claims);
@@ -628,6 +653,10 @@ in
     ++ lib.mapAttrsToList (name: d: {
       assertion = d.media.maxFileBytes <= d.media.maxTotalBytes;
       message = "puppetroid.devices.${name}.media: maxFileBytes is at most maxTotalBytes.";
+    }) cfg.devices
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.keepApps == [ ] || d.unlistedApps == "remove";
+      message = "puppetroid.devices.${name}.keepApps: unlistedApps is \"keep\", so no unlisted app is removed and the patterns would do nothing. Set unlistedApps = \"remove\" or remove keepApps.";
     }) cfg.devices
     ++ lib.optional cfg.accessPoint.enable {
       assertion = lib.elem cfg.accessPoint.device declared;
