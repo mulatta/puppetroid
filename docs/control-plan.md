@@ -747,13 +747,22 @@ the owner, knows who the agent is. Appium keeps sessions in its server
 because its server is both the layer that takes clients and the driver, and
 its session owns the device; puppetroid has split those layers.
 
-- [ ] Builds: a device option `serverIdle`, seconds, default 0. After an op,
+- [x] Builds: a device option `serverIdle`, seconds, default 0. After an op,
       the owner leaves the server running that long, and the next screen op
       of any party within it skips the start. A lease that takes the turn
       stops a warm server first, so nothing from before the lease reaches it.
       A server whose last call ended `unknown` is never reused. 0 keeps
       today's behavior, for a phone with accessibility services that the
-      server unbinds while it runs.
+      server unbinds while it runs. Measured on the emulator in the `mcp`
+      check, two rounds of each setting, six steps a round: a click step
+      outside a lease took a median of 2.29 and 2.33 s with `serverIdle` 0
+      and 1.42 and 1.40 s with 10, and a `nodes` step 0.53 s against 0.12
+      to 0.13 s. With 0 each round started the server 15 times, once per
+      op; with 10 it started once. The owner's own time for the tap fell
+      from 2.16 to 2.34 s to 1.29 to 1.39 s (one outlier of 1.96 s), and
+      for the read from 0.46 to 0.57 s to 0.05 to 0.10 s. A warm click step
+      is now the owner's tap, its wait for the screen to rest and the read
+      after it, about 50 ms of it the adapter and the MCP client.
 - [x] Builds: the MCP form of a screen. A role (`button`, `textbox`,
       `checkbox`, `switch`, `text`, `image`); a ref only on a node that is
       clickable, long-clickable, checkable or editable and has a size; a

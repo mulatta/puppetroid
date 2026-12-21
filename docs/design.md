@@ -2358,7 +2358,7 @@ property of the warm server. Which ops
 take the turn comes from `spec/owner.qnt`, and a unit test compares that set
 with the ops whose `turn` is `takes` in `contract/owner.json`. The flake check
 `spec` checks every property but the fourth with TLC for two devices, two
-adapters, an operator and an agent per device, in 32940 distinct states. It
+adapters, an operator and an agent per device, in 33728 distinct states. It
 checks the fourth for one device, two adapters and an operator, because the
 check did not end within 10 minutes for two devices.
 `spec/write_turn_test.qnt` shows the traces that break the properties when
