@@ -141,7 +141,7 @@ testers.runNixOSTest {
     shown = {"resourceId": f"{ids}/shown"}
 
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll"}
 
     def show(lines):
         for line in lines:
@@ -186,7 +186,7 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2025-11-25", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start", "scroll"}, listed
         assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
         assert "device.shell" in shell["error"], shell
         _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
@@ -254,6 +254,25 @@ testers.runNixOSTest {
         taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
         assert [r["result"] for r in taps[-2:]] == ["failed: stale", "done"], taps
 
+    with subtest("an agent scrolls the test app to a line below the fold and reads it"):
+        page = {"className": "android.widget.ScrollView"}
+        line = 'TextView text="줄 60"'
+        before = len(calls("adapter:agent"))
+        _, _, _, _, hidden, scrolled, read = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["wait", {**send, "timeout": 20}],
+            ["nodes", {}],
+            ["scroll", {"container": page, "text": "줄 60"}],
+            ["nodes", {}],
+        )
+        assert line not in hidden["text"], hidden["text"]
+        assert (scrolled["isError"], scrolled["text"]) == (False, "in view"), scrolled
+        assert line in read["text"], read["text"]
+        [scroll] = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
+        assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "done"), scroll
+        assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
+
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
             return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Read the screen with nodes first")
@@ -261,7 +280,7 @@ testers.runNixOSTest {
         def ran():
             return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
 
-        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in])
+        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60"])
         took = {}
         for answer in answered:
             if reached(answer) and not answer["isError"]:

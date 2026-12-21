@@ -15,6 +15,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class Type extends Activity implements TextWatcher {
+    private static final int LINES = 100;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,6 +44,12 @@ public final class Type extends Activity implements TextWatcher {
         column.addView(picked);
         column.addView(gap);
         column.addView(end);
+        for (int line = 1; line <= LINES; line++) {
+            TextView item = new TextView(this);
+            item.setText("줄 " + line);
+            item.setMinHeight(48);
+            column.addView(item);
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(column);
         setContentView(scroll);

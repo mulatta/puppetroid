@@ -283,6 +283,27 @@ testers.runNixOSTest {
         last = [r for r in records if r["kind"] == "maintenance"][-1]
         assert (last["peer"], last["op"], last["result"]) == (f"cli:{alice}", "lease.open", "ok"), last
 
+    with subtest("an operator's run scrolls the test app to a line below the fold"):
+        start = ['d.app_start("${testPackage}")', f'assert d(resourceId="{ids}/send").wait(timeout=20)']
+        typed = "\n".join([
+            *start,
+            'page = d(className="android.widget.ScrollView")',
+            'line = d(text="줄 60")',
+            "hidden = line.exists()",
+            'found = page.scroll.to(text="줄 60")',
+            "shown = line.exists()",
+            *start,
+            'print(hidden, found, shown, page.scroll.to(text="줄 999"))',
+            "",
+        ])
+        output = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed))
+        assert output == "False True True False\n", output
+        records = kept()
+        run = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-1]
+        scrolls = [r for r in records if r.get("ref") == f"run:{run['id']}" and r["op"] == "screen.scroll"]
+        assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, "done")] * 2, scrolls
+        assert "줄 60" not in json.dumps(scrolls, ensure_ascii=False), scrolls
+
     with subtest("--direct is refused while the owner runs"):
         for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
             refused = machine.fail(command)
