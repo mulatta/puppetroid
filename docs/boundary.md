@@ -31,6 +31,21 @@ These rules have consequences that the rest of the design follows.
   An accessibility service in an app would outlive the host's control and is
   visible to other apps by name, so the design does not use one.
 
+## The host is the trust base
+
+The host holds both the control of the phone and the policy that limits
+that control. The owner, its config, the gate that decides who may call an
+op, and the audit all run on the host. Whoever controls the host therefore
+controls the phone, whatever the policy says.
+
+Root on the host can reach the adb server's socket and drive the phone
+without the owner. Such use never reaches the audit. Root can also stop the
+owner and rewrite the audit file. The audit detects and traces what goes
+through the owner, and it does not prevent anything. A copy of the journal
+on another host, and the host's own records of root logins and sudo, are
+what show a use of root afterwards. See
+[What the host's operator adds](design.md#what-the-hosts-operator-adds).
+
 ## What the host does not control
 
 Rule 1 cuts both ways. Without root the host cannot close everything, and
