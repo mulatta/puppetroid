@@ -150,6 +150,15 @@ class Transport(Served):
         )
         self.assertEqual(status, 400)
 
+    async def test_a_stopped_adapter_closes_its_event_loop(self):
+        server = await asyncio.to_thread(
+            mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
+        )
+        await asyncio.to_thread(server.shutdown)
+        await asyncio.to_thread(server.close)
+        server.server_close()
+        self.assertTrue(server.mcp.link.loop.is_closed())
+
 
 class Tools(Served):
     async def test_nodes_lists_named_and_actionable_nodes_one_per_line(self):
