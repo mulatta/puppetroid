@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import types
 import unittest
 from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
@@ -284,6 +285,17 @@ class Unavailable(AuditFile):
         self.assertEqual(len(self.logged), 2, self.logged)
         self.assertIn("Is a directory", self.logged[0])
         self.assertIn("again", self.logged[1])
+
+    async def test_a_file_system_without_a_free_block_takes_no_record(self):
+        texts = await self.adapter()
+        phone = await self.up()
+        self.written()
+        full = types.SimpleNamespace(f_bavail=0)
+        with mock.patch.object(audit_module.os, "fstatvfs", lambda fd: full):
+            await self.read(texts, phone)
+            error = await self.refused(texts, "sms.send", address=NUMBER, text=TEXT)
+        self.assertRegex(error, r"^audit unavailable: .*No space left on device")
+        self.assertNotIn("sms.read", [r.get("op") for r in self.kept()])
 
     async def test_the_status_shows_the_audit_unavailable_while_the_file_fails(
         self,

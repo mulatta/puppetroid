@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import hashlib
 import hmac
 import itertools
@@ -699,6 +700,8 @@ class Ledger:
             if new:
                 self._expire(month)
         assert self.fd is not None
+        if os.fstatvfs(self.fd).f_bavail == 0:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         size = os.fstat(self.fd).st_size
         try:
             left = memoryview(data)

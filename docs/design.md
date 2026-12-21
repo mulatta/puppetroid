@@ -2642,9 +2642,10 @@ record that the file takes. Every request writes a record, a refused one
 included, so the record of the first request after the disk has room again
 ends the state. That request is still answered by the state that it met. The
 owner logs one line when the state starts and one when it ends, and each
-device's `status.json` shows the state. On a disk that is almost full, a
-short record can still fit where a longer one did not, so the state can end
-and start again until the last block of the file is full. The periodic
+device's `status.json` shows the state. The file takes no record while its
+file system has no free block, even one that would fit in the free end of
+the file's last block, so a short record cannot end the state on a full disk
+and let an op that acts run without room for its own record. The periodic
 reconcile run and the return to `idleScreen` after a lease are not
 requests, and they still run while the file fails.
 
