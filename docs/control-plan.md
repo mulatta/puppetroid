@@ -69,10 +69,10 @@ R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
 
 ## R1: the contract and the model
 
-Today the ops live in `socket.py` and `audit.py`, and who may call each one is
-spread over checks in their handlers (`bound`, `cli_only`, `listening`,
-`texting`). `wire/` holds contracts for the companion and the uiautomator
-server, not for `owner.sock`.
+Before R1 the ops lived in `socket.py` and `audit.py`, and who may call each
+one was spread over checks in their handlers (`bound`, `cli_only`,
+`listening`, `texting`). `wire/` held contracts for the companion and the
+uiautomator server, not for `owner.sock`.
 
 - [x] Builds: `wire/owner.json`, one entry per op: its arguments and types,
       which peers may call it (adapter, adapter with a `requires` entry, CLI),
