@@ -804,6 +804,15 @@ its session owns the device; puppetroid has split those layers.
       left without a ref are a clickable row with no field of its own under
       no named node, named by the texts inside it. Computing the identities
       of a screen took 5 to 23 ms.
+- [x] Builds: a row's ref through a text inside it. A node that acts and
+      that its identity does not name alone takes the identity of the first
+      text inside it that is named alone and whose tap only the row
+      receives; the owner taps the text, and Android hands the touch to the
+      row. The line still names the row. On the same reads, 62 of the 71
+      nodes that act have a ref, all 15 of the list screen among them, and
+      each keeps its number over all the reads of its screen. Of the 9
+      left, 4 are a second node of the same text and 5 a row with no text
+      inside it. Computing the identities of a screen took up to 25 ms.
 - [x] Builds: a budget and the dialog first. A screen over a budget of
       3000 characters keeps its first 80 % and last 20 % with a line that
       names `nodes within`. browser-use cuts a page at the same number, and
