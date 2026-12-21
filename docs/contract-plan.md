@@ -27,7 +27,7 @@ sends them the other way in the same pieces.
 
 ## C1: companion app and test app
 
-Files: `companion/`, `nix/companion.nix`, `flake.nix`.
+Files: `android/companion/`, `nix/packages/companion.nix`, `flake.nix`.
 
 - [x] Build the APK from Java with `aapt2`, `javac`, and `d8`, without Gradle, on
       `x86_64-linux` and `aarch64-darwin`.
@@ -50,8 +50,9 @@ Files: `companion/`, `nix/companion.nix`, `flake.nix`.
 ## C2: owner
 
 Files: `src/puppetroid/socket.py`, `src/puppetroid/companion.py`,
-`src/puppetroid/owner.py`, `src/puppetroid/model.py`, `src/puppetroid/config.py`,
-`nix/module.nix`, `nix/notifications-test.nix`.
+`src/puppetroid/owner.py`, `src/puppetroid/model.py`,
+`src/puppetroid/config.py`, `nix/modules/default.nix`,
+`nix/checks/vm/notifications.nix`.
 
 - [x] Add the `notifications` device option, with the companion's APK and the
       notification listener as declared state.
@@ -90,7 +91,8 @@ before listeners get it.
 
 Files: `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, a new
 `src/puppetroid/phone.py`, `src/puppetroid/uiautomator.py`,
-`src/puppetroid/adb.py`, `companion/testapp/`, `nix/lease-test.nix`.
+`src/puppetroid/adb.py`, `android/companion/testapp/`,
+`nix/checks/vm/lease.nix`.
 
 - [x] Resolve a selector before a write, so `no_match` and `ambiguous` come
       back before anything is tapped. The owner resolves it from one dump of
@@ -123,8 +125,8 @@ every op without a lease.
 ## C4: adapter users, protocol version, and the adapter package
 
 Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
-`src/puppetroid/adapter/__init__.py`, `nix/module.nix`, `nix/package.nix`,
-`flake.nix`.
+`src/puppetroid/adapter/__init__.py`, `nix/modules/default.nix`,
+`nix/packages/puppetroid.nix`, `flake.nix`.
 
 - [x] Add the adapter option `user` and the group `puppetroid-adapters`, and give
       `owner.sock` to that group.
@@ -146,8 +148,8 @@ Files: `src/puppetroid/socket.py`, `src/puppetroid/config.py`, a new
 
 ## C5: notification fields, removal, and actions without a text
 
-Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
-`nix/notifications-test.nix`.
+Files: `android/companion/`, `src/puppetroid/companion.py`,
+`src/puppetroid/socket.py`, `nix/checks/vm/notifications.nix`.
 
 - [x] Send each message's own extras and the key of its sender, the ID of the
       conversation shortcut, and the number of messages removed for size.
@@ -164,10 +166,11 @@ Files: `companion/`, `src/puppetroid/companion.py`, `src/puppetroid/socket.py`,
 
 ## C5b: media of a message
 
-Files: `companion/`, a new `src/puppetroid/stream.py`,
+Files: `android/companion/`, a new `src/puppetroid/stream.py`,
 `src/puppetroid/companion.py`, `src/puppetroid/owner.py`,
 `src/puppetroid/socket.py`, `src/puppetroid/adapter/__init__.py`,
-`src/puppetroid/config.py`, `nix/module.nix`, `nix/notifications-test.nix`.
+`src/puppetroid/config.py`, `nix/modules/default.nix`,
+`nix/checks/vm/notifications.nix`.
 
 - [x] Add the device options `media.maxFileBytes`, `media.maxTotalBytes`, and
       `media.maxAge`.
