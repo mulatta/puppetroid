@@ -524,7 +524,7 @@ testers.runNixOSTest {
 
         assert machine.succeed(f"findmnt -no FSTYPE {audit}").strip() == "tmpfs"
         machine.fail(f"dd if=/dev/zero of={audit}/zeros bs=4096")
-        machine.wait_until_succeeds(f"puppetroid audit verify >/dev/null; {unavailable}", timeout=60)
+        machine.wait_until_succeeds(f"systemctl reload puppetroid.service; sleep 1; {unavailable}", timeout=60)
         assert "No space left on device" in json.loads(machine.succeed(f"cat {status}"))["auditError"]
 
         replied, refused = replies(), outcomes("refused")
