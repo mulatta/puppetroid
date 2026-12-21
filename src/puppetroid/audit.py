@@ -82,6 +82,7 @@ class OpRecord:
     count: int | None = None
     adb: Sequence[int] | None = None
     run: int | None = None
+    claim: str | None = None
 
 
 @dataclass(frozen=True)

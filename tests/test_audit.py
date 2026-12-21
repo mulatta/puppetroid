@@ -90,6 +90,28 @@ class Records(unittest.TestCase):
         self.assertEqual(set(record["args"]), {"address", "text", "text_len"})
         self.assertEqual(record["args"]["text_len"], len(TEXT))
 
+    def test_an_op_record_names_the_claim_that_the_op_needed(self):
+        refused = "error: adapter 'summary' holds no claim sms"
+        self.audit.record(
+            OpRecord("adapter:summary", "phone", "sms.send", {}, None, refused, 0)
+        )
+        self.audit.record(
+            OpRecord(
+                "adapter:summary",
+                "phone",
+                "sms.send",
+                {},
+                None,
+                refused,
+                0,
+                claim="sms",
+            )
+        )
+        without, named = self.records()
+        self.assertNotIn("claim", without)
+        self.assertEqual((named["result"], named["claim"]), (refused, "sms"))
+        self.assertEqual(list(named)[-1], "claim")
+
     def test_each_kind_has_its_name_and_fields(self):
         self.audit.record(LeaseRecord("adapter:test", "phone", "opened", timeout=30))
         self.audit.record(
