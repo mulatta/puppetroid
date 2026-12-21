@@ -231,7 +231,10 @@ class Tools(Served):
         waits = [r for r in self.recorded.records() if r.get("op") == "screen.wait"]
         self.assertEqual(
             [(r["args"], r["result"]) for r in waits],
-            [({"until": "idle", "timeout": 1}, "ok")] * 2,
+            [
+                ({"until": "idle", "timeout": 1}, "met"),
+                ({"until": "idle", "timeout": 1}, "not met"),
+            ],
         )
 
     async def test_a_write_before_any_read_asks_for_one(self):

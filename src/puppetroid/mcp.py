@@ -114,7 +114,7 @@ def caller(link: Link, agent: Agent, ref: str) -> Call:
                 raise Unread(UNREAD)
             args["seen"] = seen
         result = link.call(op, ref, **args)
-        if op in READS:
+        if op in READS and args.get("until") != "idle":
             agent.seen = result["version"]
         return result
 
@@ -207,14 +207,24 @@ def set_text(call: Call, arguments: Message) -> str:
     return "done"
 
 
-def wait(call: Call, arguments: Message) -> str:
-    exists = _flag(arguments, "exists", True)
+def _timeout(arguments: Message) -> float:
     timeout = arguments.get("timeout", WAIT)
     if not isinstance(timeout, int | float) or isinstance(timeout, bool) or timeout < 0:
         raise Invalid("timeout is not a number of seconds")
+    return timeout
+
+
+def wait(call: Call, arguments: Message) -> str:
+    exists = _flag(arguments, "exists", True)
+    timeout = _timeout(arguments)
     found = selector(arguments, frozenset({"exists", "timeout"}))
     met = Element(call, found).wait(exists=exists, timeout=math.ceil(timeout))
     return "present" if met == exists else "absent"
+
+
+def wait_idle(call: Call, arguments: Message) -> str:
+    rested = Device(call).wait_idle(timeout=_timeout(arguments))
+    return "at rest" if rested else "still changing"
 
 
 def scroll(call: Call, arguments: Message) -> str:
@@ -346,6 +356,16 @@ TOOLS = {
             },
             (),
             wait,
+        ),
+        Tool(
+            "wait_idle",
+            "Wait until the screen comes to rest, when no window has changed"
+            " for a second, and say whether it did before the timeout. A list"
+            " or a web page may draw for seconds after its screen opens. This"
+            " is no read: read with nodes before the next write.",
+            {"timeout": {"type": "number", "minimum": 0, "default": WAIT}},
+            (),
+            wait_idle,
         ),
         Tool(
             "scroll",

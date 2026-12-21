@@ -195,6 +195,10 @@ class Device:
     def last_toast(self) -> str | None:
         return self._call("screen.toast")["text"]
 
+    def wait_idle(self, timeout: float = WAIT) -> bool:
+        waited = self._call("screen.wait", until="idle", timeout=math.ceil(timeout))
+        return waited["met"]
+
 
 async def _open(path: Path, protocol: int) -> Connection:
     try:
