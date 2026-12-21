@@ -62,5 +62,24 @@ class LeaseTimeout(unittest.TestCase):
             parse({"leaseTimeout": 5}, {"leaseTimeout": 5})
 
 
+class CliLeaseTimeout(unittest.TestCase):
+    def test_seconds_with_a_default_of_ten_minutes(self):
+        self.assertEqual(parse({"cliLeaseTimeout": 900}).cli_lease_timeouts, {"p": 900})
+        self.assertEqual(parse({}).cli_lease_timeouts, {"p": 600})
+
+    def test_never_below_the_lease_timeout(self):
+        config = parse({"leaseTimeout": 900, "cliLeaseTimeout": 300})
+        self.assertEqual(config.cli_lease_timeouts, {"p": 900})
+
+    def test_only_a_positive_integer(self):
+        for value in (0, 86401, 1.5, "600", None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                parse({"cliLeaseTimeout": value})
+
+    def test_an_adapter_cannot_require_it(self):
+        with self.assertRaises(ConfigError):
+            parse({}, {"cliLeaseTimeout": 900})
+
+
 if __name__ == "__main__":
     unittest.main()

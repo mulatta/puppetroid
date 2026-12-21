@@ -119,6 +119,18 @@ class Lease(Operated):
             await self.error(alice, "lease.open", device="tablet"),
         )
 
+    async def test_an_operator_may_ask_for_up_to_the_cli_lease_timeout(self):
+        alice = await self.operator()
+        self.assertIn("600 s", await self.error(alice, "lease.open", timeout=601))
+        self.assertEqual(await alice.call("lease.open", timeout=600), {"timeout": 600})
+        [opened] = self.recorded.records("lease")
+        self.assertEqual(opened["timeout"], 600)
+
+    async def test_an_adapter_still_gets_at_most_the_lease_timeout(self):
+        adapter = await self.adapter()
+        self.assertIn("60 s", await self.error(adapter, "lease.open", timeout=61))
+        self.assertEqual(await adapter.call("lease.open", timeout=60), {"timeout": 60})
+
     async def test_an_adapter_names_no_device(self):
         adapter = await self.adapter()
         self.assertIn("CLI", await self.error(adapter, "lease.open", device="phone"))
