@@ -228,7 +228,7 @@ testers.runNixOSTest {
         assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
         assert [r["args"].get("then") for r in made] == [None, "read", None, "read", None, "read", None], made
 
-    with subtest("an ambiguous selector taps nothing and lists its candidates by instance"):
+    with subtest("an ambiguous selector taps nothing and lists its candidates by instance, and a ref taps the second"):
         before = len(calls("adapter:agent"))
         _, _, _, _, refused = agent(
             ["nodes", {}],
@@ -243,6 +243,17 @@ testers.runNixOSTest {
         assert candidates == [f'instance={n}: button "고르기"' for n in range(2)], refused
         made = calls("adapter:agent")[before:]
         assert [(r["op"], r["result"]) for r in made][-1] == ("input.tap", "failed: ambiguous"), made
+        picks = [line for line in rest if line.startswith('button "고르기" [')]
+        second = int(picks[1].split("[", 1)[1].split("]", 1)[0])
+        _, read, tapped, picked = agent(
+            ["nodes", {}],
+            ["click", {"ref": second}],
+            ["wait", {"resourceId": f"{ids}/picked", "text": "second", "timeout": 20}],
+        )
+        assert f'button "고르기" [{second}]' in read["text"], read
+        assert (tapped["isError"], said(tapped), picked["text"]) == (False, "done", "present"), (tapped, picked)
+        [tap] = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"][-1:]
+        assert tap["result"] == "done" and "within" in tap["args"]["selector"], tap
 
     with subtest("while the agent thinks, another adapter's lease opens and closes without waiting, and the agent reads again"):
         start_agent(

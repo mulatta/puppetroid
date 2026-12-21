@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 from unittest import mock
 
-from fakescreen import DUMP, INFO, LONG, NOTES, PACKAGE, SHOP
+from fakescreen import DUMP, INFO, LONG, NOTES, PACKAGE, SHOP, element, hierarchy
 from test_popups import CLOSE, WRITE, cover
 from test_seen import Seen
 
@@ -220,6 +220,82 @@ class Form(Served):
     async def test_a_read_within_a_node_numbers_its_refs_from_one(self):
         _, text = await self.tool("nodes", within={"description": "둘째 줄"})
         self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기" [1]'])
+
+
+class Refs(Served):
+    async def test_a_write_by_ref_acts_on_the_node_of_that_ref(self):
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
+        self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
+        self.assertEqual(
+            await self.tool("long_click", ref=1), (False, f"done. {AT_REST}")
+        )
+        self.assertEqual(self.clicks()[1], ("click", [280, 80, 1000]))
+        self.assertEqual(
+            await self.tool("set_text", ref=3, text="달걀"),
+            (False, f"done. {AT_REST}"),
+        )
+        [typed] = [params for method, params in self.phone.calls if method == "setText"]
+        self.assertEqual(
+            (typed[0]["resourceId"], typed[1]), (f"{PACKAGE}:id/new_item", "달걀")
+        )
+
+    async def test_a_ref_names_a_node_without_a_name_or_a_twin_of_another(self):
+        twins = hierarchy(
+            element(
+                "FrameLayout",
+                *(
+                    element(
+                        "Button",
+                        text="더 보기",
+                        clickable="true",
+                        bounds=f"[0,{top}][320,{top + 48}]",
+                    )
+                    for top in (0, 48)
+                ),
+                bounds="[0,0][320,96]",
+            )
+        )
+        for dump, ref, centre in ((SHOP, 5, [160, 144]), (twins, 2, [160, 72])):
+            with self.subTest(ref=ref):
+                self.phone.answers[DUMP] = dump
+                self.phone.calls.clear()
+                await self.tool("nodes")
+                error, _ = await self.tool("click", ref=ref)
+                self.assertFalse(error)
+                self.assertEqual(self.clicks(), [("click", [*centre, 100])])
+
+    async def test_a_write_shows_new_refs_for_the_next_write(self):
+        await self.tool("nodes")
+        await self.tool("click", ref=1)
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
+        self.assertEqual(self.clicks()[1], ("click", [280, 128, 100]))
+
+    async def test_a_ref_that_the_last_read_lacks_acts_on_nothing(self):
+        await self.tool("nodes", within={"description": "둘째 줄"})
+        for arguments in ({"ref": 2}, {"ref": 0}, {"ref": "1"}, {"ref": 1, **ROW}):
+            with self.subTest(arguments=arguments):
+                error, text = await self.tool("click", **arguments)
+                self.assertTrue(error)
+        error, text = await self.tool("click", ref=2)
+        self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+        self.assertEqual(await self.tool("click", ref=1), (False, f"done. {AT_REST}"))
+        self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
+
+    async def test_refs_of_a_screen_before_a_write_act_on_nothing_after_it(self):
+        await self.tool("nodes")
+        self.phone.fails.add("click")
+        error, _ = await self.tool("click", ref=1)
+        self.assertTrue(error)
+        self.phone.fails.discard("click")
+        self.assertEqual(
+            await self.tool("wait", text="두부", timeout=0), (False, "present")
+        )
+        error, text = await self.tool("click", ref=1)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        self.assertEqual(len(self.clicks()), 1)
 
 
 class Tools(Served):

@@ -2755,8 +2755,8 @@ node around it.
 | Tool | Op |
 | --- | --- |
 | `nodes` | `screen.read` with `all`, shown as lines, see below. `within` reads under a node |
-| `click`, `long_click` | `input.tap` by selector |
-| `set_text` | `input.text`. `text` is what goes in, so the selector names the field by its other keys |
+| `click`, `long_click` | `input.tap`, by `ref` or by selector |
+| `set_text` | `input.text`, by `ref` or by selector. `text` is what goes in, so a selector names the field by its other keys |
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
 | `wait_idle` | `screen.wait` until `idle`, for `timeout` seconds, 10 by default. The answer is `at rest` or `still changing` |
 | `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
@@ -2841,7 +2841,27 @@ order, and from their `parent`:
 - The states are `checked`, `selected` and `disabled`.
 
 A ref numbers each node that acts in one read, from 1, in document order. A
-read within a node numbers its own refs from 1.
+read within a node numbers its own refs from 1. `click`, `long_click` and
+`set_text` take `ref` in place of a selector, and a ref with any key of a
+selector fails. The adapter keeps, for each client, a table from each ref of
+the screen it showed last to a selector that names that node alone on that
+screen, and a write by ref sends that selector. The selector holds the
+node's `text`, `desc`, `res_id` and `class` that are set. When that names
+more than one node, it goes `within` the nearest node above it that has a
+text, a description or a resource ID, and when that still names more than
+one, it takes the node's `index` among the matches. A read within a node
+puts its `within` under the selector, so the selector names the node on the
+whole screen too. The owner then finds the node as it finds any selector
+and acts only on one match, so a ref whose node left the screen fails with
+`no_match` and taps nothing.
+
+A write empties the table before it runs, and the screen it shows fills the
+table anew, so a ref always comes from the screen the agent saw last. A
+write that shows no screen leaves the table empty, and a `wait` after it
+does not fill it, because it shows no node. A ref that the table lacks
+fails with a text that says to read again. The next item of R6 in
+[the control plan](control-plan.md) keeps a ref's number while later reads
+show the same node; it changes only how a read numbers its refs.
 
 A selector that names several nodes fails with `ambiguous`, and the text
 lists each match as such a line without a ref, led by the `instance` that

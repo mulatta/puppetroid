@@ -7,12 +7,13 @@ import socket
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from . import phone
 from .adapter import MAX_REQUEST, SOCKET, Connection, Refused, connect
 from .audit import MAX_REF
 from .script import WAIT, Device, Element, Failed, Selector, Unsupported, _write
@@ -31,7 +32,8 @@ INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes before the first"
     " write: a write acts only on a screen that you read after the last"
     " write. Each write shows the screen after it comes to rest, which counts"
-    " as a read. Name a node by the fields that nodes shows."
+    " as a read. Name the node of a write by its ref, the number in brackets"
+    " on the screen you read last, or by a selector."
 )
 UNREAD = (
     "Read the screen with nodes first. A write acts only on a screen that you"
@@ -48,6 +50,10 @@ UNKNOWN = (
 CLOSED = "The owner closed the known popup {} before this write, which did not run."
 UNREAD_AFTER = (
     "The screen after {} was not read. Read it with nodes before the next write."
+)
+NO_REF = (
+    "The screen you read last has no ref {}. Read it with nodes, and name a"
+    " node by a ref that it shows."
 )
 TOO_LARGE = (
     "The screen after {} is too large for one answer. Read it with nodes within"
@@ -115,32 +121,45 @@ class Link:
 @dataclass
 class Agent:
     seen: int | None = None
-
-
-def caller(link: Link, agent: Agent, ref: str) -> Call:
-    def call(op: str, **args: Any) -> Any:
-        if op in WRITES:
-            seen, agent.seen = agent.seen, None
-            if seen is None:
-                raise Unread(UNREAD)
-            args |= {"seen": seen, "then": "read"}
-        result = link.call(op, ref, **args)
-        if op in READS and args.get("until") != "idle":
-            agent.seen = result["version"]
-        if "screen" in result:
-            agent.seen = result["screen"]["version"]
-        return result
-
-    return call
+    refs: dict[int, Selector] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
-class Shown:
-    lines: list[str]
-    places: list[int]
+class Caller:
+    link: Link
+    agent: Agent
+    record: str
 
-    def text(self) -> str:
-        return "\n".join(self.lines) if self.lines else "no node"
+    def __call__(self, op: str, **args: Any) -> Any:
+        agent = self.agent
+        if op in WRITES:
+            seen, agent.seen, agent.refs = agent.seen, None, {}
+            if seen is None:
+                raise Unread(UNREAD)
+            args |= {"seen": seen, "then": "read"}
+        result = self.link.call(op, self.record, **args)
+        if op in READS and args.get("until") != "idle":
+            agent.seen = result["version"]
+        if op == "screen.read":
+            agent.refs = refs(result["nodes"], args.get("within"))
+        if "screen" in result:
+            agent.seen = result["screen"]["version"]
+            agent.refs = refs(result["screen"]["nodes"], None)
+        return result
+
+    def node(self, arguments: Message, own: frozenset[str]) -> Selector:
+        if "ref" not in arguments:
+            return selector(arguments, own)
+        if arguments.keys() - own - {"ref"}:
+            raise Invalid("give a ref or a selector, not both")
+        ref = arguments["ref"]
+        if not isinstance(ref, int) or isinstance(ref, bool):
+            raise Invalid("ref is not a whole number")
+        if self.agent.seen is None:
+            raise Unread(UNREAD)
+        if ref not in self.agent.refs:
+            raise Invalid(NO_REF.format(ref))
+        return self.agent.refs[ref]
 
 
 def _name(node: Message) -> str:
@@ -193,8 +212,69 @@ def _line(node: Message, acts: bool, name: str, ref: int | None) -> str:
     return " ".join(parts)
 
 
-def show(nodes: list[Message]) -> Shown:
-    acts = [_acts(node) for node in nodes]
+def number(nodes: list[Message]) -> list[int]:
+    return [place for place, node in enumerate(nodes) if _acts(node)]
+
+
+def _step(node: phone.Node) -> Selector:
+    values = {
+        "text": node.text,
+        "desc": node.desc,
+        "res_id": node.res_id,
+        "class": node.class_name,
+    }
+    return {key: value for key, value in values.items() if value}
+
+
+def _target(screen: list[phone.Node], place: int) -> Selector:
+    node = screen[place]
+    own = _step(node)
+    above = node.parent
+    while above is not None and not _step(screen[above]).keys() - {"class"}:
+        above = screen[above].parent
+    tried = [own] if above is None else [own, own | {"within": _step(screen[above])}]
+    for wanted in tried:
+        if len(phone.find(screen, phone.parse_selector(wanted, "ref"))) == 1:
+            return wanted
+    matches = phone.find(screen, phone.parse_selector(own, "ref"))
+    return own | {"index": next(at for at, m in enumerate(matches) if m is node)}
+
+
+def _under(wanted: Selector, scope: Selector | None) -> Selector:
+    if scope is None:
+        return wanted
+    inner = wanted.get("within")
+    return wanted | {"within": scope if inner is None else _under(inner, scope)}
+
+
+def refs(nodes: list[Message], scope: Selector | None) -> dict[int, Selector]:
+    screen = [
+        phone.Node(
+            text=node["text"],
+            desc=node["desc"],
+            res_id=node["res_id"],
+            class_name=node["class"],
+            package="",
+            bounds=tuple(node["bounds"]),
+            clickable=node["clickable"],
+            long_clickable=node["long_clickable"],
+            enabled=node["enabled"],
+            checkable=node["checkable"],
+            checked=node["checked"],
+            selected=node["selected"],
+            parent=node["parent"],
+        )
+        for node in nodes
+    ]
+    return {
+        ref: _under(_target(screen, place), scope)
+        for ref, place in enumerate(number(nodes), 1)
+    }
+
+
+def show(nodes: list[Message]) -> str:
+    numbered = {place: ref for ref, place in enumerate(number(nodes), 1)}
+    acts = [place in numbered for place in range(len(nodes))]
     names = [_name(node) if _sized(node) else "" for node in nodes]
     holders: list[int | None] = []
     for node in nodes:
@@ -205,16 +285,14 @@ def show(nodes: list[Message]) -> Shown:
         if holder is not None and not acts[place] and names[place]:
             inner[holder].append(names[place])
     lines: list[str] = []
-    places: list[int] = []
     for place, node in enumerate(nodes):
         name, holder = names[place], holders[place]
         if acts[place]:
-            places.append(place)
             label = name or " ".join(inner[place])
-            lines.append(_line(node, True, label, len(places)))
+            lines.append(_line(node, True, label, numbered[place]))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
             lines.append(_line(node, False, name, None))
-    return Shown(lines, places)
+    return "\n".join(lines) if lines else "no node"
 
 
 def _flag(arguments: Message, name: str, default: bool) -> bool:
@@ -248,7 +326,7 @@ def after(result: Message, event: str = "it") -> str:
         unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
         return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
-    return f"The screen after {event}, {state}:\n{show(screen['nodes']).text()}"
+    return f"The screen after {event}, {state}:\n{show(screen['nodes'])}"
 
 
 def nodes(call: Call, arguments: Message) -> str:
@@ -259,23 +337,23 @@ def nodes(call: Call, arguments: Message) -> str:
         found = Device(call).nodes(all=True)
     else:
         found = Element(call, selector(within, frozenset())).nodes(all=True)
-    return show(found).text()
+    return show(found)
 
 
-def click(call: Call, arguments: Message) -> str:
-    tapped = _write(call, "input.tap", selector=selector(arguments, frozenset()))
-    return f"done. {after(tapped)}"
+def click(call: Caller, arguments: Message) -> str:
+    found = call.node(arguments, frozenset())
+    return f"done. {after(_write(call, 'input.tap', selector=found))}"
 
 
-def long_click(call: Call, arguments: Message) -> str:
-    found = selector(arguments, frozenset())
+def long_click(call: Caller, arguments: Message) -> str:
+    found = call.node(arguments, frozenset())
     tapped = _write(call, "input.tap", selector=found, long=True)
     return f"done. {after(tapped)}"
 
 
-def set_text(call: Call, arguments: Message) -> str:
+def set_text(call: Caller, arguments: Message) -> str:
     text = _string(arguments, "text")
-    found = selector(arguments, frozenset({"text"}))
+    found = call.node(arguments, frozenset({"text"}))
     return f"done. {after(_write(call, 'input.text', selector=found, text=text))}"
 
 
@@ -359,13 +437,21 @@ SELECTOR: Message = {
 }
 
 
+REF: Message = {
+    "type": "integer",
+    "minimum": 1,
+    "description": "the number in brackets of a node on the screen you read"
+    " last, in place of a selector",
+}
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
     description: str
     properties: Message
     required: tuple[str, ...]
-    run: Callable[[Call, Message], str]
+    run: Callable[[Caller, Message], str]
 
     def listed(self) -> Message:
         schema: Message = {
@@ -393,26 +479,37 @@ TOOLS = {
             " its states, and a line for each text or image outside such a"
             " node. A button without a name of its own is named by the texts"
             " inside it. hint names a node that has no name by its resource ID."
-            " Each write needs a read after the last write, and each write"
-            " shows the screen after it in these lines.",
+            " The number is the node's ref, which click, long_click and"
+            " set_text take, until the next read or write. Each write needs a"
+            " read after the last write, and each write shows the screen after"
+            " it in these lines.",
             {"within": SELECTOR["within"]},
             (),
             nodes,
         ),
-        Tool("click", "Tap the one node that the selector names.", SELECTOR, (), click),
+        Tool(
+            "click",
+            "Tap the node of ref, or the one node that the selector names.",
+            {"ref": REF, **SELECTOR},
+            (),
+            click,
+        ),
         Tool(
             "long_click",
-            "Press the one node that the selector names for a second.",
-            SELECTOR,
+            "Press the node of ref, or the one node that the selector names, for"
+            " a second.",
+            {"ref": REF, **SELECTOR},
             (),
             long_click,
         ),
         Tool(
             "set_text",
-            "Replace the content of the one field that the selector names. Name"
-            " the field by resourceId, description, className, instance or"
-            " within, since text is what goes in.",
+            "Replace the content of the field of ref, or of the one field that"
+            " the selector names. A selector names the field by resourceId,"
+            " description, className, instance or within, since text is what"
+            " goes in.",
             {
+                "ref": REF,
                 **{key: value for key, value in SELECTOR.items() if key != "text"},
                 "text": {"type": "string", "description": "the text to put in"},
             },
@@ -563,11 +660,11 @@ class Mcp:
                 if not isinstance(arguments, dict):
                     return _error(id, -32602, "arguments is not an object")
                 ref = f"{client}:{json.dumps(id)}"[:MAX_REF]
-                call = caller(self.link, self.agents[client], ref)
+                call = Caller(self.link, self.agents[client], ref)
                 return _result(id, self.call(tool, call, arguments))
         return _error(id, -32601, f"no method {method!r}")
 
-    def call(self, tool: Tool, call: Call, arguments: Message) -> Message:
+    def call(self, tool: Tool, call: Caller, arguments: Message) -> Message:
         try:
             text, error = tool.run(call, arguments), False
         except Failed as e:
