@@ -1262,8 +1262,10 @@ inside `within` takes one of several containers.
 `input.tap` and `input.text` write to the one node that their selector names.
 A selector that matches no node fails the op with the reason `no_match`. A
 selector that matches several nodes and has no `index` fails it with
-`ambiguous`, and the result lists the matches as `nodes`. Nothing is tapped or
-typed in either case.
+`ambiguous`, and the result lists the matches as `nodes`. A selector whose one
+match has `enabled` false fails it with `disabled`, and the result lists that
+node as `nodes`: Android takes a touch on such a node, and the app ignores it.
+Nothing is tapped or typed in any of these cases.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -1318,9 +1320,10 @@ answers null unless a toast shows during that one op. It gives the last
 toast, not a new one, so a script that wants the toast of one tap reads
 before and after it.
 
-`screen.wait` replaces a fixed sleep after a write. The owner reads the screen
-every half second until the condition holds and answers once, so no event
-stream crosses the socket. A `timeout` of 0 reads the screen once.
+`screen.wait` replaces a fixed sleep after a write. The server waits on the
+phone and answers once, so no event stream crosses the socket. It looks for
+the node about once a second. When `present` holds, the owner reads the screen
+once for `nodes`. A `timeout` of 0 looks once.
 
 With `until` `idle`, the wait ends when the screen comes to rest: no window,
 the status bar and the keyboard included, has changed its content for one
@@ -1343,6 +1346,7 @@ A write has one of three outcomes, the same three as a reply:
 | --- | --- |
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
+| `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
 | `stale` | A write with `seen` met a device on which another write ran since that version. `version` is the current one |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
@@ -1360,18 +1364,25 @@ A read that gets no answer is an error too. After that error, and after
 The owner never repeats an op. An adapter must not repeat a write whose
 outcome is `unknown` before it has read the screen again.
 
-The owner decides itself which nodes a selector matches. For every op that
-takes a selector it asks the server for one dump of the window in front and
-matches the selector against that dump. A read, a wait, and a write therefore
-agree on what a selector means, and `ambiguous` lists the nodes of the dump
-that refused the write. The calls that follow were chosen for what their
-answer says:
+A read matches its selector in the owner, against one dump of the window in
+front. A write and a wait let the server search that window. The server's
+search and its dump walk the same visible nodes in the same document order,
+so a read, a wait, and a write agree on what a selector means. The calls that
+follow were chosen for what their answer says:
 
-- A tap is a touch at the centre of the resolved node, sent right after the
-  dump. The server's own click by selector answers whether an accessibility
-  event followed within half a second, not whether the touch was injected, so
-  its answer cannot tell `done` from `failed`.
-- Before the dump of a tap by selector, the owner calls the server's
+- A write first asks the server's `objInfoOfAllInstances` for every match.
+  One match that is enabled is tapped at the centre of its visible bounds, and
+  no match fails with `no_match`. Anything else goes to a dump, where the owner
+  resolves the selector as a read does, so `ambiguous` and `disabled` list
+  nodes with every field of `screen.read`. The server's answer cannot name
+  them: it has no resource ID, and for a selector with `within` its entry for
+  each container is the first match under that container. With one match, that
+  entry is null when the match lies under a later container, and the dump
+  finds it.
+- A tap is a touch at that centre. The server's own click by selector answers
+  whether an accessibility event followed within half a second, not whether
+  the touch was injected, so its answer cannot tell `done` from `failed`.
+- Before a tap by selector looks for its node, the owner calls the server's
   `waitForIdle` with a limit of 2 seconds. The call returns when no
   accessibility event has come for half a second. Without it, a tap right
   after `app.start` missed its node in most runs of the `lease` check on a
@@ -1418,8 +1429,10 @@ answer says:
   0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
   one. The owner waits 60 seconds for the answer, as for every call, so a
   search of about 48 swipes or more answers `unknown` there.
-- A wait does not use the server's wait. That one searches every window for
-  some selectors and only the window in front for others.
+- A wait uses the server's `waitForExists` or `waitUntilGone` and names an
+  instance on the last step of its selector, as a text does. With an instance
+  the server searches only the window in front. Without one, it searches every
+  window for a selector of one step.
 - An app starts over adb, not through the server. The owner asks the package
   manager for the launcher activity of the package and starts that activity
   by name with `am start -W`, in a cleared task, so the app shows its first
@@ -3111,7 +3124,7 @@ place that says where commands go.
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
-| The numbers of the phone ops | A long press holds for 1 second, a wait reads the screen every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
+| The numbers of the phone ops | A long press holds for 1 second, a wait looks for its node about once a second, as the server does, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
 | The package of a node | A selector can match on `package`, and a node in a result does not say its package. An adapter that reads a dialog of another app in front cannot tell. Add the field when an adapter needs it |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |

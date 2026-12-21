@@ -214,7 +214,7 @@ before any op.
 The operator drove a shopping app, a map app's search and directions, and
 a booking in a map app's web view through `puppetroid run` on the real
 phone, while watching through scrcpy. Each finding names the change it
-asks for; none is built.
+asks for.
 
 - **A web view draws for seconds.** The first read of a booking screen, a
   web view, missed most of it, and a full read right after showed more.
@@ -232,7 +232,9 @@ asks for; none is built.
 - **A tap on a disabled node succeeds.** A day that the calendar marked as
   not bookable, `enabled` false, answered `done` and changed nothing. The
   owner refuses a tap on a node whose `enabled` is false, as it refuses an
-  ambiguous selector, and names the node.
+  ambiguous selector, and names the node. Built: a tap, a long tap and a
+  text by selector on such a node fail with `disabled` and list the node
+  as `nodes`.
 - **A web view does not report what is selected.** After a day, a time and
   a menu were chosen, which the operator saw on the screen, no node had
   `selected` or `checked`. A script cannot read back a choice in a web
@@ -321,6 +323,11 @@ is what a tap by selector can lose.
 | `executeShellCommand` | refuse | it goes around `device.shell` and its record |
 | `getClipboard`, `setClipboard` | refuse | the clipboard can hold a secret |
 | the watchers | refuse; see below | |
+
+Built: a write asks `objInfoOfAllInstances` for its node and reads the dump
+only when the server finds no single enabled match, and `screen.wait` waits
+through `waitForExists` and `waitUntilGone`. [Phone ops](design.md#phone-ops)
+says why the dump stays for `ambiguous` and `disabled`.
 
 ### Known popups
 
