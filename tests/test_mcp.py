@@ -3,13 +3,15 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import unittest
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from typing import Any
 from unittest import mock
 
-from fakescreen import INFO, PACKAGE
+from fakescreen import DUMP, INFO, LONG, NOTES, PACKAGE, SHOP
 from test_popups import CLOSE, WRITE, cover
 from test_seen import Seen
 
@@ -23,14 +25,31 @@ CLIENTS = {
     "bob": hashlib.sha256(OTHER.encode()).digest(),
 }
 LINES = [
-    'TextView text="장보기" resourceId="org.example.notes:id/title"',
-    'LinearLayout description="첫째 줄" resourceId="org.example.notes:id/row"',
-    'TextView text="우유"',
-    'Button text="지우기" clickable',
-    'LinearLayout description="둘째 줄" resourceId="org.example.notes:id/row"',
-    'TextView text="두부"',
-    'Button text="지우기" clickable',
-    'EditText resourceId="org.example.notes:id/new_item" clickable long-clickable',
+    'text "장보기"',
+    'text "첫째 줄"',
+    'text "우유"',
+    'button "지우기" [1]',
+    'text "둘째 줄"',
+    'text "두부"',
+    'button "지우기" [2]',
+    "textbox [3] hint=new_item",
+]
+SHOP_LINES = [
+    'text "가게"',
+    'button "장바구니" [1]',
+    'text "3"',
+    "button [2] hint=menu",
+    'button "찾기" [3]',
+    "textbox [4] hint=query",
+    'button "사과 한 상자 12,000원" [5]',
+    'button "찜" [6]',
+    'checkbox "무료 배송만" [7]',
+    'switch "알림" [8] checked',
+    'button "홈" [9] selected',
+    'button "주문" [10]',
+    'button "결제" [11] disabled',
+    f'text "{LONG[:79]}…"',
+    'image "오늘의 할인"',
 ]
 ROW = {"text": "우유"}
 TOOLS = {
@@ -167,19 +186,43 @@ class Transport(Served):
         self.assertTrue(server.mcp.link.loop.is_closed())
 
 
-class Tools(Served):
-    async def test_nodes_lists_named_and_actionable_nodes_one_per_line(self):
+def visible_names(dump: str) -> list[str]:
+    names = []
+    for node in ET.fromstring(dump).iter("node"):
+        left, top, right, bottom = map(
+            int, re.findall(r"-?\d+", node.get("bounds", ""))
+        )
+        if right > left and bottom > top:
+            names += [
+                node.get(key) for key in ("text", "content-desc") if node.get(key)
+            ]
+    return names
+
+
+class Form(Served):
+    async def test_nodes_shows_a_role_a_name_a_ref_on_what_acts_and_states(self):
         error, text = await self.tool("nodes")
         self.assertFalse(error)
         self.assertEqual(text.splitlines(), LINES)
-        error, text = await self.tool("nodes", bounds=True)
-        self.assertEqual(
-            text.splitlines()[0],
-            f"{LINES[0]} [0,24,320,56]",
-        )
-        error, text = await self.tool("nodes", within={"description": "둘째 줄"})
-        self.assertEqual(text.splitlines(), LINES[5:7])
+        self.phone.answers[DUMP] = SHOP
+        error, text = await self.tool("nodes")
+        self.assertFalse(error)
+        self.assertEqual(text.splitlines(), SHOP_LINES)
 
+    async def test_no_visible_name_is_lost(self):
+        for dump in (NOTES, SHOP):
+            self.phone.answers[DUMP] = dump
+            _, text = await self.tool("nodes")
+            for name in visible_names(dump):
+                with self.subTest(name=name):
+                    self.assertIn(name[:79], text)
+
+    async def test_a_read_within_a_node_numbers_its_refs_from_one(self):
+        _, text = await self.tool("nodes", within={"description": "둘째 줄"})
+        self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기" [1]'])
+
+
+class Tools(Served):
     async def test_each_tool_call_is_one_record_of_the_adapter_with_its_id(self):
         done = (False, f"done. {AT_REST}")
         await self.tool("nodes")
@@ -352,14 +395,10 @@ class Tools(Served):
         candidates = [c for c in text.splitlines() if c.startswith("instance=")]
         self.assertEqual(len(candidates), 2)
         self.assertTrue(text.endswith(AT_REST), text)
-        for instance, candidate in enumerate(candidates):
-            self.assertTrue(
-                candidate.startswith(
-                    f'instance={instance}: Button text="지우기" clickable ['
-                ),
-                candidate,
-            )
-        self.assertNotEqual(*(c.rsplit(" ", 1)[1] for c in candidates))
+        self.assertEqual(
+            candidates,
+            ['instance=0: button "지우기"', 'instance=1: button "지우기"'],
+        )
         self.assertEqual(
             await self.tool("click", text="지우기", instance=1),
             (False, f"done. {AT_REST}"),

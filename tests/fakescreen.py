@@ -77,6 +77,97 @@ NOTES = hierarchy(
         bounds="[0,0][320,480]",
     )
 )
+SHOP_ID = "org.example.shop:id"
+LONG = "오늘 들어온 과일과 채소를 한 상자에 담아 문 앞까지 보내 드립니다. " * 3
+SHOP = hierarchy(
+    element(
+        "FrameLayout",
+        element("TextView", text="가게", bounds="[0,0][200,48]"),
+        element(
+            "ImageButton",
+            element("TextView", text="3", bounds="[300,0][320,16]"),
+            content_desc="장바구니",
+            clickable="true",
+            resource_id=f"{SHOP_ID}/cart",
+            bounds="[272,0][320,48]",
+        ),
+        element(
+            "ImageButton",
+            clickable="true",
+            resource_id=f"{SHOP_ID}/menu",
+            bounds="[224,0][272,48]",
+        ),
+        element(
+            "Button",
+            element("TextView", text="찾기", bounds="[0,48][60,96]"),
+            content_desc="찾기",
+            clickable="true",
+            bounds="[0,48][60,96]",
+        ),
+        element(
+            "EditText",
+            clickable="true",
+            long_clickable="true",
+            resource_id=f"{SHOP_ID}/query",
+            bounds="[60,48][320,96]",
+        ),
+        element(
+            "LinearLayout",
+            element("ImageView", bounds="[0,96][96,192]"),
+            element("TextView", text="사과 한 상자", bounds="[96,96][272,144]"),
+            element("TextView", text="12,000원", bounds="[96,144][272,192]"),
+            element(
+                "ImageButton",
+                content_desc="찜",
+                clickable="true",
+                bounds="[272,96][320,144]",
+            ),
+            clickable="true",
+            bounds="[0,96][320,192]",
+        ),
+        element(
+            "CheckBox",
+            text="무료 배송만",
+            clickable="true",
+            checkable="true",
+            bounds="[0,192][160,240]",
+        ),
+        element(
+            "Switch",
+            text="알림",
+            clickable="true",
+            checkable="true",
+            checked="true",
+            bounds="[160,192][320,240]",
+        ),
+        element(
+            "LinearLayout",
+            element(
+                "TextView",
+                text="홈",
+                clickable="true",
+                selected="true",
+                bounds="[0,240][160,288]",
+            ),
+            element(
+                "TextView", text="주문", clickable="true", bounds="[160,240][320,288]"
+            ),
+            bounds="[0,240][320,288]",
+        ),
+        element(
+            "Button",
+            text="결제",
+            clickable="true",
+            enabled="false",
+            bounds="[0,288][320,336]",
+        ),
+        element("TextView", text=LONG, bounds="[0,336][320,400]"),
+        element("ImageView", content_desc="오늘의 할인", bounds="[0,400][320,480]"),
+        element("Button", text="숨은 단추", clickable="true"),
+        element("View", resource_id=f"{SHOP_ID}/gap", bounds="[0,480][320,640]"),
+        bounds="[0,0][320,640]",
+    )
+)
 DUMP = "dumpWindowHierarchy"
 IDLE = "waitForIdle"
 INFOS = "objInfoOfAllInstances"

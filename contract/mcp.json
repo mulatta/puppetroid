@@ -2,14 +2,10 @@
   "tools": [
     {
       "name": "nodes",
-      "description": "Read the window in front: one line for each node that has a text, a description or a resource ID, or that can be clicked, edited or checked, in document order. Each write needs a read after the last write, and each write shows the screen after it in these lines. Bounds are for your information only: there is no tap by point.",
+      "description": "Read the window in front, in document order: a line for each node that can be tapped, edited or checked, with its role (button, textbox, checkbox or switch), its name, a number in brackets and its states, and a line for each text or image outside such a node. A button without a name of its own is named by the texts inside it. hint names a node that has no name by its resource ID. Each write needs a read after the last write, and each write shows the screen after it in these lines.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "bounds": {
-            "type": "boolean",
-            "description": "add each node's bounds in pixels"
-          },
           "within": {
             "type": "object",
             "description": "a selector, with the same fields, of a node that holds this one"

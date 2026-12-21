@@ -5,6 +5,7 @@ import json
 import math
 import socket
 import threading
+from collections import defaultdict
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -25,6 +26,7 @@ WRITES = frozenset(
 )
 READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
+NAME = 80
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes before the first"
     " write: a write acts only on a screen that you read after the last"
@@ -132,36 +134,87 @@ def caller(link: Link, agent: Agent, ref: str) -> Call:
     return call
 
 
-def line(node: Message, bounds: bool) -> str | None:
-    named = node["text"] or node["desc"] or node["res_id"]
-    acts = (
+@dataclass(frozen=True)
+class Shown:
+    lines: list[str]
+    places: list[int]
+
+    def text(self) -> str:
+        return "\n".join(self.lines) if self.lines else "no node"
+
+
+def _name(node: Message) -> str:
+    return " ".join(dict.fromkeys(v for v in (node["text"], node["desc"]) if v))
+
+
+def _sized(node: Message) -> bool:
+    left, top, right, bottom = node["bounds"]
+    return right > left and bottom > top
+
+
+def _acts(node: Message) -> bool:
+    return _sized(node) and (
         node["clickable"]
         or node["long_clickable"]
-        or node["checked"]
+        or node["checkable"]
         or node["class"].endswith("EditText")
     )
-    if not (named or acts):
-        return None
-    parts = [node["class"].rsplit(".", 1)[-1]]
-    for key, field in (
-        ("text", "text"),
-        ("description", "desc"),
-        ("resourceId", "res_id"),
-    ):
-        if node[field]:
-            parts.append(f"{key}={json.dumps(node[field], ensure_ascii=False)}")
-    for flag, on in (
-        ("clickable", node["clickable"]),
-        ("long-clickable", node["long_clickable"]),
+
+
+def _role(node: Message, acts: bool) -> str:
+    kind = node["class"].rsplit(".", 1)[-1]
+    if kind.endswith("EditText"):
+        return "textbox"
+    if "Switch" in kind:
+        return "switch"
+    if node["checkable"]:
+        return "checkbox"
+    if acts:
+        return "button"
+    return "image" if kind.endswith("ImageView") else "text"
+
+
+def _line(node: Message, acts: bool, name: str, ref: int | None) -> str:
+    parts = [_role(node, acts)]
+    if name:
+        cut = name if len(name) <= NAME else f"{name[: NAME - 1]}…"
+        parts.append(json.dumps(cut, ensure_ascii=False))
+    if ref is not None:
+        parts.append(f"[{ref}]")
+    if not name and node["res_id"]:
+        parts.append(f"hint={node['res_id'].rsplit('/', 1)[-1]}")
+    for state, on in (
         ("checked", node["checked"]),
         ("selected", node["selected"]),
         ("disabled", not node["enabled"]),
     ):
         if on:
-            parts.append(flag)
-    if bounds:
-        parts.append(f"[{','.join(str(edge) for edge in node['bounds'])}]")
+            parts.append(state)
     return " ".join(parts)
+
+
+def show(nodes: list[Message]) -> Shown:
+    acts = [_acts(node) for node in nodes]
+    names = [_name(node) if _sized(node) else "" for node in nodes]
+    holders: list[int | None] = []
+    for node in nodes:
+        parent = node["parent"]
+        holders.append(parent if parent is None or acts[parent] else holders[parent])
+    inner: dict[int, list[str]] = defaultdict(list)
+    for place, holder in enumerate(holders):
+        if holder is not None and not acts[place] and names[place]:
+            inner[holder].append(names[place])
+    lines: list[str] = []
+    places: list[int] = []
+    for place, node in enumerate(nodes):
+        name, holder = names[place], holders[place]
+        if acts[place]:
+            places.append(place)
+            label = name or " ".join(inner[place])
+            lines.append(_line(node, True, label, len(places)))
+        elif name and (holder is None or (names[holder] and name not in names[holder])):
+            lines.append(_line(node, False, name, None))
+    return Shown(lines, places)
 
 
 def _flag(arguments: Message, name: str, default: bool) -> bool:
@@ -189,22 +242,16 @@ def selector(arguments: Message, own: frozenset[str]) -> Selector:
         raise Invalid(str(e)) from None
 
 
-def lines(found: list[Message], bounds: bool) -> str:
-    shown = [text for node in found if (text := line(node, bounds)) is not None]
-    return "\n".join(shown) if shown else "no node"
-
-
 def after(result: Message, event: str = "it") -> str:
     screen = result.get("screen")
     if screen is None:
         unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
         return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
-    return f"The screen after {event}, {state}:\n{lines(screen['nodes'], False)}"
+    return f"The screen after {event}, {state}:\n{show(screen['nodes']).text()}"
 
 
 def nodes(call: Call, arguments: Message) -> str:
-    bounds = _flag(arguments, "bounds", False)
     within = arguments.get("within")
     if within is not None and not isinstance(within, dict):
         raise Invalid("within is not a selector")
@@ -212,7 +259,7 @@ def nodes(call: Call, arguments: Message) -> str:
         found = Device(call).nodes(all=True)
     else:
         found = Element(call, selector(within, frozenset())).nodes(all=True)
-    return lines(found, bounds)
+    return show(found).text()
 
 
 def click(call: Call, arguments: Message) -> str:
@@ -340,19 +387,15 @@ TOOLS = {
     for tool in (
         Tool(
             "nodes",
-            "Read the window in front: one line for each node that has a text, a"
-            " description or a resource ID, or that can be clicked, edited or"
-            " checked, in document order. Each write needs a read after the"
-            " last write, and each write shows the screen after it in these"
-            " lines. Bounds are for your information only: there is no tap by"
-            " point.",
-            {
-                "bounds": {
-                    "type": "boolean",
-                    "description": "add each node's bounds in pixels",
-                },
-                "within": SELECTOR["within"],
-            },
+            "Read the window in front, in document order: a line for each node"
+            " that can be tapped, edited or checked, with its role (button,"
+            " textbox, checkbox or switch), its name, a number in brackets and"
+            " its states, and a line for each text or image outside such a"
+            " node. A button without a name of its own is named by the texts"
+            " inside it. hint names a node that has no name by its resource ID."
+            " Each write needs a read after the last write, and each write"
+            " shows the screen after it in these lines.",
+            {"within": SELECTOR["within"]},
             (),
             nodes,
         ),
@@ -462,7 +505,7 @@ def _failure(e: Failed) -> str:
     if e.reason == "ambiguous":
         found = e.result.get("nodes", [])
         candidates = (
-            f"instance={instance}: {line(node, True) or node['class']}"
+            f"instance={instance}: {_line(node, _acts(node), _name(node), None)}"
             for instance, node in enumerate(found)
         )
         head = (

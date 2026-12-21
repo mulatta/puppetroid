@@ -2754,7 +2754,7 @@ node around it.
 
 | Tool | Op |
 | --- | --- |
-| `nodes` | `screen.read` with `all`, shown as lines, see below. `bounds` adds each node's bounds, for information only. `within` reads under a node |
+| `nodes` | `screen.read` with `all`, shown as lines, see below. `within` reads under a node |
 | `click`, `long_click` | `input.tap` by selector |
 | `set_text` | `input.text`. `text` is what goes in, so the selector names the field by its other keys |
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
@@ -2764,9 +2764,10 @@ node around it.
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
 
-No tool taps or swipes by point. A popup that closes on its own does not
-move the version, and a tap at its old point lands on what lies under it.
-A selector that no longer matches fails with `no_match` and touches nothing.
+No tool taps or swipes by point, and no answer shows a bound. A popup that
+closes on its own does not move the version, and a tap at its old point
+lands on what lies under it. A selector that no longer matches fails with
+`no_match` and touches nothing.
 No tool reaches `device.shell`, and the owner refuses that op to every
 adapter. No tool reads a toast, because each tool call starts a server
 that has seen none, see [Phone ops](#phone-ops).
@@ -2798,34 +2799,69 @@ read. A failed op is
 a tool result with `isError`, so the model reads it. The version stays
 inside the adapter, so an agent never passes one.
 
-`nodes` prints one line for each node that has a text, a description or a
-resource ID, or that is clickable, long-clickable, checked or of a class that
-ends in `EditText`, in document order. A line is the class without its
-package, the non-empty fields under the selector keys, and the flags that are
-set:
+`nodes` shows the screen the way browser agents show a page: Playwright's
+AI snapshot, agent-browser and browser-use. Each line is a role, a name in
+quotes, a ref in brackets, and the states that are not the default. Part of
+the shop screen of the unit tests:
 
 ```text
-TextView text="장보기" resourceId="org.example.notes:id/title"
-Button text="지우기" clickable
-EditText resourceId="org.example.notes:id/new_item" clickable long-clickable
+text "가게"
+button "장바구니" [1]
+text "3"
+button [2] hint=menu
+textbox [4] hint=query
+button "사과 한 상자 12,000원" [5]
+button "찜" [6]
+switch "알림" [8] checked
+button "홈" [9] selected
+button "결제" [11] disabled
+image "오늘의 할인"
 ```
 
+The adapter builds the lines from the nodes of `screen.read`, in document
+order, and from their `parent`:
+
+- A node of zero size has no line.
+- A node acts when it is clickable, long-clickable or checkable, or its
+  class ends in `EditText`. Such a node has a ref and a line with the role
+  `textbox` for an `EditText`, `switch` for a class with `Switch` in its
+  name, `checkbox` for another checkable node, and `button` for the rest.
+- A node's own name is its text and its description, joined by a space when
+  both are set and differ. A node that acts and has no name of its own is
+  named by the names of the nodes inside it, up to the next node inside it
+  that acts, and those nodes have no line of their own.
+- A name inside a node that acts and has a name of its own keeps its line,
+  as the `3` on the cart above does, unless the outer name holds it.
+- Any other node with a name has a line with the role `image` for a class
+  that ends in `ImageView` and `text` for the rest. A node with neither a
+  name nor a way to act has no line.
+- `hint=` gives the resource ID without its package, and only on a node
+  that acts and has no name.
+- A name longer than 80 characters is cut to 79 and `…`.
+- The states are `checked`, `selected` and `disabled`.
+
+A ref numbers each node that acts in one read, from 1, in document order. A
+read within a node numbers its own refs from 1.
+
 A selector that names several nodes fails with `ambiguous`, and the text
-lists each match as such a line with its bounds, led by the `instance` that
-names it, so the agent picks one without another read. The screen after the
-write follows, as after every write tool:
+lists each match as such a line without a ref, led by the `instance` that
+names it. The screen after the write follows, as after every write tool:
 
 ```text
 input.tap failed: ambiguous: the selector names 2 nodes. Add instance, or within a node that holds only one.
-instance=0: Button text="지우기" clickable [880,412,1040,508]
-instance=1: Button text="지우기" clickable [880,604,1040,700]
+instance=0: button "지우기"
+instance=1: button "지우기"
 The screen after it, at rest:
-TextView text="장보기" resourceId="org.example.notes:id/title"
+text "장보기"
 ```
 
-On three screens of the emulator such lines took 84 to 86 percent fewer
-tokens than `screen.read`, see R4 of [the control plan](control-plan.md). A
-Compose node with no name and no clickable flag has no line.
+On three screens of the emulator, R4's lines of each node's class and
+fields took 84 to 86 percent fewer tokens than `screen.read`, see R4 of
+[the control plan](control-plan.md). On the two screens of the unit tests,
+these lines take 31 and 44 percent of the characters of R4's, and on
+three screens of a real phone 21, 25 and 11 percent, 17 percent together,
+with 0 of 99 visible names lost. The role and the ref of each node that
+acts now weigh as much as the names.
 
 The transport is MCP's Streamable HTTP, at the protocol versions of the
 `initialize` handshake, 2024-11-05 to 2025-11-25, with one JSON answer per
