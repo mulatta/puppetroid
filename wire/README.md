@@ -23,6 +23,9 @@ reads. A longer line closes the link.
 `heartbeat` holds two numbers of seconds. The owner sends `ping` every
 `period`, and either side closes a link that brought no line for `silence`.
 
+`call_grace` is a number of seconds. The companion ends a call that an
+adapter answered once its link to the owner has been down that long.
+
 `owner` and `companion` hold example lines, one for each variant of each type
 that side sends: a `result` that failed has a `reason` and one that ran has
 none, the last `piece` of a stream has `last` and `sha256`. The `version` of
@@ -94,9 +97,10 @@ keeps it.
 | `adapter` | an adapter after its `hello` |
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
+| `calls` | an adapter whose `requires` sets `calls` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 
-An adapter with `notifications` or `sms` is an `adapter` too. The owner
+An adapter with `notifications`, `sms` or `calls` is an `adapter` too. The owner
 works out which of these a connection is at each request, and answers the op
 when its `peers` names one of them. No handler checks the peer again, so who
 may call an op changes here and nowhere else.
