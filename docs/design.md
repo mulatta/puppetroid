@@ -984,7 +984,7 @@ joins.
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
+| `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -1270,6 +1270,8 @@ typed in either case.
 | `app.start` | `package`, `url`, or both. `seen`, outside a lease | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
+| `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
+| `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
 | `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
 | `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text`. `seen`, outside a lease | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
@@ -1302,6 +1304,19 @@ bounds can miss the node. A tap by selector waits for the animation.
 One screen of a messenger held about 100 nodes, and its full dump was over
 80000 bytes, while about 30 of its nodes had a text, a description, or a
 resource ID.
+
+`screen.info` and `screen.toast` each make one call to the server and do
+not dump the window. A toast is not part of the window, so no `screen.read`
+shows one, and a toast such as one that says a slot is taken may be all
+that answers a tap. The server learns of a toast only from the
+accessibility event that Android sends when the toast shows, and keeps the
+text of the last one while it runs. A lease keeps the server from its first
+phone op to its end, and an op outside a lease starts a server that has
+seen no toast. So `screen.toast` reads a toast back only inside a lease,
+after the write of the same lease that showed it. Outside a lease it
+answers null unless a toast shows during that one op. It gives the last
+toast, not a new one, so a script that wants the toast of one tap reads
+before and after it.
 
 `screen.wait` replaces a fixed sleep after a write. The owner reads the screen
 every half second until the condition holds and answers once, so no event
@@ -1414,8 +1429,8 @@ turn. The server therefore still runs only while a party holds the turn.
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
 each `device.shell`, each return to `idleScreen` after a lease, and each
-write with `seen`. A read moves nothing. `screen.read` and `screen.wait`
-return the count as `version`, read while the op holds the turn. The count
+write with `seen`. A read moves nothing. `screen.read`, `screen.wait`,
+`screen.info` and `screen.toast` return the count as `version`, read while the op holds the turn. The count
 starts at a random number each time the owner starts, so a version from an
 earlier owner does not match. The count is the owner's: a change that the
 phone makes on its own, such as a dialog or a popup that closes, does not
@@ -2310,7 +2325,8 @@ The fields of an `op` record:
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`
   and `device.reconcile`. What a read returned is never recorded, and
-  neither is the output of `device.shell`.
+  neither is the output of `device.shell`. A toast can name a person or a
+  booking, so the record of `screen.toast` is `ok` with or without one.
 - `ms` is the time from the request to its answer.
 - `adb` lists the ids of the `adb` records of the commands that the op ran,
   such as the start of the uiautomator server or the commands of
@@ -2483,7 +2499,8 @@ inside a lease, or acts on a channel:
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The
 refusal writes its record like any other refusal. Every other op stays open,
-`screen.read`, `screen.wait` and `lease.close` among them, so a lease that
+`screen.read`, `screen.wait`, `screen.info`, `screen.toast` and
+`lease.close` among them, so a lease that
 was open can still read the screen and give the turn back. An op that the
 owner admitted before the file failed cannot be undone. It runs to its end
 and gets its answer.
@@ -2638,13 +2655,15 @@ node around it.
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
 | `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
 | `press` | `input.key` |
+| `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
 
 No tool taps or swipes by point. A popup that closes on its own does not
 move the version, and a tap at its old point lands on what lies under it.
 A selector that no longer matches fails with `no_match` and touches nothing.
 No tool reaches `device.shell`, and the owner refuses that op to every
-adapter.
+adapter. No tool reads a toast, because each tool call starts a server
+that has seen none, see [Phone ops](#phone-ops).
 
 The adapter keeps the version of each client's last `nodes` or `wait` and
 sends it as `seen` with the client's next write. A write forgets the read,
@@ -2914,6 +2933,10 @@ EOF
 | `d.click(x, y)`, `d.long_click(x, y)` | `input.tap` at a point in pixels, the second with `long` | None |
 | `d.swipe(fx, fy, tx, ty, duration=0.275)` | `input.swipe`, with `duration` in seconds | None |
 | `d.nodes(all=False)` | `screen.read` | The nodes, as the op returns them. uiautomator2's `dump_hierarchy` returns XML, so this function has a name of its own |
+| `d.info` | `screen.info` | A dict with uiautomator2's keys `displayWidth`, `displayHeight`, `displayRotation` and `currentPackageName`, and no others |
+| `d.window_size()` | `screen.info` | `(width, height)` |
+| `d.app_current()` | `screen.info` | `{"package": ...}`. uiautomator2 adds `activity`, which the server does not report |
+| `d.last_toast` | `screen.toast` | The text of the last toast of this lease, or None |
 | `d(...).click()`, `d(...).long_click()` | `input.tap` with the selector | None |
 | `d(...).set_text(text)` | `input.text` | None |
 | `d(...).wait(exists=True, timeout=10)`, `d(...).wait_gone(timeout=10)` | `screen.wait` until `present` or `absent` | Whether the condition was met. `timeout` is rounded up to whole seconds and is at most the lease's timeout |

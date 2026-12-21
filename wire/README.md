@@ -57,17 +57,21 @@ server listens on the socket of that name in the `socket` namespace, prints
 `methods` lists each method of `service` that the owner calls, the kind of
 each param, and the kind of the result the owner reads. A `selector` param is
 an object with the fields in `selector`, each set through its setter on that
-class.
+class. An `object` result lists in `fields` the fields the owner reads and the
+kind of each, which the server writes from a getter of the result's class.
 
 The owner's test runs the owner's calls against a fake server and compares
 the methods, the kinds of their params, and the fields of each selector with
 the file, in both directions. The server answers each method with a result of
-the listed kind, and the test checks that the owner reads it.
+the listed kind, an `object` with its `fields`, and the test checks that the
+owner reads it.
 
 The server's check reads the APK the flake builds with `dexdump`. Each listed
 method needs an overload in `service` whose params and result have the listed
-kinds, each selector field needs its setter, `main` needs a `main(String...)`
-that uses `ready` and `path`, and a class beside it must open the socket.
+kinds, each selector field needs its setter, each field of a result needs a
+getter `get<Field>` of the listed kind on the class the method returns, `main`
+needs a `main(String...)` that uses `ready` and `path`, and a class beside it
+must open the socket.
 
 ## owner.json
 

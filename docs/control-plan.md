@@ -136,13 +136,13 @@ shell. Each lands only when a script needs it.
 | --- | --- | --- |
 | `app.start` with `activity` and `stop` | `app_start` | `url` landed: `app.start` opens a link, in a package when it is given |
 | `app.stop` | `app_stop` | |
-| `app.current` | `app_current` | or the package in `screen.read` |
+| `app.current` | `app_current` | landed as the `package` of `screen.info`, and `d.app_current()` in `run` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
 | `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
 | ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
-| the window's size | `window_size`, `info` | |
+| the window's size | `window_size`, `info` | landed: `screen.info` gives `width`, `height` and `rotation`, and `run` has `d.window_size()` and `d.info` |
 | `input.tap` twice, and a drag | `double_click`, `drag`, `drag_to` | |
 | the length of a long press | `long_click(duration=...)` | today 1 second |
 | the states of a node in selectors | `clickable`, `checked`, `enabled`, `selected` | a node of `screen.read` already has them |
@@ -150,8 +150,8 @@ shell. Each lands only when a script needs it.
 | an empty field | `clear_text` | whether `input.text` with an empty text clears is not checked |
 | a wait until the screen comes to rest | none: scripts called `time.sleep` | scripts on a real phone slept between steps for the screen to settle; it sits beside R4's `then: "read"` |
 
-`run` has none of these functions today but `scroll.to`, and a selector key
-from this table raises before any op.
+`run` has none of these functions today but `scroll.to`, `window_size` and
+`app_current`, and a selector key from this table raises before any op.
 
 `send_keys`, which types through an input method, is not a candidate while
 `input.text` covers the fields scripts fill.
@@ -264,8 +264,9 @@ asks for; none is built.
 
 ### The server's own methods
 
-The owner calls six of the server's methods: `dumpWindowHierarchy`,
-`waitForIdle`, `click` by point, `setText`, `pressKeyCode` and `swipe`.
+The owner calls nine of the server's methods: `dumpWindowHierarchy`,
+`waitForIdle`, `click` by point, `setText`, `pressKeyCode`, `swipe`,
+`scrollTo`, `deviceInfo` and `getLastToast`.
 Every op on a selector dumps the whole window and finds the node in the
 owner, which keeps three rules: an ambiguous selector taps nothing, the
 record names the node that was tapped, and each write moves R4's
@@ -285,8 +286,8 @@ is what a tap by selector can lose.
 | `objInfoOfAllInstances` | adopt, for the check before a write | it returns every match with its bounds and `enabled`, so the owner keeps the ambiguity check, names the node, and refuses a disabled one, without the dump |
 | `waitForExists`, `waitUntilGone`, `exist`, `count`, `getText` | adopt, for `screen.wait` and the reads of `run` | they search on the phone and answer once, where the owner now dumps every 0.5 s |
 | `waitForWindowUpdate` | adopt, for `then: "read"` and a `wait_idle` | a list that draws late is the case it covers |
-| `getLastToast` | adopt, read only | a toast, such as one that says a slot is taken, is not in the tree |
-| `deviceInfo` | adopt, read only | the window's size and the app in front, for R3's rows and R4's Open list |
+| `getLastToast` | adopted as `screen.toast` | a toast, such as one that says a slot is taken, is not in the tree. The server hears a toast only while it runs, so the op reads one back only inside a lease, and the MCP adapter has no tool for it |
+| `deviceInfo` | adopted as `screen.info` | the window's size, its rotation and the app in front, for R3's rows and R4's Open list |
 | `takeScreenshot` | adopt, as R4's `screen.capture` | |
 | `scrollTo`, `scrollForward`, `scrollToEnd`, `clearTextField`, `dragTo`, `longClick` with a length | adopt as writes | each takes the turn, moves `version`, and records the container and the target |
 | `click` by selector | refuse | it breaks the ambiguity check and the record of the node |
@@ -613,13 +614,14 @@ Open questions of the draft:
   `puppetroid shell`. The planned path reads the password on standard
   input, enters it on the phone, and records only its keyed hash. Until it
   lands, a person unlocks the phone by hand.
-- What "the screen changed" means for a node ID and a capture. The
-  `version` moves only for writes through the owner, and a change that the
-  phone makes on its own, such as a dialog, does not move it. DroidPod also
-  refuses a screenshot's coordinates after a change of the screen's size,
-  its orientation, the app in front, or the active window. Whether the
-  owner compares those at the op as well, and how a node ID finds its node
-  in a window that changed without a write, is not decided.
+- What "the screen changed" means for a node ID and a capture. The `version`
+  moves only for writes through the owner, and a change that the phone makes
+  on its own, such as a dialog, does not move it. DroidPod also refuses a
+  screenshot's coordinates after a change of the screen's size, its
+  orientation, the app in front, or the active window. `screen.info` now
+  reads the first three in one server call. Whether the owner compares those
+  at the op as well, and how a node ID finds its node in a window that
+  changed without a write, is not decided.
 - What a `screen` adapter may reach. It acts on the whole screen of its
   device, and a real phone showed actions that cannot be taken back: a
   map app's "전화" button on a place calls the number outside the `calls`
