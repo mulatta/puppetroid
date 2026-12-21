@@ -139,7 +139,7 @@ shell. Each lands only when a script needs it.
 | `app.current` | `app_current` | or the package in `screen.read` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
-| `screen.scroll` to a selector | `scroll.to` | |
+| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
 | ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
 | the window's size | `window_size`, `info` | |
@@ -155,6 +155,44 @@ raises before any op.
 
 `send_keys`, which types through an input method, is not a candidate while
 `input.text` covers the fields scripts fill.
+
+### Found in the first live tests
+
+The operator drove a shopping app, a map app's search and directions, and
+a booking in a map app's web view through `puppetroid run` on the real
+phone, while watching through scrcpy. Each finding names the change it
+asks for; none is built.
+
+- **A web view shows only in the full read.** The booking screen was a web
+  view, and `screen.read` without `all` returned its title and the map's
+  controls. The default read and R4's compact read keep the named nodes of
+  a web view.
+- **A web view lists only what is on the screen.** A button of the booking
+  form below the fold failed with `no_match` until a swipe brought it up.
+  A script that looks for a node swipes and reads the whole screen each
+  time: five swipes took about 20 seconds and returned 150 to 200 nodes a
+  page. `screen.scroll` to a selector, above, does the search on the
+  phone and answers once.
+- **A tap on a disabled node succeeds.** A day that the calendar marked as
+  not bookable, `enabled` false, answered `done` and changed nothing. The
+  owner refuses a tap on a node whose `enabled` is false, as it refuses an
+  ambiguous selector, and names the node.
+- **A web view does not report what is selected.** After a day, a time and
+  a menu were chosen, which the operator saw on the screen, no node had
+  `selected` or `checked`. A script cannot read back a choice in a web
+  view; it reads the next step that the choice opens.
+- **A list draws after its screen.** A list of search results came a few
+  seconds after the screen that holds it, so a read right after a tap
+  missed it. A wait until the screen is at rest, `wait_idle` for scripts,
+  goes beside R4's `then: "read"`.
+- **The operator's own touches are changes the owner does not see.** A
+  scroll by hand through scrcpy moved the page between two runs. A tap by
+  point after such a change hits whatever is there now, as R4's Open list
+  says.
+- **A flow can end at a login.** The booking's next step was the
+  service's login page, because the phone's account is not signed in to
+  that service. A credential must not go through `input.text`, which the
+  audit records, as the unlock with a password must not.
 
 ## R4: an MCP adapter
 
