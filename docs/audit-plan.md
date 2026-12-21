@@ -37,16 +37,16 @@ audited, and before any MCP adapter.
 
 ## What is not recorded today
 
+The owner records each socket op, lease, reconcile run and adb command, the
+companion link, and each call that rings, is answered or ends. A7 stopped
+apps on the phone from closing the companion link. These paths are still
+not recorded:
+
 | Path | Through the owner | Recorded |
 | --- | --- | --- |
-| A socket op: tap, text, reply, act, `sms.send`, screen read | Yes | No |
-| A lease | Yes | Its start and end only |
-| Reconcile: install, grant, revoke, a setting | Yes | The count of findings only |
-| The companion link | Yes | Up and closed only |
 | Root on the host using the adb server's socket | No | No |
-| An app on the phone closing the companion link (A5) | No | No |
 | Another computer the phone trusts for USB or wireless debugging | No | No |
-| A call over Bluetooth to the phone, planned in [call-plan.md](call-plan.md) | Planned, once K4 of that plan lands | Planned, once K4 of that plan lands |
+| The audio of a call over Bluetooth, planned in [call-plan.md](call-plan.md) | Planned, once K4 of that plan lands | Planned, once K4 of that plan lands |
 
 ## Order
 
@@ -70,13 +70,13 @@ do not wait for A7 or H2. A8 waits for A1 only.
 
 | ID | Files |
 | --- | --- |
-| A1 | `src/puppetroid/audit.py` (new), `socket.py`, `owner.py`, `companion.py`, `reconcile.py`, `config.py`, `nix/module.nix`, `tests/`, `docs/design.md` |
+| A1 | `src/puppetroid/audit.py` (new), `socket.py`, `owner.py`, `companion.py`, `reconcile.py`, `config.py`, `nix/modules/default.nix`, `tests/`, `docs/design.md` |
 | A2 | `src/puppetroid/adb.py`, `src/puppetroid/audit.py`, `tests/`, `docs/design.md` |
 | A3 | `src/puppetroid/audit.py`, `src/puppetroid/cli.py`, `src/puppetroid/adapter/`, `tests/`, `docs/design.md`, `docs/chat.md` |
-| A4 | `src/puppetroid/socket.py`, `src/puppetroid/peer.py`, `src/puppetroid/cli.py`, `nix/module.nix`, `nix/chat.nix`, `tests/`, `docs/design.md` |
-| A5 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
+| A4 | `src/puppetroid/socket.py`, `src/puppetroid/peer.py`, `src/puppetroid/cli.py`, `nix/modules/default.nix`, `nix/modules/chat.nix`, `tests/`, `docs/design.md` |
+| A5 | `android/companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
 | A6 | dots `machines/pint/`, `clanServices/monitoring/` or `machines/cask/modules/grafana/` |
-| A7 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
+| A7 | `android/companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
 | A8 | `src/puppetroid/audit.py`, `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, `tests/`, a VM check, `docs/design.md` |
 | H2 | dots `machines/pint/`, `nixosModules/users.nix` |
 
@@ -96,8 +96,8 @@ do not wait for A7 or H2. A8 waits for A1 only.
 - `args` keeps what is not private as it is, and replaces each private value
   by `h:` and a keyed hash. The key is a host secret, so the same number has
   the same hash on one host and no list of numbers can be hashed to find it.
-  Which argument of which op is private is a table in `audit.py`, and a test
-  fails when an op has no row.
+  Which argument of which op is private is the audit rule of that argument
+  in `wire/owner.json`, and a test fails when an op has no entry.
 - `ref` is an optional string the caller puts in its request, up to 128
   characters, recorded as given. The chat core sends `outbox:<item id>` with a
   reply, so a record leads to the reply's text and chat in the adapter's
@@ -108,12 +108,13 @@ Record kinds: `op` (a socket request and its answer), `lease` (opened,
 ended and why), `link` (up, closed and why), `run` (a reconcile run's start and
 end with its findings), `adb` (one adb command the owner ran, or the
 count of its repeats, from A2),
-`maintenance` (a CLI op from A4).
+`maintenance` (a CLI op from A4), `call` (a call that rings, is answered or
+ends, from K1 of [call-plan.md](call-plan.md)).
 
 ## A1: the metadata record
 
-- [ ] Depends on: nothing.
-- [ ] Builds: `audit.py` with the record, the private-argument table, the
+- [x] Depends on: nothing.
+- [x] Builds: `audit.py` with the record, the private-argument table, the
       keyed hash, the hash chain, and two sinks: journald, one JSON record in
       `MESSAGE` with `SYSLOG_IDENTIFIER=puppetroid-audit`, because the hosts'
       fluent-bit filter forwards `MESSAGE` and drops other fields; and the
@@ -121,16 +122,16 @@ count of its repeats, from A2),
       fsync per record. Files older than three months are deleted at the first
       write of a month. The socket, the lease, the link and reconcile emit
       records.
-- [ ] Builds: option `puppetroid.audit.hashKeyFile`, a credential; the module
+- [x] Builds: option `puppetroid.audit.hashKeyFile`, a credential; the module
       loads it like the other credentials.
-- [ ] Result: each socket op, granted or refused, leaves exactly one record.
-- [ ] Unit: a record per op kind; a refused op is recorded with its error;
+- [x] Result: each socket op, granted or refused, leaves exactly one record.
+- [x] Unit: a record per op kind; a refused op is recorded with its error;
       private values never appear in either sink (a test greps the sinks for
       the hand-made number and text); a new op without a row in the table
       fails a test; the chain verifies, and a removed line breaks it; the
       month rollover deletes only files older than three months; the id
       continues after a restart.
-- [ ] Live: the x86 `notifications` and `lease` VM checks also assert that
+- [x] Live: the x86 `notifications` and `lease` VM checks also assert that
       `journalctl -t puppetroid-audit` holds one record per op they ran and
       that the chain verifies.
 - [ ] Perf: the notification latency p95 of the `notifications` check on
@@ -167,9 +168,7 @@ the hash key that only the host holds.
 - [x] Depends on: A1.
 - [x] Builds: every socket request accepts the optional `ref`, which A1
       records; `puppetroid.adapter` passes it; the chat core sends
-      `outbox:<id>` with each reply and `sms.send`. The chat core has no SMS
-      channel before S6, so for now only `sms.send` of the library takes
-      `ref`.
+      `outbox:<id>` with each reply and `sms.send`.
 - [x] Builds: `puppetroid audit verify` checks the chain across the months
       kept and names the first bad id. `puppetroid audit find` reads a number
       or a text on standard input, computes its keyed hash on the host, and
@@ -195,31 +194,31 @@ the CLI only, so that an operator, or an agent working for one, never needs
 the adb server's socket. It also lets a named user be a CLI peer, so that the
 operator does this without root.
 
-- [ ] Depends on: A1.
-- [ ] Builds: option `puppetroid.operators`, a list of users. The module puts
+- [x] Depends on: A1.
+- [x] Builds: option `puppetroid.operators`, a list of users. The module puts
       them in a group that may connect to the owner's socket, and the owner
       counts a peer in that group as a CLI peer, recorded as `cli:<uid>`.
-- [ ] Builds: an operator runs each adapter's CLI, such as `chats list`,
+- [x] Builds: an operator runs each adapter's CLI, such as `chats list`,
       without root. Whether through the adapter's socket or a group that may
       read its store is decided from a prototype and written into
       `docs/design.md`.
-- [ ] Builds: `phone.shell` with `device` and `argv`, accepted only from a
-      CLI peer and refused to every adapter. Its record is a `maintenance`
-      record with the whole command; the command is not private, because a
-      person typed it. Its output is not recorded. `puppetroid shell
-      [<device>] -- <argv>` calls it.
+- [x] Builds: `device.shell` with `device`, `argv` and an optional `stdin`,
+      accepted only from a CLI peer and refused to every adapter. Its record
+      is a `maintenance` record with the whole command and its `stdin`; the
+      command is not private, because a person typed it. Its output is not
+      recorded. `puppetroid shell [<device>] -- <argv>` calls it.
 - [ ] Builds: the same rule for the screen relay of a handoff when it lands:
       its start and end are records.
-- [ ] Result: `settings get`, `dumpsys`, `getprop` and `settings put` run
+- [x] Result: `settings get`, `dumpsys`, `getprop` and `settings put` run
       through the CLI and show in the audit.
-- [ ] Unit: an adapter gets a refusal; a CLI peer gets the output and exit
+- [x] Unit: an adapter gets a refusal; a CLI peer gets the output and exit
       status; the record holds the command; a user in the operators group is a
       CLI peer and a user outside it is refused.
-- [ ] Live: in a VM, an operator who is not root runs `puppetroid shell
+- [x] Live: in a VM, an operator who is not root runs `puppetroid shell
       -- getprop ro.build.version.sdk`, `puppetroid audit
       verify` and an adapter's `chats list`; the first leaves a `maintenance`
       record.
-- [ ] Perf: none.
+- [x] Perf: none.
 
 ## A5: can an app pose as the companion
 
@@ -228,32 +227,32 @@ the owner. Any app on the phone may connect to an abstract socket. If the owner
 accepts the first `hello` that arrives, an app could feed it false
 notifications or take replies.
 
-- [ ] Depends on: nothing.
-- [ ] Prototype first, on the emulator: a test app connects to the reversed
+- [x] Depends on: nothing.
+- [x] Prototype first, on the emulator: a test app connects to the reversed
       socket and says `hello`. Record what the owner does.
-- [ ] If the owner accepts it: the owner proves the companion's identity, for
+- [x] If the owner accepts it: the owner proves the companion's identity, for
       example by checking the connecting uid on the phone side before the
       reverse hands the connection over, or by a secret that only `adb
       install` and the owner know. The choice is made from the prototype and
       written into `docs/boundary.md`.
-- [ ] Unit and live: the posing app is refused in the emulator check; the
+- [x] Unit and live: the posing app is refused in the emulator check; the
       real companion still links.
 
 ## A6: dots
 
-- [ ] Depends on: A1.
-- [ ] A clan vars generator `puppetroid-audit` on pint makes the hash key, a
+- [x] Depends on: A1.
+- [x] A clan vars generator `puppetroid-audit` on pint makes the hash key, a
       secret deployed to pint for `puppetroid.audit.hashKeyFile`.
-- [ ] A saved VictoriaLogs query, or a Grafana panel, over
+- [x] A saved VictoriaLogs query, or a Grafana panel, over
       `syslog_identifier:puppetroid-audit` and the owner's unit, with
       `unpack_json`. Any process on the host may write to journald under that
       identifier, so the query also matches the unit; which field fluent-bit
       keeps for it is checked first.
-- [ ] Alerts: no record from the owner while it should be running, or a gap
+- [x] Alerts: no record from the owner while it should be running, or a gap
       in the ids. Root logins and sudo on the phone's host are listed on the
       dashboard from the journal, not alerted on: root logs in on every
       deploy, so an alert said nothing.
-- [ ] The phone declares wireless debugging off
+- [x] The phone declares wireless debugging off
       (`global.adb_wifi_enabled = "0"`), so reconcile reports and reverts it.
 - [ ] The rule that an agent on pint uses `puppetroid shell` and not
       the adb server: a line in the operator's instructions, proposed to the
@@ -267,14 +266,14 @@ A5 showed that an app on the phone can connect to the companion's abstract
 socket first. It cannot take the link, but it can hold it closed. Once, the
 owner also took more than two minutes to see a dead link.
 
-- [ ] Depends on: A5.
-- [ ] Builds: the owner picks a random socket name for each link and sends it
+- [x] Depends on: A5.
+- [x] Builds: the owner picks a random socket name for each link and sends it
       to the companion in the broadcast only `DUMP` holders receive, so no app
       knows the name before the companion connects.
-- [ ] Builds: a heartbeat on the link, so either side sees a dead link in
+- [x] Builds: a heartbeat on the link, so either side sees a dead link in
       seconds. The cause of the two minutes is found first; if a read that
       does not end on close is the cause, it is fixed there.
-- [ ] Unit and live: the posing app of A5 can no longer close the link; a link
+- [x] Unit and live: the posing app of A5 can no longer close the link; a link
       killed on the phone is seen as closed within the heartbeat period.
 
 ## A8: refuse writes while the audit file cannot be written
@@ -407,8 +406,8 @@ from the discussion:
 
 - A chat is the other party's number in E.164, not the SMS store's
   `thread_id`, which changes when a thread is deleted and does not exist
-  before the first message. A chat with several numbers uses the sorted
-  numbers joined.
+  before the first message. A group MMS lands in the chat of one number,
+  because the companion reads one address of an MMS.
 - A number that never wrote can be allowed with `chats allow` before the
   first send.
 - The live steps run one at a time with the operator: counts after the
@@ -426,9 +425,9 @@ from the discussion:
 - The KakaoTalk store on pint is not backed up.
 - A Hermes warning logged one KakaoTalk chat ID; keeping IDs out of Hermes's
   logs is separate work.
-- A call over Bluetooth is planned in [call-plan.md](call-plan.md). In that
-  plan the call goes through the owner and is recorded, once K4 of that plan
-  lands. No part of it is built.
+- A call goes through the owner and is recorded since K1 of
+  [call-plan.md](call-plan.md). Its audio over Bluetooth, and the audio
+  counts of its record, wait for K4 of that plan.
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.
