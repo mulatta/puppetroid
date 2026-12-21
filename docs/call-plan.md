@@ -264,20 +264,20 @@ K0 proves nothing about hardware. It makes the documents say what the
 operator decided before any radio is turned on. If K3 finds no Bluetooth
 path that works, K0 is taken back together with this plan.
 
-- [ ] Depends on: nothing.
-- [ ] Edits: rule 2 of `docs/boundary.md`, in the words under
+- [x] Depends on: nothing.
+- [x] Edits: rule 2 of `docs/boundary.md`, in the words under
       [Decisions](#decisions).
-- [ ] Edits: the consequences under the rules. The host still has no spare
+- [x] Edits: the consequences under the rules. The host still has no spare
       path to the phone, and a lost USB cable now also ends an agent's call.
-- [ ] Edits: "Other radios" under "The phone acts without the host". A phone
+- [x] Edits: "Other radios" under "The phone acts without the host". A phone
       that declares calls has Bluetooth on. The items that stay open under
       [Who can reach a hands-free link](#who-can-reach-a-hands-free-link)
       become items of "What the host does not control".
-- [ ] Edits: in `docs/audit-plan.md`, the row "A call over Bluetooth to the
+- [x] Edits: in `docs/audit-plan.md`, the row "A call over Bluetooth to the
       phone" and the Open item about it point to this plan. The call goes
       through the owner and is recorded, once K4 lands.
-- [ ] Edits: every sentence about a part that is not built says "planned".
-- [ ] Live: none. `nix build .#checks.<system>.formatting` passes.
+- [x] Edits: every sentence about a part that is not built says "planned".
+- [x] Live: none. `nix build .#checks.<system>.formatting` passes.
 
 ## K1: call ops through the companion
 

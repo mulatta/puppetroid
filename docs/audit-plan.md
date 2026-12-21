@@ -46,7 +46,7 @@ audited, and before any MCP adapter.
 | Root on the host using the adb server's socket | No | No |
 | An app on the phone closing the companion link (A5) | No | No |
 | Another computer the phone trusts for USB or wireless debugging | No | No |
-| A call over Bluetooth to the phone (planned) | No | No |
+| A call over Bluetooth to the phone, planned in [call-plan.md](call-plan.md) | Planned, once K4 of that plan lands | Planned, once K4 of that plan lands |
 
 ## Order
 
@@ -339,8 +339,9 @@ from the discussion:
 - The KakaoTalk store on pint is not backed up.
 - A Hermes warning logged one KakaoTalk chat ID; keeping IDs out of Hermes's
   logs is separate work.
-- A call over Bluetooth does not go through the owner. Whether it stays an
-  exception with its own record, or gets an owner-side design, is not decided.
+- A call over Bluetooth is planned in [call-plan.md](call-plan.md). In that
+  plan the call goes through the owner and is recorded, once K4 of that plan
+  lands. No part of it is built.
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.
