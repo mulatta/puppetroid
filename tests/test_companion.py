@@ -446,6 +446,17 @@ class Act(OwnerSocket):
         phone.send(type="result", id=sent["id"], outcome="executed")
         self.assertEqual(await act, {"outcome": "executed"})
 
+    async def test_an_action_moves_the_count_of_writes(self):
+        messenger, phone = await self.posted()
+        turn = self.owner.turns["phone"]
+        seen = turn.version
+        act = await self.act(messenger)
+        sent = await phone.receive()
+        assert sent is not None
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        await act
+        self.assertNotEqual(turn.version, seen)
+
     async def test_an_action_with_an_input_is_refused(self):
         messenger, phone = await self.posted()
         act = await self.act(messenger)
