@@ -224,6 +224,22 @@ testers.runNixOSTest {
         assert all(r["ref"].startswith("first:") for r in made) and len({r["ref"] for r in made}) == len(made), made
         assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
 
+    with subtest("an ambiguous selector taps nothing and lists its candidates by instance"):
+        before = len(calls("adapter:agent"))
+        _, _, _, _, refused = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["wait", {**send, "timeout": 20}],
+            ["click", {"text": "고르기"}],
+        )
+        head, *candidates = refused["text"].splitlines()
+        assert refused["isError"] and "ambiguous" in head, refused
+        assert len(candidates) == 2, refused
+        assert all(c.startswith(f"instance={n}: ") and 'text="고르기"' in c and c.endswith("]") for n, c in enumerate(candidates)), refused
+        assert candidates[0].rsplit(" ", 1)[1] != candidates[1].rsplit(" ", 1)[1], refused
+        made = calls("adapter:agent")[before:]
+        assert [(r["op"], r["result"]) for r in made][-1] == ("input.tap", "failed: ambiguous"), made
+
     with subtest("while the agent thinks, another adapter's lease opens and closes without waiting, and the agent reads again"):
         start_agent(
             "thinking",
@@ -334,7 +350,7 @@ testers.runNixOSTest {
         def ran():
             return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
 
-        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "open-link-of-the-test"])
+        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "open-link-of-the-test", "고르기"])
         took = {}
         for answer in answered:
             if reached(answer) and not answer["isError"]:

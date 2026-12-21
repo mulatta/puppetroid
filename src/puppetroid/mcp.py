@@ -423,11 +423,16 @@ def _failure(e: Failed) -> str:
     if e.reason == "unknown":
         return UNKNOWN
     if e.reason == "ambiguous":
-        many = len(e.result.get("nodes", []))
-        return (
-            f"{e}: the selector names {many} nodes. Add instance, or within"
-            " a node that holds only one."
+        found = e.result.get("nodes", [])
+        candidates = (
+            f"instance={instance}: {line(node, True) or node['class']}"
+            for instance, node in enumerate(found)
         )
+        head = (
+            f"{e}: the selector names {len(found)} nodes. Add instance, or"
+            " within a node that holds only one."
+        )
+        return "\n".join((head, *candidates))
     return str(e)
 
 

@@ -2725,6 +2725,16 @@ Button text="지우기" clickable
 EditText resourceId="org.example.notes:id/new_item" clickable long-clickable
 ```
 
+A selector that names several nodes fails with `ambiguous`, and the text
+lists each match as such a line with its bounds, led by the `instance` that
+names it, so the agent picks one without another read:
+
+```text
+input.tap failed: ambiguous: the selector names 2 nodes. Add instance, or within a node that holds only one.
+instance=0: Button text="지우기" clickable [880,412,1040,508]
+instance=1: Button text="지우기" clickable [880,604,1040,700]
+```
+
 On three screens of the emulator such lines took 84 to 86 percent fewer
 tokens than `screen.read`, see R4 of [the control plan](control-plan.md). A
 Compose node with no name and no clickable flag has no line.

@@ -490,9 +490,10 @@ items is built in puppetroid.
       has no `index` fails the op with `ambiguous`, lists the matches as
       `nodes`, and taps and types nothing. See
       [Phone ops](design.md#phone-ops).
-- [ ] Builds: the MCP tool shows the candidates of `ambiguous` as lines of
-      the compact read, each with its node ID, so the agent picks one
-      without another read.
+- [x] Built: the MCP tool shows the candidates of `ambiguous` as lines of
+      the compact read with bounds, each led by the `instance` that names
+      it, so the agent picks one without another read. A node ID waits for
+      the next item. See [the MCP adapter](design.md#the-mcp-adapter).
 - [ ] Builds: a node ID on each node of `screen.read`, and a node ID in
       place of a selector on `input.tap` and `input.text`. An ID is valid
       only for the `version` that the read returned. An op with the ID of
