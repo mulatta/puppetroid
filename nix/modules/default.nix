@@ -573,8 +573,10 @@ in
                 description = ''
                   The channels of {option}`device` that the adapter acts on:
                   `sms`, `calls`, or `notifications/<package>` for the
-                  notifications of one app. A claim adds its read requirement
-                  to {option}`requires`: `sms = true`, `calls = true`, or
+                  notifications of one app. Any number of adapters may read a
+                  channel, and one adapter of a device may claim it, or
+                  evaluation fails. A claim adds its read requirement to
+                  {option}`requires`: `sms = true`, `calls = true`, or
                   `apps.<package>.notifications = true`. The owner does not
                   check claims yet.
                 '';
@@ -651,6 +653,15 @@ in
       assertion = !lib.elem a.user cfg.operators;
       message = "puppetroid.operators: ${a.user} is the user of adapter ${name}, and an adapter's user is no operator.";
     }) cfg.adapters
+    ++ lib.concatLists (
+      lib.mapAttrsToList (
+        device: names:
+        lib.mapAttrsToList (claim: claimants: {
+          assertion = lib.length claimants == 1;
+          message = "puppetroid.adapters: ${lib.concatStringsSep " and " claimants} claim ${claim} on device ${device}, and only one adapter of a device may claim a channel.";
+        }) (lib.zipAttrs (map (name: lib.genAttrs cfg.adapters.${name}.claims (_: name)) names))
+      ) (lib.groupBy (name: cfg.adapters.${name}.device) (lib.attrNames cfg.adapters))
+    )
     ++ lib.mapAttrsToList (user: names: {
       assertion = lib.length names == 1;
       message = "puppetroid.adapters: ${lib.concatStringsSep " and " names} share the user ${user}, and each adapter runs as a user of its own.";

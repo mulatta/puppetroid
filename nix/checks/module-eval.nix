@@ -441,6 +441,20 @@ assert expect "an adapter named like a command of the CLI"
   [
     "puppetroid.adapters.shell: shell is a command of the puppetroid CLI, so `puppetroid shell` would not reach the adapter's CLI. Give the adapter another name."
   ];
+assert expect "two adapters that claim one channel of a device"
+  (failed (machine {
+    adapters.first = {
+      device = "phone1";
+      claims = [ messenger ];
+    };
+    adapters.second = {
+      device = "phone1";
+      claims = [ messenger ];
+    };
+  }))
+  [
+    "puppetroid.adapters: first and second claim ${messenger} on device phone1, and only one adapter of a device may claim a channel."
+  ];
 assert lib.assertMsg (passes claimed) "one claim on two devices fails evaluation";
 assert lib.assertMsg (passes (machine {
   adapters.first = {
