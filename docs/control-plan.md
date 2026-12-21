@@ -53,6 +53,7 @@ This plan follows [audit-plan.md](audit-plan.md). S6 and S7 of
 | R3 | The ops scripts miss | R2 |
 | R4 | An MCP adapter over the same ops | R2 |
 | R5 | A screen read in parts: regions, items, and their nodes, each opened by ID | R4 |
+| R6 | The agent's view: a warm server, a compact screen, refs, budgets, deltas | R4 |
 
 R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
 
@@ -712,6 +713,74 @@ Open questions of the draft:
   shows, such as a description that was not updated.
 - Whether `open` reads the screen again or answers from the read it
   refines, and so how a part stays current while the screen moves.
+
+## R6: the agent's view
+
+Measured on the real phone after the deploy of R4 and its follow-ups, with
+`puppetroid run` on the phone's host: the start of the uiautomator server
+cost 1.2 to 1.3 s (the first `nodes` of a lease took 1.94 to 2.04 s, the
+next ones 0.59 to 0.85 s, three leases), against 0.3 to 0.5 s on the
+emulator. A read of a screen at rest took 0.14 to 0.26 s, `screen.info`
+0.02 to 0.05 s, `wait_idle` on a screen at rest 1.02 s every time, and
+after a tap 1.18 to 1.59 s. A tap by selector took 0.87 to 1.06 s. `dumpsys
+window` took 155 to 177 ms. An MCP step outside a lease, a start, a tap, the
+wait and the read, adds up to about 4 s, and the start and the wait are more
+than half of it.
+
+A prototype rendered three real screens, a map app's booking page, a saved
+list and a shopping app's home, the way browser agents render a page
+(Playwright's AI snapshot, agent-browser, browser-use): a role instead of a
+class, a ref only on a node that acts, a clickable wrapper folded into one
+line named by the text inside it, a `resourceId` only as a hint where a node
+has no name, and no node of zero size. The screens took 23, 28 and 11 % of
+the characters of today's compact form (4609, 1628 and 5298 characters), with
+30, 15 and 26 refs. One visible name of 25 was lost, a label inside a named
+button. A delta of the list before and after a swipe was larger than the
+whole screen, because the prototype numbered refs anew on each read.
+
+The layers stay as they are. The owner keeps what belongs to the device: the
+turn, the `version`, and how long the server runs. The MCP adapter, which
+authenticates each agent by its token, keeps what belongs to an agent: its
+refs, the last screen it showed, and its `seen`. The owner has no session
+and no op to open one; an agent never says it is done, and the adapter, not
+the owner, knows who the agent is. Appium keeps sessions in its server
+because its server is both the layer that takes clients and the driver, and
+its session owns the device; puppetroid has split those layers.
+
+- [ ] Builds: a device option `serverIdle`, seconds, default 0. After an op,
+      the owner leaves the server running that long, and the next screen op
+      of any party within it skips the start. A lease that takes the turn
+      stops a warm server first, so nothing from before the lease reaches it.
+      A server whose last call ended `unknown` is never reused. 0 keeps
+      today's behavior, for a phone with accessibility services that the
+      server unbinds while it runs.
+- [ ] Builds: the MCP form of a screen. A role (`button`, `textbox`,
+      `checkbox`, `switch`, `text`, `image`); a ref only on a node that is
+      clickable, long-clickable, checkable or editable and has a size; a
+      clickable node with no name of its own named by the texts inside it,
+      and those texts not repeated; a `resourceId` without its package, and
+      only as a hint on a node with no name; names cut at 80 characters;
+      states only when not the default. `contract/mcp.json` changes with it.
+- [ ] Builds: refs that last. The adapter keeps, per agent, a table from a
+      ref to the identity of its node: class, `resourceId`, name and the path
+      of its ancestors. A ref keeps its number while a later read shows the
+      same identity, and a number is never given to another node. A write by
+      ref sends that identity as a selector; the owner finds it on the phone
+      and acts only on exactly one match, as with any selector, so "the
+      screen changed" needs no definition of its own.
+- [ ] Builds: a budget and the dialog first. A screen over a budget of
+      characters keeps its first 80 % and last 20 % with a line that names
+      `nodes within`; a dialog or a sheet on top, by `dumpsys window`, is
+      shown alone.
+- [ ] Builds: deltas. After a write with `then: "read"`, the adapter shows
+      the lines added and removed since the screen this agent last saw, and
+      the whole screen when the app changed or the delta is over half of it.
+- [ ] Measure: an MCP step on the real phone with `serverIdle` set, against
+      the 4 s above.
+
+Not now: an owner session, a toast history (the server keeps only the last
+toast, so two equal toasts look like one), operator attach, and R5, whose
+parts the budget and `nodes within` mostly cover.
 
 ## Open
 
