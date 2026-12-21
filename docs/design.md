@@ -281,7 +281,7 @@ command. A unit test checks that file against the CLI's parser.
 | `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
 | `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
 | `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails |
-| `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. Until L2 of [claim-plan.md](claim-plan.md), only evaluation enforces a claim, and the owner answers an adapter the same with or without one |
+| `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
 
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
@@ -912,6 +912,27 @@ with `sms`, or with `calls`, or the CLI. It answers when the op's `peers` names 
 No handler checks the peer again, so the file is the whole rule, and an op
 that the file does not list is refused to every peer.
 
+Any number of adapters may read a channel, but only the adapter that holds
+its claim, in [`claims`](#adapter-options), may act on it. The ops that act
+carry `claim` in the file: `notifications.reply` and `notifications.act`
+need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`
+and `call.end` need `calls`. After the check of the peers, the gate refuses
+such an op to an adapter that lacks the claim, with
+`adapter '<name>' holds no claim <key>`, and nothing reaches the phone. It
+reads the claims at each request, so after a reload that moves a claim the
+next op meets the new claims. The CLI is not subject to claims.
+
+For a notification the package is the one that the companion posted with
+the request's `key` in its `session`. The owner keeps that package for each
+key that the companion posted and has not removed, for the session of the
+link that is up, and a new session starts an empty map. It does not read the
+package from the request or from the key. A key outside the map is refused
+with `no notification of session '<session>' has this key`, because the
+owner cannot tell which claim it needs. When the link is down, or `session`
+is not the session of the link that is up, the owner names no package, lets
+the op through, and the op answers `not_connected` or `session_ended` as it
+would for the claimant.
+
 The owner turns each `user` and each operator into a uid when it reads the
 config. A user that the host lacks, an adapter's user that is root or the
 owner's own, one that two adapters share, and an operator who is an adapter's
@@ -1461,7 +1482,10 @@ read that store through [the companion](#the-companion) and send through
 Android's SMS manager. They need no lease, because they do not touch the
 screen. They need `hello` with an adapter whose `requires` sets `sms`. Any
 other adapter gets the error `adapter '<name>' requires no sms` from each of
-them, the same kind of refusal that the ops on notifications give.
+them, the same kind of refusal that the ops on notifications give. Several
+adapters may read the store, but only the adapter that claims `sms` may call
+`sms.send`. Another one gets `adapter '<name>' holds no claim sms`, and
+nothing is sent.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -1555,7 +1579,11 @@ while the device declares `calls`. The ops carry no audio. They need no
 lease and take no write turn, because a call does not touch the screen, so a
 lease or a reconcile run goes on beside a call. They need `hello` with an
 adapter whose `requires` sets `calls`. Any other adapter gets the error
-`adapter '<name>' requires no calls` from each of them. No op places a call.
+`adapter '<name>' requires no calls` from each of them. Several adapters may
+follow the calls, but only the adapter that claims `calls` may call
+`call.answer` and `call.end`. Another one gets
+`adapter '<name>' holds no claim calls`, and the call does not change. No op
+places a call.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -2147,7 +2175,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 
 | Kind | When | Fields |
 | --- | --- | --- |
-| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run` |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim` |
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
@@ -2197,6 +2225,11 @@ The fields of an `op` record:
   the op ends.
 - `run` is the id of the `start` record of the run that `device.reconcile`
   asked for. That run's commands are listed by their `parent`, not in `adb`.
+- `claim` is the key of the claim that an op which acts needed, such as
+  `sms` or `notifications/com.kakao.talk`, whether the op ran or was
+  refused. The package is recorded in clear, as `app.start` records its
+  package, because it names an app and not a person. An op for which the
+  owner named no package, such as one with a stale session, has no `claim`.
 
 The fields of a `call` record:
 

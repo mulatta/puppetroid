@@ -89,8 +89,9 @@ The plan adds these, and the operator has not confirmed them.
   call. Only the holder gets its audio. One adapter of a device may require
   `calls`, and Nix evaluation fails on a second. K1 did not build that
   check. [claim-plan.md](claim-plan.md) replaces it: several adapters may
-  require `calls`, and only the one that claims `calls` may answer or end a
-  call. That is planned.
+  require `calls`, and the owner's gate refuses `call.answer` and `call.end`
+  to every adapter but the one that claims `calls`. Nix evaluation fails
+  when two adapters of one device claim it, so a device has one claimant.
 - **No op dials.** The use needs incoming calls only. A three-way hand-back
   would need a dial op, and K6 would have to add it.
 - **A call does not outlive the companion link either.** When USB is lost,
