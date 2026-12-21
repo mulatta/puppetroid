@@ -502,6 +502,7 @@ class Owner:
         writes: bool,
         check: Callable[[], None],
         seen: bool = False,
+        look: Callable[[Uiautomator], dict[str, Any]] | None = None,
     ) -> tuple[T, int]:
         turn = self.turns[name]
         server = self.servers[name]
@@ -519,8 +520,14 @@ class Owner:
             if writes:
                 closed = await self._close_popups(name, server)
                 if closed is not None and seen:
+                    try:
+                        screen = (
+                            None if look is None else await self._write(look, server)
+                        )
+                    except CommandFailed as e:
+                        raise Stale(turn.version, closed.name) from e
                     turn.server_started(connection)
-                    raise Stale(turn.version, closed.name)
+                    raise Stale(turn.version, closed.name, screen)
                 turn.version += 1
             result = await self._write(work, server)
         except MethodFailed:
@@ -552,7 +559,11 @@ class Owner:
         return closed
 
     async def alone[T](
-        self, name: str, work: Callable[[Uiautomator], T], seen: int | None
+        self,
+        name: str,
+        work: Callable[[Uiautomator], T],
+        seen: int | None,
+        look: Callable[[Uiautomator], dict[str, Any]] | None = None,
     ) -> tuple[T, int]:
         async def run() -> None:
             SCOPE.set(scope)
@@ -563,7 +574,12 @@ class Owner:
             try:
                 single.answer.set_result(
                     await self._serve(
-                        name, work, seen is not None, lambda: None, seen is not None
+                        name,
+                        work,
+                        seen is not None,
+                        lambda: None,
+                        seen is not None,
+                        look,
                     )
                 )
             except BaseException as e:

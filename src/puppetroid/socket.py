@@ -221,6 +221,12 @@ def _selector(value: object, name: str) -> Selector:
         raise RequestError(str(e)) from None
 
 
+def _look(rest: int, server: Uiautomator) -> Message:
+    rested = phone.rest(server.call, rest)
+    nodes = phone.read(server.call, None, True)
+    return {"nodes": [_node(node) for node in nodes], "rested": rested}
+
+
 def _node(node: Node) -> Message:
     return {
         "class": node.class_name,
@@ -486,19 +492,18 @@ class Connection:
         self, args: dict[str, Any], work: Callable[[Uiautomator], Outcome | Scrolled]
     ) -> Message:
         rest = self.rest(args)
+        look = None if rest is None else partial(_look, rest)
 
         def then(server: Uiautomator) -> tuple[Outcome | Scrolled, Message | None]:
             outcome = work(server)
             if isinstance(outcome, Unknown):
                 raise Untrusted(outcome)
-            if rest is None:
+            if look is None:
                 return outcome, None
             try:
-                rested = phone.rest(server.call, rest)
-                nodes = phone.read(server.call, None, True)
+                return outcome, look(server)
             except CommandFailed as e:
                 raise Untrusted(outcome) from e
-            return outcome, {"nodes": [_node(node) for node in nodes], "rested": rested}
 
         try:
             if args.get("seen") is None:
@@ -512,11 +517,17 @@ class Connection:
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")
                 (outcome, screen), version = await self.owner.alone(
-                    self.screen(), then, seen
+                    self.screen(), then, seen, look
                 )
         except Stale as e:
+            if e.__cause__ is not None:
+                log(f"{self.screen()}: no read after a popup: {e.__cause__}")
             stale = {"outcome": "failed", "reason": "stale", "version": e.version}
-            return stale if e.popup is None else stale | {"popup": e.popup}
+            if e.popup is not None:
+                stale["popup"] = e.popup
+            if e.screen is not None:
+                stale["screen"] = e.screen | {"version": e.version}
+            return stale
         except Untrusted as e:
             if e.__cause__ is not None:
                 log(f"{self.screen()}: no read after a write: {e.__cause__}")
