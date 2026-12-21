@@ -29,7 +29,7 @@ Three roles use a phone:
 | Owner | `puppetroid serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
 | Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
 | Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
-| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through a handoff only |
+| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through the owner's socket, as [the CLI](#cli): `shell`, `run`, `observe`, `plan`, and `apply`. A [handoff](#handoff), which is planned, will also give the screen to another machine |
 
 The owner and its adapters work the way ModemManager and its clients do on
 Linux. ModemManager owns the modem, and no client sends AT commands to it.
@@ -62,9 +62,10 @@ puppetroid does these things:
 
 puppetroid does not do these things:
 
-- Know any specific app. Adapters do, and they live in their own
+- Know any specific app. Adapters do, and most live in their own
   repositories. This repository holds [the contract](#the-contract) that they
-  build on, and a test adapter and a test app for its own checks.
+  build on, a test adapter and a test app for its own checks, and the SMS
+  adapter `puppetroid-sms`, which needs no app code.
 - Serve consumers. An adapter opens whatever API its consumers need. An MCP
   server and a script runner are adapters of that kind.
 - Decide which operations to run in which order, such as exploring a phone
@@ -97,7 +98,7 @@ The flake packages the contract:
 | --- | --- |
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
-| `packages.puppetroid-client` | The CLI for an operator's machine |
+| `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with `requires.sms` |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
@@ -394,7 +395,7 @@ holds its unit and assertions.
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who work on the phones without root. The module adds them to the group `puppetroid-operators`, writes them to `config.json`, and puts `puppetroid` on the PATH. The owner counts them as [the CLI](#the-socket), and each chat adapter opens [a CLI socket](#adapter-options) to them. An adapter's user is no operator, or Nix evaluation fails |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
-| `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, and only when the machine declares an adapter, because only an adapter can open a lease |
+| `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK` only when the machine declares an adapter. Without one, the first screen op of a lease of [the CLI](#a-lease-of-the-cli), such as one that `puppetroid run` sends, fails with `PUPPETROID_UIAUTOMATOR_APK is not set` |
 | `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with an app with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
@@ -408,10 +409,9 @@ The module writes the device and adapter options to
 shape that reconcile reads: `apps.<pkg>` holds `state` and `apk` alone, and
 each app's permissions, app ops, and notifications go to the device's
 `permissions.<pkg>`, `appops.<pkg>`, and `notifications` list. An app without
-a `state` is `{}` under `apps`. The check `module-eval` holds this lowering. The file starts with
-`"version": 1`, and puppetroid refuses a version it does not know. The flake
-also exposes the same options through `lib.evalModules`. On macOS,
-`nix eval --json` then produces the same JSON for the CLI.
+a `state` is `{}` under `apps`. The check `module-eval` holds this
+lowering. The file starts with `"version": 1`, and puppetroid refuses a
+version it does not know.
 
 ### Access point
 
@@ -550,7 +550,6 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Dialer role | `cmd role get-role-holders --user 0 android.app.role.DIALER`, when the device declares `calls` or the companion is on the phone | The packages that hold the role, joined by `;`, or an empty line. Read from `RoleShellCommand` of Android 14 and checked on the emulator, not yet on a phone |
 | Do Not Disturb | `settings get global zen_mode` | One number: `0` off, `1` priority, `2` none, `3` alarms. Any other text is an error. Read from the Android 14 source and checked on the emulator, not yet on a phone |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
-| Android version | `getprop ro.build.version.sdk` | One number |
 | Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
 
 The parsers must avoid three traps:
@@ -603,13 +602,14 @@ class Desired:
     panel: Literal["on", "off"] | None
     dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: Mapping[str, WifiNetwork]
+    notifications: AbstractSet[Package]
     lock_on_unplug: bool
     idle_screen: Literal["home"] | None
+    sms: bool
     calls: bool
 
 @dataclass(frozen=True)
 class Observed:
-    sdk: int
     apps: Mapping[Package, AppState]
     permissions: Mapping[tuple[Package, Permission], bool]
     appops: Mapping[tuple[Package, Scope, str], str]
@@ -618,10 +618,11 @@ class Observed:
     panel: Literal["on", "off"] | None
     dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: AbstractSet[str]
+    listeners: AbstractSet[str]
     admin_active: bool
     dialers: AbstractSet[Package]
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin | AddRoleHolder | RemoveRoleHolder
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | AllowListener | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin | AddRoleHolder | RemoveRoleHolder
 
 @dataclass(frozen=True)
 class Finding:
@@ -743,7 +744,6 @@ def apply(device: Device, action: Action) -> None: ...
 | --- | --- |
 | `DIFFERS` | The value differs, and this run did not fix it |
 | `NOT_INSTALLABLE` | An `installed` app without `apk` is not on the phone |
-| `UNSUPPORTED` | This Android version cannot do the action |
 | `COMMAND_FAILED` | An adb command exited with an error or ran out of time, the host refused something the command needs, such as a process or a temporary file, or the phone's answer was not readable |
 | `REVERTED` | The item differed again on consecutive runs after a successful apply |
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
@@ -940,9 +940,9 @@ joins.
 | `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
-| `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
-| `screen.capture` | Returns a PNG of the screen, from `screencap`. It needs no lease |
-| `handoff.request`, `handoff.take`, `handoff.return` | Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
+| `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
+| `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter with the capability `screen`, which L5 of [the claim plan](claim-plan.md) adds, calls it |
+| `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter or the CLI. See [Phone ops](#phone-ops) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
@@ -1325,8 +1325,8 @@ answer says:
   not start runs no op at all.
 
 The ops leave these things out on purpose: a shell command, a call to the
-server by its own method names, and the clipboard. `screen.capture` already
-covers a picture of the screen.
+server by its own method names, and the clipboard. The planned
+`screen.capture` will cover a picture of the screen.
 
 ### Media of a message
 
@@ -1678,7 +1678,7 @@ newline. A peer closes the link on a longer line:
 | Direction | Message | Fields |
 | --- | --- | --- |
 | Phone to host | `hello` | `token`, `session`, `version`, `dropped` |
-| Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `is_group`, `shortcut_label`, `extras`, `actions` |
+| Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `truncated`, `is_group`, `shortcut_id`, `shortcut_label`, `extras`, `actions` |
 | Phone to host | `piece` | `stream`, `data`, and on the last one `last` and `sha256`. See below |
 | Phone to host | `result` | `id`, `outcome` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
@@ -1985,20 +1985,24 @@ Android version, or for a bug in a method that puppetroid calls.
 Each device has one write turn, held by at most one party at a time. The
 owner keeps it as a state machine per device, and every state other than
 `idle` has an exit for success and an exit for failure, so no crash, timeout,
-or unplugged cable can leave a phone held forever.
+or unplugged cable can leave a phone held forever. The owner has the states
+`idle`, `reconciling`, `leased`, `draining`, and `shell`. The states
+`handoff` and `returning`, and every exit that names a handoff, are planned
+with [Handoff](#handoff). `spec/write_turn.qnt` already models them.
 
 | State | Who may write | Entered by | Left by |
 | --- | --- | --- | --- |
-| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `handoff.request`, or `handoff.take` |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, or `device.shell`. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. `handoff.request` from the holder, or `handoff.take`: `draining` toward `handoff`, and the adapter loses its lease |
-| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored, or `handoff`. `handoff.take` turns a drain toward `idle` into one toward `handoff` |
-| `handoff` | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
-| `returning` | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
+| `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
+| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
+| `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
+| `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
 | `shell` | One `device.shell` command | `device.shell` while `idle`, after the server is stopped | The command ends or fails: `idle` |
 
 A request that the state does not allow waits for `idle`, up to its own
-limit, except `handoff.take`, which preempts a lease. The turn goes to the
+limit. The planned `handoff.take` is the exception, because it preempts a
+lease. The turn goes to the
 parties in the order in which they asked. An adapter that leases again at once
 therefore waits behind a reconcile run that was requested during its first
 lease. [A lease of the CLI](#a-lease-of-the-cli) waits in the same order.
@@ -2050,22 +2054,23 @@ These failures have fixed exits:
 - **The owner restarts.** An owner that stops starts no new run, op, or
   return home, and leaves the phone to the first run of the next owner. A run
   that already writes may finish. systemd starts the next owner only after it
-  ended every process of the last one. Leases end with their connections. A handoff, a
-  drain toward one, and `returning` are stored in the state directory with
-  their deadlines, so the owner resumes them after a restart. An adapter then
-  does not write while an operator works, and does not get a lease before the
-  reconcile after a handoff. The relay socket opens again, and the operator's
-  `view` reconnects.
+  ended every process of the last one. Leases end with their connections.
+  The planned handoff stores a handoff, a drain toward one, and `returning`
+  in the state directory with their deadlines, so the owner resumes them
+  after a restart. An adapter then does not write while an operator works,
+  and does not get a lease before the reconcile after a handoff. The relay
+  socket opens again, and the operator's `view` reconnects.
 - **The phone is unplugged.** The state stays, and its timeouts keep running.
-  A lease or a handoff whose timeout passes while the phone is away ends as
-  usual. The reconcile of `returning` waits for the phone and starts again
-  each time the phone reconnects, until one run ends. A drain toward `idle`
-  waits for the phone too, so `idleScreen` is restored before anyone else gets
-  the turn. `handoff.take` ends that wait. So does a config without the device.
-  Nothing waits when the lease ran no op and the device has no `idleScreen`.
-- **An adapter dies.** Its connection closes and its lease ends. A handoff
-  that it requested continues, and the adapter, once restarted, reads the
-  state and waits.
+  A lease, or a planned handoff, whose timeout passes while the phone is away
+  ends as usual. The reconcile of the planned `returning` waits for the phone
+  and starts again each time the phone reconnects, until one run ends. A
+  drain toward `idle` waits for the phone too, so `idleScreen` is restored
+  before anyone else gets the turn. A config without the device ends that
+  wait, and so will the planned `handoff.take`. Nothing waits when the lease
+  ran no op and the device has no `idleScreen`.
+- **An adapter dies.** Its connection closes and its lease ends. With the
+  planned handoff, a handoff that it requested continues, and the adapter,
+  once restarted, reads the state and waits.
 
 The owner keeps one state machine per device, so these properties must hold
 for every order of events:
@@ -2075,6 +2080,7 @@ for every order of events:
   `draining` for the commands that it started. Restoring `idleScreen` is a
   write too.
 - After a handoff, no adapter gets a lease before one reconcile run ends.
+  The owner has no handoff yet, and the model holds this for the planned one.
 - Every state other than `idle` reaches `idle`, provided that each timeout
   passes, each running adb command ends, the uiautomator server can be stopped,
   and an unplugged phone comes back and stays long enough for one return to
@@ -2103,8 +2109,9 @@ serial, the write turn, `status.json`, and the findings.
   so a phone that stops responding does not hold up the others. A timeout
   kills the adb client, which stops the command on the phone. A request to the
   uiautomator server is not an adb command. See [The write turn](#the-write-turn).
-- Each handoff gets its own scrcpy port, which `handoff.take` returns and
-  `view` forwards, so two handoffs on one host do not both want port 27183.
+- Each planned handoff gets its own scrcpy port, which `handoff.take`
+  returns and `view` forwards, so two handoffs on one host do not both want
+  port 27183.
 - A connected phone whose serial matches no declared device is reported in
   the log as unmanaged, without its serial. The owner does not touch it.
 - An adapter uses one device. Two accounts on two phones are two adapter
@@ -2155,19 +2162,20 @@ The fields of an `op` record:
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
-- `args` holds the arguments that the op's row in `ARGS` of
-  `src/puppetroid/audit.py` names, and drops the others. The row says how to
-  record each one:
+- `args` holds the arguments that the op's entry in
+  [`wire/owner.json`](../wire/owner.json) names, and drops the others. The
+  audit rule of each argument there says how to record it:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
   | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed |
-  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, and the `address` of `sms.send` |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
   | Count | The number of entries | The `findings` of `health.report` |
+  | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
-  A test fails when an op of the socket has no row.
+  A test fails when an op of the socket has no entry.
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
   `not met`, `device.shell` gives `exit` and the status, and an op without an
@@ -2414,18 +2422,29 @@ names operations of a phone, not of a messenger. A messenger that replies throug
 notifications and an SMS adapter that can write to any number share no useful
 send operation.
 
-No adapter lives in this repository. An adapter's repository holds its own
-design and its parser for its app. `puppetroid-adapter` gives it the
-library `puppetroid.adapter.notifications`, which subscribes to the
-notifications of its packages, connects again after a lost link, and
-acknowledges a notification when the adapter says it stored it. The library
-knows nothing of chats, so an adapter that only records notifications uses it
-alone. An adapter for an app that posts conversation notifications and
-answers through their reply action can take its store, its API, and its CLI
-from [the chat core](chat.md), whose notification channel sits on the
-library.
+An adapter of an app lives in its own repository, which holds its own
+design and its parser for that app. The SMS adapter `puppetroid-sms` needs
+no parser, so it lives in this repository. `puppetroid-adapter` gives an
+adapter three libraries:
+
+- `puppetroid.adapter.notifications` subscribes to the notifications of the
+  adapter's packages, connects again after a lost link, and acknowledges a
+  notification when the adapter says it stored it.
+- `puppetroid.adapter.sms` reads the phone's SMS store, follows its new
+  rows, and sends an SMS. See [SMS ops](#sms-ops).
+- `puppetroid.adapter.calls` follows the phone's calls, answers one, and
+  ends one. See [Call ops](#call-ops).
+
+The libraries know nothing of chats, so an adapter that only records
+notifications uses one alone. An adapter that serves chats can take its
+store, its API, and its CLI from [the chat core](chat.md), which
+`puppetroid-adapter` also holds. The core's notification channel sits on
+the notifications library, and its SMS channel on the SMS library.
 
 ### Handoff
+
+The handoff is planned. The owner has no handoff ops, no `handoff` or
+`returning` state, and no relay yet.
 
 Some work on the phone needs a person: a login that expired, an SMS
 verification, a captcha, a dialog that no adapter knows. A handoff moves the
@@ -2453,10 +2472,11 @@ holder is a person.
 
 `handoff.take` and `handoff.return` are accepted from the users in
 `operators`, by `SO_PEERCRED`. The start and the end of the relay of
-[Remote view](#remote-view) are audit records, like a maintenance op. The
-relay is not built yet.
+[Remote view](#remote-view) are audit records, like a maintenance op.
 
 ### Remote view
+
+Remote view is planned with the handoff.
 
 An operator sees and controls the screen with scrcpy, unchanged, from another
 machine. scrcpy needs an adb server: it pushes its server to the phone and
@@ -2515,20 +2535,22 @@ socket, and writes `status.json`. The Nix module produces data only:
 The package wraps its executable so that `PATH` starts with the external tools
 it calls. The package needs no tool from the host.
 
-One Python source builds two packages. They differ only in the tools on
-`PATH`, because the host and the operator's machine run different commands:
+One Python source builds the package `puppetroid`. A second package,
+`puppetroid-client`, is planned for [Remote view](#remote-view). The two
+differ only in the tools on `PATH`, because the host and the operator's
+machine run different commands:
 
 | Package | Tools on `PATH` | Used on |
 | --- | --- | --- |
 | `puppetroid` | adb | The host. The NixOS module uses it |
-| `puppetroid-client` | adb, scrcpy, ssh | The operator's machine, often macOS |
+| `puppetroid-client`, planned | adb, scrcpy, ssh | The operator's machine, often macOS |
 
 scrcpy brings SDL and FFmpeg, which a headless host does not need. The
-host package carries only scrcpy's server jar, for the panel.
+host package carries only scrcpy's server jar, for the panel. The planned
 `puppetroid view` in the host package fails with a message that names
 `puppetroid-client`. The host and the client can run different versions, so
-`handoff.take` carries a protocol version and the owner refuses one it does
-not know.
+the planned `handoff.take` carries a protocol version and the owner refuses
+one it does not know.
 
 ## CLI
 
@@ -2537,7 +2559,7 @@ not know.
 | `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
 | `puppetroid apply [<device>]` | Asks the owner for a reconcile run now, waits for it, and prints its findings. Exits 0 when it converged, 2 when findings are left, and 1 on error |
-| `puppetroid status [<device>]` | Prints `status.json` |
+| `puppetroid status [<device>]` | Planned with the deferred `status` op of [Open decisions](#open-decisions). Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Standard input that is not a terminal goes to the command, and without a command `sh` runs it as a script. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid run [<device>] -c <code>`, `puppetroid run [<device>] -f <file>`, `puppetroid run [<device>] < <script>` | Runs a Python script whose functions drive the phone's screen through the owner, inside one lease. Exits 0 when the script ends, 1 when it fails, and with the script's own status when it exits. See [Run](#run) |
@@ -2545,8 +2567,8 @@ not know.
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
 | `puppetroid <name> <arguments>` | Runs `puppetroid-<name> <arguments>`, the adapter's CLI wrapper that the module puts on the host's PATH, such as `puppetroid kakaotalk chats list`. Any name that is not one of the commands above counts as an adapter's name, so the CLI knows no adapter names, and a name without a wrapper on PATH stops with a message that names `puppetroid-<name>` |
-| `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Starts and ends a handoff. See [Handoff](#handoff) |
-| `puppetroid view <host> <device>` | Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
+| `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Planned. Starts and ends a handoff. See [Handoff](#handoff) |
+| `puppetroid view <host> <device>` | Planned. Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
 
 `observe`, `plan`, and `apply` send [device ops](#device-ops-for-the-cli) to
 the owner, which reads its own config and records each request in the audit.
@@ -2583,7 +2605,9 @@ When the phone answers with text that puppetroid cannot read, such as a
 `zen_mode` of `null` or a SurfaceFlinger dump with no display, the CLI prints
 one line and exits 1.
 
-Every command prints for people by default and prints JSON with `--json`.
+`plan`, `apply`, and `audit verify` print for people by default and print
+JSON with `--json`. `observe` always prints JSON, and with `--json` on one
+line.
 
 `puppetroid --help` says what each command and option does and lists the
 adapter CLIs it finds on PATH, the executables named `puppetroid-<name>`,
@@ -2748,7 +2772,7 @@ place that says where commands go.
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
 | `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
-| `/run/puppetroid/handoff/<device>.sock` | Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
+| `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Build order
 
@@ -2763,7 +2787,7 @@ place that says where commands go.
 | After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
 | 4a | The socket, `hello`, adapter registration, `device.wait_ready`, `health.report`, the companion, and the notification ops. [The contract plan](contract-plan.md) splits this step into changes | A test adapter gets a Korean notification from a test app and replies to it |
 | 4b | Leases and `idleScreen`. The flake check `lease` runs them in a NixOS VM against an emulator, with a test op that only the check adds | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does. An owner that is killed during a swipe, and a lease that times out during one, leave no server and no touch on the phone |
-| 5 | `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
+| 5 | Not built: `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
 | 6 | [The phone ops](#phone-ops) on the socket. [The contract plan](contract-plan.md) lists the changes | In the VM, a test adapter starts the test app, types Korean text into it with `input.text`, taps a button by its resource ID, and `screen.wait` returns when the app shows the text. An ambiguous selector taps nothing |
 | 7 | The adapter's `user`, the check of the peer against it, the protocol version in `hello`, and the package `puppetroid-adapter` | A test adapter outside this source tree runs as its own user, imports the package, and passes the checks of 4a and 6. It cannot open the adb server's socket, and a `hello` under another adapter's name is refused |
 | 8 | The planned fields of `posted`, the `removed` event, and `notifications.act` | A test adapter tells two messages with the same text apart by their IDs, runs an action without a text, and gets `removed` when the test app cancels its notification |
@@ -2774,7 +2798,7 @@ place that says where commands go.
 
 | Decision | Recommendation |
 | --- | --- |
-| One turn per kind of work | A device has one write turn. A phone that also takes calls and text messages needs the screen, a call, and a text message to be held apart, so a call does not wait for a screen lease. That changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
+| One turn per kind of work | A device has one write turn, which orders reconcile, leases, and `device.shell`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
 | What an adapter may touch | Every adapter runs as the owner's user and can act on its whole device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. Add it with the second adapter on one device |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
