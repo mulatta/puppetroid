@@ -754,13 +754,28 @@ its session owns the device; puppetroid has split those layers.
       A server whose last call ended `unknown` is never reused. 0 keeps
       today's behavior, for a phone with accessibility services that the
       server unbinds while it runs.
-- [ ] Builds: the MCP form of a screen. A role (`button`, `textbox`,
+- [x] Builds: the MCP form of a screen. A role (`button`, `textbox`,
       `checkbox`, `switch`, `text`, `image`); a ref only on a node that is
       clickable, long-clickable, checkable or editable and has a size; a
       clickable node with no name of its own named by the texts inside it,
       and those texts not repeated; a `resourceId` without its package, and
       only as a hint on a node with no name; names cut at 80 characters;
       states only when not the default. `contract/mcp.json` changes with it.
+      Each node of `screen.read` now carries `checkable` and `parent`, the
+      place of the nearest node above it in the same list, and the adapter
+      builds the lines from that tree. A label inside a button that has its
+      own name keeps its own line, and a test checks that every text and
+      description of a node with a size shows. `click`, `long_click` and
+      `set_text` take `ref`, numbered anew on each read: the adapter keeps,
+      per client, a table from a ref to a selector that names that node
+      alone on the screen it showed, and selectors still work. `bounds`
+      left the tools. Measured: the two screens of the unit tests went from
+      370 and 817 characters in 8 and 20 lines to 114 and 356 in 8 and 15
+      (31 and 44 %); the three real screens above went from 11535
+      characters in 282 lines to 1942 in 100 (17 % of the characters, 35 %
+      of the lines), with 71 refs and 0 of 99 visible names lost. The role
+      and the ref of each node that acts now take 826 of those characters,
+      and the names with their quotes 808.
 - [ ] Builds: refs that last. The adapter keeps, per agent, a table from a
       ref to the identity of its node: class, `resourceId`, name and the path
       of its ancestors. A ref keeps its number while a later read shows the
