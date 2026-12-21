@@ -93,7 +93,9 @@ whom the owner refuses. A new version would make every adapter fail at
 `hello` until it is rebuilt, the adapters that act on nothing included.
 Moving the lease and the screen ops from `adapter` to `screen` keeps it
 for the same reason: no request and no result change, and the host's
-config decides which adapter is `screen`.
+config decides which adapter is `screen`. `seen` on the writes, `version`
+in the results of the reads, and the reason `stale` keep it too: an
+optional argument and fields that an old caller does not read.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 
@@ -138,6 +140,8 @@ whenever the owner named one.
 | Turn | The op |
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
+| `lease or alone` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone, and it then waits for the turn and holds it for this op |
+| `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command |
 | `none` | neither waits for the turn nor holds it |
 
@@ -168,9 +172,14 @@ that:
   its only peer, refuses its example to an adapter that has the peer and not
   the claim with one record that carries `claim` and the error, and answers
   the claimant;
-- an op whose turn is `lease` is refused without a lease;
-- while a reconcile run holds the turn, an op whose turn is `takes` does not
-  answer and writes nothing until the run ends, and every other op answers;
+- an op whose turn is `lease` or `lease or seen`, sent without `seen`, is
+  refused without a lease, and so is an op whose turn is `lease or alone`
+  from a peer without `screen`;
+- an op whose turn is `lease or seen` with `seen` is refused to the CLI and
+  answers an adapter with `screen` and an old `seen` with `stale`;
+- while a reconcile run holds the turn, an op whose turn is `takes`, and an
+  op of an adapter with `screen` that runs alone, does not answer and writes
+  nothing until the run ends, and every other op answers;
 - the values of each example have the listed kinds, a value of another kind
   is refused, and no op reads an argument that is not listed;
 - the record of each example keeps each argument by its rule;

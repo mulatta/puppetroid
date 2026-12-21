@@ -267,7 +267,8 @@ device's credentials, so it has no hyphen. See
 An adapter registers itself under `puppetroid.adapters.<name>`. For an
 adapter built on the [chat core](chat.md), the registration
 also runs it: with `chat.enable`, puppetroid's module makes the
-adapter's user and its service. Any other adapter's own NixOS module defines
+adapter's user and its service. With `mcp.enable`, the module runs
+[the MCP adapter](#the-mcp-adapter) as the adapter. Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
 
@@ -279,7 +280,7 @@ command. A unit test checks that file against the CLI's parser.
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
+| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` or `mcp.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
 | `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
 | `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter leases the phone only when it sets `screen = true` here, see [The socket](#the-socket) |
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
@@ -288,6 +289,9 @@ command. A unit test checks that file against the CLI's parser.
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
 | `chat.clients.<client>.tokenHash` | The SHA-256 of a client's bearer token, as `sha256:<hex>`. At least one client is declared. A client name matches `[a-z][a-z0-9-]{0,31}`, and two clients do not share a hash, or Nix evaluation fails |
 | `chat.replyLifetime` | The seconds that a queued reply may wait, 600 by default |
+| `mcp.enable` | Runs `puppetroid adapter-mcp <name>` from the puppetroid package as the service `puppetroid-<name>`, and sets `screen = true` in `requires`. It and `chat.enable` both name that service, so one adapter that sets both fails evaluation |
+| `mcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |
+| `mcp.clients.<client>.tokenHash` | As `chat.clients`. Each client is one agent: the adapter keeps the version of the client's last read |
 | `chat.maxFileBytes`, `chat.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
 
 The options were called `conversation` before. A host that still sets
@@ -307,6 +311,9 @@ that service:
   `MemoryDenyWriteExecute`, the address families `AF_UNIX`, `AF_INET`, and
   `AF_INET6`, and the system calls of `@system-service` without
   `@privileged` and `@resources`.
+- For an MCP adapter, `ExecStart=` runs `puppetroid adapter-mcp <name>`
+  with `--listen` and one `--client <client>=<hash>` for each client, with
+  the same sandbox and no state directory.
 - A command `puppetroid-<name>` on the PATH runs the program as the adapter's
   user, so `chats` and `account` read the same state directory as the
   service. Root and the adapter's user run the program directly. An
@@ -977,7 +984,7 @@ joins.
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. See [Phone ops](#phone-ops) |
+| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -1225,10 +1232,12 @@ who asked.
 
 ### Phone ops
 
-A phone op reads or changes the screen. Each one needs a lease, because
-[the uiautomator server](#the-uiautomator-server) runs only inside one. An
-adapter opens a lease only when its `requires` sets `screen`, and the CLI
-without it. The
+A phone op reads or changes the screen. Each one runs while its caller
+holds the write turn, because
+[the uiautomator server](#the-uiautomator-server) runs only then. The CLI
+needs a lease. An adapter whose `requires` sets `screen` either opens a lease
+or takes the turn for one op, see
+[A phone op outside a lease](#a-phone-op-outside-a-lease). The
 owner turns each op into calls to that server, except `app.start`, which goes
 over adb. An adapter never sees those calls, so the server can change without
 a new protocol version.
@@ -1258,13 +1267,13 @@ typed in either case.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `app.start` | `package` | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
-| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
-| `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease | `met`: a boolean. `nodes`: the matches, when `until` is `present` |
-| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
-| `input.text` | `selector`, `text` | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
-| `input.key` | `key`: `back`, `home`, or `enter` | `outcome` |
-| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000 | `outcome` |
+| `app.start` | `package`. `seen`, outside a lease | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
+| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
+| `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
+| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
+| `input.text` | `selector`, `text`. `seen`, outside a lease | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
+| `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease | `outcome` |
+| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000. `seen`, outside a lease | `outcome` |
 
 A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checked", "selected"}`.
 `bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
@@ -1300,6 +1309,7 @@ A write has one of three outcomes, the same three as a reply:
 | --- | --- |
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
+| `stale` | A write with `seen` met a device on which another write ran since that version. `version` is the current one |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
 | `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
@@ -1363,6 +1373,39 @@ answer says:
 The ops leave these things out on purpose: a shell command, a call to the
 server by its own method names, and the clipboard. The planned
 `screen.capture` will cover a picture of the screen.
+
+### A phone op outside a lease
+
+An agent thinks for seconds between two tool calls. A lease held across that
+time would hold every other writer of the device with it, such as a chat
+adapter that replies through the screen. So an adapter whose `requires` sets
+`screen` may run a phone op without a lease. The owner takes the write turn
+for that one op, in the same queue as a lease, starts the uiautomator server,
+runs the op, answers, and stops the server before the next party gets the
+turn. The server therefore still runs only while a party holds the turn.
+
+Each device counts the writes that ran on it. The count moves by one for each
+write op of a lease (`app.start` and the `input.*` ops), each reconcile run,
+each `device.shell`, each return to `idleScreen` after a lease, and each
+write with `seen`. A read moves nothing. `screen.read` and `screen.wait`
+return the count as `version`, read while the op holds the turn. The count
+starts at a random number each time the owner starts, so a version from an
+earlier owner does not match. The count is the owner's: a change that the
+phone makes on its own, such as a dialog or a popup that closes, does not
+move it. A selector, which the owner resolves at the time of the op, covers
+that case. A point does not, so the MCP adapter offers no tap by point.
+
+A read outside a lease needs nothing more. A write outside a lease carries
+`seen`, the version of the screen that the caller acted on. When the turn
+comes, the owner compares `seen` with the count. When they differ, it runs
+nothing and answers `failed` with the reason `stale` and the current
+`version`. Otherwise it runs the op, which moves the count, so the caller's
+next write needs a new read. Only an adapter with `screen` may send `seen`,
+and only outside a lease; the CLI gets
+`seen is for an adapter with the screen`, and a write with `seen` inside a
+lease gets `an op inside a lease takes no seen`. A write with neither a lease
+nor `seen` gets `this op needs lease.open first`, as before. The record of
+the op keeps `seen` as given.
 
 ### Media of a message
 
@@ -1983,8 +2026,10 @@ The APK is not installed. The shell user runs it from a file:
 CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetroid.uiautomator.Main <name>
 ```
 
-The server runs only inside a lease. The first phone op of a lease starts it,
-and the end of the lease always stops it:
+The server runs only while a party holds the write turn. The first phone op
+of a lease starts it, and the end of the lease always stops it. A
+[phone op outside a lease](#a-phone-op-outside-a-lease) starts it and stops it
+before it gives the turn back. A start goes this way:
 
 1. The owner pushes the APK and runs the command above through `adb shell` with
    a new random name. It sends nothing before the server prints `listening`,
@@ -2029,19 +2074,19 @@ Each device has one write turn, held by at most one party at a time. The
 owner keeps it as a state machine per device, and every state other than
 `idle` has an exit for success and an exit for failure, so no crash, timeout,
 or unplugged cable can leave a phone held forever. The owner has the states
-`idle`, `reconciling`, `leased`, `draining`, and `shell`. The states
+`idle`, `reconciling`, `leased`, `draining`, and `single`. The states
 `handoff` and `returning`, and every exit that names a handoff, are planned
 with [Handoff](#handoff). `spec/write_turn.qnt` already models them.
 
 | State | Who may write | Entered by | Left by |
 | --- | --- | --- | --- |
-| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, or `device.shell`. Planned: `handoff.request` or `handoff.take` |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, or a phone op outside a lease. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
 | `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
-| `shell` | One `device.shell` command | `device.shell` while `idle`, after the server is stopped | The command ends or fails: `idle` |
+| `single` | One `device.shell` command, or one [phone op outside a lease](#a-phone-op-outside-a-lease) | `device.shell` while `idle`, after the server is stopped, or the op, which starts the server | The command or the op ends or fails: `idle`, after the op's server is stopped |
 
 A request that the state does not allow waits for `idle`, up to its own
 limit. The planned `handoff.take` is the exception, because it preempts a
@@ -2122,6 +2167,8 @@ for every order of events:
   runs on the phone, not while it holds the turn, so a lease that ends waits in
   `draining` for the commands that it started. Restoring `idleScreen` is a
   write too.
+- A write with `seen` runs only when no write ran on the device since the
+  read that returned that version.
 - After a handoff, no adapter gets a lease before one reconcile run ends.
   The owner has no handoff yet, and the model holds this for the planned one.
 - Every state other than `idle` reaches `idle`, provided that each timeout
@@ -2131,16 +2178,24 @@ for every order of events:
 
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
 scheduled ones and those `device.reconcile` asks for, adapters' leases and
-their ops, `device.shell`, a handoff, and an operator who holds a lease as an
-adapter does, which R2 of [the control plan](control-plan.md) adds. Which ops
+their ops, `device.shell`, a handoff, an operator who holds a lease as an
+adapter does, which R2 of [the control plan](control-plan.md) adds, and an
+agent that reads outside a lease and writes with `seen`, which R4 adds. The
+model keeps the owner's count as whether the agent's version is still
+current, and apart from it whether any write started, or still ran on the
+phone, since the agent's read. The invariant `seenOnItsVersion` says that no
+write with `seen` starts after such a write. Which ops
 take the turn comes from `spec/owner.qnt`, and a unit test compares that set
 with the ops whose `turn` is `takes` in `wire/owner.json`. The flake check
-`spec` checks the first two properties with TLC for two devices, two adapters
-and an operator. It checks the third for one device, two adapters and an
-operator, because the check did not end within 10 minutes for two devices.
+`spec` checks the first three properties with TLC for two devices, two
+adapters, an operator and an agent per device, in 32940 distinct states. It
+checks the fourth for one device, two adapters and an operator, because the
+check did not end within 10 minutes for two devices.
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
-`device.shell` is left out.
+`device.shell` is left out, and when a read does not wait for the stop of an
+abandoned op. With the count left out of the return to `idleScreen`, TLC
+finds a write with `seen` over the restored screen.
 
 ### Several phones
 
@@ -2505,7 +2560,8 @@ An adapter has these duties:
 - It calls `device.wait_ready` before it uses the phone.
 - It checks the state inside its app, such as a login, and sends the result
   with `health.report`.
-- It changes the screen only inside a lease and keeps each lease short.
+- It changes the screen only inside a lease, which it keeps short, or with
+  `seen` outside one.
 - It acknowledges a notification only after it stored what it needs.
 
 What an adapter offers its consumers is not part of this design. The contract
@@ -2531,6 +2587,79 @@ notifications uses one alone. An adapter that serves chats can take its
 store, its API, and its CLI from [the chat core](chat.md), which
 `puppetroid-adapter` also holds. The core's notification channel sits on
 the notifications library, and its SMS channel on the SMS library.
+
+### The MCP adapter
+
+`puppetroid adapter-mcp` lets an agent read and drive the screen of one
+device over MCP. It is an adapter like any other: it runs as its own user,
+says `hello` with its name, and its `requires` sets `screen`. It holds no
+lease. Each tool call is one op, run [outside a lease](#a-phone-op-outside-a-lease),
+and one audit record of `adapter:<name>` whose `ref` is
+`<client>:<JSON-RPC id>`.
+
+The tools carry the names of the functions of [`puppetroid run`](#run), and
+the selectors their keys: `text`, `description`, `resourceId`,
+`className`, `packageName`, `instance`, and `within` for a selector of a
+node around it.
+
+| Tool | Op |
+| --- | --- |
+| `nodes` | `screen.read` with `all`, shown as lines, see below. `bounds` adds each node's bounds, for information only. `within` reads under a node |
+| `click`, `long_click` | `input.tap` by selector |
+| `set_text` | `input.text`. `text` is what goes in, so the selector names the field by its other keys |
+| `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
+| `press` | `input.key` |
+| `app_start` | `app.start` |
+
+No tool taps or swipes by point. A popup that closes on its own does not
+move the version, and a tap at its old point lands on what lies under it.
+A selector that no longer matches fails with `no_match` and touches nothing.
+No tool reaches `device.shell`, and the owner refuses that op to every
+adapter.
+
+The adapter keeps the version of each client's last `nodes` or `wait` and
+sends it as `seen` with the client's next write. A write forgets the read,
+because the owner counts it. A write without a read since the last write
+fails in the adapter, and one that the owner answers with `stale` fails with
+a text that tells the agent to read again. A failed op is a tool result with
+`isError`, so the model reads it. The version stays inside the adapter, so
+an agent never passes one.
+
+`nodes` prints one line for each node that has a text, a description or a
+resource ID, or that is clickable, long-clickable, checked or of a class that
+ends in `EditText`, in document order. A line is the class without its
+package, the non-empty fields under the selector keys, and the flags that are
+set:
+
+```text
+TextView text="장보기" resourceId="org.example.notes:id/title"
+Button text="지우기" clickable
+EditText resourceId="org.example.notes:id/new_item" clickable long-clickable
+```
+
+On three screens of the emulator such lines took 84 to 86 percent fewer
+tokens than `screen.read`, see R4 of [the control plan](control-plan.md). A
+Compose node with no name and no clickable flag has no line.
+
+The transport is MCP's Streamable HTTP, at the protocol versions of the
+`initialize` handshake, 2024-11-05 to 2025-11-25, with one JSON answer per
+POST to `/mcp` and no event stream and no session. A client of the 2026-07-28
+protocol probes with `server/discover`, gets "method not found", and falls
+back to the handshake; the official SDK's client does that. Each client sends
+a bearer token, and the adapter keeps only its SHA-256, as the chat API does.
+A request with an `Origin` header is refused, so a web page cannot reach the
+endpoint. It runs on Python's standard library, in the puppetroid package.
+
+These were not chosen:
+
+- The official MCP Python SDK, `mcp` 2.3.0 in nixpkgs. It would bring
+  starlette, uvicorn, pydantic, httpx2, pyjwt, cryptography and
+  opentelemetry to a package that has no dependency, and its auth is shaped
+  for OAuth, so the clients' token hashes would still be code of our own.
+  The VM check `mcp` uses its client, which shows that the two agree.
+- stdio over SSH, a process per session that the agent's host starts. It
+  needs an SSH login for each agent, starts an owner connection per session,
+  and has no service that the module declares, unlike the chat adapters.
 
 ### Handoff
 
@@ -2657,6 +2786,7 @@ one it does not know.
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](#adapter-options) |
+| `puppetroid adapter-mcp <name> --listen <host:port> --client <client>=sha256:<hex>` | Runs [the MCP adapter](#the-mcp-adapter) as the adapter `<name>` |
 | `puppetroid <name> <arguments>` | Runs `puppetroid-<name> <arguments>`, the adapter's CLI wrapper that the module puts on the host's PATH, such as `puppetroid kakaotalk chats list`. Any name that is not one of the commands above counts as an adapter's name, so the CLI knows no adapter names, and a name without a wrapper on PATH stops with a message that names `puppetroid-<name>` |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Planned. Starts and ends a handoff. See [Handoff](#handoff) |
 | `puppetroid view <host> <device>` | Planned. Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](#remote-view) |
@@ -2702,8 +2832,8 @@ line.
 
 `puppetroid --help` says what each command and option does and lists the
 adapter CLIs it finds on PATH, the executables named `puppetroid-<name>`,
-the way `git help` lists external commands. It hides `adapter-cli`, which
-only units and wrappers run. Help reads no `hosts.json`, so it works when
+the way `git help` lists external commands. It hides `adapter-cli` and
+`adapter-mcp`, which only units and wrappers run. Help reads no `hosts.json`, so it works when
 that file is broken. A name that is neither a command nor a wrapper on PATH
 stops with a message that lists the commands.
 
@@ -2891,7 +3021,7 @@ place that says where commands go.
 | Decision | Recommendation |
 | --- | --- |
 | One turn per kind of work | A device has one write turn, which orders reconcile, leases, and `device.shell`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
-| What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. Add it with the second adapter on one device |
+| What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
 | Opening an app at a link | `app.start` opens the launcher screen only. An op that opens a link of an app's own scheme would skip taps. No adapter needs it yet |

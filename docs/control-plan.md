@@ -147,6 +147,7 @@ shell. Each lands only when a script needs it.
 | the states of a node in selectors | `clickable`, `checked`, `enabled`, `selected` | a node of `screen.read` already has them |
 | a node beside or by its place among its siblings | `sibling`, `index` | today only `within` |
 | an empty field | `clear_text` | whether `input.text` with an empty text clears is not checked |
+| a wait until the screen comes to rest | none: scripts called `time.sleep` | scripts on a real phone slept between steps for the screen to settle; it sits beside R4's `then: "read"` |
 
 `run` has none of these functions today, and a selector key from this table
 raises before any op.
@@ -182,18 +183,31 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   after another without a model between them, and holds the turn for
   seconds, not for a conversation.
 
-- [ ] Builds: the count per device, `version` in `screen.read` and
+- [x] Builds: the count per device, `version` in `screen.read` and
       `screen.wait`, and `seen` on `app.start` and the `input.*` ops, in the
       contract and the handlers.
-- [ ] Builds: `spec/write_turn.qnt` adds a party that takes the turn for one
+      The count moves for each write op of a lease, each reconcile run,
+      each `device.shell`, each return to `idleScreen`, and each write
+      with `seen`. It starts at a random number, so a version from an
+      earlier owner does not match. A screen adapter reads outside a
+      lease in the same way, taking the turn for the one read, and the
+      owner stops the uiautomator server after each op outside a lease.
+      `tests/test_seen.py` and `tests/test_wire_owner.py` cover it.
+- [x] Builds: `spec/write_turn.qnt` adds a party that takes the turn for one
       op with `seen`. The invariant stays one writer at a time, and a new one:
       an op with `seen` runs only when no write ran since that version.
-- [ ] Builds: an adapter, with its own user and `requires`, that serves R2's
+      The invariant is `seenOnItsVersion`. The model keeps whether a write
+      started since the agent's read apart from the owner's count, and
+      TLC finds the trace when one kind of write does not move the count.
+- [x] Builds: an adapter, with its own user and `requires`, that serves R2's
       functions as MCP tools under the same names. It holds no lease. A tool
       that writes passes the version of the agent's last read; a `stale`
       answer tells the agent to read the screen again.
-- [ ] Builds: its records are `adapter:<name>`; the agent's request id rides in
-      `ref`.
+      `puppetroid adapter-mcp`, run by `puppetroid.adapters.<name>.mcp`.
+      It serves `nodes`, `click`, `long_click`, `set_text`, `wait`,
+      `press` and `app_start`, and no tool by point, see below.
+- [x] Builds: its records are `adapter:<name>`; the agent's request id rides in
+      `ref`, as `<client>:<JSON-RPC id>`.
 - [x] Measure: for the same screen, the bytes and tokens of `screen.read`
       against uiautomator2's `dump_hierarchy`, and of a read without empty
       fields and without bounds. On three screens of the emulator,
@@ -201,13 +215,39 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       3942 and 1678, and a list of lines without bounds 153, 551 and 268, which
       is 84 to 86 percent less than `screen.read`. The tokens were counted
       with `o200k_base`, not with the model's own tokenizer.
-- [ ] Builds: the MCP tool reads the screen as that list: one line for each
+- [x] Builds: the MCP tool reads the screen as that list: one line for each
       node that has a text, a description or a resource ID, or that can be
       clicked, edited or checked, in document order, without empty fields,
       with the short name of the class, and without bounds. `screen.read`
       leaves out a node that can be clicked and has no name, and this form
       keeps it. Bounds are an option of the tool, for a tap or a swipe by
       point.
+      Bounds stay an option for information only, since the tools take no
+      point. "Checked" is the node's `checked` state and "edited" a class
+      that ends in `EditText`, because a node of `screen.read` says
+      neither `checkable` nor `editable`.
+- Decided by the operator, from a run on a real phone: the MCP adapter
+  serves no tap or swipe by point until the owner can tell that the screen
+  changed without a write. During a `puppetroid run` in a shopping app, a
+  popup closed between the read and the write, and no write went through
+  the owner, so the version did not move. A tap by selector then failed
+  with `no_match` and touched nothing, while a tap at the popup's old
+  point hit a banner of the screen below and opened a web page that nobody
+  asked for. Points wait for the open decision on what "the screen
+  changed" means and for `screen.capture`. The owner still takes `seen` on
+  `input.tap` by point and on `input.swipe`, so this is a choice of the
+  adapter's tools, not of the contract.
+- Known gap of the compact form, from a run on a real phone: a Jetpack
+  Compose screen may leave out `clickable`. A map app's search field was a
+  `ComposeView` whose clickable parent had no clickable flag, and only its
+  `TextView` carried a name, so the line of that name was enough. A Compose
+  button with no name and no clickable flag would have no line at all. The
+  form adds no guess for it.
+- Measured on a real phone, not explained: a tap by selector on a map
+  screen took 3.01 s, and a text 0.65 s. A tap by selector first calls the
+  server's `waitForIdle` with 2 seconds, `SETTLE_MS` in `phone.tap`, and a
+  map that animates may never come to rest within it. That guess is not
+  checked. The latency of every MCP tool that taps by selector carries it.
 
 The next items come from DroidPod
 ([github.com/HyunSeob/droidpod](https://github.com/HyunSeob/droidpod), MIT),
@@ -250,14 +290,37 @@ items is built in puppetroid.
       refused with `stale` and touch nothing. `screen.capture` from an
       adapter without `screen` is refused, and its record holds a hash and
       a size and no image.
-- [ ] Unit: a write with a current `seen` runs; one after another writer's
+- [x] Unit: a write with a current `seen` runs; one after another writer's
       op is refused with `stale`; a write with `seen` waits while a lease
       holds the turn and runs after it; neither a lease nor `seen` is refused.
-- [ ] Live: an agent reads, taps and types in the emulator through MCP; the
+      `tests/test_seen.py`, and for the tools `tests/test_mcp.py`.
+- [x] Live: an agent reads, taps and types in the emulator through MCP; the
       records show each tool call; the agent cannot reach `device.shell`.
-- [ ] Live: while the agent waits for a model's answer, a chat adapter's
+      The flake check `mcp` drives the adapter with the official MCP SDK's
+      client, which falls back from its `server/discover` probe to the
+      2025-11-25 handshake. Each tool call that reached the owner is one
+      record of `adapter:agent` with its own `ref`. `tools/call` of
+      `device.shell` is no tool, and the adapter's user gets
+      `device.shell is for the CLI only` from the owner.
+- [x] Live: while the agent waits for a model's answer, a chat adapter's
       lease opens and closes without waiting for the agent; the agent's next
       tap is refused with `stale` and succeeds after it reads again.
+      In the check, a screen adapter opens its lease with `wait` 0 while
+      the agent sleeps 25 seconds after a read, types into the field and
+      closes. The agent's tap answers `stale` with no adb command, and after
+      a read its tap sends the text that the other adapter typed.
+- Measured in the check `mcp`, on the emulator under KVM, as the time of
+  each tool call at the client: `nodes` 0.59 s median of 5, `click` 1.25 s
+  of 2, `set_text` 0.77 s, `wait` 0.80 s of 3, `app_start` 1.38 s. The
+  prediction was 2.5 s for `nodes` and 3 s for `click`, from a guess of 1 to
+  2 s to start the server; the start took about 0.3 s: a push of 70 to 85 ms,
+  the spawn and its `listening`, and a forward of about 40 ms. The owner
+  answers before it stops the server, so the stop adds nothing to the call
+  but holds the turn a moment longer. A tap waits for `waitForIdle` before
+  its dump, and that wait may be most of the 0.5 s between `nodes` and
+  `click`; the check does not split it. In the check `lease` on the same
+  host, a `screen.read` inside a lease, with the server running, took a
+  median of 0.027 s, so the start of the server is most of a `nodes` call.
 
 ## Open
 
@@ -279,6 +342,18 @@ items is built in puppetroid.
   its orientation, the app in front, or the active window. Whether the
   owner compares those at the op as well, and how a node ID finds its node
   in a window that changed without a write, is not decided.
+- What a `screen` adapter may reach. It acts on the whole screen of its
+  device, and a real phone showed actions that cannot be taken back: a
+  map app's "전화" button on a place calls the number outside the `calls`
+  claim and its records, and shopping apps have "구매". The operator keeps
+  the capability open for now and has deferred a limit.
+  [Open decisions](design.md#open-decisions) has the same item.
+- Whether the server may stay between the ops of an agent. Each op outside a
+  lease starts and stops the uiautomator server, about 0.5 s of each tool
+  call, because Android unbinds every accessibility service while the
+  server is attached. Keeping it until another party takes the turn, or for
+  a few idle seconds, would save that time and leave those services unbound
+  for as long.
 - How long a run may hold the turn. Its lease lasts the device's
   `leaseTimeout`, 60 seconds by default, and a script that takes longer
   loses the lease midway.
