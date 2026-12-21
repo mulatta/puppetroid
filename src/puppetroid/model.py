@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, NewType
 
 Package = NewType("Package", str)
+AppPattern = NewType("AppPattern", str)
 Permission = NewType("Permission", str)
 type PermissionKey = tuple[Package, Permission]
 type PermissionTarget = Literal["grant", "deny"]
@@ -83,6 +84,7 @@ class AppState:
 class Desired:
     apps: Mapping[Package, AppSpec] = field(default_factory=dict)
     unlisted: Unlisted = "keep"
+    keep_apps: AbstractSet[AppPattern] = frozenset()
     permissions: Mapping[PermissionKey, PermissionTarget] = field(default_factory=dict)
     appops: Mapping[AppOpKey, AppOpMode] = field(default_factory=dict)
     settings: Mapping[SettingKey, str] = field(default_factory=dict)
@@ -435,7 +437,9 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         actions += [
             Uninstall(package, state.enabled)
             for package, state in observed.apps.items()
-            if state.third_party and package not in referenced(desired)
+            if state.third_party
+            and package not in referenced(desired)
+            and not kept(package, desired.keep_apps)
         ]
     installing = {a.package for a in actions if isinstance(a, Install)}
     for (package, permission), target in desired.permissions.items():
@@ -502,6 +506,15 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
     if desired.panel and desired.panel != observed.panel:
         actions.append(SetPanel(desired.panel, observed.panel))
     return sorted(actions, key=lambda a: a.phase), findings
+
+
+def kept(package: Package, patterns: AbstractSet[AppPattern]) -> bool:
+    return any(
+        package.startswith(pattern.removesuffix("*"))
+        if pattern.endswith(".*")
+        else package == pattern
+        for pattern in patterns
+    )
 
 
 def referenced(desired: Desired) -> set[Package]:
