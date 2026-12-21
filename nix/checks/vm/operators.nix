@@ -147,7 +147,7 @@ testers.runNixOSTest {
         return f"runuser -u {user} -- {command}"
 
     def kept():
-        return [json.loads(line) for line in machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()]
+        return [json.loads(line) for line in ledger(machine)]
 
     def with_script(user, command, typed=script):
         return as_user(user, f"sh -c {shlex.quote(command + chr(10) + typed + 'EOF')}")
