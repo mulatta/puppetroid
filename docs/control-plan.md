@@ -148,10 +148,11 @@ shell. Each lands only when a script needs it.
 | the states of a node in selectors | `clickable`, `checked`, `enabled`, `selected` | a node of `screen.read` already has them |
 | a node beside or by its place among its siblings | `sibling`, `index` | today only `within` |
 | an empty field | `clear_text` | whether `input.text` with an empty text clears is not checked |
-| a wait until the screen comes to rest | none: scripts called `time.sleep` | scripts on a real phone slept between steps for the screen to settle; it sits beside R4's `then: "read"` |
+| a wait until the screen comes to rest | none: scripts called `time.sleep` | landed as `screen.wait` until `idle`, `d.wait_idle` and the MCP tool `wait_idle`, below; R4's `then: "read"` builds on it |
 
-`run` has none of these functions today but `scroll.to`, `window_size` and
-`app_current`, and a selector key from this table raises before any op.
+`run` has none of these functions today but `scroll.to`, `window_size`,
+`app_current` and `wait_idle`, and a selector key from this table raises
+before any op.
 
 `send_keys`, which types through an input method, is not a candidate while
 `input.text` covers the fields scripts fill.
@@ -174,6 +175,32 @@ shell. Each lands only when a script needs it.
       into view. It says `done` either way today, because a scroll that
       misses still moved the screen, so the audit alone cannot tell a hit
       from a miss.
+- [x] Builds: `screen.wait` with `until` `idle` and no selector, which ends
+      when no window has changed its content for one second and answers
+      `met` and `version`, `d.wait_idle(timeout=10)` in `run`, and the MCP
+      tool `wait_idle`, which is no read, so the agent's next write still
+      needs `nodes`. The owner calls the server's `waitForWindowUpdate`
+      for every window, one second at a time, until a call hears no change.
+- [x] Measure, on the emulator, before the rule was chosen: three rules,
+      five runs each, against a test screen that added a line every 0.3 s
+      up to 2.1 s, one that added a line every 0.8 s up to 3.2 s, and each
+      screen 1.5 s later at rest. The rules: the server's `waitForIdle`,
+      which ends after half a second without any accessibility event; no
+      window update for 0.5 s and for 1 s; and two dumps 0.5 s apart that
+      are equal. On the 0.3 s screen every rule returned after the last
+      line, and a tap right after it came 0.61, 0.62, 1.12 and 0.65 s
+      after that line at the median. The first three stayed within 10 ms
+      of their median: the quiet time plus about 0.12 s for the change to
+      reach the server, the answer and the tap, whose op took 0.14 s at
+      the client. The dumps spread from 0.54 to 1.03 s with the phase of
+      their polls. On the 0.8 s screen only the quiet second returned
+      after all four lines; the others returned with 1, 0 and 2 of them.
+      At rest the waits took 0.01, 0.52, 1.02 and 0.53 s at the median.
+      The quiet second won: it waits through the pause that ended the
+      others, and costs a second on a screen at rest. The flake check
+      `operators` runs it against the 0.3 s screen and against one that
+      draws for 6 s with a timeout of 2 s, and the check `mcp` through
+      the tool.
 - [ ] Builds: a bound on the swipes of `screen.scroll`, so that the op
       ends within the owner's wait for a server call. The server rewinds up
       to 30 swipes and goes forward up to 30, about 76 s at worst on the
@@ -213,7 +240,7 @@ asks for; none is built.
 - **A list draws after its screen.** A list of search results came a few
   seconds after the screen that holds it, so a read right after a tap
   missed it. A wait until the screen is at rest, `wait_idle` for scripts,
-  goes beside R4's `then: "read"`.
+  goes beside R4's `then: "read"`. `wait_idle` has landed, above.
 - **The operator's own touches are changes the owner does not see.** A
   scroll by hand through scrcpy moved the page between two runs. A tap by
   point after such a change hits whatever is there now, as R4's Open list
@@ -285,7 +312,7 @@ is what a tap by selector can lose.
 | --- | --- | --- |
 | `objInfoOfAllInstances` | adopt, for the check before a write | it returns every match with its bounds and `enabled`, so the owner keeps the ambiguity check, names the node, and refuses a disabled one, without the dump |
 | `waitForExists`, `waitUntilGone`, `exist`, `count`, `getText` | adopt, for `screen.wait` and the reads of `run` | they search on the phone and answer once, where the owner now dumps every 0.5 s |
-| `waitForWindowUpdate` | adopt, for `then: "read"` and a `wait_idle` | a list that draws late is the case it covers |
+| `waitForWindowUpdate` | adopted for `screen.wait` until `idle`; `then: "read"` builds on it | a list that draws late is the case it covers |
 | `getLastToast` | adopted as `screen.toast` | a toast, such as one that says a slot is taken, is not in the tree. The server hears a toast only while it runs, so the op reads one back only inside a lease, and the MCP adapter has no tool for it |
 | `deviceInfo` | adopted as `screen.info` | the window's size, its rotation and the app in front, for R3's rows and R4's Open list |
 | `takeScreenshot` | adopt, as R4's `screen.capture` | |

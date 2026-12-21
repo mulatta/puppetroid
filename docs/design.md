@@ -1269,7 +1269,7 @@ typed in either case.
 | --- | --- | --- |
 | `app.start` | `package`, `url`, or both. `seen`, outside a lease | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
-| `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
+| `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
 | `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
 | `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
@@ -1321,6 +1321,15 @@ before and after it.
 `screen.wait` replaces a fixed sleep after a write. The owner reads the screen
 every half second until the condition holds and answers once, so no event
 stream crosses the socket. A `timeout` of 0 reads the screen once.
+
+With `until` `idle`, the wait ends when the screen comes to rest: no window,
+the status bar and the keyboard included, has changed its content for one
+second. `met` says whether that came within `timeout`. A wait gives up once
+less than a second of it is left, because so short a time cannot show the
+rest, and a `timeout` below one second never sees it. A list that an app
+fetches, or a web view, can draw for seconds after `app.start` or a tap
+answers, and on a real phone a read right after missed it. See below for how
+the owner hears the changes.
 
 A write has one of three outcomes, the same three as a reply:
 
@@ -1375,6 +1384,17 @@ answer says:
   screen that was already at rest waits for nothing. A screen that sends
   events all the time never comes to rest, and its tap goes out after the
   2 seconds.
+- A wait until `idle` calls the server's `waitForWindowUpdate` for every
+  window with a limit of one second, calls it again after each change, and
+  stops at the first call that hears none. On the emulator, three rules ran
+  five times each against a screen that added a line every 0.3 seconds and
+  one that added a line every 0.8 seconds: this quiet second, the
+  `waitForIdle` above, and two dumps half a second apart that are equal. On
+  the first screen all three returned after its last line. On the second
+  only the quiet second did, and the others returned with one, none and
+  two of its four lines. The price is that second on a screen at rest,
+  where `waitForIdle` returns in about 0.01 seconds. A pause in drawing
+  longer than a second still ends the wait early.
 - A key goes by its key code, because the server's named keys answer the same
   way as its click.
 - A text goes with the selector in the server's own form, because only the
@@ -2653,6 +2673,7 @@ node around it.
 | `click`, `long_click` | `input.tap` by selector |
 | `set_text` | `input.text`. `text` is what goes in, so the selector names the field by its other keys |
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
+| `wait_idle` | `screen.wait` until `idle`, for `timeout` seconds, 10 by default. The answer is `at rest` or `still changing` |
 | `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
 | `press` | `input.key` |
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
@@ -2667,7 +2688,8 @@ that has seen none, see [Phone ops](#phone-ops).
 
 The adapter keeps the version of each client's last `nodes` or `wait` and
 sends it as `seen` with the client's next write. A write forgets the read,
-because the owner counts it. A write without a read since the last write
+because the owner counts it. `wait_idle` shows no node, so it is no read and
+keeps no version. A write without a read since the last write
 fails in the adapter, and one that the owner answers with `stale` fails with
 a text that tells the agent to read again. A failed op is a tool result with
 `isError`, so the model reads it. The version stays inside the adapter, so
@@ -2937,6 +2959,7 @@ EOF
 | `d.window_size()` | `screen.info` | `(width, height)` |
 | `d.app_current()` | `screen.info` | `{"package": ...}`. uiautomator2 adds `activity`, which the server does not report |
 | `d.last_toast` | `screen.toast` | The text of the last toast of this lease, or None |
+| `d.wait_idle(timeout=10)` | `screen.wait` until `idle` | Whether the screen came to rest. `timeout` is rounded up to whole seconds. A script calls it after a write where it would sleep |
 | `d(...).click()`, `d(...).long_click()` | `input.tap` with the selector | None |
 | `d(...).set_text(text)` | `input.text` | None |
 | `d(...).wait(exists=True, timeout=10)`, `d(...).wait_gone(timeout=10)` | `screen.wait` until `present` or `absent` | Whether the condition was met. `timeout` is rounded up to whole seconds and is at most the lease's timeout |
