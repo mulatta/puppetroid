@@ -270,7 +270,7 @@ testers.runNixOSTest {
         assert (scrolled["isError"], scrolled["text"]) == (False, "in view"), scrolled
         assert line in read["text"], read["text"]
         [scroll] = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
-        assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "done"), scroll
+        assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
     with subtest("an agent names the window and the app in front, and info is no read"):

@@ -122,7 +122,12 @@ class Scroll(Run):
                 )
         self.assertEqual(
             self.ops(),
-            [("screen.scroll", "done"), ("lease.close", "ok")] * 2,
+            [
+                ("screen.scroll", "found"),
+                ("lease.close", "ok"),
+                ("screen.scroll", "not found"),
+                ("lease.close", "ok"),
+            ],
         )
 
     async def test_a_scroll_in_a_container_that_is_missing_stops_the_run(self):
