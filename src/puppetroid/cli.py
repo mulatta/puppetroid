@@ -400,7 +400,8 @@ script and each op. A function that fails stops the script: the lease closes
 and the exit status is 1. A function waits for nothing, so wait before a tap
 on a screen that still loads.
 
-  d.app_start(package_name)    start the app's launcher activity
+  d.app_start(package_name=None, url=None)
+                               start the app's launcher activity, or open a link
   d.press(key)                 press home, back or enter
   d.click(x, y)                tap a point, in pixels
   d.long_click(x, y)           hold a point for 1 second

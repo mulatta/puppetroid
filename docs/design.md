@@ -1267,7 +1267,7 @@ typed in either case.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `app.start` | `package`. `seen`, outside a lease | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
+| `app.start` | `package`, `url`, or both. `seen`, outside a lease | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
@@ -1275,6 +1275,15 @@ typed in either case.
 | `input.text` | `selector`, `text`. `seen`, outside a lease | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease | `outcome` |
 | `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000. `seen`, outside a lease | `outcome` |
+
+The `url` of `app.start` needs a scheme, and the owner refuses one with a
+space or a control character, or of the schemes `file`, `content`,
+`intent`, `android-app`, `javascript` and `data`, which reach the phone's
+files or name a component. Any other scheme passes, `https` and an app's own
+scheme alike, because each app names its own. The url reaches `am start` as
+one word, never inside a shell string. The category `BROWSABLE` limits the
+link to the activities that accept links from outside their app, as a link
+tapped in a chat does.
 
 A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checked", "selected"}`.
 `bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
@@ -1312,6 +1321,7 @@ A write has one of three outcomes, the same three as a reply:
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
 | `stale` | A write with `seen` met a device on which another write ran since that version. `version` is the current one |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
+| `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
 | `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
 
@@ -2284,7 +2294,7 @@ The fields of an `op` record:
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
   | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed |
-  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, and the `value` of `audit.find` |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
   | Count | The number of entries | The `findings` of `health.report` |
@@ -2367,6 +2377,7 @@ The fields of an `adb` record:
   | `cmd wifi add-suggestion` | The network's name and passphrase |
   | `cmd wifi remove-suggestion` | The network's name |
   | `am broadcast` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
+  | `am start`, `cmd package resolve-activity` | The word after `-d`: the `url` of `app.start` |
 
   `ADB` names each method of `Adb` that runs a command, `run_shell` of
   `device.shell` among them, and says whether its words are plain, looked up
@@ -2627,7 +2638,7 @@ node around it.
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
 | `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
 | `press` | `input.key` |
-| `app_start` | `app.start` |
+| `app_start` | `app.start`, with `package_name` as `package` and `url` |
 
 No tool taps or swipes by point. A popup that closes on its own does not
 move the version, and a tap at its old point lands on what lies under it.
@@ -2898,7 +2909,7 @@ EOF
 
 | Function | Op | Result |
 | --- | --- | --- |
-| `d.app_start(package_name)` | `app.start` | None |
+| `d.app_start(package_name=None, url=None)` | `app.start`, with `package`, `url`, or both | None |
 | `d.press(key)` | `input.key` | None. The keys are those of the op |
 | `d.click(x, y)`, `d.long_click(x, y)` | `input.tap` at a point in pixels, the second with `long` | None |
 | `d.swipe(fx, fy, tx, ty, duration=0.275)` | `input.swipe`, with `duration` in seconds | None |
@@ -3043,7 +3054,6 @@ place that says where commands go.
 | What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
-| Opening an app at a link | `app.start` opens the launcher screen only. An op that opens a link of an app's own scheme would skip taps. No adapter needs it yet |
 | The bytes of an MMS part | A row names each media part of an MMS, and no op reads it. The store keeps the part, so an op can read it when it is asked, a piece at a time like `notifications.media`, with no copy held ahead. No adapter needs the pictures of an MMS yet. Not decided |
 | Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |
 | Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |

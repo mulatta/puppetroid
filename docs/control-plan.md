@@ -134,7 +134,7 @@ shell. Each lands only when a script needs it.
 
 | Op | uiautomator2 | Note |
 | --- | --- | --- |
-| `app.start` with `activity`, `url`, `stop` | `app_start`, `open_url` | today it takes a package only |
+| `app.start` with `activity` and `stop` | `app_start` | `url` landed: `app.start` opens a link, in a package when it is given |
 | `app.stop` | `app_stop` | |
 | `app.current` | `app_current` | or the package in `screen.read` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
@@ -247,8 +247,8 @@ asks for; none is built.
   KakaoTalk. Tapping it in the chat would have opened the chat and cleared
   its notifications, which the KakaoTalk adapter reads, so the run opened
   the link with `am start -a android.intent.action.VIEW` through
-  `device.shell`. `app.start` with `url`, in the table above, is the op
-  for this, and an MCP agent, which cannot reach `device.shell`, needs it.
+  `device.shell`. `app.start` now takes `url`, so a script and an MCP
+  agent, which cannot reach `device.shell`, open a link without the shell.
 - **A name can end in U+FFFD.** A place name read back with U+FFFD where
   the screen showed an emoji. On the test app every emoji, from one outside
   the BMP to a ZWJ sequence, came through the server's dump, the owner's
