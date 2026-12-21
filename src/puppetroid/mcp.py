@@ -26,9 +26,10 @@ WRITES = frozenset(
 READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
 INSTRUCTIONS = (
-    "Drive one Android phone. Read the screen with nodes before each write:"
-    " a write acts only on a screen that you read after the last write."
-    " Name a node by the fields that nodes shows."
+    "Drive one Android phone. Read the screen with nodes before the first"
+    " write: a write acts only on a screen that you read after the last"
+    " write. Each write shows the screen after it comes to rest, which counts"
+    " as a read. Name a node by the fields that nodes shows."
 )
 UNREAD = (
     "Read the screen with nodes first. A write acts only on a screen that you"
@@ -41,6 +42,9 @@ STALE = (
 UNKNOWN = (
     "unknown: the phone may still have done it. Read the screen with nodes"
     " before you act again."
+)
+UNREAD_AFTER = (
+    "The screen after it was not read. Read it with nodes before the next write."
 )
 
 type Message = dict[str, Any]
@@ -112,10 +116,12 @@ def caller(link: Link, agent: Agent, ref: str) -> Call:
             seen, agent.seen = agent.seen, None
             if seen is None:
                 raise Unread(UNREAD)
-            args["seen"] = seen
+            args |= {"seen": seen, "then": "read"}
         result = link.call(op, ref, **args)
         if op in READS and args.get("until") != "idle":
             agent.seen = result["version"]
+        if "screen" in result:
+            agent.seen = result["screen"]["version"]
         return result
 
     return call
@@ -178,6 +184,19 @@ def selector(arguments: Message, own: frozenset[str]) -> Selector:
         raise Invalid(str(e)) from None
 
 
+def lines(found: list[Message], bounds: bool) -> str:
+    shown = [text for node in found if (text := line(node, bounds)) is not None]
+    return "\n".join(shown) if shown else "no node"
+
+
+def after(result: Message) -> str:
+    screen = result.get("screen")
+    if screen is None:
+        return UNREAD_AFTER
+    state = "at rest" if screen["rested"] else "still changing"
+    return f"The screen after it, {state}:\n{lines(screen['nodes'], False)}"
+
+
 def nodes(call: Call, arguments: Message) -> str:
     bounds = _flag(arguments, "bounds", False)
     within = arguments.get("within")
@@ -187,24 +206,24 @@ def nodes(call: Call, arguments: Message) -> str:
         found = Device(call).nodes(all=True)
     else:
         found = Element(call, selector(within, frozenset())).nodes(all=True)
-    lines = [text for node in found if (text := line(node, bounds)) is not None]
-    return "\n".join(lines) if lines else "no node"
+    return lines(found, bounds)
 
 
 def click(call: Call, arguments: Message) -> str:
-    Element(call, selector(arguments, frozenset())).click()
-    return "done"
+    tapped = _write(call, "input.tap", selector=selector(arguments, frozenset()))
+    return f"done. {after(tapped)}"
 
 
 def long_click(call: Call, arguments: Message) -> str:
-    Element(call, selector(arguments, frozenset())).long_click()
-    return "done"
+    found = selector(arguments, frozenset())
+    tapped = _write(call, "input.tap", selector=found, long=True)
+    return f"done. {after(tapped)}"
 
 
 def set_text(call: Call, arguments: Message) -> str:
     text = _string(arguments, "text")
-    Element(call, selector(arguments, frozenset({"text"}))).set_text(text)
-    return "done"
+    found = selector(arguments, frozenset({"text"}))
+    return f"done. {after(_write(call, 'input.text', selector=found, text=text))}"
 
 
 def _timeout(arguments: Message) -> float:
@@ -231,13 +250,13 @@ def scroll(call: Call, arguments: Message) -> str:
     container = arguments.get("container")
     if not isinstance(container, dict):
         raise Invalid("container is not a selector")
-    found = _write(
+    scrolled = _write(
         call,
         "screen.scroll",
         container=selector(container, frozenset()),
         target=selector(arguments, frozenset({"container"})),
-    )["found"]
-    return "in view" if found else "not in view"
+    )
+    return f"{'in view' if scrolled['found'] else 'not in view'}. {after(scrolled)}"
 
 
 def info(call: Call, arguments: Message) -> str:
@@ -249,8 +268,8 @@ def info(call: Call, arguments: Message) -> str:
 
 
 def press(call: Call, arguments: Message) -> str:
-    Device(call).press(_string(arguments, "key"))
-    return "done"
+    pressed = _write(call, "input.key", key=_string(arguments, "key"))
+    return f"done. {after(pressed)}"
 
 
 def app_start(call: Call, arguments: Message) -> str:
@@ -260,8 +279,13 @@ def app_start(call: Call, arguments: Message) -> str:
     for name, value in (("package_name", package), ("url", url)):
         if value is not None and not isinstance(value, str):
             raise Invalid(f"{name} is not a string")
-    Device(call).app_start(package, url=url)
-    return "done"
+    given = {"package": package, "url": url}
+    started = _write(
+        call,
+        "app.start",
+        **{name: value for name, value in given.items() if value is not None},
+    )
+    return f"done. {after(started)}"
 
 
 SELECTOR: Message = {
@@ -313,8 +337,9 @@ TOOLS = {
             "Read the window in front: one line for each node that has a text, a"
             " description or a resource ID, or that can be clicked, edited or"
             " checked, in document order. Each write needs a read after the"
-            " last write. Bounds are for your information only: there is no tap"
-            " by point.",
+            " last write, and each write shows the screen after it in these"
+            " lines. Bounds are for your information only: there is no tap by"
+            " point.",
             {
                 "bounds": {
                     "type": "boolean",
@@ -362,7 +387,7 @@ TOOLS = {
             "Wait until the screen comes to rest, when no window has changed"
             " for a second, and say whether it did before the timeout. A list"
             " or a web page may draw for seconds after its screen opens. This"
-            " is no read: read with nodes before the next write.",
+            " is no read: read with nodes after it to see the screen.",
             {"timeout": {"type": "number", "minimum": 0, "default": WAIT}},
             (),
             wait_idle,
@@ -423,6 +448,7 @@ def _failure(e: Failed) -> str:
         return STALE
     if e.reason == "unknown":
         return UNKNOWN
+    said = str(e)
     if e.reason == "ambiguous":
         found = e.result.get("nodes", [])
         candidates = (
@@ -433,8 +459,8 @@ def _failure(e: Failed) -> str:
             f"{e}: the selector names {len(found)} nodes. Add instance, or"
             " within a node that holds only one."
         )
-        return "\n".join((head, *candidates))
-    return str(e)
+        said = "\n".join((head, *candidates))
+    return f"{said}\n{after(e.result)}"
 
 
 @dataclass(frozen=True)

@@ -325,8 +325,9 @@ class Tools(Served):
     async def test_an_ambiguous_selector_lists_its_candidates_by_instance(self):
         await self.tool("nodes")
         _, text = await self.tool("click", text="지우기")
-        candidates = text.splitlines()[1:]
+        candidates = [c for c in text.splitlines() if c.startswith("instance=")]
         self.assertEqual(len(candidates), 2)
+        self.assertTrue(text.endswith(AT_REST), text)
         for instance, candidate in enumerate(candidates):
             self.assertTrue(
                 candidate.startswith(
@@ -335,9 +336,9 @@ class Tools(Served):
                 candidate,
             )
         self.assertNotEqual(*(c.rsplit(" ", 1)[1] for c in candidates))
-        await self.tool("nodes")
         self.assertEqual(
-            await self.tool("click", text="지우기", instance=1), (False, "done")
+            await self.tool("click", text="지우기", instance=1),
+            (False, f"done. {AT_REST}"),
         )
 
     async def test_scroll_says_whether_the_node_came_into_view(self):
