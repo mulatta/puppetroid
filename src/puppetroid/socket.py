@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
+from .adapter.stderr import log
 from .audit import (
     MAX_REF,
     SCOPE,
@@ -55,6 +56,7 @@ PROTOCOL: int = OWNER["version"]
 FIRST = 1
 MAX_RESPONSE = 2 * MAX_LINE
 MAX_SWIPE_MS = 10000
+REST = 5
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
@@ -105,6 +107,11 @@ WRITES = frozenset(
 
 class RequestError(Exception):
     pass
+
+
+class Untrusted(Exception):
+    def __init__(self, outcome: Outcome | Scrolled):
+        self.outcome = outcome
 
 
 def peer_uid(sock: socket.socket) -> int:
@@ -460,23 +467,58 @@ class Connection:
             return await self.owner.alone(self.screen(), work, None)
         return await self.owner.op(self.held(), work)
 
+    def rest(self, args: dict[str, Any]) -> int | None:
+        if args.get("then") is None:
+            if args.get("rest") is not None:
+                raise RequestError("rest goes with then")
+            return None
+        _choice(args, "then", {"read": None})
+        if args.get("rest") is None:
+            return min(REST, self.longest())
+        return _whole(args, "rest", self.longest())
+
     async def act(
         self, args: dict[str, Any], work: Callable[[Uiautomator], Outcome | Scrolled]
     ) -> Message:
-        if args.get("seen") is None:
-            outcome, _ = await self.owner.op(self.held(), work, writes=True)
-            return _outcome(outcome)
-        seen = _arg(args, "seen", int)
-        if Role.SCREEN not in self.roles():
-            raise RequestError("seen is for an adapter with the screen")
-        if not self.alone():
-            raise RequestError("an op inside a lease takes no seen")
+        rest = self.rest(args)
+
+        def then(server: Uiautomator) -> tuple[Outcome | Scrolled, Message | None]:
+            outcome = work(server)
+            if isinstance(outcome, Unknown):
+                raise Untrusted(outcome)
+            if rest is None:
+                return outcome, None
+            try:
+                rested = phone.rest(server.call, rest)
+                nodes = phone.read(server.call, None, True)
+            except CommandFailed as e:
+                raise Untrusted(outcome) from e
+            return outcome, {"nodes": [_node(node) for node in nodes], "rested": rested}
+
         try:
-            outcome, _ = await self.owner.alone(self.screen(), work, seen)
+            if args.get("seen") is None:
+                (outcome, screen), version = await self.owner.op(
+                    self.held(), then, writes=True
+                )
+            else:
+                seen = _arg(args, "seen", int)
+                if Role.SCREEN not in self.roles():
+                    raise RequestError("seen is for an adapter with the screen")
+                if not self.alone():
+                    raise RequestError("an op inside a lease takes no seen")
+                (outcome, screen), version = await self.owner.alone(
+                    self.screen(), then, seen
+                )
         except Stale as e:
             stale = {"outcome": "failed", "reason": "stale", "version": e.version}
             return stale if e.popup is None else stale | {"popup": e.popup}
-        return _outcome(outcome)
+        except Untrusted as e:
+            if e.__cause__ is not None:
+                log(f"{self.screen()}: no read after a write: {e.__cause__}")
+            return _outcome(e.outcome)
+        if screen is None:
+            return _outcome(outcome)
+        return _outcome(outcome) | {"screen": screen | {"version": version}}
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()

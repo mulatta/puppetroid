@@ -107,7 +107,9 @@
       "args": {
         "package": { "kind": "string", "audit": "plain" },
         "url": { "kind": "string", "audit": "private" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "screen.read": {
@@ -143,7 +145,9 @@
       "args": {
         "container": { "kind": "selector", "audit": "selector" },
         "target": { "kind": "selector", "audit": "selector" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.tap": {
@@ -154,7 +158,9 @@
         "x": { "kind": "integer", "audit": "plain" },
         "y": { "kind": "integer", "audit": "plain" },
         "long": { "kind": "boolean", "audit": "plain" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.text": {
@@ -163,7 +169,9 @@
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
         "text": { "kind": "string", "audit": "text" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.key": {
@@ -171,7 +179,9 @@
       "turn": "lease or seen",
       "args": {
         "key": { "kind": "string", "audit": "plain" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.swipe": {
@@ -181,7 +191,9 @@
         "from": { "kind": "point", "audit": "plain" },
         "to": { "kind": "point", "audit": "plain" },
         "ms": { "kind": "integer", "audit": "plain" },
-        "seen": { "kind": "integer", "audit": "plain" }
+        "seen": { "kind": "integer", "audit": "plain" },
+        "then": { "kind": "string", "audit": "plain" },
+        "rest": { "kind": "integer", "audit": "plain" }
       }
     },
     "device.observe": {
