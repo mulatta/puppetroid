@@ -163,10 +163,13 @@ a booking in a map app's web view through `puppetroid run` on the real
 phone, while watching through scrcpy. Each finding names the change it
 asks for; none is built.
 
-- **A web view shows only in the full read.** The booking screen was a web
-  view, and `screen.read` without `all` returned its title and the map's
-  controls. The default read and R4's compact read keep the named nodes of
-  a web view.
+- **A web view draws for seconds.** The first read of a booking screen, a
+  web view, missed most of it, and a full read right after showed more.
+  A later check read both kinds in turn every 2.5 seconds after the tap:
+  at 1.8 s the full read named 11 nodes that the default read had not, at
+  4.4 s 2, and from 6.8 s on both named the same 39. The filter of the
+  default read keeps a web view's named nodes; the reads only raced the
+  page. Waiting until the screen is at rest, below, covers it.
 - **A web view lists only what is on the screen.** A button of the booking
   form below the fold failed with `no_match` until a swipe brought it up.
   A script that looks for a node swipes and reads the whole screen each
@@ -189,6 +192,10 @@ asks for; none is built.
   scroll by hand through scrcpy moved the page between two runs. A tap by
   point after such a change hits whatever is there now, as R4's Open list
   says.
+- **A consent dialog can come late.** After the account signed in, the map
+  app showed a dialog that asks to allow advertising notices, a few seconds
+  after it started, so a check for it three seconds in missed it. Declining
+  it is a known popup of the kind below.
 - **A flow can end at a login.** The booking's next step was the
   service's login page, because the phone's account is not signed in to
   that service. A credential must not go through `input.text`, which the
