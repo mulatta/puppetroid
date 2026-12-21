@@ -67,6 +67,8 @@ COMMANDS: dict[tuple[str, ...], Rules] = {
     ("cmd", "wifi", "add-suggestion"): (PRIVATE, PLAIN, PRIVATE),
     ("cmd", "wifi", "remove-suggestion"): (PRIVATE,),
     ("am", "broadcast"): {"token": PRIVATE, "address": PRIVATE},
+    ("am", "start"): {"-d": PRIVATE},
+    ("cmd", "package", "resolve-activity"): {"-d": PRIVATE},
 }
 
 SHOWN = frozenset({"res_id", "class", "package", "index"})
@@ -392,6 +394,10 @@ class Audit:
                 n + 2
                 for n in range(len(words) - 2)
                 if words[n] == "--es" and rules.get(words[n + 1]) is PRIVATE
+            } | {
+                n + 1
+                for n in range(len(words) - 1)
+                if words[n].startswith("-") and rules.get(words[n]) is PRIVATE
             }
         else:
             private = {n for n, rule in enumerate(rules) if rule is PRIVATE}

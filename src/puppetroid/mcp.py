@@ -235,7 +235,13 @@ def press(call: Call, arguments: Message) -> str:
 
 
 def app_start(call: Call, arguments: Message) -> str:
-    Device(call).app_start(_string(arguments, "package_name"))
+    package, url = arguments.get("package_name"), arguments.get("url")
+    if package is None and url is None:
+        raise Invalid("give package_name, url, or both")
+    for name, value in (("package_name", package), ("url", url)):
+        if value is not None and not isinstance(value, str):
+            raise Invalid(f"{name} is not a string")
+    Device(call).app_start(package, url=url)
     return "done"
 
 
@@ -357,9 +363,16 @@ TOOLS = {
         ),
         Tool(
             "app_start",
-            "Start an app on its first screen.",
-            {"package_name": {"type": "string"}},
-            ("package_name",),
+            "Start an app on its first screen, or open a link with url, in the"
+            " app of package_name when it is given.",
+            {
+                "package_name": {"type": "string"},
+                "url": {
+                    "type": "string",
+                    "description": "a link with its scheme, such as https:",
+                },
+            },
+            (),
             app_start,
         ),
     )

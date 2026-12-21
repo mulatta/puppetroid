@@ -142,8 +142,15 @@ class Device:
     def __call__(self, **keys: Any) -> Element:
         return Element(self._call, _selector(keys, None))
 
-    def app_start(self, package_name: str) -> None:
-        _write(self._call, "app.start", package=package_name)
+    def app_start(
+        self, package_name: str | None = None, url: str | None = None
+    ) -> None:
+        given = {"package": package_name, "url": url}
+        _write(
+            self._call,
+            "app.start",
+            **{name: value for name, value in given.items() if value is not None},
+        )
 
     def press(self, key: str) -> None:
         _write(self._call, "input.key", key=key)

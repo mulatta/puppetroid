@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from typing import Any, NamedTuple
 
-from .adb import TimedOut, reached
+from .adb import Adb, TimedOut, reached
 from .reconcile import USER, CommandFailed
 from .uiautomator import CALL_TIMEOUT, MethodFailed, Unanswered
 
@@ -88,6 +88,7 @@ class Failure(StrEnum):
     NO_MATCH = "no_match"
     AMBIGUOUS = "ambiguous"
     NO_LAUNCHER = "no_launcher"
+    NO_HANDLER = "no_handler"
     REJECTED = "rejected"
     ERROR = "error"
 
@@ -116,6 +117,7 @@ class Scrolled:
 
 type Outcome = Done | Failed | Unknown
 type Launch = Callable[[str, str], Outcome]
+type View = Callable[[str, str, str | None], Outcome]
 
 
 @dataclass(frozen=True)
@@ -258,26 +260,45 @@ def start_app(name: str, package: str) -> Outcome:
         ).split()
         if not resolved or not resolved[-1].startswith(f"{package}/"):
             return Failed(Failure.NO_LAUNCHER)
-        try:
-            started = phone.shell(
-                "am",
-                "start",
-                "-W",
-                "--user",
-                USER,
-                "-a",
-                "android.intent.action.MAIN",
-                *launcher,
-                "--activity-clear-task",
-                "-n",
-                resolved[-1],
-            )
-        except TimedOut:
+        return _started(
+            phone,
+            "-a",
+            "android.intent.action.MAIN",
+            *launcher,
+            "--activity-clear-task",
+            "-n",
+            resolved[-1],
+        )
+
+
+def open_url(name: str, url: str, package: str | None) -> Outcome:
+    intent = (
+        "-a",
+        "android.intent.action.VIEW",
+        "-c",
+        "android.intent.category.BROWSABLE",
+        "-d",
+        url,
+        *(() if package is None else ("-p", package)),
+    )
+    with reached(name) as phone:
+        resolved = phone.shell(
+            "cmd", "package", "resolve-activity", "--brief", "--user", USER, *intent
+        ).split()
+        if not resolved or "/" not in resolved[-1]:
+            return Failed(Failure.NO_HANDLER)
+        return _started(phone, *intent)
+
+
+def _started(phone: Adb, *intent: str) -> Outcome:
+    try:
+        started = phone.shell("am", "start", "-W", "--user", USER, *intent)
+    except TimedOut:
+        return Unknown()
+    except CommandFailed as e:
+        if phone.problem() is not None:
             return Unknown()
-        except CommandFailed as e:
-            if phone.problem() is not None:
-                return Unknown()
-            return Failed(Failure.ERROR, detail=str(e))
+        return Failed(Failure.ERROR, detail=str(e))
     if "Status: ok" in started.splitlines():
         return Done()
     return Failed(Failure.ERROR, detail=started.strip())

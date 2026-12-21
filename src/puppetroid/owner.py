@@ -32,7 +32,7 @@ from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peers, label, resolve, uid_of
-from .phone import Launch, Unknown, start_app
+from .phone import Launch, Unknown, View, open_url, start_app
 from .reconcile import (
     CommandFailed,
     Outcome,
@@ -197,6 +197,7 @@ class Owner:
         server: OpenServer = Uiautomator,
         home: Home = press_home,
         launch: Launch = start_app,
+        view: View = open_url,
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
         audit: Audit | None = None,
@@ -210,6 +211,7 @@ class Owner:
         self.server = server
         self.home = home
         self.launch = launch
+        self.view = view
         self.boot = boot
         self.uid_of = uid_of
         self.shell = shell

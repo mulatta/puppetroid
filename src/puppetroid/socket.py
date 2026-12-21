@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 import socket
 import struct
 import sys
@@ -60,6 +61,10 @@ MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 MAX_STDIN = 16384
+SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
+LOCAL_SCHEMES = frozenset(
+    {"file", "content", "intent", "android-app", "javascript", "data"}
+)
 
 
 class Role(StrEnum):
@@ -155,6 +160,19 @@ def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
     if not isinstance(value, str) or value not in choices:
         raise RequestError(f"{name} is not one of {', '.join(choices)}")
     return choices[value]
+
+
+def _url(args: dict[str, Any]) -> str:
+    url = _named(args, "url")
+    scheme, colon, _ = url.partition(":")
+    scheme = scheme.lower()
+    if not colon or not SCHEME.fullmatch(scheme):
+        raise RequestError("url has no scheme")
+    if scheme in LOCAL_SCHEMES:
+        raise RequestError(f"url of the scheme {scheme} is not opened")
+    if any(c.isspace() or not c.isprintable() for c in url):
+        raise RequestError("url holds a space or a control character")
+    return url
 
 
 def _typed(args: dict[str, Any], name: str) -> str | None:
@@ -666,10 +684,15 @@ async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
-    package = _named(args, "package")
+    owner = connection.owner
+    if args.get("url") is None:
+        package = _named(args, "package")
+        device = connection.screen()
+        return await connection.act(args, lambda server: owner.launch(device, package))
+    url = _url(args)
+    app = None if args.get("package") is None else _named(args, "package")
     device = connection.screen()
-    launch = connection.owner.launch
-    return await connection.act(args, lambda server: launch(device, package))
+    return await connection.act(args, lambda server: owner.view(device, url, app))
 
 
 async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:

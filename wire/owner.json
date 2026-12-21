@@ -106,6 +106,7 @@
       "turn": "lease or seen",
       "args": {
         "package": { "kind": "string", "audit": "plain" },
+        "url": { "kind": "string", "audit": "private" },
         "seen": { "kind": "integer", "audit": "plain" }
       }
     },
