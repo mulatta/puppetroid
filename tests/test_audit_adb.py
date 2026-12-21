@@ -21,13 +21,14 @@ from test_maintenance import Operated
 
 from puppetroid import companion
 from puppetroid.owner import Owner, adb_shell, press_home
-from puppetroid.phone import start_app
+from puppetroid.phone import open_url, start_app
 
 SERIAL = "TESTSERIAL01"
 APP = "org.example.app"
 CAMERA = "android.permission.CAMERA"
 TOKEN = "a-token-made-for-this-test"
 SECRET = "fedcba9876543210fedcba9876543210"
+LINK = "puppetroid-test://open/a-ticket-of-the-test?b=c&d"
 WAIT_BOOTED = 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
 
 
@@ -122,6 +123,26 @@ class Lease(OnePhone):
             ],
         )
         self.assertEqual(len(commands), len(by_op) + len(after))
+
+    async def test_an_opened_link_reaches_neither_sink(self):
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.owner.view = open_url
+        written = self.recorded.to_real_sinks(self)
+        adapter = await self.leased()
+        opened = await adapter.call("app.start", url=LINK, package=APP)
+        self.assertEqual(opened, {"outcome": "failed", "reason": "no_handler"})
+        await adapter.call("lease.close")
+        await self.owner.settle()
+        [op] = [r for r in self.recorded.records("op") if r.get("op") == "app.start"]
+        hidden = self.recorded.audit.hash(LINK)
+        self.assertEqual(op["args"]["url"], hidden)
+        [resolved] = [
+            r["argv"] for r in self.recorded.records("adb") if r["id"] in op["adb"][1:]
+        ]
+        self.assertEqual(resolved[resolved.index("-d") + 1], hidden)
+        data = written()
+        self.assertIn(b"resolve-activity", data)
+        self.assertNotIn(b"a-ticket-of-the-test", data)
 
 
 class Maintenance(Operated):

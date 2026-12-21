@@ -126,7 +126,12 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"device": "phone", "script": "d.press('home')\n"},
     ],
     "lease.close": [{}],
-    "app.start": [{"package": PACKAGE}, {"package": PACKAGE, "seen": 0}],
+    "app.start": [
+        {"package": PACKAGE},
+        {"url": "https://example.org/a?b=c"},
+        {"url": "puppetroid-test://open", "package": PACKAGE},
+        {"package": PACKAGE, "seen": 0},
+    ],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
     "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
     "screen.scroll": [
@@ -261,6 +266,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             open_link=self.link.open,
             server=lambda name: self.server,
             launch=lambda name, package: self.server.launch(package),
+            view=lambda name, url, package: self.server.view(url, package),
             boot=lambda name: None,
             uid_of=self.users.uid_of,
             audit=self.recorded.audit,

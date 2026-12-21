@@ -13,6 +13,16 @@ FUNCTIONS: list[tuple[str, Callable[[Device], Any], tuple[str, dict[str, Any]]]]
         lambda d: d.app_start("org.example.notes"),
         ("app.start", {"package": "org.example.notes"}),
     ),
+    (
+        "app_start with a url",
+        lambda d: d.app_start(url="https://example.org/a"),
+        ("app.start", {"url": "https://example.org/a"}),
+    ),
+    (
+        "app_start with a url in a package",
+        lambda d: d.app_start("org.example.notes", url="https://example.org/a"),
+        ("app.start", {"package": "org.example.notes", "url": "https://example.org/a"}),
+    ),
     ("press", lambda d: d.press("back"), ("input.key", {"key": "back"})),
     ("click", lambda d: d.click(10, 20), ("input.tap", {"x": 10, "y": 20})),
     (

@@ -275,6 +275,31 @@ class Tools(Served):
         self.assertTrue(error)
         self.assertEqual(self.clicks(), [])
 
+    async def test_app_start_opens_a_link_in_the_app_named_or_alone(self):
+        link = "puppetroid-test://open?a=1&b=2"
+        for arguments, opened in (
+            ({"url": link}, [link, None]),
+            ({"url": link, "package_name": PACKAGE}, [link, PACKAGE]),
+        ):
+            with self.subTest(arguments=arguments):
+                await self.tool("nodes")
+                self.phone.calls.clear()
+                self.assertEqual(
+                    await self.tool("app_start", **arguments), (False, "done")
+                )
+                self.assertEqual(self.phone.calls, [("am start", opened)])
+
+    async def test_app_start_without_a_package_or_a_link_starts_nothing(self):
+        await self.tool("nodes")
+        self.phone.calls.clear()
+        for arguments in ({}, {"url": "file:///sdcard/a"}, {"url": 5}):
+            with self.subTest(arguments=arguments):
+                answer = await self.rpc(
+                    "tools/call", name="app_start", arguments=arguments
+                )
+                self.assertTrue("error" in answer or answer["result"]["isError"])
+        self.assertEqual(self.phone.calls, [])
+
     async def test_a_selector_key_the_ops_lack_is_refused_before_any_op(self):
         await self.tool("nodes")
         answer = await self.rpc("tools/call", name="click", arguments={"label": "x"})

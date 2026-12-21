@@ -67,6 +67,11 @@ class FakeServer(Uiautomator):
         self.calls.append(("am start", [package]))
         return self.launches
 
+    def view(self, url: str, package: str | None) -> Outcome:
+        self.write("am start")
+        self.calls.append(("am start", [url, package]))
+        return self.launches
+
     def boot(self) -> None:
         self.booted.wait(5)
 

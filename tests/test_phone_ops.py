@@ -89,6 +89,16 @@ class Refused(Ops):
         for op, args in (
             ("app.start", {}),
             ("app.start", {"package": ""}),
+            ("app.start", {"url": ""}),
+            ("app.start", {"url": 5}),
+            ("app.start", {"url": "example.org/a"}),
+            ("app.start", {"url": "https://example.org/a b"}),
+            ("app.start", {"url": "https://example.org/a\nb"}),
+            ("app.start", {"url": "file:///sdcard/a"}),
+            ("app.start", {"url": "Content://media/a"}),
+            ("app.start", {"url": "intent:#Intent;end"}),
+            ("app.start", {"url": "javascript:alert(1)"}),
+            ("app.start", {"url": "https://example.org/", "package": ""}),
             ("screen.read", {"all": "yes"}),
             ("screen.wait", {"selector": DELETE, "until": "gone", "timeout": 1}),
             ("screen.wait", {"selector": DELETE, "until": "present"}),
@@ -213,6 +223,11 @@ class Writes(Ops):
             await adapter.call("app.start", package=PACKAGE),
             {"outcome": "failed", "reason": "no_launcher"},
         )
+        self.phone.launches = Failed(Failure.NO_HANDLER)
+        self.assertEqual(
+            await adapter.call("app.start", url="puppetroid-test://open"),
+            {"outcome": "failed", "reason": "no_handler"},
+        )
         self.phone.answers_error = {"swipe"}
         result = await adapter.call(
             "input.swipe",
@@ -233,6 +248,16 @@ class Writes(Ops):
         adapter = await self.leased()
         for op, args, call in (
             ("app.start", {"package": PACKAGE}, ("am start", [PACKAGE])),
+            (
+                "app.start",
+                {"url": "https://example.org/a?b=c&d"},
+                ("am start", ["https://example.org/a?b=c&d", None]),
+            ),
+            (
+                "app.start",
+                {"url": "puppetroid-test://open", "package": PACKAGE},
+                ("am start", ["puppetroid-test://open", PACKAGE]),
+            ),
             ("input.key", {"key": "back"}, ("pressKeyCode", [4])),
             ("input.key", {"key": "home"}, ("pressKeyCode", [3])),
             ("input.key", {"key": "enter"}, ("pressKeyCode", [66])),

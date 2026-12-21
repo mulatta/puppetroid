@@ -396,7 +396,7 @@ else:
 """
 
 
-class StartApp(unittest.TestCase):
+class AdbShell(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         adb = root / "adb"
@@ -413,6 +413,8 @@ class StartApp(unittest.TestCase):
     def commands(self) -> list[list[str]]:
         return [shlex.split(line) for line in self.log.read_text().splitlines()]
 
+
+class StartApp(AdbShell):
     def test_the_launcher_activity_is_resolved_and_started_in_a_cleared_task(self):
         self.assertEqual(phone.start_app("phone", PACKAGE), Done())
         launcher = ["-c", "android.intent.category.LAUNCHER"]
@@ -476,3 +478,34 @@ class StartApp(unittest.TestCase):
         with self.assertRaises(PhoneGone):
             phone.start_app("phone", PACKAGE)
         self.assertFalse(self.log.exists())
+
+
+LINK = "puppetroid-test://open/place?id=7&name=it's $(id);`x` | y"
+VIEW = [
+    "-a",
+    "android.intent.action.VIEW",
+    "-c",
+    "android.intent.category.BROWSABLE",
+    "-d",
+    LINK,
+]
+
+
+class OpenUrl(AdbShell):
+    def test_a_link_is_resolved_and_viewed_as_one_argument(self):
+        self.assertEqual(phone.open_url("phone", LINK, None), Done())
+        resolve = ["cmd", "package", "resolve-activity", "--brief", "--user", "0"]
+        start = ["am", "start", "-W", "--user", "0"]
+        self.assertEqual(self.commands(), [[*resolve, *VIEW], [*start, *VIEW]])
+
+    def test_a_link_with_a_package_opens_in_that_package(self):
+        self.assertEqual(phone.open_url("phone", LINK, PACKAGE), Done())
+        for command in self.commands():
+            self.assertEqual(command[-2:], ["-p", PACKAGE])
+
+    def test_a_link_that_nothing_handles_starts_nothing(self):
+        self.assertEqual(
+            phone.open_url("phone", LINK, "org.example.nothing"),
+            Failed(Failure.NO_HANDLER),
+        )
+        self.assertEqual(len(self.commands()), 1)
