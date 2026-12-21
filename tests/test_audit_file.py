@@ -115,6 +115,8 @@ class AuditFile(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(server.close)
         self.addCleanup(self.owner.on_devices, {})
         self.owner.on_devices({SERIAL: "device"})
+        following = asyncio.create_task(self.owner.follow_audit())
+        self.addCleanup(following.cancel)
         await self.owner.settle()
 
     def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
@@ -154,6 +156,9 @@ class AuditFile(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(5):
             while not condition():
                 await asyncio.sleep(0.01)
+
+    def status(self) -> dict[str, Any]:
+        return json.loads((self.state / "phone" / "status.json").read_text())
 
     def written(self) -> None:
         self.audit.settled(self.audit.last()[0]).result(5)
@@ -277,6 +282,21 @@ class Unavailable(AuditFile):
         self.assertEqual(len(self.logged), 2, self.logged)
         self.assertIn("Is a directory", self.logged[0])
         self.assertIn("again", self.logged[1])
+
+    async def test_the_status_shows_the_audit_unavailable_while_the_file_fails(
+        self,
+    ):
+        texts = await self.adapter()
+        phone = await self.up()
+        self.assertNotIn("audit", self.status())
+        blocked = self.block()
+        await self.read(texts, phone)
+        await self.until(lambda: self.status().get("audit") == "unavailable")
+        self.assertIn("Is a directory", self.status()["auditError"])
+        blocked.rmdir()
+        await self.read(texts, phone)
+        await self.until(lambda: "audit" not in self.status())
+        self.assertNotIn("auditError", self.status())
 
     async def test_a_journal_that_fails_refuses_nothing(self):
         def broken(line: str, at: float) -> None:

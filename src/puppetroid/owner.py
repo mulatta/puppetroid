@@ -689,7 +689,17 @@ class Owner:
             status["dropped"] = dict(companion.feed.dropped)
         if self.config_error:
             status["configError"] = self.config_error
+        unavailable = self.audit.unavailable()
+        if unavailable is not None:
+            status["audit"] = "unavailable"
+            status["auditError"] = unavailable
         write_status(self.state / name, status)
+
+    async def follow_audit(self) -> None:
+        while True:
+            turned = self.audit.turned()
+            self._refresh_status()
+            await asyncio.wrap_future(turned)
 
     async def settle(self) -> None:
         while self.tasks:
@@ -812,6 +822,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
             asyncio.create_task(tick()): "",
             asyncio.create_task(panels()): "",
             asyncio.create_task(folds()): "",
+            asyncio.create_task(owner.follow_audit()): "",
         }
         done, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:

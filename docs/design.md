@@ -811,6 +811,10 @@ remains. The owner is the only writer of the file. The file holds:
   and `phone` counts those that the companion dropped before it sent them. The
   key appears once either count is above zero, and the owner rewrites the file
   when a count grows. See [The socket](#the-socket).
+- `"audit": "unavailable"` and `auditError`, the error of the audit file,
+  while the owner cannot write that file. The owner rewrites the file when
+  the state starts and when it ends. See
+  [When the file cannot be written](#when-the-file-cannot-be-written).
 
 ### Reverts
 
@@ -2398,9 +2402,12 @@ The state starts when a write to the file fails, and it ends at the next
 record that the file takes. Every request writes a record, a refused one
 included, so the record of the first request after the disk has room again
 ends the state. That request is still answered by the state that it met. The
-owner logs one line when the state starts and one when it ends. The periodic reconcile run and the
-return to `idleScreen` after a lease are not requests, and they still run
-while the file fails.
+owner logs one line when the state starts and one when it ends, and each
+device's `status.json` shows the state. On a disk that is almost full, a
+short record can still fit where a longer one did not, so the state can end
+and start again until the last block of the file is full. The periodic
+reconcile run and the return to `idleScreen` after a lease are not
+requests, and they still run while the file fails.
 
 A record that the file did not take is missing from it, and the ids go on in
 the owner. `audit.verify` names the first missing id as the break, and the

@@ -329,6 +329,9 @@ class Audit:
     def unavailable(self) -> str | None:
         return None if self.ledger is None else self.ledger.error
 
+    def turned(self) -> Future[None]:
+        return Future() if self.ledger is None else self.ledger.turned()
+
     def verify(self) -> Verdict:
         until = self.last()
         return verify([(m, _lines(p)) for m, p in self._kept(until[0])], until)
@@ -560,6 +563,7 @@ class Ledger:
         self.through = 0
         self.waiting: list[tuple[int, Future[None]]] = []
         self.error: str | None = None
+        self.watching: list[Future[None]] = []
 
     def last(self) -> Last:
         for _, path in reversed(kept(self.directory)):
@@ -607,6 +611,12 @@ class Ledger:
         future.set_result(None)
         return future
 
+    def turned(self) -> Future[None]:
+        future: Future[None] = Future()
+        with self.lock:
+            self.watching.append(future)
+        return future
+
     def _run(self) -> None:
         while True:
             batch = [self.queue.get()]
@@ -625,7 +635,8 @@ class Ledger:
                 self._append(month, b"".join(f"{p[1]}\n".encode() for p in lines))
         except OSError as e:
             error = str(e)
-        if (error is None) != (self.error is None):
+        turned = (error is None) != (self.error is None)
+        if turned:
             self.log(
                 f"audit: the file takes no records from id {pending[0][0]}: {error}"
                 if error
@@ -636,6 +647,9 @@ class Ledger:
             self.through = pending[-1][0]
             ready = [future for id, future in self.waiting if id <= self.through]
             self.waiting = [(id, f) for id, f in self.waiting if id > self.through]
+            if turned:
+                ready += self.watching
+                self.watching = []
         for future in ready:
             if future.set_running_or_notify_cancel():
                 future.set_result(None)
