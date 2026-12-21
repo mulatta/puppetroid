@@ -42,7 +42,13 @@ def config(**device: Any) -> str:
         {
             "version": 1,
             "devices": {"phone": {"idleScreen": "home", **device}},
-            "adapters": {"test": {"device": "phone", "user": "test"}},
+            "adapters": {
+                "test": {
+                    "device": "phone",
+                    "user": "test",
+                    "requires": {"screen": True},
+                }
+            },
         }
     )
 

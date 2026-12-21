@@ -91,6 +91,9 @@ keeps it. A `claim` on an op keeps it too. It changes no request and no
 result, and the host's config, which the version cannot describe, decides
 whom the owner refuses. A new version would make every adapter fail at
 `hello` until it is rebuilt, the adapters that act on nothing included.
+Moving the lease and the screen ops from `adapter` to `screen` keeps it
+for the same reason: no request and no result change, and the host's
+config decides which adapter is `screen`.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 
@@ -101,12 +104,13 @@ whom the owner refuses. A new version would make every adapter fail at
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
+| `screen` | an adapter whose `requires` sets `screen` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 
-An adapter with `notifications`, `sms` or `calls` is an `adapter` too. The owner
-works out which of these a connection is at each request, and answers the op
-when its `peers` names one of them. No handler checks the peer again, so who
-may call an op changes here and nowhere else.
+An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
+too. The owner works out which of these a connection is at each request, and
+answers the op when its `peers` names one of them. No handler checks the peer
+again, so who may call an op changes here and nowhere else.
 
 `claim` marks an op that acts on a channel, and names the kind of claim it
 needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.

@@ -67,6 +67,7 @@ class Role(StrEnum):
     NOTIFICATIONS = "notifications"
     SMS = "sms"
     CALLS = "calls"
+    SCREEN = "screen"
     CLI = "cli"
 
 
@@ -383,6 +384,8 @@ class Connection:
                         roles.add(Role.SMS)
                     if spec.requires.calls:
                         roles.add(Role.CALLS)
+                if spec.requires.screen:
+                    roles.add(Role.SCREEN)
                 return frozenset(roles)
             case _:
                 return frozenset()
@@ -402,7 +405,7 @@ class Connection:
             raise RequestError(f"adapter {name!r} is no longer registered to this user")
         if Role.HELLO in wanted:
             raise RequestError("hello was already said")
-        for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS):
+        for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS, Role.SCREEN):
             if role in wanted:
                 raise RequestError(f"adapter {name!r} requires no {role}")
         raise RequestError(f"{op} is for the CLI only")

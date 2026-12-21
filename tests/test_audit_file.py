@@ -38,7 +38,7 @@ CONFIG = {
         "texts": {
             "device": "phone",
             "user": "texts",
-            "requires": {"sms": True},
+            "requires": {"sms": True, "screen": True},
             "claims": ["sms"],
         },
         "messenger": {

@@ -38,9 +38,20 @@ NUMBER = "+15550100123"
 NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
 READS = {"notifications": [MSG], "sms": True, "calls": True}
 KINDS_OF_CLAIM = {"notifications", "sms", "calls"}
+SCREEN = (
+    "lease.open",
+    "lease.close",
+    "app.start",
+    "screen.read",
+    "screen.wait",
+    "input.tap",
+    "input.text",
+    "input.key",
+    "input.swipe",
+)
 CONFIG = {
     "version": 1,
-    "devices": {"phone": READS},
+    "devices": {"phone": READS | {"screen": True}},
     "adapters": {
         "plain": {"device": "phone", "user": "plain"},
         "messenger": {
@@ -62,6 +73,7 @@ CONFIG = {
             "claims": ["calls"],
         },
         "reader": {"device": "phone", "user": "reader", "requires": READS},
+        "driver": {"device": "phone", "user": "driver", "requires": {"screen": True}},
     },
     "operators": ["alice"],
 }
@@ -81,6 +93,7 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
         "reader",
         frozenset({"adapter", "notifications", "sms", "calls"}),
     ),
+    "screen": ("driver", "driver", frozenset({"adapter", "screen"})),
 }
 CLAIMED: dict[str, str] = {
     "notifications": "notifications",
@@ -180,7 +193,9 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
         config.write_text(json.dumps(CONFIG))
-        self.users = Users("plain", "messenger", "texts", "agent", "reader", "alice")
+        self.users = Users(
+            "plain", "messenger", "texts", "agent", "reader", "driver", "alice"
+        )
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -348,6 +363,30 @@ class Contract(Owned):
                 response = await self.ask(op, entry["claim"], example)
                 self.assertTrue(response["ok"], response)
                 self.assertEqual(self.records(op)[-1]["claim"], claim_of(op))
+
+    async def test_a_screen_op_answers_an_adapter_with_the_screen_and_no_other(self):
+        error = "adapter 'reader' requires no screen"
+        for op in SCREEN:
+            with self.subTest(op=op):
+                before = len(self.records(op))
+                response = await self.ask(op, "reader", EXAMPLES[op][0])
+                self.assertEqual(response, {"ok": False, "error": error})
+                [record] = self.records(op)[before:]
+                self.assertEqual(
+                    (record["peer"], record["result"]),
+                    ("adapter:reader", f"error: {error}"),
+                )
+        self.assertEqual(self.server.calls, [])
+        self.assertEqual(self.recorded.records("lease"), [])
+        for op in SCREEN:
+            with self.subTest(op=op):
+                response = await self.ask(op, "screen", EXAMPLES[op][0])
+                self.assertTrue(response["ok"], response)
+                self.assertEqual(self.records(op)[-1]["peer"], "adapter:driver")
+        self.assertEqual(
+            {lease["peer"] for lease in self.recorded.records("lease")},
+            {"adapter:driver"},
+        )
 
     async def test_an_op_the_contract_does_not_list_is_refused_to_every_peer(self):
         async def unlisted(connection: Any, args: dict[str, Any]) -> Any:

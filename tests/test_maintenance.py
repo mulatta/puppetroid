@@ -27,7 +27,9 @@ SCRIPT = "getprop ro.build.version.sdk\necho \"$HOME\" 'done'\n"
 CONFIG = {
     "version": 1,
     "devices": {"phone": {}},
-    "adapters": {"texts": {"device": "phone", "user": "texts", "requires": {}}},
+    "adapters": {
+        "texts": {"device": "phone", "user": "texts", "requires": {"screen": True}}
+    },
     "operators": ["alice"],
 }
 

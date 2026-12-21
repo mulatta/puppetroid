@@ -100,6 +100,7 @@ testers.runNixOSTest {
           device = "phone";
           user = "test-adapter";
           requires = {
+            screen = true;
             idleScreen = "home";
             apps.${testPackage} = {
               state = "installed";

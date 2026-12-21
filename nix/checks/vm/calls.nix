@@ -78,9 +78,12 @@ testers.runNixOSTest {
         adapters.test = {
           device = "phone";
           user = "test-adapter";
-          requires.apps.${testPackage} = {
-            state = "installed";
-            apk = companion-test;
+          requires = {
+            screen = true;
+            apps.${testPackage} = {
+              state = "installed";
+              apk = companion-test;
+            };
           };
         };
       };
