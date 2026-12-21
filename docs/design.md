@@ -2837,11 +2837,11 @@ button "장바구니" [1]
 text "3"
 button [2] hint=menu
 textbox [4] hint=query
-button "사과 한 상자 12,000원"
-button "찜" [5]
-switch "알림" [7] checked
-button "홈" [8] selected
-button "결제" [10] disabled
+button "사과 한 상자 12,000원" [5]
+button "찜" [6]
+switch "알림" [8] checked
+button "홈" [9] selected
+button "결제" [11] disabled
 image "오늘의 할인"
 ```
 
@@ -2904,17 +2904,35 @@ nothing, and one whose identity now names two nodes fails with `ambiguous`.
 "The screen changed" needs no definition of its own. A write still needs a
 read after the last write, whatever ref it names.
 
-A node that acts gets no ref when its identity names more than one node of
-the screen read, and its line shows no number, so the agent names it by a
-selector. The adapter never sends `index` for a ref. It would count on the
+A node that acts and whose identity names more than one node of the screen
+read takes its ref from a text inside it. This is the clickable row of a list
+that the screen names by the texts inside it: its identity is no more than
+its class and the named nodes above it, which every row of the list shares.
+Its ref is the identity of the first node inside it, in document order, that
+has a text or a description, whose identity names it alone on the screen,
+and whose tap only the row receives: the node is not clickable,
+long-clickable or checkable and is no `EditText`, no such node lies between
+it and the row, it has a size, and its centre lies within the row. A write by
+that ref sends the text's identity; the owner taps the centre of the text,
+and Android hands a touch that the text does not take to the row, the
+nearest node above it that takes touches. The line still names the row,
+`button "1개 우유" [1]`, so the agent sees the row it taps. An `EditText` and
+a disabled node take no ref from a text inside them: `set_text` would write
+into the text, and the owner, which refuses a disabled node, would see only
+the enabled text. A row with no such text gets no ref, and its line shows no
+number, so the agent names it by a selector. When the text has left the
+screen at the write, the owner answers `no_match`, and when another node now
+has the same identity, `ambiguous`, so a row's ref taps nothing then, like
+any other ref.
+
+The adapter never sends `index` for a ref. It would count on the
 screen the agent read, while the owner counts on the screen at the write; a
 node that an app adds between them moves no version, shifts the count onto
 another node, and leaves no second match for the owner to refuse. For the
 same reason a read within a selector that has `instance` gives no refs. On
-the three real screens of R6, identities name 29 of the 71 nodes that act
-alone. 38 of the other 42 are a clickable row with no text, description or
-resource ID of its own under no named node, which the screen names by the
-texts inside it, and the other 4 are a second node of the same text.
+the three real screens of R6, 62 of the 71 nodes that act have a ref: 29 by
+their own identity and 33 by a text inside them. Of the other 9, 4 are a
+second node of the same text and 5 are a row with no text inside it.
 
 Within one screen, the owner and the server count `instance` in the same
 order. The dump and the server's search both walk the visible nodes under

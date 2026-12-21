@@ -53,13 +53,13 @@ SHOP_LINES = [
     "button [2] hint=menu",
     'button "찾기" [3]',
     "textbox [4] hint=query",
-    'button "사과 한 상자 12,000원"',
-    'button "찜" [5]',
-    'checkbox "무료 배송만" [6]',
-    'switch "알림" [7] checked',
-    'button "홈" [8] selected',
-    'button "주문" [9]',
-    'button "결제" [10] disabled',
+    'button "사과 한 상자 12,000원" [5]',
+    'button "찜" [6]',
+    'checkbox "무료 배송만" [7]',
+    'switch "알림" [8] checked',
+    'button "홈" [9] selected',
+    'button "주문" [10]',
+    'button "결제" [11] disabled',
     f'text "{LONG[:79]}…"',
     'image "오늘의 할인"',
 ]
@@ -95,6 +95,25 @@ LEFT = hierarchy(
 OTHER_SCREEN = hierarchy(
     element("Button", text="다음", clickable="true", bounds="[0,0][320,48]")
 )
+
+
+def listed(*rows: str) -> str:
+    return hierarchy(element("FrameLayout", *rows, bounds="[0,0][320,480]"))
+
+
+def item(top: int, *texts: str, **attributes: str) -> str:
+    return element(
+        "LinearLayout",
+        *(
+            element(
+                "TextView", text=text, bounds=f"[{left},{top}][{left + 160},{top + 48}]"
+            )
+            for left, text in zip((0, 160), texts, strict=False)
+        ),
+        clickable="true",
+        bounds=f"[0,{top}][320,{top + 48}]",
+        **attributes,
+    )
 
 
 def unnumbered(text: str) -> str:
@@ -371,6 +390,116 @@ class Refs(Served):
                 error, text = await self.tool("click", ref=ref)
                 self.assertTrue(error)
                 self.assertIn("nodes", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_row_named_by_its_texts_takes_the_first_text_only_it_holds(self):
+        self.phone.answers[DUMP] = listed(
+            item(0, "1개", "우유"), item(48, "1개", "두부"), item(96, "2개", "달걀")
+        )
+        _, text = await self.tool("nodes")
+        self.assertEqual(
+            text.splitlines(),
+            [
+                'button "1개 우유" [1]',
+                'button "1개 두부" [2]',
+                'button "2개 달걀" [3]',
+            ],
+        )
+        for ref, centre in ((2, [240, 72]), (3, [80, 120])):
+            with self.subTest(ref=ref):
+                await self.tool("nodes")
+                error, _ = await self.tool("click", ref=ref)
+                self.assertFalse(error)
+                self.assertEqual(self.clicks()[-1], ("click", [*centre, 100]))
+
+    async def test_a_row_ref_taps_only_a_text_whose_tap_the_row_receives(self):
+        self.phone.answers[DUMP] = listed(
+            element(
+                "LinearLayout",
+                element("TextView", text="숨은 글"),
+                element("TextView", text="넘친 글", bounds="[0,0][320,200]"),
+                element(
+                    "FrameLayout",
+                    element("TextView", text="담기", bounds="[240,0][320,48]"),
+                    clickable="true",
+                    bounds="[240,0][320,48]",
+                ),
+                element(
+                    "TextView",
+                    text="바로 사기",
+                    clickable="true",
+                    bounds="[160,0][240,48]",
+                ),
+                element("TextView", text="사과", bounds="[0,0][160,48]"),
+                clickable="true",
+                bounds="[0,0][320,48]",
+            ),
+            item(48, "배"),
+        )
+        _, text = await self.tool("nodes")
+        self.assertEqual(text.splitlines()[0], 'button "넘친 글 사과" [1]')
+        error, _ = await self.tool("click", ref=1)
+        self.assertFalse(error)
+        self.assertEqual(self.clicks(), [("click", [80, 24, 100])])
+
+    async def test_a_row_without_a_text_only_it_holds_shows_no_ref(self):
+        inner = element(
+            "FrameLayout",
+            element("TextView", text="담기", bounds="[0,48][320,96]"),
+            clickable="true",
+            bounds="[0,48][320,96]",
+        )
+        self.phone.answers[DUMP] = listed(
+            item(0, "1개", "우유"),
+            item(48, "1개", "우유"),
+            element("LinearLayout", inner, clickable="true", bounds="[0,48][320,96]"),
+        )
+        _, text = await self.tool("nodes")
+        self.assertEqual(
+            text.splitlines()[:3], ['button "1개 우유"', 'button "1개 우유"', "button"]
+        )
+
+    async def test_a_disabled_row_takes_no_ref_from_its_text(self):
+        self.phone.answers[DUMP] = listed(
+            item(0, "우유", enabled="false"), item(48, "두부", enabled="false")
+        )
+        _, text = await self.tool("nodes")
+        self.assertEqual(
+            text.splitlines(), ['button "우유" disabled', 'button "두부" disabled']
+        )
+
+    async def test_a_textbox_takes_no_ref_from_a_text_inside_it(self):
+        self.phone.answers[DUMP] = listed(
+            *(
+                element(
+                    "EditText",
+                    element("TextView", text=hint, bounds=f"[0,{top}][320,{top + 48}]"),
+                    clickable="true",
+                    bounds=f"[0,{top}][320,{top + 48}]",
+                )
+                for top, hint in ((0, "이름"), (48, "주소"))
+            )
+        )
+        _, text = await self.tool("nodes")
+        self.assertEqual(text.splitlines(), ['textbox "이름"', 'textbox "주소"'])
+
+    async def test_a_row_ref_whose_text_left_or_repeats_taps_nothing(self):
+        self.phone.answers[DUMP] = listed(
+            item(0, "1개", "우유"), item(48, "1개", "두부")
+        )
+        for dump, failure in (
+            (listed(item(48, "1개", "두부")), "no_match"),
+            (listed(item(0, "1개", "우유"), item(48, "1개", "우유")), "ambiguous"),
+        ):
+            with self.subTest(failure=failure):
+                self.phone.answers[DUMP] = listed(
+                    item(0, "1개", "우유"), item(48, "1개", "두부")
+                )
+                await self.tool("nodes")
+                self.phone.answers[DUMP] = dump
+                error, text = await self.tool("click", ref=1)
+                self.assertTrue(error)
+                self.assertIn(failure, text)
         self.assertEqual(self.clicks(), [])
 
     async def test_a_ref_keeps_its_number_while_a_read_shows_its_node(self):

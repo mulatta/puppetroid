@@ -308,14 +308,53 @@ def identities(nodes: list[Message], scope: Selector | None) -> list[Selector | 
         return [None] * len(nodes)
     found: list[Selector | None] = []
     for place, node in enumerate(nodes):
-        identity = _identity(screen, place)
-        alone = _acts(node) and bool(identity) and _names_one(screen, identity)
-        found.append(_under(identity, scope) if alone else None)
+        if not _acts(node):
+            found.append(None)
+            continue
+        identity: Selector | None = _identity(screen, place)
+        if not (identity and _names_one(screen, identity)):
+            identity = _inner(screen, place)
+        found.append(None if identity is None else _under(identity, scope))
     return found
 
 
 def _names_one(screen: list[phone.Node], wanted: Selector) -> bool:
     return len(phone.find(screen, phone.parse_selector(wanted, "ref"))) == 1
+
+
+def _presses(node: phone.Node) -> bool:
+    return (
+        node.clickable
+        or node.long_clickable
+        or node.checkable
+        or node.class_name.endswith("EditText")
+    )
+
+
+def _inner(screen: list[phone.Node], row: int) -> Selector | None:
+    if screen[row].class_name.endswith("EditText") or not screen[row].enabled:
+        return None
+    left, top, right, bottom = screen[row].bounds
+    covered = {row: False}
+    for place in range(row + 1, len(screen)):
+        node = screen[place]
+        if node.parent not in covered:
+            return None
+        covered[place] = covered[node.parent] or _presses(node)
+        x0, y0, x1, y1 = node.bounds
+        x, y = (x0 + x1) // 2, (y0 + y1) // 2
+        if (
+            not covered[place]
+            and (node.text or node.desc)
+            and x1 > x0
+            and y1 > y0
+            and left <= x < right
+            and top <= y < bottom
+        ):
+            identity = _identity(screen, place)
+            if _names_one(screen, identity):
+                return identity
+    return None
 
 
 def _take(lines: list[str], room: int) -> list[str]:
@@ -545,8 +584,8 @@ TOOLS = {
             " inside it. hint names a node that has no name by its resource ID."
             " The number is the node's ref, which click, long_click and"
             " set_text take, and the node keeps it in later reads. A node that"
-            " acts has no number when no selector names it alone: name it by a"
-            " selector instead. Each write needs a"
+            " acts has no number when no selector names it or a text inside it"
+            " alone: name it by a selector instead. Each write needs a"
             " read after the last write, and each write shows the screen after"
             " it in these lines.",
             {"within": SELECTOR["within"]},
