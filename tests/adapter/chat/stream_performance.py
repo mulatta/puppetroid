@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from fakeowner import APP, ingest
-from test_performance import CHATS, MESSAGES, lines, percentile_95
+from performance import CHATS, MESSAGES, lines, percentile_95
 
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.feed import Feed

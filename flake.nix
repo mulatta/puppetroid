@@ -97,6 +97,12 @@
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           puppetroid-sms = packages.${system}.puppetroid-sms;
+          performance = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
+            unittestFlags = old.unittestFlags ++ [
+              "-p"
+              "*performance.py"
+            ];
+          });
           formatting = formatter.${system}.check self;
           access-point-privileges = pkgsFor.${system}.callPackage ./nix/checks/access-point-privileges.nix {
             inherit (lib) nixosSystem;

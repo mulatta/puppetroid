@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fakeowner import APP
-from test_performance import percentile_95
+from performance import percentile_95
 
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.feed import Feed

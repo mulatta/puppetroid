@@ -142,7 +142,7 @@ ties notifications to chats:
 - [ ] Live: the x86 `chat` VM test with the test app: a notification arrives,
       a reply runs, a removal forgets the target, a reply after the companion
       restarts requeues.
-- [ ] Perf: `test_performance` and `test_stream_performance` on trunk first,
+- [ ] Perf: `performance` and `stream_performance` on trunk first,
       then on the branch. A slowdown above 10 % in either fails the PR.
 
 ## S3: build KakaoTalk on the chat core
@@ -326,7 +326,7 @@ CLI, the same for every chat adapter:
       its outbox item.
 - [x] Perf: a lookup with and without `q` on a store the size of pint's,
       timed. It was timed on a made-up store of 100,000 messages, with
-      `tests/adapter/chat/test_lookup_performance.py`, and on no real store.
+      `tests/adapter/chat/lookup_performance.py`, and on no real store.
 
 ## S9: Hermes sends through `/v1/outbox`
 

@@ -431,7 +431,7 @@ when few hold `q`. On a made-up store of 100,000 messages, the first took
 0.9 ms, the second 39 ms for a `q` in 47,000 messages and 0.7 ms for one in
 a single message, and the third 37 ms for a `q` in a single message. Each is
 the median of 30 lookups over HTTP, from
-`python3 tests/adapter/chat/test_lookup_performance.py 100000`. `chat`,
+`python3 tests/adapter/chat/lookup_performance.py 100000`. `chat`,
 `since` and `until` bound a short `q`.
 
 A lookup without `chat` walks the messages of every chat from the newest
