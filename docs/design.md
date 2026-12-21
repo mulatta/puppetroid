@@ -1320,10 +1320,11 @@ answers null unless a toast shows during that one op. It gives the last
 toast, not a new one, so a script that wants the toast of one tap reads
 before and after it.
 
-`screen.wait` replaces a fixed sleep after a write. The server waits on the
-phone and answers once, so no event stream crosses the socket. It looks for
-the node about once a second. When `present` holds, the owner reads the screen
-once for `nodes`. A `timeout` of 0 looks once.
+`screen.wait` replaces a fixed sleep after a write. The owner asks the server
+every half second whether a node matches and answers once, so no event stream
+crosses the socket. Each ask is one search on the phone, not a dump. When
+`present` holds, the owner reads the screen once for `nodes`. A `timeout` of 0
+asks once.
 
 With `until` `idle`, the wait ends when the screen comes to rest: no window,
 the status bar and the keyboard included, has changed its content for one
@@ -1429,10 +1430,14 @@ follow were chosen for what their answer says:
   0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
   one. The owner waits 60 seconds for the answer, as for every call, so a
   search of about 48 swipes or more answers `unknown` there.
-- A wait uses the server's `waitForExists` or `waitUntilGone` and names an
-  instance on the last step of its selector, as a text does. With an instance
-  the server searches only the window in front. Without one, it searches every
-  window for a selector of one step.
+- A wait asks the server's `exist` and names an instance on the last step of
+  its selector, as a text does. With an instance the server searches only the
+  window in front. Without one, it searches every window for a selector of
+  one step. The server's own waits, `waitForExists` and `waitUntilGone`, look
+  once a second, a period that Android's `UiObject` and `UiDevice.wait` fix
+  and the server does not let a caller change. In the `lease` check they
+  answered about a quarter second later than the owner's poll of half a
+  second.
 - An app starts over adb, not through the server. The owner asks the package
   manager for the launcher activity of the package and starts that activity
   by name with `am start -W`, in a cleared task, so the app shows its first
@@ -3124,7 +3129,7 @@ place that says where commands go.
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
-| The numbers of the phone ops | A long press holds for 1 second, a wait looks for its node about once a second, as the server does, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
+| The numbers of the phone ops | A long press holds for 1 second, a wait asks the server every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
 | The package of a node | A selector can match on `package`, and a node in a result does not say its package. An adapter that reads a dialog of another app in front cannot tell. Add the field when an adapter needs it |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |

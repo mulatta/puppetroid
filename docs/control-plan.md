@@ -312,8 +312,10 @@ is what a tap by selector can lose.
 
 | Methods | Decision | Why |
 | --- | --- | --- |
-| `objInfoOfAllInstances` | adopt, for the check before a write | it returns every match with its bounds and `enabled`, so the owner keeps the ambiguity check, names the node, and refuses a disabled one, without the dump |
-| `waitForExists`, `waitUntilGone`, `exist`, `count`, `getText` | adopt, for `screen.wait` and the reads of `run` | they search on the phone and answer once, where the owner now dumps every 0.5 s |
+| `objInfoOfAllInstances` | adopted for the check before a write | it returns every match with its bounds and `enabled`, so the owner keeps the ambiguity check, names the node, and refuses a disabled one, without the dump |
+| `exist` | adopted for `screen.wait` | it searches on the phone once, where the owner dumped the window every 0.5 s |
+| `count`, `getText` | adopt, for the reads of `run` | each searches on the phone once |
+| `waitForExists`, `waitUntilGone` | refuse | they look once a second, which the server does not let a caller change, so a wait answered later than the owner's poll of half a second |
 | `waitForWindowUpdate` | adopted for `screen.wait` until `idle`; `then: "read"` builds on it | a list that draws late is the case it covers |
 | `getLastToast` | adopted as `screen.toast` | a toast, such as one that says a slot is taken, is not in the tree. The server hears a toast only while it runs, so the op reads one back only inside a lease, and the MCP adapter has no tool for it |
 | `deviceInfo` | adopted as `screen.info` | the window's size, its rotation and the app in front, for R3's rows and R4's Open list |
@@ -325,9 +327,10 @@ is what a tap by selector can lose.
 | the watchers | refuse; see below | |
 
 Built: a write asks `objInfoOfAllInstances` for its node and reads the dump
-only when the server finds no single enabled match, and `screen.wait` waits
-through `waitForExists` and `waitUntilGone`. [Phone ops](design.md#phone-ops)
-says why the dump stays for `ambiguous` and `disabled`.
+only when the server finds no single enabled match, and `screen.wait` asks
+`exist` every half second. [Phone ops](design.md#phone-ops) says why the dump
+stays for `ambiguous` and `disabled`, and why a wait does not use
+`waitForExists`.
 
 ### Known popups
 
@@ -356,6 +359,21 @@ operator can add a rule for it.
 
 - [ ] Measure: the tap by selector with `objInfoOfAllInstances` in place
       of the dump, on the same screen as above.
+      Emulator, partial; the real phone measure follows. Every run below
+      is the `lease` check on the build host psi. A tap by selector at rest
+      took 0.246 s with `objInfoOfAllInstances` and 0.235 s with the dump,
+      the median of 5 runs of 7 taps each, with run medians of 0.237 to
+      0.258 s and 0.230 to 0.247 s: no measurable difference. The test
+      app's dump took about 0.1 s, so it had little to save there, and
+      where the rest of the tap goes is not profiled.
+      A wait for a node that shows 1.5 s after a tap, begun at seven points
+      of a second so that the node meets every phase of the poll, answered
+      after the node showed in 0.32 s with `exist` every half second (3
+      runs, run medians 0.32 to 0.38 s, samples 0.13 to 0.61 s), in 0.50 s
+      with the dump every half second (2 runs, 0.47 to 0.53 s, samples
+      0.18 to 0.67 s), and in 0.62 s with `waitForExists` (2 runs, 0.61 to
+      0.63 s, samples 0.18 to 1.07 s). The range of each follows its period:
+      `waitForExists` looks once a second.
 
 
 ## R4: an MCP adapter
