@@ -28,6 +28,7 @@ WRITES = frozenset(
 READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
 NAME = 80
+BUDGET = 3000
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes before the first"
     " write: a write acts only on a screen that you read after the last"
@@ -55,6 +56,7 @@ NO_REF = (
     "The screen you read last has no ref {}. Read it with nodes, and name a"
     " node by a ref that it shows."
 )
+LEFT_OUT = "{} lines left out here. Read them with nodes within a node that holds them."
 TOO_LARGE = (
     "The screen after {} is too large for one answer. Read it with nodes within"
     " a node that holds a part of it before the next write."
@@ -272,6 +274,25 @@ def refs(nodes: list[Message], scope: Selector | None) -> dict[int, Selector]:
     }
 
 
+def _take(lines: list[str], room: int) -> list[str]:
+    taken: list[str] = []
+    used = -1
+    for line in lines:
+        used += len(line) + 1
+        if used > room:
+            break
+        taken.append(line)
+    return taken
+
+
+def _fit(lines: list[str]) -> list[str]:
+    if len("\n".join(lines)) <= BUDGET:
+        return lines
+    head = _take(lines, BUDGET * 4 // 5)
+    tail = _take(lines[::-1], BUDGET // 5)[::-1]
+    return [*head, LEFT_OUT.format(len(lines) - len(head) - len(tail)), *tail]
+
+
 def show(nodes: list[Message]) -> str:
     numbered = {place: ref for ref, place in enumerate(number(nodes), 1)}
     acts = [place in numbered for place in range(len(nodes))]
@@ -292,7 +313,7 @@ def show(nodes: list[Message]) -> str:
             lines.append(_line(node, True, label, numbered[place]))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
             lines.append(_line(node, False, name, None))
-    return "\n".join(lines) if lines else "no node"
+    return "\n".join(_fit(lines)) if lines else "no node"
 
 
 def _flag(arguments: Message, name: str, default: bool) -> bool:

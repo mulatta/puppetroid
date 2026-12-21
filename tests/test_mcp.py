@@ -217,6 +217,38 @@ class Form(Served):
                 with self.subTest(name=name):
                     self.assertIn(name[:79], text)
 
+    async def test_a_screen_over_the_budget_keeps_its_head_and_tail(self):
+        lines = [f'text "줄 {n}"' for n in range(1, 401)]
+        self.phone.answers[DUMP] = hierarchy(
+            *(
+                element("TextView", text=f"줄 {n}", bounds=f"[0,{n}][320,{n + 1}]")
+                for n in range(1, 401)
+            )
+        )
+        error, text = await self.tool("nodes")
+        self.assertFalse(error)
+        shown = text.splitlines()
+        [cut] = [at for at, line in enumerate(shown) if "nodes within" in line]
+        head, tail = shown[:cut], shown[cut + 1 :]
+        self.assertEqual(head, lines[: len(head)])
+        self.assertEqual(tail, lines[len(lines) - len(tail) :])
+        self.assertIn(f"{len(lines) - len(head) - len(tail)} lines", shown[cut])
+        longest = max(map(len, lines)) + 1
+        for part, room in ((head, 2400), (tail, 600)):
+            self.assertLessEqual(len("\n".join(part)), room)
+            self.assertGreater(len("\n".join(part)), room - longest)
+
+    async def test_a_screen_within_the_budget_is_whole(self):
+        lines = [f'text "줄 {n}"' for n in range(1, 231)]
+        self.phone.answers[DUMP] = hierarchy(
+            *(
+                element("TextView", text=f"줄 {n}", bounds=f"[0,{n}][320,{n + 1}]")
+                for n in range(1, 231)
+            )
+        )
+        self.assertLessEqual(len("\n".join(lines)), 3000)
+        self.assertEqual(await self.tool("nodes"), (False, "\n".join(lines)))
+
     async def test_a_read_within_a_node_numbers_its_refs_from_one(self):
         _, text = await self.tool("nodes", within={"description": "둘째 줄"})
         self.assertEqual(text.splitlines(), ['text "두부"', 'button "지우기" [1]'])
