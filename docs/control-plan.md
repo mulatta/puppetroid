@@ -357,9 +357,34 @@ The parts come from the tree, not from any app:
   RecyclerView or a LazyColumn.
 - A region is a direct part of the window: a bar, a tab row, a list, or a
   view without children that the tree describes, such as a map.
-- The summary of a part joins the texts and descriptions under it, cut
-  to one line, and counts the nodes under it that can be clicked, edited
-  or checked.
+- The summary of a part follows the order in which TalkBack, Android's
+  screen reader, announces a node. A part with a description is
+  summarized by that description. A part without one joins the texts and
+  descriptions under it in document order. The summary is cut to one
+  line, and it counts the nodes under it that can be clicked, edited or
+  checked.
+- A node that can be clicked is one item with everything under it, as
+  TalkBack makes it one stop of its focus.
+
+The rule leans on Android's accessibility conventions and not on any app.
+Apps follow them to different degrees, as the screens of the first live
+tests showed:
+
+| Screen | How an item named itself |
+| --- | --- |
+| A route in a map app's directions | Its container had a description that sums up the route, step by step |
+| A place in the same app's search results | A button that can be clicked held the joined texts of its name and kind |
+| The search field of the same app | A Jetpack Compose view: only a child text carried the name, and no node said it could be clicked |
+| A popup of a shopping app | A button with an English description and no text |
+
+The live tests also showed what a read in parts must cope with:
+
+- A list of results drew a few seconds after the screen that holds it, so
+  a read right after a tap missed it. A read in parts answers after the
+  screen comes to rest, as R4's `then: "read"` does.
+- A search for a place named several of them, such as the campuses of one
+  university. The parts make such a choice one line per candidate, and the
+  agent asks the person when the request does not decide it.
 
 The node IDs are those of R4: valid only for the `version` of the read
 that returned them. Opening a part with the ID of an older version is
@@ -376,7 +401,9 @@ refused with `stale`, as a tap by such an ID is.
       item's action, against the compact read of R4.
 - [ ] Unit: a list of three items under a scrolling container gives one
       region with three items, each with its texts and its count of
-      actions; an ID of an older version is refused with `stale`.
+      actions; an item with a description is summarized by it, and one
+      without by its children's texts; an ID of an older version is
+      refused with `stale`.
 
 Open questions of the draft:
 
@@ -385,6 +412,11 @@ Open questions of the draft:
 - Whether the rule finds the items of a Jetpack Compose list. A Compose
   screen can leave out `clickable` on a node that acts, as the search
   field of a map app did.
+- Whether the uiautomator dump shows a Compose node that merges its
+  children, through `mergeDescendants` or `clearAndSetSemantics`, as one
+  node, or shows the children as well.
+- How often an app's description of a part disagrees with what the part
+  shows, such as a description that was not updated.
 - Whether `open` reads the screen again or answers from the read it
   refines, and so how a part stays current while the screen moves.
 
