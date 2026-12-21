@@ -141,7 +141,7 @@ testers.runNixOSTest {
     shown = {"resourceId": f"{ids}/shown"}
 
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "info": "screen.info"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "info": "screen.info"}
 
     def show(lines):
         for line in lines:
@@ -186,7 +186,7 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2025-11-25", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start", "scroll", "info"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "info"}, listed
         assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
         assert "device.shell" in shell["error"], shell
         _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
@@ -309,6 +309,23 @@ testers.runNixOSTest {
         assert made[5]["result"].startswith("error: url of the scheme file"), made[5]
         assert all(made[i]["args"]["url"].startswith("h:") for i in (1, 3, 5, 7)), made
         assert made[3]["args"]["package"] == "${testPackage}", made[3]
+
+    with subtest("an agent waits until a screen that draws comes to rest, then reads all of it"):
+        before = len(calls("adapter:agent"))
+        _, _, started, rested, unread, read = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-draw://lines?every=300&count=7"}],
+            ["wait_idle", {"timeout": 10}],
+            ["click", {"text": "칸 1"}],
+            ["nodes", {}],
+        )
+        assert (started["text"], rested["text"]) == ("done", "at rest"), (started, rested)
+        assert unread["isError"] and "nodes" in unread["text"], unread
+        assert all(f'TextView text="칸 {n}"' in read["text"] for n in range(1, 8)), read["text"]
+        made = calls("adapter:agent")[before:]
+        assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "screen.read"], made
+        assert (made[2]["args"], made[2]["result"]) == ({"until": "idle", "timeout": 10}, "met"), made[2]
+        print(f"wait_idle: {rested['took']:.2f} s after app.start answered, for 7 lines drawn over 2.1 s")
 
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):

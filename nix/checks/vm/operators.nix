@@ -138,6 +138,7 @@ testers.runNixOSTest {
   testScript = ''
     ${builtins.readFile ./helpers/audit-check.py}
 
+    import re
     import shlex
 
     sdk = ["getprop", "ro.build.version.sdk"]
@@ -303,6 +304,36 @@ testers.runNixOSTest {
         scrolls = [r for r in records if r.get("ref") == f"run:{run['id']}" and r["op"] == "screen.scroll"]
         assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, "done")] * 2, scrolls
         assert "줄 60" not in json.dumps(scrolls, ensure_ascii=False), scrolls
+
+    with subtest("an operator's run waits until a screen that draws comes to rest"):
+        adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+        machine.succeed(f"{adb} logcat -c")
+        draw = "puppetroid-draw://lines?every=300&count="
+        typed = "\n".join([
+            "import time",
+            f'd.app_start("${testPackage}", url="{draw}7")',
+            "began = time.monotonic()",
+            "rested = d.wait_idle(timeout=10)",
+            "waited = time.monotonic() - began",
+            "d.click(160, 400)",
+            'drawn = sum(1 for node in d.nodes() if node["text"].startswith("칸"))',
+            f'd.app_start("${testPackage}", url="{draw}20")',
+            "began = time.monotonic()",
+            "busy = d.wait_idle(timeout=2)",
+            "cut = time.monotonic() - began",
+            "print(rested, drawn, busy, round(waited, 3), round(cut, 3))",
+            "",
+        ])
+        rested, drawn, busy, waited, cut = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed)).split()
+        assert (rested, drawn, busy) == ("True", "7", "False"), (rested, drawn, busy)
+        assert float(waited) < 10 and float(cut) < 2.5, (waited, cut)
+        logged = machine.succeed(f"{adb} logcat -d -s PuppetroidTestApp:I -v raw")
+        events = [(kind, int(at)) for kind, at in re.findall(r"draw: (start|line \d+|touch) at (\d+)", logged)]
+        second = [kind for kind, _ in events].index("start", 1)
+        first = dict(events[:second])
+        last, touched = first["line 7"], first["touch"]
+        assert touched - last >= 1000, events
+        print(f"rest: the 7 lines took {last - first['start']} ms, the wait {waited} s after app.start answered, the tap came {touched - last} ms after the last line; a screen still drawing gave up after {cut} s of 2")
 
     with subtest("an operator's run reads the window, the app in front and a toast"):
         typed = "\n".join([
