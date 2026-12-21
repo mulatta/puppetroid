@@ -52,6 +52,7 @@ This plan follows [audit-plan.md](audit-plan.md). S6 and S7 of
 | R2 | Operator leases and `puppetroid run` | R1 |
 | R3 | The ops scripts miss | R2 |
 | R4 | An MCP adapter over the same ops | R2 |
+| R5 | A screen read in parts: regions, items, and their nodes, each opened by ID | R4 |
 
 R3 and R4 do not wait for each other. A gap R4 finds goes to R3.
 
@@ -321,6 +322,71 @@ items is built in puppetroid.
   `click`; the check does not split it. In the check `lease` on the same
   host, a `screen.read` inside a lease, with the server running, took a
   median of 0.027 s, so the start of the server is most of a `nodes` call.
+
+## R5: a screen read in parts
+
+This step is a draft. Its items will change as the screens of real apps
+show what they need.
+
+`screen.read` returns a flat list of nodes. Each node has its text, its
+description, its resource ID, its class, its bounds and its flags, and no
+node says which node holds it. On a list of search results in a map app,
+the read is one run of lines: a place's name, its distance, its address,
+a button "call", a button "directions", then the next place's name. Which
+"call" belongs to which place shows only in the bounds, and an agent reads
+the whole list to pick one place.
+
+R5 reads a screen in parts, as a page shows collapsed sections that open
+on demand. The first read names the screen's regions, each with its node
+ID and a one-line summary. Opening a region lists its items, each as one
+line. Opening an item lists its nodes and the actions they offer.
+
+```text
+read             [r1] search bar: "<query>"
+                 [r2] tabs: places, buses, stops
+                 [r3] list, 3 items, scrolls
+                 [r4] map
+open r3          [i1] <place> · <kind> · open now      4 actions
+                 [i2] <place> · <kind>                 3 actions
+open i1          [n7] address   [n8] call   [n9] directions
+```
+
+The parts come from the tree, not from any app:
+
+- An item is one child of a container that scrolls, such as a
+  RecyclerView or a LazyColumn.
+- A region is a direct part of the window: a bar, a tab row, a list, or a
+  view without children that the tree describes, such as a map.
+- The summary of a part joins the texts and descriptions under it, cut
+  to one line, and counts the nodes under it that can be clicked, edited
+  or checked.
+
+The node IDs are those of R4: valid only for the `version` of the read
+that returned them. Opening a part with the ID of an older version is
+refused with `stale`, as a tap by such an ID is.
+
+- [ ] Depends on: R4's node IDs.
+- [ ] Builds: `screen.read` returns, for each node, the index of the node
+      that holds it and whether it scrolls, in the contract and the
+      uiautomator server's dump.
+- [ ] Builds: the MCP tools `read` and `open`, which return the parts as
+      lines, and `tap` and `type` by the ID of a node they returned.
+- [ ] Measure: for the screens of R4's measure and a list of search
+      results, the tokens of the first read and of the reads that reach one
+      item's action, against the compact read of R4.
+- [ ] Unit: a list of three items under a scrolling container gives one
+      region with three items, each with its texts and its count of
+      actions; an ID of an older version is refused with `stale`.
+
+Open questions of the draft:
+
+- How screens that are no list, such as a form or a settings page, break
+  into parts.
+- Whether the rule finds the items of a Jetpack Compose list. A Compose
+  screen can leave out `clickable` on a node that acts, as the search
+  field of a map app did.
+- Whether `open` reads the screen again or answers from the read it
+  refines, and so how a part stays current while the screen moves.
 
 ## Open
 
