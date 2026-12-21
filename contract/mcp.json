@@ -1,0 +1,293 @@
+{
+  "tools": [
+    {
+      "name": "nodes",
+      "description": "Read the window in front: one line for each node that has a text, a description or a resource ID, or that can be clicked, edited or checked, in document order. Each write needs a read after the last write, and each write shows the screen after it in these lines. Bounds are for your information only: there is no tap by point.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bounds": {
+            "type": "boolean",
+            "description": "add each node's bounds in pixels"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "click",
+      "description": "Tap the one node that the selector names.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the node's text"
+          },
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "long_click",
+      "description": "Press the one node that the selector names for a second.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the node's text"
+          },
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_text",
+      "description": "Replace the content of the one field that the selector names. Name the field by resourceId, description, className, instance or within, since text is what goes in.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          },
+          "text": {
+            "type": "string",
+            "description": "the text to put in"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "wait",
+      "description": "Wait until the node that the selector names is present, or absent with exists false, and say which it is at the end.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the node's text"
+          },
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          },
+          "exists": {
+            "type": "boolean",
+            "default": true
+          },
+          "timeout": {
+            "type": "number",
+            "minimum": 0,
+            "default": 10
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wait_idle",
+      "description": "Wait until the screen comes to rest, when no window has changed for a second, and say whether it did before the timeout. A list or a web page may draw for seconds after its screen opens. This is no read: read with nodes after it to see the screen.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeout": {
+            "type": "number",
+            "minimum": 0,
+            "default": 10
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "scroll",
+      "description": "Scroll the list that container names until the node that the selector names is in view, and say whether it is. A node out of view is not in nodes. The list first scrolls back to its beginning unless the node is in view already, and it goes at most 30 swipes each way.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the node's text"
+          },
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          },
+          "container": {
+            "type": "object",
+            "description": "a selector, with the same fields, of the list"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "container"
+        ]
+      }
+    },
+    {
+      "name": "info",
+      "description": "Say the window's size in pixels, its rotation in quarter turns, and the package of the app in front. It is no read: a write still needs nodes first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "press",
+      "description": "Press a key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "home",
+              "back",
+              "enter"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "app_start",
+      "description": "Start an app on its first screen, or open a link with url, in the app of package_name when it is given.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "package_name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "a link with its scheme, such as https:"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}
