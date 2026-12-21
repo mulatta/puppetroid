@@ -1,3 +1,5 @@
+import re
+import xml.etree.ElementTree as ET
 from typing import Any
 
 from puppetroid.uiautomator import MethodFailed, Unanswered
@@ -76,6 +78,50 @@ NOTES = hierarchy(
 )
 DUMP = "dumpWindowHierarchy"
 IDLE = "waitForIdle"
+INFOS = "objInfoOfAllInstances"
+EXISTS = "waitForExists"
+GONE = "waitUntilGone"
+ATTRIBUTES = {
+    "text": "text",
+    "description": "content-desc",
+    "resourceId": "resource-id",
+    "className": "class",
+    "packageName": "package",
+}
+
+
+def matches(dump: str, selector: dict[str, Any]) -> list[ET.Element]:
+    nodes = list(ET.fromstring(dump).iter("node"))
+    scope = nodes
+    found: list[ET.Element] = []
+    for step in (selector, *selector["childOrSiblingSelector"]):
+        found = [
+            node
+            for node in scope
+            if all(
+                node.get(attribute) == step[field]
+                for field, attribute in ATTRIBUTES.items()
+                if field in step
+            )
+        ]
+        if "instance" in step:
+            found = found[step["instance"] : step["instance"] + 1]
+        under = {
+            id(inner)
+            for node in found
+            for inner in node.iter("node")
+            if inner is not node
+        }
+        scope = [node for node in nodes if id(node) in under]
+    return found
+
+
+def info(node: ET.Element) -> dict[str, Any]:
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
+    return {
+        "enabled": node.attrib["enabled"] == "true",
+        "visibleBounds": {"left": left, "top": top, "right": right, "bottom": bottom},
+    }
 
 
 class Screen:
@@ -97,7 +143,18 @@ class Screen:
         if method == IDLE:
             del self.dumps[:-1]
             return None
-        return self.answers.get(method, True)
+        if method in self.answers:
+            return self.answers[method]
+        if method == INFOS:
+            return [info(node) for node in matches(self.dumps[0], params[0])]
+        if method in (EXISTS, GONE):
+            selector, timeout = params
+            while bool(matches(self.dumps[0], selector)) != (method == EXISTS):
+                if timeout == 0 or len(self.dumps) == 1:
+                    return False
+                self.dumps.pop(0)
+            return True
+        return True
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        return [call for call in self.calls if call[0] not in (DUMP, IDLE)]
+        return [call for call in self.calls if call[0] not in (DUMP, IDLE, INFOS)]

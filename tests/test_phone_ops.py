@@ -1,6 +1,18 @@
 from typing import Any
 
-from fakescreen import DUMP, IDLE, INFO, NOTES, PACKAGE, TOAST, element, hierarchy
+from fakescreen import (
+    DUMP,
+    EXISTS,
+    GONE,
+    IDLE,
+    INFO,
+    INFOS,
+    NOTES,
+    PACKAGE,
+    TOAST,
+    element,
+    hierarchy,
+)
 from test_lease import OnePhone
 
 from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
@@ -38,7 +50,8 @@ class Ops(OnePhone):
         }
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        return [call for call in self.phone.calls if call[0] not in (DUMP, IDLE)]
+        reads = (DUMP, IDLE, INFOS, EXISTS, GONE)
+        return [call for call in self.phone.calls if call[0] not in reads]
 
 
 class Refused(Ops):
@@ -198,7 +211,7 @@ class Writes(Ops):
         )
         self.assertEqual(
             self.phone.log,
-            ["start", IDLE, DUMP, "click", "stop", "start", "pressKeyCode"],
+            ["start", IDLE, INFOS, "click", "stop", "start", "pressKeyCode"],
         )
 
     async def test_an_app_start_that_does_not_end_gives_unknown(self):
@@ -210,8 +223,39 @@ class Writes(Ops):
 
     async def test_a_read_that_gets_no_answer_before_a_write_is_an_error(self):
         adapter = await self.leased()
-        self.phone.fails = {DUMP}
-        await self.error(adapter, "input.tap", selector=DELETE)
+        for method in (INFOS, DUMP):
+            with self.subTest(method=method):
+                self.phone.fails = {method}
+                await self.error(adapter, "input.tap", selector=DELETE)
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_disabled_node_is_named_and_nothing_is_tapped(self):
+        adapter = await self.leased()
+        self.phone.answers[DUMP] = hierarchy(
+            element("Button", text="예약", enabled="false", bounds="[0,0][100,40]")
+        )
+        result = await adapter.call("input.tap", selector={"text": "예약"})
+        self.assertEqual(
+            result,
+            {
+                "outcome": "failed",
+                "reason": "disabled",
+                "nodes": [
+                    {
+                        "class": "android.widget.Button",
+                        "res_id": "",
+                        "text": "예약",
+                        "desc": "",
+                        "bounds": [0, 0, 100, 40],
+                        "clickable": False,
+                        "long_clickable": False,
+                        "enabled": False,
+                        "checked": False,
+                        "selected": False,
+                    }
+                ],
+            },
+        )
         self.assertEqual(self.writes(), [])
 
     async def test_a_write_that_the_phone_refuses_failed(self):

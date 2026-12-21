@@ -37,6 +37,12 @@ public final class Type extends Activity implements TextWatcher {
         toast.setText("알리기");
         toast.setOnClickListener(view -> Toast.makeText(this, "자리가 찼습니다", Toast.LENGTH_SHORT).show());
         TextView picked = identified(new TextView(this), "picked");
+        Button closed = new Button(this);
+        closed.setText("닫힘");
+        closed.setEnabled(false);
+        Button later = new Button(this);
+        later.setText("나중에");
+        later.setOnClickListener(view -> shown.postDelayed(() -> shown.setText("늦게 옴"), 1500));
         View gap = new View(this);
         TextView end = new TextView(this);
         end.setText("끝");
@@ -50,6 +56,8 @@ public final class Type extends Activity implements TextWatcher {
         column.addView(row("first", "첫째 줄", picked));
         column.addView(row("second", "둘째 줄", picked));
         column.addView(picked);
+        column.addView(closed);
+        column.addView(later);
         column.addView(gap);
         column.addView(end);
         for (int line = 1; line <= LINES; line++) {

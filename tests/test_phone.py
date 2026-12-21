@@ -12,8 +12,10 @@ from unittest import mock
 from credentials import credentials
 from fakescreen import (
     DUMP,
+    EXISTS,
     FIELD,
     IDLE,
+    INFOS,
     NOTES,
     PACKAGE,
     TITLE,
@@ -160,18 +162,38 @@ class ServerSelector(unittest.TestCase):
         )
 
 
+def dumps(screen: Screen) -> int:
+    return [method for method, _ in screen.calls].count(DUMP)
+
+
+CLOSED = element("Button", text="예약", enabled="false", bounds="[0,0][100,40]")
+
+
 class Tap(unittest.TestCase):
-    def test_a_selector_is_resolved_and_tapped_at_its_centre(self):
+    def test_a_selector_is_resolved_on_the_phone_and_tapped_at_its_centre(self):
         screen = Screen(NOTES)
         self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Done())
-        self.assertEqual(
-            screen.calls,
-            [
-                (IDLE, [phone.SETTLE_MS]),
-                (DUMP, [False, phone.MAX_DEPTH, True]),
-                ("click", [280, 128, 100]),
-            ],
-        )
+        self.assertEqual(screen.calls[0], (IDLE, [phone.SETTLE_MS]))
+        self.assertEqual(screen.writes(), [("click", [280, 128, 100])])
+        self.assertEqual(dumps(screen), 0)
+
+    def test_a_disabled_node_is_refused_and_named(self):
+        screen = Screen(hierarchy(element("FrameLayout", CLOSED)))
+        for long in (False, True):
+            outcome = phone.tap(screen.call, (Step(text="예약"),), long)
+            assert isinstance(outcome, Failed)
+            self.assertEqual(outcome.reason, Failure.DISABLED)
+            self.assertEqual(
+                [(node.text, node.bounds) for node in outcome.nodes],
+                [("예약", (0, 0, 100, 40))],
+            )
+        self.assertEqual(screen.writes(), [])
+
+    def test_a_match_the_server_cannot_describe_is_resolved_from_the_screen(self):
+        screen = Screen(NOTES)
+        screen.answers[INFOS] = [None]
+        self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Done())
+        self.assertEqual(screen.writes(), [("click", [280, 128, 100])])
 
     def test_a_node_in_a_window_that_still_moves_is_tapped_where_it_comes_to_rest(
         self,
@@ -230,7 +252,7 @@ class Tap(unittest.TestCase):
         self.assertEqual(phone.tap(screen.call, (SECOND_ROW, DELETE), False), Unknown())
 
     def test_a_read_that_gets_no_answer_is_no_unknown_tap(self):
-        for method in (IDLE, DUMP):
+        for method in (IDLE, INFOS):
             screen = Screen(NOTES)
             screen.unanswered = {method}
             with self.subTest(method=method), self.assertRaises(Unanswered):
@@ -254,6 +276,15 @@ class SetText(unittest.TestCase):
         assert isinstance(outcome, Failed)
         self.assertEqual(outcome.reason, Failure.AMBIGUOUS)
         self.assertEqual(len(outcome.nodes), 2)
+        self.assertEqual(screen.writes(), [])
+
+    def test_a_disabled_field_types_nothing(self):
+        locked = element("EditText", enabled="false", bounds="[0,0][100,40]")
+        screen = Screen(hierarchy(locked))
+        outcome = phone.set_text(screen.call, self.field, "달걀")
+        assert isinstance(outcome, Failed)
+        self.assertEqual(outcome.reason, Failure.DISABLED)
+        self.assertEqual([node.enabled for node in outcome.nodes], [False])
         self.assertEqual(screen.writes(), [])
 
     def test_a_node_that_left_before_the_server_looked_is_no_match(self):
@@ -317,7 +348,6 @@ class Read(unittest.TestCase):
 
 class Wait(unittest.TestCase):
     def setUp(self):
-        self.enterContext(mock.patch.object(phone, "POLL", 0.01))
         self.empty = hierarchy(element("FrameLayout", FIELD))
         self.title = (Step(text="장보기"),)
 
@@ -325,34 +355,42 @@ class Wait(unittest.TestCase):
         screen = Screen(NOTES)
         waited = phone.wait(screen.call, self.title, Until.PRESENT, 5)
         self.assertEqual(waited, Waited(True, find(parse_screen(NOTES), self.title)))
-        self.assertEqual(len(screen.calls), 1)
+        self.assertEqual(dumps(screen), 1)
 
-    def test_present_reads_again_until_a_node_matches(self):
+    def test_present_waits_on_the_phone_until_a_node_matches(self):
         screen = Screen(
             self.empty, self.empty, hierarchy(element("FrameLayout", TITLE))
         )
         waited = phone.wait(screen.call, self.title, Until.PRESENT, 5)
         self.assertTrue(waited.met)
         self.assertEqual(texts(waited.nodes or []), ["장보기"])
-        self.assertEqual(len(screen.calls), 3)
+        self.assertEqual(dumps(screen), 1)
 
-    def test_present_gives_up_at_the_timeout(self):
+    def test_present_gives_up_at_the_timeout_without_a_read(self):
         screen = Screen(self.empty)
+        for timeout in (0, 3):
+            self.assertEqual(
+                phone.wait(screen.call, self.title, Until.PRESENT, timeout),
+                Waited(False, []),
+            )
         self.assertEqual(
-            phone.wait(screen.call, self.title, Until.PRESENT, 0), Waited(False, [])
+            screen.calls,
+            [(EXISTS, [server_selector(self.title), ms]) for ms in (0, 3000)],
         )
-        self.assertEqual(len(screen.calls), 1)
-        with mock.patch.object(phone, "POLL", 0.4):
-            waited = phone.wait(screen.call, self.title, Until.PRESENT, 1)
-        self.assertEqual(waited, Waited(False, []))
-        self.assertGreater(len(screen.calls), 2)
+
+    def test_present_is_met_only_by_nodes_that_the_read_after_it_shows(self):
+        screen = Screen(self.empty)
+        screen.answers[EXISTS] = True
+        self.assertEqual(
+            phone.wait(screen.call, self.title, Until.PRESENT, 5), Waited(False, [])
+        )
 
     def test_absent_returns_when_no_node_matches(self):
         screen = Screen(NOTES, NOTES, self.empty)
         self.assertEqual(
             phone.wait(screen.call, self.title, Until.ABSENT, 5), Waited(True, None)
         )
-        self.assertEqual(len(screen.calls), 3)
+        self.assertEqual(dumps(screen), 0)
         self.assertEqual(
             phone.wait(Screen(NOTES).call, self.title, Until.ABSENT, 0),
             Waited(False, None),

@@ -170,6 +170,7 @@ testers.runNixOSTest {
   testScript = ''
     import datetime as dt
     import shlex
+    import statistics
 
     ${builtins.readFile ./helpers/audit-check.py}
 
@@ -296,6 +297,9 @@ testers.runNixOSTest {
         )
         return answers
 
+    def touches(since):
+        return machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp -T {since}").count("touch: ACTION_DOWN")
+
     def by_id(read, name):
         [node] = [node for node in read["result"]["nodes"] if node["res_id"] == f"{ids}/{name}"]
         return node
@@ -359,6 +363,29 @@ testers.runNixOSTest {
         assert fields == ["", "첫째", "둘째"], read
         wait_restored()
 
+    with subtest("a write to a disabled node is refused with the node and touches nothing"):
+        closed = {"text": "닫힘"}
+        since = machine.succeed(f"{adb} shell date +%s").strip()
+        _, tapped, held, typed = in_app(
+            ["input.tap", {"selector": closed}],
+            ["input.tap", {"selector": closed, "long": True}],
+            ["input.text", {"selector": closed, "text": "열림"}],
+        )
+        for answer in (tapped, held, typed):
+            refused = answer["result"]
+            assert (refused["outcome"], refused["reason"]) == ("failed", "disabled"), answer
+            assert [(node["text"], node["enabled"]) for node in refused["nodes"]] == [("닫힘", False)], answer
+        assert touches(since) == 0, touches(since)
+        wait_restored()
+
+    with subtest("a wait answers when its node appears after it began"):
+        _, tapped, waited = in_app(
+            ["input.tap", {"selector": {"text": "나중에"}}, done],
+            [*present({**shown, "text": "늦게 옴"}), met],
+        )
+        assert waited["time"] - tapped["time"] >= 1, (tapped, waited)
+        wait_restored()
+
     with subtest("a wait gives up at its timeout, a swipe scrolls, a key leaves the app, and no write runs after the lease"):
         end = {"text": "끝"}
         appeared, hidden, swiped, revealed, back, left, closed, late = in_app(
@@ -396,6 +423,27 @@ testers.runNixOSTest {
         median = (took[9] + took[10]) / 2
         print(f"screen.read: median {median:.3f} s, slowest {took[-1]:.3f} s")
         assert median < 2, took
+        wait_restored()
+
+    with subtest("a tap by selector at rest and a wait for a node that comes late, timed"):
+        rounds = 7
+        late = [
+            step
+            for _ in range(rounds)
+            for step in (
+                ["sleep", 1],
+                ["input.tap", {"selector": {"text": "나중에"}}, done],
+                [*present({**shown, "text": "늦게 옴"}), met],
+                ["input.tap", {"selector": send}, done],
+            )
+        ]
+        appeared, *answers = in_app(*[["sleep", 1], ["input.tap", {"selector": send}, done]] * rounds, *late)
+        times = [answer["time"] for answer in (appeared, *answers[:rounds])]
+        taps = sorted(after - before - 1 for before, after in zip(times, times[1:]))
+        rounds_of_late = [answers[rounds + 3 * i : rounds + 3 * i + 3] for i in range(rounds)]
+        waits = sorted(waited["time"] - tapped["time"] - 1.5 for tapped, waited, _ in rounds_of_late)
+        for name, took in (("tap by selector at rest", taps), ("wait past the node's 1.5 s", waits)):
+            print(f"{name}: median {statistics.median(took):.3f} s of {len(took)}, from {took[0]:.3f} to {took[-1]:.3f} s")
         wait_restored()
 
     with subtest("reconcile writes nothing during a lease and runs after it"):

@@ -26,7 +26,18 @@ SCREEN = f"""<hierarchy rotation="0">
  long-clickable="false" enabled="true" checked="false" selected="false"/>
 </node>
 </hierarchy>"""
-ANSWERS = {"string": SCREEN, "boolean": True, "integer": 1, "null": None}
+ANSWERS = {
+    "string": SCREEN,
+    "boolean": True,
+    "integer": 1,
+    "null": None,
+    "array": [
+        {
+            "enabled": True,
+            "visibleBounds": {"left": 0, "top": 0, "right": 100, "bottom": 50},
+        }
+    ],
+}
 FIELD = (
     Step(class_name="android.widget.FrameLayout", package=APP),
     Step(
@@ -169,6 +180,8 @@ class Owner(unittest.TestCase):
         self.assertEqual(phone.window(call), phone.Window(1, 1, 1, SCREEN))
         self.assertEqual(phone.last_toast(call), SCREEN)
         self.assertFalse(phone.rest(call, phone.QUIET_MS / 1000))
+        for until in phone.Until:
+            self.assertTrue(phone.wait(call, FIELD, until, 1).met)
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
             {(r["jsonrpc"], r["id"]) for _, r in self.server.requests}, {("2.0", 1)}
