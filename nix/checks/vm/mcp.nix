@@ -273,6 +273,30 @@ testers.runNixOSTest {
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "done"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
+    with subtest("an agent opens a link alone and in the test app, and a link nothing opens or of a local scheme opens nothing"):
+        before = len(calls("adapter:agent"))
+        alone = "puppetroid-test://open-link-of-the-test/a?b=1&c=it's$(id);`x`|y"
+        aimed = "puppetroid-test://open-link-of-the-test/aimed"
+        _, _, opened, shown_alone, aimed_opened, shown_aimed, local, _, nothing = agent(
+            ["nodes", {}],
+            ["app_start", {"url": alone}],
+            ["wait", {**shown, "text": alone, "timeout": 20}],
+            ["app_start", {"url": aimed, "package_name": "${testPackage}"}],
+            ["wait", {**shown, "text": aimed, "timeout": 20}],
+            ["app_start", {"url": "file:///sdcard/open-link-of-the-test"}],
+            ["nodes", {}],
+            ["app_start", {"url": "puppetroid-nothing://open-link-of-the-test"}],
+        )
+        assert (opened["text"], shown_alone["text"], aimed_opened["text"], shown_aimed["text"]) == ("done", "present", "done", "present"), (opened, shown_alone, aimed_opened, shown_aimed)
+        assert local["isError"] and "scheme file" in local["text"], local
+        assert nothing["isError"] and "no_handler" in nothing["text"], nothing
+        made = calls("adapter:agent")[before:]
+        assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "app.start", "screen.wait", "app.start", "screen.read", "app.start"], made
+        assert [made[i]["result"] for i in (1, 3, 7)] == ["done", "done", "failed: no_handler"], made
+        assert made[5]["result"].startswith("error: url of the scheme file"), made[5]
+        assert all(made[i]["args"]["url"].startswith("h:") for i in (1, 3, 5, 7)), made
+        assert made[3]["args"]["package"] == "${testPackage}", made[3]
+
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
             return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Read the screen with nodes first")
@@ -280,7 +304,7 @@ testers.runNixOSTest {
         def ran():
             return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
 
-        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60"])
+        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "open-link-of-the-test"])
         took = {}
         for answer in answered:
             if reached(answer) and not answer["isError"]:

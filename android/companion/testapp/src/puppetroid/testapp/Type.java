@@ -23,6 +23,9 @@ public final class Type extends Activity implements TextWatcher {
         EditText field = identified(new EditText(this), "field");
         field.addTextChangedListener(this);
         TextView shown = identified(new TextView(this), "shown");
+        if (getIntent().getData() != null) {
+            shown.setText(getIntent().getDataString());
+        }
         Button send = identified(new Button(this), "send");
         send.setText("보내기");
         send.setOnClickListener(view -> {
