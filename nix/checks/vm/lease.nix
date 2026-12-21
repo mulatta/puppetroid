@@ -298,7 +298,7 @@ testers.runNixOSTest {
         return answers
 
     def touches(since):
-        return machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp -T {since}").count("touch: ACTION_DOWN")
+        return machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp -T {since}.000").count("touch: ACTION_DOWN")
 
     def by_id(read, name):
         [node] = [node for node in read["result"]["nodes"] if node["res_id"] == f"{ids}/{name}"]
@@ -437,10 +437,10 @@ testers.runNixOSTest {
                 ["input.tap", {"selector": send}, done],
             )
         ]
-        appeared, *answers = in_app(*[["sleep", 1], ["input.tap", {"selector": send}, done]] * rounds, *late)
-        times = [answer["time"] for answer in (appeared, *answers[:rounds])]
+        appeared, *timed = in_app(*[["sleep", 1], ["input.tap", {"selector": send}, done]] * rounds, *late)
+        times = [answer["time"] for answer in (appeared, *timed[:rounds])]
         taps = sorted(after - before - 1 for before, after in zip(times, times[1:]))
-        rounds_of_late = [answers[rounds + 3 * i : rounds + 3 * i + 3] for i in range(rounds)]
+        rounds_of_late = [timed[rounds + 3 * i : rounds + 3 * i + 3] for i in range(rounds)]
         waits = sorted(waited["time"] - tapped["time"] - 1.5 for tapped, waited, _ in rounds_of_late)
         for name, took in (("tap by selector at rest", taps), ("wait past the node's 1.5 s", waits)):
             print(f"{name}: median {statistics.median(took):.3f} s of {len(took)}, from {took[0]:.3f} to {took[-1]:.3f} s")
