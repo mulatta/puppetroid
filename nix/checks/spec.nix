@@ -11,9 +11,9 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
     quint test write_turn_test.qnt --main $m
   done
   quint run write_turn.qnt --main write_turn_2x2 --max-samples 2000 --max-steps 40 \
-    --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun
+    --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion
   quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
-    --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun
+    --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion
   quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal returnsToIdle
   quint test outbox_test.qnt --main as_coded
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \

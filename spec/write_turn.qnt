@@ -22,6 +22,7 @@ module write_turn {
     | Leased(Holder)
     | Draining({ adapter: Holder, then: AfterLease })
     | Shell
+    | Seen
     | Handoff
     | Returning
 
@@ -38,6 +39,10 @@ module write_turn {
     owesReconcile: bool,
     shellOp: bool,
     outside: int,
+    readCurrent: bool,
+    wroteSinceRead: bool,
+    seenOp: bool,
+    seenOverWrite: bool,
   }
 
   var devices: Device -> DeviceState
@@ -55,6 +60,10 @@ module write_turn {
     owesReconcile: false,
     shellOp: false,
     outside: 0,
+    readCurrent: false,
+    wroteSinceRead: false,
+    seenOp: false,
+    seenOverWrite: false,
   }
 
   pure def holder(t: Turn): Set[Holder] = match t {
@@ -69,9 +78,28 @@ module write_turn {
       + (if (s.reconcileOp) 1 else 0)
       + (if (s.operatorAttached) 1 else 0)
       + (if (s.shellOp) 1 else 0)
+      + (if (s.seenOp) 1 else 0)
       + s.outside
 
   pure def canWrite(s: DeviceState): bool = s.connected and not(s.unconfirmed)
+
+  pure def counted(s: DeviceState): DeviceState =
+    { ...s, readCurrent: false, wroteSinceRead: true }
+
+  pure def uncounted(s: DeviceState): DeviceState = { ...s, wroteSinceRead: true }
+
+  pure def canRead(s: DeviceState): bool = s.turn == Idle and s.canWrite()
+  pure def applyRead(s: DeviceState): DeviceState =
+    { ...s, readCurrent: true, wroteSinceRead: writerCount(s) > 0 }
+
+  pure def canSeenStart(s: DeviceState): bool =
+    s.turn == Idle and s.canWrite() and s.readCurrent
+  pure def applySeenStart(s: DeviceState): DeviceState =
+    counted({ ...s, turn: Seen, seenOp: true, seenOverWrite: s.seenOverWrite or s.wroteSinceRead })
+
+  pure def canSeenEnd(s: DeviceState): bool = s.seenOp
+  pure def applySeenEnd(s: DeviceState): DeviceState =
+    { ...s, turn: if (s.turn == Seen) Idle else s.turn, seenOp: false }
 
   pure def leaving(s: DeviceState, a: Holder, after: AfterLease, wait: bool): DeviceState =
     if (wait) {
@@ -81,11 +109,11 @@ module write_turn {
 
   pure def canReconcileStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
   pure def applyReconcileStart(s: DeviceState): DeviceState =
-    { ...s, turn: Reconciling, reconcileOp: true }
+    counted({ ...s, turn: Reconciling, reconcileOp: true })
 
   pure def canReturnRun(s: DeviceState): bool =
     s.turn == Returning and s.canWrite() and not(s.reconcileOp)
-  pure def applyReturnRun(s: DeviceState): DeviceState = { ...s, reconcileOp: true }
+  pure def applyReturnRun(s: DeviceState): DeviceState = counted({ ...s, reconcileOp: true })
 
   pure def canReconcileEnd(s: DeviceState): bool = s.reconcileOp
   pure def applyReconcileEnd(s: DeviceState): DeviceState =
@@ -102,7 +130,7 @@ module write_turn {
   pure def canOpStart(s: DeviceState, a: Holder): bool =
     s.turn == Leased(a) and s.canWrite() and not(s.awaited.contains(a))
   pure def applyOpStart(s: DeviceState, a: Holder): DeviceState =
-    { ...s, awaited: s.awaited.union(Set(a)), onPhone: s.onPhone + 1 }
+    counted({ ...s, awaited: s.awaited.union(Set(a)), onPhone: s.onPhone + 1 })
 
   pure def canOpEnd(s: DeviceState, a: Holder): bool =
     s.awaited.contains(a) and s.connected
@@ -114,7 +142,8 @@ module write_turn {
     { ...s, awaited: s.awaited.exclude(Set(a)), unconfirmed: confirm }
 
   pure def canShellStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
-  pure def applyShellStart(s: DeviceState): DeviceState = { ...s, turn: Shell, shellOp: true }
+  pure def applyShellStart(s: DeviceState): DeviceState =
+    counted({ ...s, turn: Shell, shellOp: true })
 
   pure def canShellEnd(s: DeviceState): bool = s.shellOp
   pure def applyShellEnd(s: DeviceState): DeviceState =
@@ -122,7 +151,7 @@ module write_turn {
 
   pure def canStopServer(s: DeviceState): bool =
     s.unconfirmed and s.connected and s.awaited == Set() and not(s.restoreOp) and not(s.reconcileOp)
-      and not(s.shellOp)
+      and not(s.shellOp) and not(s.seenOp)
   pure def applyStopServer(s: DeviceState): DeviceState =
     { ...s, awaited: Set(), onPhone: 0, unconfirmed: false }
 
@@ -156,7 +185,7 @@ module write_turn {
     | Draining(_) => s.owesRestore and not(s.restoreOp) and s.awaited == Set() and s.canWrite()
     | _ => false
   }
-  pure def applyRestoreStart(s: DeviceState): DeviceState = { ...s, restoreOp: true }
+  pure def applyRestoreStart(s: DeviceState): DeviceState = counted({ ...s, restoreOp: true })
 
   pure def canRestoreEnd(s: DeviceState): bool = s.restoreOp
   pure def applyRestoreEnd(s: DeviceState): DeviceState =
@@ -177,7 +206,7 @@ module write_turn {
 
   pure def canAttach(s: DeviceState): bool =
     s.turn == Handoff and s.canWrite() and not(s.operatorAttached)
-  pure def applyAttach(s: DeviceState): DeviceState = { ...s, operatorAttached: true }
+  pure def applyAttach(s: DeviceState): DeviceState = counted({ ...s, operatorAttached: true })
 
   pure def canDetach(s: DeviceState): bool = s.operatorAttached
   pure def applyDetach(s: DeviceState): DeviceState = { ...s, operatorAttached: false }
@@ -207,6 +236,8 @@ module write_turn {
       operatorAttached: false,
       shellOp: false,
       outside: 0,
+      readCurrent: false,
+      seenOp: false,
     }
   }
 
@@ -272,12 +303,27 @@ module write_turn {
 
   action outsideStart(d: Device): bool = all {
     devices.get(d).connected,
-    update(d, { ...devices.get(d), outside: devices.get(d).outside + 1 }),
+    update(d, uncounted({ ...devices.get(d), outside: devices.get(d).outside + 1 })),
   }
 
   action outsideEnd(d: Device): bool = all {
     devices.get(d).outside > 0,
     update(d, { ...devices.get(d), outside: devices.get(d).outside - 1 }),
+  }
+
+  action agentRead(d: Device): bool = all {
+    canRead(devices.get(d)),
+    update(d, applyRead(devices.get(d))),
+  }
+
+  action seenStart(d: Device): bool = all {
+    canSeenStart(devices.get(d)),
+    update(d, applySeenStart(devices.get(d))),
+  }
+
+  action seenEnd(d: Device): bool = all {
+    canSeenEnd(devices.get(d)),
+    update(d, applySeenEnd(devices.get(d))),
   }
 
   action phoneFinishes(d: Device): bool = {
@@ -384,6 +430,9 @@ module write_turn {
       opAbandonOn(h, d),
       shellStart(d),
       shellEnd(d),
+      agentRead(d),
+      seenStart(d),
+      seenEnd(d),
       outsideEnd(d),
       phoneFinishes(d),
       stopServer(d),
@@ -415,9 +464,12 @@ module write_turn {
       s.reconcileOp implies (s.turn == Reconciling or s.turn == Returning),
       s.operatorAttached implies s.turn == Handoff,
       s.shellOp implies s.turn == Shell,
+      s.seenOp implies s.turn == Seen,
       s.outside == 0,
     }
   })
+
+  val seenOnItsVersion: bool = DEVICES.forall(d => not(devices.get(d).seenOverWrite))
 
   val noLeaseBeforeReturnRun: bool = DEVICES.forall(d => {
     val s = devices.get(d)
@@ -436,6 +488,7 @@ module write_turn {
       strongFair(drainDone(d), devices),
       strongFair(handoffEnd(d), devices),
       strongFair(shellEnd(d), devices),
+      strongFair(seenEnd(d), devices),
       weakFair(plug(d), devices),
       HOLDERS.forall(h => strongFair(opAbandonOn(h, d), devices)),
     }),
@@ -463,6 +516,7 @@ module write_turn {
     OPERATORS.exists(o => devices.get(d).turn == Leased(o) and devices.get(d).awaited.contains(o))
   )
   val reachedShell: bool = DEVICES.exists(d => devices.get(d).shellOp)
+  val reachedSeenWrite: bool = DEVICES.exists(d => devices.get(d).seenOp)
   val reachedUnpluggedHandoff: bool = DEVICES.exists(d =>
     devices.get(d).turn == Handoff and not(devices.get(d).connected)
   )

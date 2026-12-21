@@ -98,6 +98,17 @@ module no_confirm {
       .then(restoreStart("d1"))
       .expect(not(oneWriter))
 
+  run abandonedOpMeetsSeenWriteTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(leaseCloseWithoutRestore("d1"))
+      .then(drainDone("d1"))
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .expect(not(seenOnItsVersion))
+
   run restartLeavesOpOnPhoneTest =
     init
       .then(leaseOpen("a1"))
@@ -350,6 +361,82 @@ module chosen {
       .then(leaseOpen("a1"))
       .fail()
 
+  run seenRunsOnItsReadTest =
+    init
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .expect(oneWriter and writersHoldTurn and seenOnItsVersion)
+
+  run seenAfterLeaseOpIsRefusedTest =
+    init
+      .then(agentRead("d1"))
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opEnd("a1"))
+      .then(leaseCloseWithoutRestore("d1"))
+      .then(drainDone("d1"))
+      .then(seenStart("d1"))
+      .fail()
+
+  run seenAfterLeaseWithoutWriteRunsTest =
+    init
+      .then(agentRead("d1"))
+      .then(leaseOpen("a1"))
+      .then(leaseCloseWithoutRestore("d1"))
+      .then(drainDone("d1"))
+      .then(seenStart("d1"))
+      .expect(seenOnItsVersion)
+
+  run seenAfterRestoreIsRefusedTest =
+    init
+      .then(agentRead("d1"))
+      .then(leaseOpen("a1"))
+      .then(leaseClose("d1"))
+      .then(restoreStart("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .then(seenStart("d1"))
+      .fail()
+
+  run seenWaitsForLeaseTest =
+    init
+      .then(agentRead("d1"))
+      .then(leaseOpen("a1"))
+      .then(seenStart("d1"))
+      .fail()
+
+  run leaseWaitsForSeenTest =
+    init
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .then(leaseOpen("a1"))
+      .fail()
+
+  run ownSeenWriteNeedsAReadTest =
+    init
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .then(seenEnd("d1"))
+      .then(seenStart("d1"))
+      .fail()
+
+  run readWaitsForStopTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(opAbandon("a1"))
+      .then(leaseCloseWithoutRestore("d1"))
+      .then(drainDone("d1"))
+      .then(agentRead("d1"))
+      .fail()
+
+  run restartMakesTheReadOldTest =
+    init
+      .then(agentRead("d1"))
+      .then(restart)
+      .then(seenStart("d1"))
+      .fail()
+
   run operatorLeaseRestoresLikeAnAdaptersTest =
     init
       .then(leaseOpenOn("o1", "d1"))
@@ -389,6 +476,13 @@ module as_today {
       .then(reconcileStart("d1"))
       .then(shellStart("d1"))
       .expect(not(oneWriter))
+
+  run shellBetweenReadAndSeenTest =
+    init
+      .then(agentRead("d1"))
+      .then(shellStart("d1"))
+      .then(seenStart("d1"))
+      .expect(not(seenOnItsVersion))
 
   run shellBesideRestoreTest =
     init
