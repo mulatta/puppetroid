@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+  <title>puppetroid</title>
+  <desc>The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.</desc>
+  <rect x="18" y="18" width="72" height="72" rx="16" fill="#1F2A37"/>
+  <g transform="translate(54 54) scale(0.8) translate(-54 -52)" stroke-linecap="round">
+    <path stroke="#CBD5E1" stroke-width="1.4" d="M32.2 22.9 L35.2 45.8 M75.8 29.1 L75 62.3 M54 26 L54 34"/>
+    <path stroke="#E2B865" stroke-width="4" d="M30.2 22.7 L77.8 29.3 M54.7 21 L53.4 30"/>
+    <g transform="translate(0 -4)" fill="#3DDC84" stroke="#3DDC84">
+      <path stroke="none" fill-rule="evenodd" d="M40 52 A14 14 0 0 1 68 52 Z M46.3 46.5 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z M58.3 46.5 a1.7 1.7 0 1 0 3.4 0 a1.7 1.7 0 1 0 -3.4 0 Z"/>
+      <path stroke="none" d="M40 55 H68 V71 A4 4 0 0 1 64 75 H44 A4 4 0 0 1 40 71 Z"/>
+      <path stroke-width="1.8" d="M46.5 41 L43.5 36 M61.5 41 L64.5 36"/>
+      <path stroke-width="5" d="M37.5 58.5 L35.2 49.8 M70.5 58.5 L75 66.3 M47.5 76.5 L48.3 84.5 M60.5 76.5 L64.3 83.6"/>
+    </g>
+  </g>
+</svg>

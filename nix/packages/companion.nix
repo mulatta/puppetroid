@@ -45,7 +45,7 @@ stdenvNoCC.mkDerivation {
   ''
   + ''
     $tools/aapt2 link --manifest AndroidManifest.xml -I $platform -o unsigned.apk \
-      ${lib.optionalString resources "-R res.zip"}
+      ${lib.optionalString resources "res.zip"}
     mkdir classes
     javac -source 8 -target 8 -bootclasspath $platform:$tools/core-lambda-stubs.jar -Xlint:-options -encoding UTF-8 \
       -d classes $(find src -name '*.java')
