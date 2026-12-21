@@ -429,10 +429,11 @@ testers.runNixOSTest {
         rounds = 7
         late = [
             step
-            for _ in range(rounds)
+            for late_by in range(rounds)
             for step in (
                 ["sleep", 1],
                 ["input.tap", {"selector": {"text": "나중에"}}, done],
+                ["sleep", late_by / rounds],
                 [*present({**shown, "text": "늦게 옴"}), met],
                 ["input.tap", {"selector": send}, done],
             )
