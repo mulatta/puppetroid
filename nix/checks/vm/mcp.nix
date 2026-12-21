@@ -384,6 +384,30 @@ testers.runNixOSTest {
         assert [r["args"].get("then") for r in made] == [None, "read", "read", None, "read", "read"], made
         print(f"then read: app.start answered {started['took']:.2f} s for 7 lines drawn over 2.1 s, and {busy['took']:.2f} s for a screen still drawing")
 
+    with subtest("a list row named only by the texts inside it has a ref, and a tap by that ref reaches that row"):
+        before = len(calls("adapter:agent"))
+        _, _, opened = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-rows://list"}],
+        )
+        rows = {}
+        for line in opened["text"].splitlines():
+            if line.startswith('button "') and line.endswith("]"):
+                label, ref = line.rsplit(" [", 1)
+                rows[label] = int(ref[:-1])
+        assert list(rows) == ['button "1개 우유"', 'button "1개 두부"', 'button "2개 달걀"'], opened["text"]
+        _, _, tofu, tofu_picked, egg, egg_picked = agent(
+            ["nodes", {}],
+            ["click", {"ref": rows['button "1개 두부"']}],
+            ["wait", {"text": "고른 줄: 두부", "timeout": 20}],
+            ["click", {"ref": rows['button "2개 달걀"']}],
+            ["wait", {"text": "고른 줄: 달걀", "timeout": 20}],
+        )
+        assert [(a["isError"], said(a)) for a in (tofu, egg)] == [(False, "done")] * 2, (tofu, egg)
+        assert (tofu_picked["text"], egg_picked["text"]) == ("present", "present"), (tofu_picked, egg_picked)
+        taps = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"]
+        assert [(t["result"], t["args"]["selector"]["class"]) for t in taps] == [("done", "android.widget.TextView")] * 2, taps
+
     with subtest("an agent's step is one click that shows the screen after it"):
         prefix = [["nodes", {}], ["app_start", {"package_name": "${testPackage}"}]]
         steps = [["click", send]]
