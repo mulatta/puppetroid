@@ -489,14 +489,19 @@ items is built in puppetroid.
   `click`; the check does not split it. In the check `lease` on the same
   host, a `screen.read` inside a lease, with the server running, took a
   median of 0.027 s, so the start of the server is most of a `nodes` call.
-- [ ] Builds: the MCP adapter closes its event loop when it stops.
+- [x] Builds: the MCP adapter closes its event loop when it stops.
       `Link.close` stops the loop and joins its thread but never closes the
       loop, and a run of the unit tests under `-X dev` warns of the unclosed
       loop. A unit test that stops the adapter and finds the loop closed
-      proves it.
-- [ ] Builds: `notifications.act` moves the `version`. It can open an app
+      proves it. With the loop closed, the unit tests under `-X dev -W
+      error::ResourceWarning` leak nothing, and the version test no longer
+      collects garbage before it captures stderr.
+- [x] Builds: `notifications.act` moves the `version`. It can open an app
       without the turn and so change the screen, but the count does not
       move, and an agent's write with an older `seen` passes after it.
+      The act adds one to the count once it answers, and takes no turn: the
+      turn would make a chat adapter's action wait behind an agent's lease.
+      A write with `seen` that starts while the action runs may still pass.
 
 ## R5: a screen read in parts
 
