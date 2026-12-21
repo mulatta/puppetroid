@@ -3,7 +3,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NewType
 
 from . import credential
 from .apk import ApkError, read_apk
@@ -35,9 +35,15 @@ from .model import (
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
+CLAIM = re.compile(
+    r"sms|calls|notifications/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)"
+)
 LEASE_TIMEOUT = 60
 DAY = 86400
 MEBIBYTE = 1 << 20
+
+
+Claim = NewType("Claim", str)
 
 
 class ConfigError(Exception):
@@ -49,6 +55,7 @@ class Adapter:
     device: str
     user: str
     requires: Desired
+    claims: frozenset[Claim] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -192,6 +199,23 @@ def _notifications(value: Any, where: str) -> frozenset[Package]:
     )
 
 
+def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    claims: set[Claim] = set()
+    for i, key in enumerate(value):
+        match = CLAIM.fullmatch(_string(key, f"{where}[{i}]"))
+        if match is None:
+            raise ConfigError(
+                f"{where}[{i}]: {key!r} is not sms, calls, or notifications/<package>"
+            )
+        reads = {"sms": requires.sms, "calls": requires.calls}
+        if not reads.get(key, match[1] in requires.notifications):
+            raise ConfigError(f"{where}: {key} needs its read requirement in requires")
+        claims.add(Claim(key))
+    return frozenset(claims)
+
+
 def _boolean(value: Any, where: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{where}: expected a boolean")
@@ -313,9 +337,10 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         devices[name] = _device(fields, where, name, environ, apk)
     adapters: dict[str, Adapter] = {}
+    claimants: dict[tuple[str, Claim], str] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
-        fields = _fields(adapter, where, {"device", "user", "requires"})
+        fields = _fields(adapter, where, {"device", "user", "requires", "claims"})
         device = _string(fields.get("device"), f"{where}.device")
         if device not in devices:
             raise ConfigError(f"{where}.device: {device!r} is not declared")
@@ -323,7 +348,14 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         requires = _device(
             fields.get("requires", {}), f"{where}.requires", device, environ, apk
         )
-        adapters[name] = Adapter(device, user, requires)
+        claims = _claims(fields.get("claims", []), f"{where}.claims", requires)
+        for claim in claims:
+            other = claimants.setdefault((device, claim), name)
+            if other != name:
+                raise ConfigError(
+                    f"{where}.claims: {other} already claims {claim} on device {device}"
+                )
+        adapters[name] = Adapter(device, user, requires, claims)
     operators = top.get("operators", [])
     if not isinstance(operators, list) or not all(
         isinstance(user, str) and user for user in operators
