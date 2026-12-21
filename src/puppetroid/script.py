@@ -174,6 +174,27 @@ class Device:
     def nodes(self, all: bool = False) -> list[dict[str, Any]]:
         return self._call("screen.read", all=all)["nodes"]
 
+    @property
+    def info(self) -> dict[str, Any]:
+        window = self._call("screen.info")
+        return {
+            "displayWidth": window["width"],
+            "displayHeight": window["height"],
+            "displayRotation": window["rotation"],
+            "currentPackageName": window["package"],
+        }
+
+    def window_size(self) -> tuple[int, int]:
+        window = self._call("screen.info")
+        return window["width"], window["height"]
+
+    def app_current(self) -> dict[str, str]:
+        return {"package": self._call("screen.info")["package"]}
+
+    @property
+    def last_toast(self) -> str | None:
+        return self._call("screen.toast")["text"]
+
 
 async def _open(path: Path, protocol: int) -> Connection:
     try:

@@ -115,6 +115,14 @@ class Scrolled:
     found: bool
 
 
+@dataclass(frozen=True)
+class Window:
+    width: int
+    height: int
+    rotation: int
+    package: str
+
+
 type Outcome = Done | Failed | Unknown
 type Launch = Callable[[str, str], Outcome]
 type View = Callable[[str, str, str | None], Outcome]
@@ -310,6 +318,27 @@ def read(call: Call, within: Selector | None, every: bool) -> list[Node]:
     if every:
         return nodes
     return [node for node in nodes if node.text or node.desc or node.res_id]
+
+
+def window(call: Call) -> Window:
+    match call("deviceInfo", [], CALL_TIMEOUT):
+        case {
+            "displayWidth": int(width),
+            "displayHeight": int(height),
+            "displayRotation": int(rotation),
+            "currentPackageName": str(package),
+        }:
+            return Window(width, height, rotation, package)
+        case other:
+            raise CommandFailed(f"deviceInfo answered no window: {other!r}")
+
+
+def last_toast(call: Call) -> str | None:
+    match call("getLastToast", [], CALL_TIMEOUT):
+        case str() | None as text:
+            return text
+        case other:
+            raise CommandFailed(f"getLastToast answered no text: {other!r}")
 
 
 def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited:

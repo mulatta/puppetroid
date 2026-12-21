@@ -230,6 +230,14 @@ def scroll(call: Call, arguments: Message) -> str:
     return "in view" if found else "not in view"
 
 
+def info(call: Call, arguments: Message) -> str:
+    window = call("screen.info")
+    return (
+        f"{window['width']}x{window['height']}, rotation {window['rotation']},"
+        f" {window['package']} in front"
+    )
+
+
 def press(call: Call, arguments: Message) -> str:
     Device(call).press(_string(arguments, "key"))
     return "done"
@@ -354,6 +362,15 @@ TOOLS = {
             },
             ("container",),
             scroll,
+        ),
+        Tool(
+            "info",
+            "Say the window's size in pixels, its rotation in quarter turns, and"
+            " the package of the app in front. It is no read: a write still"
+            " needs nodes first.",
+            {},
+            (),
+            info,
         ),
         Tool(
             "press",

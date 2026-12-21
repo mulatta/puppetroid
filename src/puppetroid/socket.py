@@ -725,6 +725,16 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     }
 
 
+async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
+    window, version = await connection.look(lambda server: phone.window(server.call))
+    return asdict(window) | {"version": version}
+
+
+async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
+    text, version = await connection.look(lambda server: phone.last_toast(server.call))
+    return {"text": text, "version": version}
+
+
 async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message:
     container = _selector(args.get("container"), "container")
     target = _selector(args.get("target"), "target")
@@ -856,6 +866,8 @@ OPS: dict[object, Op] = {
     "app.start": app_start,
     "screen.read": screen_read,
     "screen.wait": screen_wait,
+    "screen.info": screen_info,
+    "screen.toast": screen_toast,
     "screen.scroll": screen_scroll,
     "input.tap": input_tap,
     "input.text": input_text,
