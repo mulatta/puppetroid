@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import gc
 import io
 import json
 import re
@@ -589,6 +590,7 @@ class Version(Owned):
     async def command(self, *argv: str) -> tuple[int, str]:
         err = io.StringIO()
         self.users.connect_as("alice")
+        gc.collect()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             status = await asyncio.to_thread(
                 cli.main, [*argv, "--socket", str(self.socket)]
