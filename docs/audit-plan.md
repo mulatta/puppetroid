@@ -279,11 +279,11 @@ owner also took more than two minutes to see a dead link.
 ## A8: refuse writes while the audit file cannot be written
 
 The design says that the owner writes each record before it answers, so an
-answer that a caller saw always has its record. The code does not hold to
-that when the file fails. `Audit._write` in `src/puppetroid/audit.py` catches
-an `OSError` from each sink, logs it and goes on, so on a full disk the owner
-keeps sending SMS and tapping the screen with no record in the file. Nothing
-in A8 is built.
+answer that a caller saw always has its record. Before A8 the code did not
+hold to that when the file failed. `Audit._write` in
+`src/puppetroid/audit.py` caught an `OSError` from each sink, logged it and
+went on, so on a full disk the owner kept sending SMS and tapping the screen
+with no record in the file.
 
 The operator decided the rule:
 
@@ -318,24 +318,24 @@ the owner, so `puppetroid audit verify` names the first record after the
 state as the place where the chain breaks, and the journal copy holds the
 records in between when journald took them.
 
-- [ ] Depends on: A1.
-- [ ] Builds: `Audit` tells the file's sink from journald's. A failure of
+- [x] Depends on: A1.
+- [x] Builds: `Audit` tells the file's sink from journald's. A failure of
       the file sets the state, with the error, and the next record that
       the file takes clears it. A failure of journald is logged as today.
       The owner logs one line when the state starts and one when it ends,
       not one per record.
-- [ ] Builds: the gate refuses the ops of the table while the state holds,
+- [x] Builds: the gate refuses the ops of the table while the state holds,
       with the error `audit unavailable: <the error of the file>`, before
       the op takes the turn or sends anything to the phone. The refusal
       writes its record as any refusal does.
-- [ ] Builds: each device's `status.json` holds `"audit": "unavailable"`
+- [x] Builds: each device's `status.json` holds `"audit": "unavailable"`
       and the error while the state holds, and loses the field when it
       ends. `status.json` is the owner's status until the `status` op of
       the design's [open decisions](design.md#open-decisions) lands.
-- [ ] Edits: `docs/design.md`, [The audit](design.md#the-audit). The
+- [x] Edits: `docs/design.md`, [The audit](design.md#the-audit). The
       sentence that a record which cannot be written to one place is still
       written to the other becomes this rule.
-- [ ] Unit: the test makes the file fail with a real `OSError`. It creates
+- [x] Unit: the test makes the file fail with a real `OSError`. It creates
       a directory where the month's file goes, before the `Ledger`'s first
       write, so `os.open` fails with `EISDIR`. Then:
   - `sms.send`, `lease.open` and `device.shell` get the error, and the fake
@@ -346,11 +346,15 @@ records in between when journald took them.
   - The test removes the directory. The next request, a read, writes its
     record to the file, and the request after it, `sms.send`, runs.
     `status.json` no longer names the audit.
-- [ ] Unit: a journald sink that raises `OSError` on every record refuses
+
+  The directory takes the place of the next month's file, and the test's
+  clock moves into that month, so the lease is opened before the failure.
+  `tests/test_audit_file.py` holds these tests.
+- [x] Unit: a journald sink that raises `OSError` on every record refuses
       nothing.
-- [ ] Unit: an op that the gate admitted before the file failed runs to its
+- [x] Unit: an op that the gate admitted before the file failed runs to its
       end and answers.
-- [ ] Live, in a VM check: the machine mounts a tmpfs of 1 MiB at
+- [x] Live, in a VM check: the machine mounts a tmpfs of 1 MiB at
       `/var/lib/puppetroid/audit` from boot. The test fills it with a file
       of zeros until the write fails with `ENOSPC`. The test adapter's
       `notifications.reply` and the CLI's `puppetroid shell -- true` get the
@@ -359,7 +363,15 @@ records in between when journald took them.
       file of zeros. Passes when the next reply is `executed`,
       `status.json` no longer names the audit, and `puppetroid audit
       verify` names the first record after the state as the break.
-- [ ] Perf: none. The gate reads one field.
+      It is the last subtest of the `notifications` check. `audit verify`
+      names the first id that the file missed and says that the ids up to
+      the first record after the state are missing.
+      Right after the disk is full, the test reloads the owner, so the
+      records of a reconcile meet the full disk first, and then it waits on
+      `status.json` alone. The test driver runs each command under
+      `set -euo pipefail`, and `audit verify` exits 1 once the file has
+      missed a record, so the verify cannot sit in that wait.
+- [x] Perf: none. The gate reads one field.
 
 ## Root on the host
 
