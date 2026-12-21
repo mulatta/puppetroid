@@ -42,16 +42,24 @@ class Recorded:
         listener.setblocking(False)
         journal = Journal(directory / "journal")
         case.addCleanup(journal.close)
-        self.audit.sinks = [ledger.append, journal.send, self.sink]
-        self.audit.directory = directory / "audit"
         received: list[bytes] = []
 
-        def written() -> bytes:
+        def drain() -> None:
             while True:
                 try:
                     received.append(listener.recv(1 << 20))
                 except BlockingIOError:
-                    break
+                    return
+
+        def sent(line: str, time: float) -> None:
+            journal.send(line, time)
+            drain()
+
+        self.audit.sinks = [ledger.append, sent, self.sink]
+        self.audit.directory = directory / "audit"
+
+        def written() -> bytes:
+            drain()
             files = b"".join(p.read_bytes() for p in (directory / "audit").iterdir())
             return files + b"".join(received)
 
