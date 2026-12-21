@@ -1,8 +1,10 @@
 import calendar
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import os
 import socket
 import tempfile
 import threading
@@ -10,6 +12,7 @@ import time
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 from credentials import credentials
 
@@ -682,6 +685,30 @@ class Files(unittest.TestCase):
         recorder.record(RunRecord("phone", "start"))
         self.written(recorder)
         self.assertEqual(self.file("2026-12").stat().st_mode & 0o777, 0o600)
+
+    def test_a_record_that_the_disk_took_in_part_is_cut_off(self):
+        recorder, _ = self.audit(at(2026, 12, 1))
+        recorder.record(RunRecord("phone", "start"))
+        self.written(recorder)
+        write = os.write
+        calls: list[int] = []
+
+        def full(fd: int, data: bytes) -> int:
+            calls.append(fd)
+            if len(calls) == 1:
+                return write(fd, bytes(data[: len(data) // 2]))
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        with mock.patch.object(audit.os, "write", full):
+            recorder.record(RunRecord("phone", "end"))
+            self.written(recorder)
+        recorder.record(RunRecord("phone", "start"))
+        self.written(recorder)
+        lines = self.file("2026-12").read_bytes().splitlines()
+        self.assertEqual([json.loads(line)["id"] for line in lines], [1, 3])
+        verdict = recorder.verify()
+        self.assertIsInstance(verdict, Broken)
+        self.assertEqual(verdict.id, 2)
 
     def test_records_from_many_threads_keep_one_chain_in_the_file(self):
         recorder, _ = self.audit(at(2026, 12, 1))

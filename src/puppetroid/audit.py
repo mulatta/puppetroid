@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import hmac
 import itertools
@@ -640,8 +641,16 @@ class Ledger:
             if new:
                 self._expire(month)
         assert self.fd is not None
-        os.write(self.fd, data)
-        os.fsync(self.fd)
+        size = os.fstat(self.fd).st_size
+        try:
+            left = memoryview(data)
+            while left:
+                left = left[os.write(self.fd, left) :]
+            os.fsync(self.fd)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.ftruncate(self.fd, size)
+            raise
 
     def _expire(self, month: str) -> None:
         for month_kept, path in kept(self.directory):
