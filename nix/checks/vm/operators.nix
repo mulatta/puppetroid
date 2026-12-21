@@ -240,15 +240,17 @@ testers.runNixOSTest {
         ])
         output = machine.succeed(as_user("alice", f"puppetroid run -c {shlex.quote(one_line)}"))
         assert output == "True\n보내기\n", output
-        said, count = machine.succeed(with_script("alice", "puppetroid run phone <<'EOF'", typed)).splitlines()
+        said, count = machine.succeed(with_script("alice", "puppetroid run --lease 300 phone <<'EOF'", typed)).splitlines()
         assert said == "True 달걀" and int(count) > 0, (said, count)
 
         records = kept()
         runs = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"]
         assert [(r["peer"], r["device"], r["args"], r["result"]) for r in runs] == [
             (f"cli:{alice}", "phone", {"script": one_line}, "ok"),
-            (f"cli:{alice}", "phone", {"script": typed}, "ok"),
+            (f"cli:{alice}", "phone", {"script": typed, "timeout": 300}, "ok"),
         ], runs
+        opened = [r["timeout"] for r in records if r["kind"] == "lease" and r["event"] == "opened" and r["peer"] == f"cli:{alice}"]
+        assert opened[-2:] == [60, 300], opened
         tap, wait, close = "input.tap", "screen.wait", "lease.close"
         sent = [[r["op"] for r in records if r.get("ref") == f"run:{run['id']}"] for run in runs]
         assert sent == [
