@@ -98,6 +98,7 @@ class Link:
                 self.connection = None
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join()
+        self.loop.close()
 
 
 @dataclass
