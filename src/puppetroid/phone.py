@@ -109,6 +109,11 @@ class Unknown:
     pass
 
 
+@dataclass(frozen=True)
+class Scrolled:
+    found: bool
+
+
 type Outcome = Done | Failed | Unknown
 type Launch = Callable[[str, str], Outcome]
 
@@ -313,6 +318,23 @@ def set_text(call: Call, selector: Selector, text: str) -> Outcome:
     if isinstance(node, Failed):
         return node
     return _write(call, "setText", server_selector(selector), text)
+
+
+def scroll(
+    call: Call, container: Selector, target: Selector
+) -> Scrolled | Failed | Unknown:
+    node = _resolve(call, container)
+    if isinstance(node, Failed):
+        return node
+    match _write(
+        call, "scrollTo", server_selector(container), server_selector(target), True
+    ):
+        case Done():
+            return Scrolled(True)
+        case Failed(Failure.REJECTED):
+            return Scrolled(False)
+        case other:
+            return other
 
 
 def press_key(call: Call, key: Key) -> Outcome:

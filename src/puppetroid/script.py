@@ -45,10 +45,11 @@ def _selector(keys: dict[str, Any], within: Selector | None) -> Selector:
     return step if within is None else step | {"within": within}
 
 
-def _write(call: Call, op: str, **args: Any) -> None:
+def _write(call: Call, op: str, **args: Any) -> dict[str, Any]:
     result = call(op, **args)
     if result["outcome"] != "done":
         raise Failed(op, result)
+    return result
 
 
 class Exists:
@@ -63,6 +64,20 @@ class Exists:
 
     def __call__(self, timeout: float = 0) -> bool:
         return self._element.wait(timeout=timeout)
+
+
+class Scroll:
+    def __init__(self, call: Call, container: Selector):
+        self._call = call
+        self._container = container
+
+    def to(self, **keys: Any) -> bool:
+        return _write(
+            self._call,
+            "screen.scroll",
+            container=self._container,
+            target=_selector(keys, None),
+        )["found"]
 
 
 class Element:
@@ -96,6 +111,10 @@ class Element:
     @property
     def exists(self) -> Exists:
         return Exists(self)
+
+    @property
+    def scroll(self) -> Scroll:
+        return Scroll(self._call, self._selector)
 
     def _matches(self) -> list[dict[str, Any]]:
         return self._call(

@@ -54,6 +54,7 @@ REFUSED = {
     "device.reconcile",
     "device.shell",
     "app.start",
+    "screen.scroll",
     "input.tap",
     "input.text",
     "input.key",

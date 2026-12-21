@@ -14,13 +14,15 @@ from typing import Any
 
 from .adapter import MAX_REQUEST, SOCKET, Connection, Refused, connect
 from .audit import MAX_REF
-from .script import WAIT, Device, Element, Failed, Selector, Unsupported
+from .script import WAIT, Device, Element, Failed, Selector, Unsupported, _write
 from .script import _selector as step
 
 LATEST = "2025-11-25"
 VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", LATEST})
 PATH = "/mcp"
-WRITES = frozenset({"app.start", "input.tap", "input.text", "input.key"})
+WRITES = frozenset(
+    {"app.start", "screen.scroll", "input.tap", "input.text", "input.key"}
+)
 READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
 INSTRUCTIONS = (
@@ -214,6 +216,19 @@ def wait(call: Call, arguments: Message) -> str:
     return "present" if met == exists else "absent"
 
 
+def scroll(call: Call, arguments: Message) -> str:
+    container = arguments.get("container")
+    if not isinstance(container, dict):
+        raise Invalid("container is not a selector")
+    found = _write(
+        call,
+        "screen.scroll",
+        container=selector(container, frozenset()),
+        target=selector(arguments, frozenset({"container"})),
+    )["found"]
+    return "in view" if found else "not in view"
+
+
 def press(call: Call, arguments: Message) -> str:
     Device(call).press(_string(arguments, "key"))
     return "done"
@@ -316,6 +331,22 @@ TOOLS = {
             },
             (),
             wait,
+        ),
+        Tool(
+            "scroll",
+            "Scroll the list that container names until the node that the"
+            " selector names is in view, and say whether it is. A node out of"
+            " view is not in nodes. The list first scrolls back to its"
+            " beginning unless the node is in view already.",
+            {
+                **SELECTOR,
+                "container": {
+                    "type": "object",
+                    "description": "a selector, with the same fields, of the list",
+                },
+            },
+            ("container",),
+            scroll,
         ),
         Tool(
             "press",

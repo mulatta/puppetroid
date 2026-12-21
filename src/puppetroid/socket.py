@@ -36,6 +36,7 @@ from .phone import (
     Node,
     Outcome,
     Point,
+    Scrolled,
     Selector,
     Step,
     Unknown,
@@ -230,10 +231,12 @@ def _node(node: Node) -> Message:
     }
 
 
-def _outcome(outcome: Outcome) -> Message:
+def _outcome(outcome: Outcome | Scrolled) -> Message:
     match outcome:
         case Done():
             return {"outcome": "done"}
+        case Scrolled(found):
+            return {"outcome": "done", "found": found}
         case Unknown():
             return {"outcome": "unknown"}
         case Failed(reason, nodes, detail):
@@ -460,7 +463,7 @@ class Connection:
         return await self.owner.op(self.held(), work)
 
     async def act(
-        self, args: dict[str, Any], work: Callable[[Uiautomator], Outcome]
+        self, args: dict[str, Any], work: Callable[[Uiautomator], Outcome | Scrolled]
     ) -> Message:
         if args.get("seen") is None:
             outcome, _ = await self.owner.op(self.held(), work, writes=True)
@@ -695,6 +698,14 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     }
 
 
+async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message:
+    container = _selector(args.get("container"), "container")
+    target = _selector(args.get("target"), "target")
+    return await connection.act(
+        args, lambda server: phone.scroll(server.call, container, target)
+    )
+
+
 async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
     by_selector = args.get("selector") is not None
     by_point = args.get("x") is not None or args.get("y") is not None
@@ -818,6 +829,7 @@ OPS: dict[object, Op] = {
     "app.start": app_start,
     "screen.read": screen_read,
     "screen.wait": screen_wait,
+    "screen.scroll": screen_scroll,
     "input.tap": input_tap,
     "input.text": input_text,
     "input.key": input_key,
