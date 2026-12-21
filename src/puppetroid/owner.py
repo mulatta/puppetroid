@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from . import credential
 from .adapter.stderr import log
@@ -36,6 +36,7 @@ from .audit import (
     PopupRecord,
     RunRecord,
     Scope,
+    ServerRecord,
 )
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
@@ -245,6 +246,7 @@ class Owner:
         self.lease_timeouts: dict[str, int] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
+        self.server_idle: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
         self.connected: set[str] = set()
@@ -278,6 +280,7 @@ class Owner:
         self.lease_timeouts = config.lease_timeouts
         self.popups = config.popups
         self.cli_lease_timeouts = config.cli_lease_timeouts
+        self.server_idle = config.server_idle
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():
@@ -397,7 +400,7 @@ class Owner:
         self.turns[name].ask(RECONCILE)
         self._advance(name)
 
-    def stop(self) -> None:
+    async def stop(self) -> None:
         self.stopping = True
         for asked in self.asked.values():
             for future in asked:
@@ -407,6 +410,8 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
+        warm = [name for name, turn in self.turns.items() if turn.cool()]
+        await asyncio.gather(*(self._stop_warm(name, "stopping") for name in warm))
         self.audit.stop()
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
@@ -568,10 +573,9 @@ class Owner:
         async def run() -> None:
             SCOPE.set(scope)
             turn = self.turns[name]
-            if seen is not None and seen != turn.version:
-                single.answer.set_exception(Stale(turn.version))
-                return
             try:
+                if seen is not None and seen != turn.version:
+                    raise Stale(turn.version)
                 single.answer.set_result(
                     await self._serve(
                         name,
@@ -586,6 +590,11 @@ class Owner:
                 single.answer.set_exception(e)
                 if not isinstance(e, Exception):
                     raise
+            idle = self.server_idle.get(name, 0)
+            if idle and turn.serving and not self.stopping:
+                loop = asyncio.get_running_loop()
+                turn.set_idle(loop.call_later(idle, self._cool, name))
+                return
             try:
                 await self._confirm_stop(name)
             except (LeaseError, CommandFailed, ValueError, OSError) as e:
@@ -656,6 +665,23 @@ class Owner:
             connection = turn.connection
             await self._write(self.servers[name].stop)
             turn.server_stopped(connection)
+
+    def _cool(self, name: str) -> None:
+        if not self.stopping and self.turns[name].cool():
+            self._hold(name, self._stop_warm(name, "idle"))
+
+    async def _stop_warm(self, name: str, why: Literal["idle", "stopping"]) -> None:
+        stopped = self.audit.record(ServerRecord(name, "stopped", why))
+        SCOPE.set(Scope(self.audit, stopped))
+        turn = self.turns[name]
+        turn.server_may_run()
+        connection = turn.connection
+        try:
+            await asyncio.to_thread(self.servers[name].stop)
+        except (CommandFailed, ValueError, OSError) as e:
+            log(f"{name}: the idle server was not stopped: {e}")
+            return
+        turn.server_stopped(connection)
 
     async def _drain(self, lease: Lease, ended: int) -> None:
         SCOPE.set(Scope(self.audit, ended))
@@ -970,7 +996,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
         done, pending = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
-        owner.stop()
+        await owner.stop()
         reason = waits[done.pop()]
         notify("STOPPING=1")
         if reason != "stopped":

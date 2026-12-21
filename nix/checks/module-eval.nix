@@ -373,6 +373,24 @@ assert lib.assertMsg (fails (machine {
     requires.keepApps = [ "com.example.maps" ];
   };
 })) "an adapter's requires sets keepApps";
+assert expect "the seconds that the server stays after an op"
+  {
+    plain = (json plain).devices.phone1.serverIdle;
+    warm =
+      (json (machine {
+        devices.phone1.serverIdle = 10;
+      })).devices.phone1.serverIdle;
+  }
+  {
+    plain = 0;
+    warm = 10;
+  };
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.serverIdle = 10;
+  };
+})) "an adapter's requires sets serverIdle";
 assert expect "the popups that a device knows"
   {
     plain = (json plain).devices.phone1.popups;

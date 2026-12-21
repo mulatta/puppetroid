@@ -76,6 +76,7 @@ class DeviceTurn:
     server: Server = Server.UNKNOWN
     connection: int = 0
     version: int = field(default_factory=lambda: secrets.randbits(52))
+    idle: asyncio.TimerHandle | None = None
 
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
@@ -85,10 +86,14 @@ class DeviceTurn:
         if self.state is not State.IDLE or not self.waiting:
             return None
         party = self.waiting.popleft()
+        self.set_idle(None)
         if isinstance(party, Lease):
             self.state = State.LEASED
             self.holder = party
             party.settled.set()
+            if self.serving:
+                self.server_may_run()
+                party.used = True
         elif isinstance(party, Single):
             self.state = State.SINGLE
         else:
@@ -141,6 +146,18 @@ class DeviceTurn:
     @property
     def unconfirmed(self) -> bool:
         return self.server is not Server.STOPPED
+
+    def set_idle(self, idle: asyncio.TimerHandle | None) -> None:
+        if self.idle is not None:
+            self.idle.cancel()
+        self.idle = idle
+
+    def cool(self) -> bool:
+        self.set_idle(None)
+        if self.state is not State.IDLE or self.waiting or not self.serving:
+            return False
+        self.state = State.SINGLE
+        return True
 
     def server_may_run(self) -> None:
         self.server = Server.UNKNOWN

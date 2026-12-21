@@ -249,6 +249,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `cliLeaseTimeout` | The longest time in seconds that the CLI may ask for with one lease, as [`puppetroid run --lease`](#run) does. The default is 600, and the most is 86400. A value below `leaseTimeout` counts as `leaseTimeout`. A lease of the CLI that asks for no time still gets `leaseTimeout`. An operator is trusted with the turn, as with `device.shell`, so the CLI may hold it longer than an adapter. An adapter that sets it in `requires` fails evaluation and parsing |
+| `serverIdle` | The seconds that the [uiautomator server](#the-uiautomator-server) keeps running after a [phone op outside a lease](#a-phone-op-outside-a-lease), so that the next such op of any party skips the start. 0, the default, stops it after each op, as for a phone whose accessibility services must stay bound, because Android unbinds them while the server runs. The most is 86400. It belongs to the device, because one server serves every party, so an adapter that sets it in `requires` fails evaluation and parsing |
 | `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 | `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone and the device does not declare `calls`, so a companion keeps none that the declaration does not ask for. With `calls`, Android grants the three with the dialer role, and the owner leaves them. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
@@ -1499,7 +1500,10 @@ adapter that replies through the screen. So an adapter whose `requires` sets
 `screen` may run a phone op without a lease. The owner takes the write turn
 for that one op, in the same queue as a lease, starts the uiautomator server,
 runs the op, answers, and stops the server before the next party gets the
-turn. The server therefore still runs only while a party holds the turn.
+turn. With the device option `serverIdle`, the owner leaves the server
+running for that many seconds instead, and the next op outside a lease, of
+any party, uses it and skips the start. See
+[the uiautomator server](#the-uiautomator-server).
 
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
@@ -2172,10 +2176,27 @@ The APK is not installed. The shell user runs it from a file:
 CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetroid.uiautomator.Main <name>
 ```
 
-The server runs only while a party holds the write turn. The first phone op
-of a lease starts it, and the end of the lease always stops it. A
-[phone op outside a lease](#a-phone-op-outside-a-lease) starts it and stops it
-before it gives the turn back. A start goes this way:
+The server runs while a party holds the write turn, and for `serverIdle`
+seconds after a phone op outside a lease. The first phone op of a lease
+starts it, and the end of the lease always stops it. A
+[phone op outside a lease](#a-phone-op-outside-a-lease) starts it unless one
+runs, and with `serverIdle` at 0, the default, stops it before it gives the
+turn back.
+
+With `serverIdle` above 0, a server whose last call was answered stays after
+the op, warm, and the owner starts a timer of that many seconds. Any party
+that takes the turn cancels the timer. The next op outside a lease uses the
+warm server and starts the timer again when it ends. A lease does not use
+it: its first op stops it and starts a new one, and when the lease runs no
+op, its end stops it, so no toast or state from before the lease reaches the
+lease. A reconcile run, `device.shell` and the return to `idleScreen` stop it
+first, as they stop any server that may run. A server whose last call got no
+answer, or half of one, may still run that call, so the owner stops it before
+it gives the turn back, whatever `serverIdle` says. When the timer ends while
+nobody holds the turn, the owner takes the turn, stops the server, and
+records a `server` record. An owner that stops stops a warm server too.
+
+A start goes this way:
 
 1. The owner pushes the APK and runs the command above through `adb shell` with
    a new random name. It sends nothing before the server prints `listening`,
@@ -2226,13 +2247,13 @@ with [Handoff](#handoff). `spec/write_turn.qnt` already models them.
 
 | State | Who may write | Entered by | Left by |
 | --- | --- | --- | --- |
-| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, or a phone op outside a lease. Planned: `handoff.request` or `handoff.take` |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, a phone op outside a lease, or the end of `serverIdle`. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
 | `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
-| `single` | One `device.shell` command, or one [phone op outside a lease](#a-phone-op-outside-a-lease) | `device.shell` while `idle`, after the server is stopped, or the op, which starts the server | The command or the op ends or fails: `idle`, after the op's server is stopped |
+| `single` | One `device.shell` command, one [phone op outside a lease](#a-phone-op-outside-a-lease), or the stop of a warm server | `device.shell` while `idle`, after the server is stopped, the op, which starts the server unless a warm one runs, or the end of `serverIdle` while `idle` | The command, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
 
 A request that the state does not allow waits for `idle`, up to its own
 limit. The planned `handoff.take` is the exception, because it preempts a
@@ -2262,8 +2283,8 @@ has stopped the server:
 A device is unconfirmed from the owner's start, from each disconnect, and from
 each start of a server, until this stop succeeds. A phone that reconnects
 during the stop or the start of a server is stopped again. A reconcile run, a
-phone op that has no server from its own lease, and the return to `idleScreen`
-each do the stop first on an unconfirmed device. When a step fails, they write
+phone op that has no server from its own lease and finds no warm one, and the
+return to `idleScreen` each do the stop first on an unconfirmed device. When a step fails, they write
 nothing. A reconcile run then records `COMMAND_FAILED`, and an op returns an
 error.
 
@@ -2317,6 +2338,8 @@ for every order of events:
   read that returned that version.
 - After a handoff, no adapter gets a lease before one reconcile run ends.
   The owner has no handoff yet, and the model holds this for the planned one.
+- A warm server runs only while nobody holds the turn, on a connected phone
+  whose last stop succeeded, and while no write runs on the phone.
 - Every state other than `idle` reaches `idle`, provided that each timeout
   passes, each running adb command ends, the uiautomator server can be stopped,
   and an unplugged phone comes back and stays long enough for one return to
@@ -2326,22 +2349,24 @@ for every order of events:
 scheduled ones and those `device.reconcile` asks for, adapters' leases and
 their ops, `device.shell`, a handoff, an operator who holds a lease as an
 adapter does, which R2 of [the control plan](control-plan.md) adds, and an
-agent that reads outside a lease and writes with `seen`, which R4 adds. The
-model keeps the owner's count as whether the agent's version is still
+agent that reads outside a lease and writes with `seen`, which R4 adds, and
+the warm server that R6 adds. The model keeps the owner's count as whether the agent's version is still
 current, and apart from it whether any write started, or still ran on the
 phone, since the agent's read. The invariant `seenOnItsVersion` says that no
-write with `seen` starts after such a write. Which ops
+write with `seen` starts after such a write, and `warmOnlyWhenIdle` holds the
+property of the warm server. Which ops
 take the turn comes from `spec/owner.qnt`, and a unit test compares that set
 with the ops whose `turn` is `takes` in `contract/owner.json`. The flake check
-`spec` checks the first three properties with TLC for two devices, two
+`spec` checks every property but the fourth with TLC for two devices, two
 adapters, an operator and an agent per device, in 32940 distinct states. It
 checks the fourth for one device, two adapters and an operator, because the
 check did not end within 10 minutes for two devices.
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
 `device.shell` is left out, and when a read does not wait for the stop of an
-abandoned op. With the count left out of the return to `idleScreen`, TLC
-finds a write with `seen` over the restored screen.
+abandoned op, or when a warm server whose call got no answer serves the next
+op. With the count left out of the return to `idleScreen`, TLC finds a write
+with `seen` over the restored screen.
 
 ### Several phones
 
@@ -2381,7 +2406,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, or `adb` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, or `adb` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
@@ -2394,6 +2419,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
 | `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
+| `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 
 The fields of an `op` record:
@@ -2483,8 +2509,9 @@ The fields of an `adb` record:
 - `ms` is the time the command took, or the time it took to start.
 - `parent` is the id of the earlier record that the command ran under: the
   `start` of its reconcile run, the `opened` record of the lease whose op ran
-  it, or the `ended` record of the lease whose end stopped the uiautomator
-  server and pressed home. A command that opens the companion link, checks
+  it, the `ended` record of the lease whose end stopped the uiautomator
+  server and pressed home, or the `server` record of the stop of a warm
+  server. A command that opens the companion link, checks
   the panel between runs, or runs for `device.shell` has no parent. The
   `maintenance` record of a `device.shell` lists its commands in `adb`, and
   they are never counted as repeats.

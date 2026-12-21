@@ -263,7 +263,7 @@ class Serialized(Declared):
         alice = await self.peer("alice")
         asked = asyncio.create_task(alice.request("device.reconcile"))
         await asyncio.sleep(0.2)
-        self.owner.stop()
+        await self.owner.stop()
         response = await asyncio.wait_for(asked, 5)
         self.release.set()
         self.assertFalse(response["ok"])

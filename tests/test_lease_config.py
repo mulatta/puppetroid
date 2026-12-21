@@ -81,5 +81,21 @@ class CliLeaseTimeout(unittest.TestCase):
             parse({}, {"cliLeaseTimeout": 900})
 
 
+class ServerIdle(unittest.TestCase):
+    def test_seconds_with_a_default_of_none(self):
+        self.assertEqual(parse({"serverIdle": 10}).server_idle, {"p": 10})
+        self.assertEqual(parse({"serverIdle": 0}).server_idle, {"p": 0})
+        self.assertEqual(parse({}).server_idle, {"p": 0})
+
+    def test_only_an_integer_up_to_a_day(self):
+        for value in (-1, 86401, 1.5, "10", True, None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                parse({"serverIdle": value})
+
+    def test_an_adapter_cannot_require_it(self):
+        with self.assertRaises(ConfigError):
+            parse({}, {"serverIdle": 10})
+
+
 if __name__ == "__main__":
     unittest.main()

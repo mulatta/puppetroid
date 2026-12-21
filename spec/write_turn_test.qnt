@@ -109,6 +109,22 @@ module no_confirm {
       .then(seenStart("d1"))
       .expect(not(seenOnItsVersion))
 
+  run unknownSeenReusedMeetsNextSeenTest =
+    init
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .then(seenUnknown("d1"))
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .expect(not(oneWriter))
+
+  run unknownSeenReusedIsNoIdleServerTest =
+    init
+      .then(agentRead("d1"))
+      .then(seenStart("d1"))
+      .then(seenUnknown("d1"))
+      .expect(not(warmOnlyWhenIdle))
+
   run restartLeavesOpOnPhoneTest =
     init
       .then(leaseOpen("a1"))
@@ -434,6 +450,61 @@ module chosen {
     init
       .then(agentRead("d1"))
       .then(restart)
+      .then(seenStart("d1"))
+      .fail()
+
+  run warmServerWaitsWhileIdleTest =
+    init
+      .then(agentReadWarm("d1"))
+      .expect(devices.get("d1").warm and warmOnlyWhenIdle)
+
+  run seenUsesTheWarmServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(seenStart("d1"))
+      .then(seenEndWarm("d1"))
+      .expect(devices.get("d1").warm and oneWriter and seenOnItsVersion)
+
+  run unknownSeenStopsTheServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(seenStart("d1"))
+      .then(seenUnknown("d1"))
+      .expect(not(devices.get("d1").warm) and oneWriter and writersHoldTurn)
+
+  run coolDownWaitsForSeenTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(seenStart("d1"))
+      .then(coolDown("d1"))
+      .fail()
+
+  run coolDownStopsTheIdleServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(coolDown("d1"))
+      .expect(not(devices.get("d1").warm))
+
+  run leaseOpWaitsForStopOfWarmServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .fail()
+
+  run leaseOpAfterStopOfWarmServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(leaseOpen("a1"))
+      .then(stopServer("d1"))
+      .then(opStart("a1"))
+      .expect(oneWriter and writersHoldTurn and warmOnlyWhenIdle)
+
+  run unplugEndsTheWarmServerTest =
+    init
+      .then(agentReadWarm("d1"))
+      .then(unplug("d1"))
+      .then(plug("d1"))
       .then(seenStart("d1"))
       .fail()
 

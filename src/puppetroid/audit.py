@@ -147,6 +147,14 @@ class PopupRecord:
 
 
 @dataclass(frozen=True)
+class ServerRecord:
+    kind: ClassVar[str] = "server"
+    device: str
+    event: Literal["stopped"]
+    why: Literal["idle", "stopping"]
+
+
+@dataclass(frozen=True)
 class AdbRecord:
     kind: ClassVar[str] = "adb"
     device: str
@@ -197,6 +205,7 @@ type Record = (
     | CallRecord
     | RunRecord
     | PopupRecord
+    | ServerRecord
     | AdbRecord
 )
 type Sink = Callable[[str, float], None]

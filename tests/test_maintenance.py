@@ -236,7 +236,7 @@ class Turn(Operated):
         await self.leased()
         shell = asyncio.create_task(self.shell_as("alice", argv=SDK))
         await asyncio.sleep(0.2)
-        self.owner.stop()
+        await self.owner.stop()
         response = await asyncio.wait_for(shell, 5)
         self.assertFalse(response["ok"])
         self.assertIn("stopping", response["error"])

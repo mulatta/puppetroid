@@ -81,7 +81,7 @@ class Panels(unittest.IsolatedAsyncioTestCase):
         with recorded.under():
             for _ in range(1000):
                 await owner.check_panels()
-        owner.stop()
+        await owner.stop()
         commands = recorded.records("adb")
         self.assertLessEqual(len(commands), 4)
         counts: dict[str, int] = {}

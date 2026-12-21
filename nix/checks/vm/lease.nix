@@ -544,6 +544,34 @@ testers.runNixOSTest {
         assert screen() == before
         assert "auncher" in front()
 
+    with subtest("with serverIdle, reads outside a lease share one server, a lease starts its own, and the server stops once idle"):
+        def configure(text):
+            since = cursor()
+            machine.succeed(f"rm /etc/puppetroid/config.json && printf %s {shlex.quote(text)} > /etc/puppetroid/config.json")
+            machine.succeed("systemctl reload puppetroid")
+            wait_said(since, ended)
+
+        declared = machine.succeed("cat /etc/puppetroid/config.json")
+        warm = json.loads(declared)
+        warm["devices"]["phone"]["serverIdle"] = 5
+        configure(json.dumps(warm))
+        adapter(["screen.read", {}], ["screen.read", {}])
+        [first] = processes()
+        adapter(["screen.read", {}])
+        assert processes() == [first], (first, processes())
+        start_adapter("warm_lease", ["lease.open", {}], ["screen.read", {}], ["sleep", 5], ["lease.close", {}])
+        answers("warm_lease", 3)
+        [second] = processes()
+        assert second != first, (first, second)
+        wait_restored()
+        _, read = adapter(["screen.read", {}])
+        assert processes(), "the server stopped at once"
+        retry(lambda _: not processes(), timeout=dt.timedelta(seconds=60))
+        [stopped] = [r for r in map(json.loads, ledger(machine)) if r["kind"] == "server"]
+        assert (stopped["event"], stopped["why"]) == ("stopped", "idle") and stopped["time"] - read["time"] >= 4.5, (read, stopped)
+        assert not touched() and machine.succeed(f"{adb} forward --list").strip() == ""
+        configure(declared)
+
     with subtest("the audit holds one record per answered request, and its chain verifies"):
         def ran():
             files = " ".join(f"/run/{name}.jsonl" for name in started)
@@ -552,7 +580,7 @@ testers.runNixOSTest {
             return Counter(answer["op"] for answer in answered + later)
 
         typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글", behind]
-        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "popup", "adb"}, typed)
+        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "popup", "server", "adb"}, typed)
 
     with subtest("each adb command of the owner has a record under its run, op or lease"):
         records = [json.loads(line) for line in ledger(machine)]
@@ -573,6 +601,7 @@ testers.runNixOSTest {
                 lease = numbered[numbered[id]["parent"]]
                 assert (lease["kind"], lease["event"], lease["peer"]) == ("lease", "opened", op["peer"]), (op, numbered[id])
         assert ["shell", "input", "keyevent", "KEYCODE_HOME"] in under("lease", "ended")
+        assert ["shell", "input", "motionevent", "CANCEL", "0", "0"] in under("server", "stopped"), under("server", "stopped")
         assert all(isinstance(record["status"], int) or record["status"] == "started" for record in commands), commands
         assert "emulator-5554" not in json.dumps(commands)
         print(f"adb: {len(commands)} records, {len(in_runs)} under a run, {sum(len(op['adb']) for op in starts)} under app.start")

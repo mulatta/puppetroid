@@ -287,6 +287,19 @@ let
         cannot set it.
       '';
     };
+    options.serverIdle = mkOption {
+      type = types.ints.between 0 86400;
+      default = 0;
+      example = 10;
+      description = ''
+        The seconds that the uiautomator server keeps running after a phone
+        op outside a lease, so that the next such op of any adapter skips
+        its start. A lease, a reconcile run, and `device.shell` stop it
+        first. 0 stops it after each op, for a phone whose accessibility
+        services must stay bound, because Android unbinds them while the
+        server runs. An adapter's `requires` cannot set it.
+      '';
+    };
   };
 
   mediaModule = {
@@ -507,6 +520,7 @@ let
         inherit (d)
           leaseTimeout
           cliLeaseTimeout
+          serverIdle
           media
           keepApps
           ;

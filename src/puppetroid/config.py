@@ -79,6 +79,7 @@ class Config:
     media: dict[str, MediaLimits]
     operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
+    server_idle: dict[str, int] = field(default_factory=dict)
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -276,11 +277,11 @@ def _boolean(value: Any, where: str) -> bool:
     return value
 
 
-def _seconds(value: Any, where: str) -> int:
+def _seconds(value: Any, where: str, least: int = 1) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise ConfigError(f"{where}: expected an integer")
-    if not 1 <= value <= DAY:
-        raise ConfigError(f"{where}: expected 1 to {DAY} seconds")
+    if not least <= value <= DAY:
+        raise ConfigError(f"{where}: expected {least} to {DAY} seconds")
     return value
 
 
@@ -384,6 +385,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     cli_lease_timeouts: dict[str, int] = {}
     media: dict[str, MediaLimits] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
+    server_idle: dict[str, int] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
@@ -398,6 +400,9 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
                 fields.pop("cliLeaseTimeout", CLI_LEASE_TIMEOUT),
                 f"{where}.cliLeaseTimeout",
             ),
+        )
+        server_idle[name] = _seconds(
+            fields.pop("serverIdle", 0), f"{where}.serverIdle", 0
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         keep_apps = fields.pop("keepApps", [])
@@ -440,6 +445,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         media,
         tuple(operators),
         popups,
+        server_idle,
     )
 
 
