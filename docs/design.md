@@ -251,6 +251,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 | `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone and the device does not declare `calls`, so a companion keeps none that the declaration does not ask for. With `calls`, Android grants the three with the dialer role, and the owner leaves them. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
 | `calls` | `true` lets the adapters that require it see, answer, and end the phone's calls through the [call ops](#call-ops). The owner installs the [companion](#the-companion) and gives it Android's default dialer role, so the phone shows no call screen and no dial pad of its own. Android grants the role's holder the SMS permissions that it requests, see [The dialer role](#the-dialer-role). `false`, the default, takes the role away from the companion whenever the companion holds it, and Android gives the role back to the phone's own dialer. A dialer role that another app holds is left alone. A companion that Android does not let hold the role gets `COMMAND_FAILED`, and a missing one gets `NO_PACKAGE` |
+| `screen` | `true` lets the adapters that require it lease the phone and read and write its screen through `lease.open` and the [phone ops](#phone-ops). Any number of adapters may require it, and [the write turn](#the-write-turn) lets one of them write at a time. It changes nothing on the phone and needs no companion, and reconcile does not read it. `false` is the default. The CLI leases without it |
 
 Setting values are strings because adb's `settings` stores every value as a
 string. Typed options for common settings can come later. Each typed option
@@ -280,7 +281,7 @@ command. A unit test checks that file against the CLI's parser.
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
 | `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
 | `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
-| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails |
+| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter leases the phone only when it sets `screen = true` here, see [The socket](#the-socket) |
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
 
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
@@ -912,9 +913,13 @@ the owner's user, and the operators may open one.
 One gate decides who may call an op. At each request the owner works out
 which peers of [`wire/owner.json`](../wire/owner.json) the connection is: a
 connection before its `hello`, an adapter, an adapter with `notifications`,
-with `sms`, or with `calls`, or the CLI. It answers when the op's `peers` names one of them.
-No handler checks the peer again, so the file is the whole rule, and an op
-that the file does not list is refused to every peer.
+with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
+op's `peers` names one of them. No handler checks the peer again, so the file
+is the whole rule, and an op that the file does not list is refused to every
+peer. An adapter is `screen` when its `requires` sets `screen`, whether or not
+its device has a companion. The lease and the [phone ops](#phone-ops) list
+`screen` and the CLI, so an adapter without it gets
+`adapter '<name>' requires no screen`, and nothing reaches the phone.
 
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](#adapter-options), may act on it. The ops that act
@@ -968,11 +973,11 @@ joins.
 | `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter whose `requires` sets `screen` or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
-| `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter with the capability `screen`, which L5 of [the claim plan](claim-plan.md) adds, calls it |
+| `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter or the CLI. See [Phone ops](#phone-ops) |
+| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. See [Phone ops](#phone-ops) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -1221,7 +1226,9 @@ who asked.
 ### Phone ops
 
 A phone op reads or changes the screen. Each one needs a lease, because
-[the uiautomator server](#the-uiautomator-server) runs only inside one. The
+[the uiautomator server](#the-uiautomator-server) runs only inside one. An
+adapter opens a lease only when its `requires` sets `screen`, and the CLI
+without it. The
 owner turns each op into calls to that server, except `app.start`, which goes
 over adb. An adapter never sees those calls, so the server can change without
 a new protocol version.
@@ -2883,7 +2890,7 @@ place that says where commands go.
 | Decision | Recommendation |
 | --- | --- |
 | One turn per kind of work | A device has one write turn, which orders reconcile, leases, and `device.shell`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
-| What an adapter may touch | Every adapter runs as the owner's user and can act on its whole device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. Add it with the second adapter on one device |
+| What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. Add it with the second adapter on one device |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
 | Opening an app at a link | `app.start` opens the launcher screen only. An op that opens a link of an app's own scheme would skip taps. No adapter needs it yet |

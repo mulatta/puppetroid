@@ -176,9 +176,9 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   `seen` with the count, and refuses with `stale` and the current count when
   they differ. Otherwise it runs the op and gives the turn back. An op with
   neither a lease nor `seen` is refused as today.
-- **Who may.** Only an adapter whose `requires` sets `screen`, the
-  capability of L5 in [claim-plan.md](claim-plan.md), calls a write with
-  `seen`. R2's `run` keeps its lease: a script runs its ops one
+- **Who may.** Only an adapter whose `requires` sets `screen` calls a
+  write with `seen`, as only such an adapter may open a lease since L5 of
+  [claim-plan.md](claim-plan.md). R2's `run` keeps its lease: a script runs its ops one
   after another without a model between them, and holds the turn for
   seconds, not for a conversation.
 
