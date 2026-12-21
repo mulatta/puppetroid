@@ -40,7 +40,13 @@ let
 
   json = config: config.environment.etc."puppetroid/config.json".source.value;
 
-  fails = config: !(builtins.tryEval (builtins.deepSeq (json config).devices true)).success;
+  fails =
+    config:
+    !(builtins.tryEval (
+      builtins.deepSeq {
+        inherit (json config) devices adapters;
+      } true
+    )).success;
 
   failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
 
@@ -134,6 +140,32 @@ let
       user = "puppetroid-agent";
       requires.calls = true;
     };
+  };
+
+  messenger = "notifications/com.example.messenger";
+
+  passes = config: !(fails config) && failed config == [ ];
+
+  claimed = machine {
+    devices.phone2 = { };
+    adapters.texts = {
+      device = "phone1";
+      claims = [ "sms" ];
+    };
+    adapters.watcher = {
+      device = "phone2";
+      claims = [ messenger ];
+    };
+    adapters.agent = {
+      device = "phone2";
+      claims = [
+        "sms"
+        "notifications/com.example.contacts"
+        "calls"
+        "sms"
+      ];
+    };
+    adapters.reader.device = "phone2";
   };
 in
 assert expect "the apps of a device"
@@ -409,4 +441,81 @@ assert expect "an adapter named like a command of the CLI"
   [
     "puppetroid.adapters.shell: shell is a command of the puppetroid CLI, so `puppetroid shell` would not reach the adapter's CLI. Give the adapter another name."
   ];
+assert lib.assertMsg (passes claimed) "one claim on two devices fails evaluation";
+assert lib.assertMsg (passes (machine {
+  adapters.first = {
+    device = "phone1";
+    claims = [ messenger ];
+  };
+  adapters.second = {
+    device = "phone1";
+    claims = [ "notifications/com.example.contacts" ];
+  };
+})) "claims of two packages of one device fail evaluation";
+assert lib.assertMsg (passes (machine {
+  adapters.texts = {
+    device = "phone1";
+    requires.sms = true;
+    claims = [ "sms" ];
+  };
+  adapters.reader = {
+    device = "phone1";
+    requires.sms = true;
+  };
+})) "a claim of sms beside a second reader of sms fails evaluation";
+assert expect "the read requirement of a claim"
+  {
+    sms = {
+      adapter = (json claimed).adapters.texts.requires.sms;
+      device = (json claimed).devices.phone1.sms;
+    };
+    notifications = {
+      adapter = (json claimed).adapters.watcher.requires.notifications;
+      device = (json claimed).devices.phone2.notifications;
+    };
+  }
+  {
+    sms = {
+      adapter = true;
+      device = true;
+    };
+    notifications = {
+      adapter = [ "com.example.messenger" ];
+      device = [
+        "com.example.contacts"
+        "com.example.messenger"
+      ];
+    };
+  };
+assert expect "the claims in the owner's config"
+  (lib.mapAttrs (_: a: a.claims) (json claimed).adapters)
+  {
+    texts = [ "sms" ];
+    watcher = [ messenger ];
+    agent = [
+      "calls"
+      "notifications/com.example.contacts"
+      "sms"
+    ];
+    reader = [ ];
+  };
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.calls = false;
+    claims = [ "calls" ];
+  };
+})) "a claim of calls beside requires.calls = false passes evaluation";
+assert lib.assertMsg (
+  !(builtins.tryEval (
+    builtins.deepSeq
+      (machine {
+        adapters.agent = {
+          device = "phone1";
+          claims = [ "mail" ];
+        };
+      }).puppetroid.adapters.agent.claims
+      true
+  )).success
+) "a claim of mail passes the type of claims";
 runCommand "puppetroid-module-eval" { } "touch $out"

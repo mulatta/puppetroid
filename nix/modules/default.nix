@@ -399,6 +399,7 @@ let
     devices = lib.mapAttrs (_: d: deviceJson d // { inherit (d) leaseTimeout media; }) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
       inherit (a) device user;
+      claims = lib.sort lib.lessThan (lib.unique a.claims);
       requires = deviceJson (requires a);
     }) cfg.adapters;
     inherit (cfg) operators;
@@ -521,7 +522,7 @@ in
     adapters = mkOption {
       type = types.attrsOf (
         types.submodule (
-          { name, ... }:
+          { name, config, ... }:
           {
             options = {
               device = mkOption {
@@ -563,7 +564,34 @@ in
                   different values for one item fail evaluation.
                 '';
               };
+              claims = mkOption {
+                type = types.listOf (
+                  types.strMatching "sms|calls|notifications/[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*"
+                );
+                default = [ ];
+                example = [ "notifications/com.example.messenger" ];
+                description = ''
+                  The channels of {option}`device` that the adapter acts on:
+                  `sms`, `calls`, or `notifications/<package>` for the
+                  notifications of one app. A claim adds its read requirement
+                  to {option}`requires`: `sms = true`, `calls = true`, or
+                  `apps.<package>.notifications = true`. The owner does not
+                  check claims yet.
+                '';
+              };
             };
+            config.requires = lib.mkMerge (
+              map (
+                claim:
+                {
+                  sms.sms = true;
+                  calls.calls = true;
+                }
+                .${claim} or {
+                  apps.${lib.removePrefix "notifications/" claim}.notifications = true;
+                }
+              ) config.claims
+            );
           }
         )
       );
