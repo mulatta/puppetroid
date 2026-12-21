@@ -26,6 +26,7 @@ python3Packages.buildPythonPackage {
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
+      ../../contract/chat-api.json
       ../../src/puppetroid/__init__.py
       ../../src/puppetroid/adapter
       ../../tests/adapter

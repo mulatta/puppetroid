@@ -1,0 +1,343 @@
+{
+  "errors": {
+    "invalid_request": 400,
+    "unauthorized": 401,
+    "chat_not_allowed": 403,
+    "not_found": 404,
+    "method_not_allowed": 405,
+    "idempotency_conflict": 409,
+    "too_large": 413,
+    "unavailable": 503
+  },
+  "shapes": {
+    "error": { "error": "string" },
+    "message": {
+      "seq": "integer",
+      "chat_id": "string",
+      "chat_alias": { "one_of": ["string", "null"] },
+      "chat_name": "string",
+      "chat_kind": "string",
+      "message_id": "string",
+      "sender": "string",
+      "sender_key": { "one_of": ["string", "null"] },
+      "text": "string",
+      "message_kind": "string",
+      "truncated": "boolean",
+      "time_ms": "integer",
+      "file": { "one_of": ["file_ready", "file_failed", "null"] }
+    },
+    "file_ready": {
+      "state": "string",
+      "id": "integer",
+      "mime": "string",
+      "size": "integer"
+    },
+    "file_failed": {
+      "state": "string",
+      "reason": "string",
+      "mime": { "one_of": ["string", "null"] },
+      "size": { "one_of": ["integer", "null"] }
+    },
+    "item": {
+      "id": "integer",
+      "chat_id": "string",
+      "client_key": "string",
+      "state": "string",
+      "reason": { "one_of": ["string", "null"] }
+    },
+    "item_event": {
+      "seq": "integer",
+      "id": "integer",
+      "chat_id": "string",
+      "client_key": "string",
+      "state": "string",
+      "reason": { "one_of": ["string", "null"] }
+    },
+    "chat": {
+      "chat_id": "string",
+      "alias": { "one_of": ["string", "null"] },
+      "name": "string",
+      "chat_kind": "string",
+      "restricted": "boolean"
+    },
+    "listed_chat": {
+      "chat_id": "string",
+      "alias": { "one_of": ["string", "null"] },
+      "name": "string",
+      "chat_kind": "string",
+      "can_reply": "boolean",
+      "restricted": "boolean",
+      "last_message_ms": { "one_of": ["integer", "null"] }
+    },
+    "health": {
+      "owner": {
+        "connected": "boolean",
+        "since_ms": "integer",
+        "device_ready": "boolean",
+        "last_event_ms": { "one_of": ["integer", "null"] }
+      },
+      "halted": "boolean",
+      "store": {
+        "generation": "string",
+        "latest_seq": "integer",
+        "last_message_ms": { "one_of": ["integer", "null"] }
+      },
+      "outbox": {
+        "queued": "integer",
+        "sending": "integer",
+        "executed": "integer",
+        "failed": "integer",
+        "unknown": "integer",
+        "oldest_queued_age_ms": { "one_of": ["integer", "null"] }
+      },
+      "reported": {
+        "parse_failures": { "map": "integer" },
+        "skipped": { "map": "integer" },
+        "dropped": "integer"
+      },
+      "files": {
+        "kept": "integer",
+        "bytes": "integer",
+        "failed": { "map": "integer" }
+      }
+    }
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "token": false,
+      "response": { "status": 200, "body": {}, "example": {} }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/health",
+      "token": true,
+      "response": {
+        "status": 200,
+        "body": "health",
+        "example": {
+          "owner": {
+            "connected": true,
+            "since_ms": 1800000000000,
+            "device_ready": true,
+            "last_event_ms": 1800000060000
+          },
+          "halted": false,
+          "store": {
+            "generation": "generation",
+            "latest_seq": 14,
+            "last_message_ms": 1800000060000
+          },
+          "outbox": {
+            "queued": 0,
+            "sending": 0,
+            "executed": 1,
+            "failed": 0,
+            "unknown": 0,
+            "oldest_queued_age_ms": null
+          },
+          "reported": {
+            "parse_failures": {},
+            "skipped": { "no_text": 1 },
+            "dropped": 0
+          },
+          "files": { "kept": 1, "bytes": 1024, "failed": { "gone": 1 } }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/events",
+      "token": true,
+      "query": {
+        "after": "integer",
+        "chat": "chat_or_alias",
+        "sender": "string"
+      },
+      "headers": { "Last-Event-ID": "integer" },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream",
+        "headers": ["Store-Generation"],
+        "events": { "message": "message", "item": "item_event" },
+        "examples": {
+          "message": {
+            "seq": 12,
+            "chat_id": "2002",
+            "chat_alias": null,
+            "chat_name": "name",
+            "chat_kind": "direct",
+            "message_id": "3001",
+            "sender": "sender",
+            "sender_key": null,
+            "text": "text",
+            "message_kind": "text",
+            "truncated": false,
+            "time_ms": 1800000000000,
+            "file": null
+          },
+          "item": {
+            "seq": 14,
+            "id": 5,
+            "chat_id": "2002",
+            "client_key": "key",
+            "state": "executed",
+            "reason": null
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/messages",
+      "token": true,
+      "query": {
+        "chat": "chat_or_alias",
+        "sender": "string",
+        "since": "integer",
+        "until": "integer",
+        "q": "string",
+        "limit": "integer",
+        "cursor": "string"
+      },
+      "response": {
+        "status": 200,
+        "headers": ["Feed-Position", "Store-Generation"],
+        "body": {
+          "messages": { "array": "message" },
+          "next": { "one_of": ["string", "null"] }
+        },
+        "example": {
+          "messages": [
+            {
+              "seq": 13,
+              "chat_id": "2002",
+              "chat_alias": "family",
+              "chat_name": "name",
+              "chat_kind": "group",
+              "message_id": "3002",
+              "sender": "sender",
+              "sender_key": "key",
+              "text": "text",
+              "message_kind": "picture",
+              "truncated": false,
+              "time_ms": 1800000060000,
+              "file": {
+                "state": "ready",
+                "id": 13,
+                "mime": "image/jpeg",
+                "size": 1024
+              }
+            },
+            {
+              "seq": 12,
+              "chat_id": "2002",
+              "chat_alias": "family",
+              "chat_name": "name",
+              "chat_kind": "group",
+              "message_id": "3001",
+              "sender": "sender",
+              "sender_key": "key",
+              "text": "text",
+              "message_kind": "picture",
+              "truncated": false,
+              "time_ms": 1800000000000,
+              "file": {
+                "state": "failed",
+                "reason": "gone",
+                "mime": null,
+                "size": null
+              }
+            }
+          ],
+          "next": null
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/outbox",
+      "token": true,
+      "body": {
+        "chat_id": "chat_or_alias",
+        "text": "string",
+        "client_key": "string"
+      },
+      "response": {
+        "status": 202,
+        "body": "item",
+        "example": {
+          "id": 5,
+          "chat_id": "2002",
+          "client_key": "key",
+          "state": "queued",
+          "reason": null
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/outbox/{id}",
+      "token": true,
+      "params": { "id": "integer" },
+      "response": {
+        "status": 200,
+        "body": "item",
+        "example": {
+          "id": 5,
+          "chat_id": "2002",
+          "client_key": "key",
+          "state": "failed",
+          "reason": "expired"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/files/{id}",
+      "token": true,
+      "params": { "id": "integer" },
+      "response": { "status": 200, "content_type": "file", "body": "bytes" }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/chats",
+      "token": true,
+      "response": {
+        "status": 200,
+        "body": { "chats": { "array": "listed_chat" } },
+        "example": {
+          "chats": [
+            {
+              "chat_id": "2002",
+              "alias": "family",
+              "name": "name",
+              "chat_kind": "group",
+              "can_reply": true,
+              "restricted": false,
+              "last_message_ms": 1800000060000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/chats/{chat}",
+      "token": true,
+      "params": { "chat": "chat_or_alias" },
+      "response": {
+        "status": 200,
+        "body": "chat",
+        "example": {
+          "chat_id": "2002",
+          "alias": null,
+          "name": "name",
+          "chat_kind": "direct",
+          "restricted": false
+        }
+      }
+    }
+  ]
+}
