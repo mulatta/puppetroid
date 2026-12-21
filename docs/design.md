@@ -1003,7 +1003,10 @@ may come in another order than the requests. A malformed request gets
 `"ok": false` with `"id": null`, and the connection stays open. A result that
 would make a response line longer than 524288 bytes becomes an error, because
 a client reads no longer line. A `screen.read` of a screen with long texts can
-be that large, and reading `within` a selector makes it smaller.
+be that large, and reading `within` a selector makes it smaller. A write
+whose `screen` from `then` makes the line too long keeps its outcome: the
+owner leaves `screen` out and sets `unread` to `too_large`, because the write
+already ran and an error would hide that.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
@@ -1294,9 +1297,12 @@ is the count after the write, the one that a `screen.read` right after it
 returns, so a caller outside a lease sends it as `seen` with its next write.
 A failed write reads too: nothing was written, and the screen shows why. A
 write whose outcome is `unknown`, or that was refused with `stale`, reads
-nothing. When the wait or the read after the write gets no answer, the op
-still answers its outcome, without `screen`, and the next op starts the
-server anew, as after `unknown`. `rest` without `then` is an error.
+nothing, except a `stale` for a [known popup](#known-popups), which reads the
+screen after the popup closed. When the wait or the read after the write
+gets no answer, the op still answers its outcome, without `screen`, and the
+next op starts the server anew, as after `unknown`. A `screen` too large for
+the response is left out with `unread` `too_large`, see above. `rest`
+without `then` is an error.
 
 The wait ends with a quiet second, so five seconds fit a screen that draws
 for about four. A web view on a real phone showed all but two of its nodes
@@ -1373,7 +1379,7 @@ A write has one of three outcomes, the same three as a reply:
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
 | `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
-| `stale` | A write with `seen` met a device on which another write ran since that version, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed |
+| `stale` | A write with `seen` met a device on which another write ran since that version, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
@@ -1529,7 +1535,11 @@ at most once before one write. Each tap moves the count and writes a
 `popup` record with the rule's name. Then the write runs and finds its node
 on the screen that the popup covered. A write with `seen` does not run: the
 count moved, so the owner answers `stale` with the rule's name in `popup`,
-and the caller reads the screen again.
+and the caller reads the screen again. With `then` `read`, the owner rests
+and reads in the same turn after the popup closed, as after a write, and the
+`stale` holds that `screen` at its `version`, so the caller acts on it
+without another read. When that read gets no answer, the `stale` comes
+without `screen`.
 
 A device without rules asks the phone nothing more. Reads close nothing,
 and a person who uses the phone is never in a lease, so a rule acts only
@@ -2772,10 +2782,14 @@ the screen that a write showed, and sends it as `seen` with the client's next
 write. A write forgets the read before it, because the owner counts it, and
 the screen it shows is the new read. A write of `unknown` outcome, one that
 the owner refused with `stale`, and one whose screen was not read show no
-screen, so the next write needs `nodes`. `wait_idle` shows no node, so it is
+screen, so the next write needs `nodes`. A screen too large for the answer
+is not read either, and the text says to read a part with `nodes` `within`. `wait_idle` shows no node, so it is
 no read and leaves the kept version as it was. A write without a read since
 the last write fails in the adapter, and one that the owner answers with
-`stale` fails with a text that tells the agent to read again. A failed op is
+`stale` fails with a text that tells the agent to read again. A `stale` with
+`popup` says instead that the owner closed that known popup and the write
+did not run, and shows the screen after the popup closed, which counts as a
+read. A failed op is
 a tool result with `isError`, so the model reads it. The version stays
 inside the adapter, so an agent never passes one.
 

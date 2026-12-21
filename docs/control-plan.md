@@ -371,6 +371,8 @@ operator can add a rule for it.
       without rules asks nothing. After the tap the owner waits for idle,
       so the write does not resolve its node while the popup fades out.
       The `lease` check opens a notice in the test app and types behind it.
+      With `then: "read"`, the `stale` holds the screen after the popup
+      closed; see R4's follow-ups of `then: "read"`.
 - [ ] Measure: the tap by selector with `objInfoOfAllInstances` in place
       of the dump, on the same screen as above.
       Emulator, partial; the real phone measure follows. Every run below
@@ -531,6 +533,16 @@ items is built in puppetroid.
   numbers. On the screen that draws 7 lines over 2.1 s, `app_start` with
   the screen answered in 3.79 to 3.91 s, and on one that draws for 9 s in
   4.87 to 4.97 s, still changing.
+- [x] Builds: three follow-ups of `then: "read"` and the known popups.
+      A write whose screen made the response line longer than its limit
+      became an error, so the caller lost the outcome of a write that had
+      run and could write twice; the owner now leaves `screen` out, sets
+      `unread` to `too_large` and keeps the outcome. A `stale` for a known
+      popup now holds, with `then: "read"`, the screen after the popup
+      closed, read in the same turn, so the agent needs no `nodes`. The
+      MCP adapter's text for that `stale` names the popup instead of
+      another writer. `tests/test_then.py`, `tests/test_popups.py` and
+      `tests/test_mcp.py`.
 - [x] Built for the phone ops: a selector that matches several nodes and
       has no `index` fails the op with `ambiguous`, lists the matches as
       `nodes`, and taps and types nothing. See
