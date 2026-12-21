@@ -12,4 +12,6 @@
   <item type="id" name="second" />
   <add-resource type="id" name="picked" />
   <item type="id" name="picked" />
+  <add-resource type="id" name="toast" />
+  <item type="id" name="toast" />
 </resources>

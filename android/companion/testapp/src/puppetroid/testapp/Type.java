@@ -13,6 +13,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public final class Type extends Activity implements TextWatcher {
     private static final int LINES = 100;
@@ -32,6 +33,9 @@ public final class Type extends Activity implements TextWatcher {
             Log.i("PuppetroidTestApp", "sent: " + field.getText());
             shown.setText(field.getText());
         });
+        Button toast = identified(new Button(this), "toast");
+        toast.setText("알리기");
+        toast.setOnClickListener(view -> Toast.makeText(this, "자리가 찼습니다", Toast.LENGTH_SHORT).show());
         TextView picked = identified(new TextView(this), "picked");
         View gap = new View(this);
         TextView end = new TextView(this);
@@ -42,6 +46,7 @@ public final class Type extends Activity implements TextWatcher {
         column.addView(field);
         column.addView(send);
         column.addView(shown);
+        column.addView(toast);
         column.addView(row("first", "첫째 줄", picked));
         column.addView(row("second", "둘째 줄", picked));
         column.addView(picked);

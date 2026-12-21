@@ -304,6 +304,29 @@ testers.runNixOSTest {
         assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, "done")] * 2, scrolls
         assert "줄 60" not in json.dumps(scrolls, ensure_ascii=False), scrolls
 
+    with subtest("an operator's run reads the window, the app in front and a toast"):
+        typed = "\n".join([
+            "import time",
+            *start,
+            "print(d.last_toast)",
+            f'd(resourceId="{ids}/toast").click()',
+            "time.sleep(2)",
+            "print(d.last_toast)",
+            "print(d.app_current()['package'], d.info['displayRotation'], *d.window_size())",
+            "",
+        ])
+        output = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed))
+        before, toast, window = output.splitlines()
+        package, rotation, width, height = window.split()
+        assert (before, toast, package, rotation) == ("None", "자리가 찼습니다", "${testPackage}", "0"), output
+        size = machine.succeed("ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554 shell wm size")
+        print(f"screen.info gave {width}x{height}; wm size gave {size.strip()}")
+        records = kept()
+        run = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-1]
+        reads = [(r["op"], r["args"], r["result"]) for r in records if r.get("ref") == f"run:{run['id']}" and r["op"] in ("screen.info", "screen.toast")]
+        assert reads == [("screen.toast", {}, "ok"), ("screen.toast", {}, "ok"), *[("screen.info", {}, "ok")] * 3], reads
+        assert "찼습니다" not in json.dumps(records, ensure_ascii=False), reads
+
     with subtest("--direct is refused while the owner runs"):
         for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
             refused = machine.fail(command)

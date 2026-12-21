@@ -141,7 +141,7 @@ testers.runNixOSTest {
     shown = {"resourceId": f"{ids}/shown"}
 
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "info": "screen.info"}
 
     def show(lines):
         for line in lines:
@@ -186,7 +186,7 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2025-11-25", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start", "scroll"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start", "scroll", "info"}, listed
         assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
         assert "device.shell" in shell["error"], shell
         _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
@@ -272,6 +272,19 @@ testers.runNixOSTest {
         [scroll] = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "done"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
+
+    with subtest("an agent names the window and the app in front, and info is no read"):
+        before = len(calls("adapter:agent"))
+        _, _, _, info, unread = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["info", {}],
+            ["click", send],
+        )
+        assert not info["isError"] and info["text"].endswith(", rotation 0, ${testPackage} in front"), info
+        assert unread["isError"] and "nodes" in unread["text"], unread
+        made = calls("adapter:agent")[before:]
+        assert [(r["op"], r["result"]) for r in made] == [("screen.read", "ok"), ("app.start", "done"), ("screen.info", "ok")], made
 
     with subtest("an agent opens a link alone and in the test app, and a link nothing opens or of a local scheme opens nothing"):
         before = len(calls("adapter:agent"))
