@@ -373,7 +373,7 @@ TOOLS = {
             " selector names is in view, and say whether it is. A node out of"
             " view is not in nodes. The list first scrolls back to its"
             " beginning unless the node is in view already, and it goes at"
-            " most 15 swipes each way.",
+            " most 30 swipes each way.",
             {
                 **SELECTOR,
                 "container": {

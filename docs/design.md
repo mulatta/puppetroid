@@ -1420,21 +1420,18 @@ follow were chosen for what their answer says:
   The server wraps Android's `UiScrollable.scrollIntoView`, which searches on
   the phone and answers once. When the target is in view already, it does
   not scroll. Otherwise it scrolls the container back to its beginning, up to
-  15 swipes, and then forward, up to 15 swipes, and checks after each swipe
+  30 swipes, and then forward, up to 30 swipes, and checks after each swipe
   whether a visible node under the container matches the target. A target
-  more than 15 swipes from the beginning is not found. The rewind cannot be
+  more than 30 swipes from the beginning is not found. The rewind cannot be
   turned off, so a target below the current place costs the swipes back to
   the beginning too. A target with an `index` takes that match among the
   nodes in view, not in the whole list. `found` false comes after the
-  container stopped moving at its end, or after the 15th swipe. On the
+  container stopped moving at its end, or after the 30th swipe. On the
   emulator of the `operators` check each swipe took about 1.24 seconds:
   0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
-  one. The owner waits 60 seconds for the answer, as for every call, so a
-  search of about 48 swipes or more would answer `unknown` there. The
-  server's own limit is 30 swipes each way, 60 in all, and its `scrollTo`
-  takes no limit, so the build sets 15 in that method: 30 swipes, about
-  37 seconds on that emulator, which leaves room for an app that takes
-  longer to settle between swipes.
+  one, so the longest search, 60 swipes, takes about 74 seconds. The owner
+  waits 120 seconds for this call, where every other call gets 60, which
+  leaves room for an app that takes longer to settle between swipes.
 - A wait asks the server's `exist` and names an instance on the last step of
   its selector, as a text does. With an instance the server searches only the
   window in front. Without one, it searches every window for a selector of
@@ -2146,7 +2143,7 @@ before it gives the turn back. A start goes this way:
    for at most 60 seconds.
 2. It forwards a unix socket in a new private directory to that name.
 3. Each call is one HTTP request on its own connection. A call has 60 seconds
-   for everything, however slowly the answer arrives. An answer that holds a
+   for everything, however slowly the answer arrives, and `scrollTo` has 120. An answer that holds a
    JSON-RPC error ends the call, and the server stays. No answer, or half of
    one, means that the call may still run on the phone. A call that cannot
    connect to the forwarded socket was not sent.
@@ -3169,7 +3166,7 @@ place that says where commands go.
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
-| adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
+| adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, 120 for the server's `scrollTo`, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The numbers of the phone ops | A long press holds for 1 second, a wait asks the server every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
 | The package of a node | A selector can match on `package`, and a node in a result does not say its package. An adapter that reads a dialog of another app in front cannot tell. Add the field when an adapter needs it |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
