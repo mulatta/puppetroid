@@ -296,46 +296,48 @@ leaves it there, or what number a forwarded call shows.
 The ops need `hello` with an adapter whose `requires` sets `calls`, as the
 SMS ops need `sms`.
 
-- [ ] Depends on: nothing.
-- [ ] Builds: in the companion, the service through which Android hands a
+- [x] Depends on: nothing.
+- [x] Builds: in the companion, the service through which Android hands a
       default dialer its calls, and whatever else Android asks of an app
       before it grants the role. K1 records that list. The companion draws
       as little of a call screen as Android allows.
-- [ ] Builds: link messages for a call's state, for answer and for end, with
+- [x] Builds: link messages for a call's state, for answer and for end, with
       one result line for each request. The link's `version` rises, and
       `wire/companion.json` gains an example of each line.
-- [ ] Builds: the device option `calls` and a resource for a default role.
+- [x] Builds: the device option `calls` and a resource for a default role.
       With `calls`, the owner installs the companion and gives it the dialer
       role. Without it, the owner takes the role away. How adb reads and
       sets the role is checked on the emulator first.
-- [ ] Builds: the three ops in `wire/owner.json`, with a peer class for
+- [x] Builds: the three ops in `wire/owner.json`, with a peer class for
       adapters that require `calls`, and no write turn.
-- [ ] Builds: the `call` record of [The record](#the-record), without the
+- [x] Builds: the `call` record of [The record](#the-record), without the
       audio counts. The number reaches neither sink in clear.
-- [ ] Builds: the owner refuses `call.answer` while another call of the
+- [x] Builds: the owner refuses `call.answer` while another call of the
       device is active.
-- [ ] Builds: the companion ends an answered call once its link has been
+- [x] Builds: the companion ends an answered call once its link has been
       down for the grace time.
-- [ ] Builds: `puppetroid.adapter.calls`, a library over the ops with typed
+- [x] Builds: `puppetroid.adapter.calls`, a library over the ops with typed
       events, beside `adapter.sms`. It knows nothing of audio or of a model.
-- [ ] Edits: `docs/design.md` gains the call ops, the `calls` option, the
+- [x] Edits: `docs/design.md` gains the call ops, the `calls` option, the
       role resource and the `call` record.
-- [ ] Unit: a fake companion drives each op and each outcome. An adapter
+- [x] Unit: a fake companion drives each op and each outcome. An adapter
       without `requires.calls` is refused by every call op. The wire checks
       pass on both sides. A module evaluation test shows that `calls = false`
       takes the role away. A hand-made number appears in neither sink. A
       second answer is refused.
-- [ ] Live, in a VM check `calls` on the emulator: the emulator console's
+- [x] Live, in a VM check `calls` on the emulator: the emulator console's
       `gsm call` places an incoming call. The test adapter gets `ringing`
       with the number, answers, gets `active`, ends, and gets `ended`. A
       call that the console cancels ends with the other party as `why`. A
       ringing call is declined. A link that the check breaks during a call
       ends the call after the grace time.
-- [ ] Live: during a ringing call and an active call, the taps of another
+- [x] Live: during a ringing call and an active call, the taps of another
       adapter's lease still reach the app under the lease.
-- [ ] Live: with `dnd = "none"`, a call still reaches the companion.
-- [ ] Measure: the time from the console's call to the `ringing` event, and
-      from `call.answer` to `active`.
+- [x] Live: with `dnd = "none"`, a call still reaches the companion.
+- [x] Measure: the time from the console's call to the `ringing` event, and
+      from `call.answer` to `active`. In the check `calls`, the median of 5
+      calls was 0.187 seconds from the console's call to `ringing`, and 0.145
+      seconds from `call.answer` to `active`.
 
 ## K2: the host's Bluetooth, without the phone
 

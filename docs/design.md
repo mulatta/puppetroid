@@ -83,6 +83,7 @@ are all that an adapter repository needs from this one.
 | The socket protocol and its ops | [The socket](#the-socket) |
 | Notification events and replies | [The socket](#the-socket), [Media of a message](#media-of-a-message), [The companion](#the-companion) |
 | SMS rows and sends | [SMS ops](#sms-ops) |
+| Calls | [Call ops](#call-ops) |
 | Phone ops | [Phone ops](#phone-ops) |
 | The registration of an adapter | [Adapter options](#adapter-options) |
 
@@ -98,7 +99,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-client` | The CLI for an operator's machine |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -246,7 +247,8 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
-| `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone, so a companion keeps none that the declaration does not ask for. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
+| `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone and the device does not declare `calls`, so a companion keeps none that the declaration does not ask for. With `calls`, Android grants the three with the dialer role, and the owner leaves them. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
+| `calls` | `true` lets the adapters that require it see, answer, and end the phone's calls through the [call ops](#call-ops). The owner installs the [companion](#the-companion) and gives it Android's default dialer role, so the phone shows no call screen and no dial pad of its own. Android grants the role's holder the SMS permissions that it requests, see [The dialer role](#the-dialer-role). `false`, the default, takes the role away from the companion whenever the companion holds it, and Android gives the role back to the phone's own dialer. A dialer role that another app holds is left alone. A companion that Android does not let hold the role gets `COMMAND_FAILED`, and a missing one gets `NO_PACKAGE` |
 
 Setting values are strings because adb's `settings` stores every value as a
 string. Typed options for common settings can come later. Each typed option
@@ -545,6 +547,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source, not yet on a phone: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
 | Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
 | Device admins | `dumpsys device_policy` | Under `Enabled Device Admins (User 0, provisioningState: <n>):`, one line `<component>:` for each active admin, such as `puppetroid.companion/.Admin`, followed by that admin's lines, which are indented deeper. A blank line ends the list. An admin that is being removed stays in the list until it has received `DEVICE_ADMIN_DISABLED`. Checked on the Android 14 emulator, not yet on a phone |
+| Dialer role | `cmd role get-role-holders --user 0 android.app.role.DIALER`, when the device declares `calls` or the companion is on the phone | The packages that hold the role, joined by `;`, or an empty line. Read from `RoleShellCommand` of Android 14 and checked on the emulator, not yet on a phone |
 | Do Not Disturb | `settings get global zen_mode` | One number: `0` off, `1` priority, `2` none, `3` alarms. Any other text is an error. Read from the Android 14 source and checked on the emulator, not yet on a phone |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
 | Android version | `getprop ro.build.version.sdk` | One number |
@@ -602,6 +605,7 @@ class Desired:
     wifi: Mapping[str, WifiNetwork]
     lock_on_unplug: bool
     idle_screen: Literal["home"] | None
+    calls: bool
 
 @dataclass(frozen=True)
 class Observed:
@@ -615,8 +619,9 @@ class Observed:
     dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: AbstractSet[str]
     admin_active: bool
+    dialers: AbstractSet[Package]
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin | AddRoleHolder | RemoveRoleHolder
 
 @dataclass(frozen=True)
 class Finding:
@@ -645,13 +650,14 @@ def apply(device: Device, action: Action) -> None: ...
 - Actions apply in fixed phases: deactivating the companion's device admin
   first, because Android refuses to uninstall a package whose admin is
   active, then app actions (install, enable, disable, and uninstall), then
+  the dialer role, then
   permissions, app ops, the notification listener, and activating the admin,
   then the input method, then settings and Do Not Disturb, then Wi-Fi, then
   the panel. Each
-  action type names its phase. When an app
-  action ran, reconcile reads the state again and computes `diff` again
-  before the next phase, because an install can reset the app's permissions
-  and app ops.
+  action type names its phase. When an app action or a role action ran,
+  reconcile reads the state again and computes `diff` again before the next
+  phase, because an install can reset the app's permissions and app ops, and
+  a role grants and revokes permissions.
 - Before it reads anything else, a run reads the panel and sets it when it
   differs. A phone that connects with its screen on goes dark after one read
   and the panel action, not after every other read and action of the run.
@@ -674,6 +680,15 @@ def apply(device: Device, action: Action) -> None: ...
   0.2 seconds until the admin is gone, for at most 5 seconds. The owner reads
   the admin on every run, even when nothing else is declared, so that a
   `lockOnUnplug` turned off still removes it.
+- Giving the companion the dialer role runs
+  `cmd role add-role-holder --user 0 android.app.role.DIALER puppetroid.companion`,
+  and taking it away runs `remove-role-holder` with the same arguments. The
+  item is `roles.android.app.role.DIALER`. Its current value is the holders
+  that the phone printed, and its desired value is `puppetroid.companion`, or
+  `released` when the companion gives the role up. Android refuses a package
+  that does not qualify for the role with exit status 255 and the text
+  `Error: see logcat for details.`, which was checked on the emulator with a
+  package that is not installed.
 - Setting the input method runs `ime enable` and then `ime set`, because
   `ime set` refuses an input method that is not enabled.
 - Setting Do Not Disturb runs `cmd notification set_dnd <state>`. The
@@ -849,8 +864,8 @@ and does these things:
   restart.
 - Serves adapters on `/run/puppetroid/owner.sock`.
 - Opens the link to the companion of each connected device with an app that
-  declares `notifications`, or that declares `sms`, and opens it again after
-  it breaks.
+  declares `notifications`, or that declares `sms` or `calls`, and opens it
+  again after it breaks.
 - Writes each device's `status.json`.
 - Records each request on its socket, each lease, each companion link, each
   reconcile run, and each adb command it runs. See [The audit](#the-audit).
@@ -888,8 +903,8 @@ the owner's user, and the operators may open one.
 
 One gate decides who may call an op. At each request the owner works out
 which peers of [`wire/owner.json`](../wire/owner.json) the connection is: a
-connection before its `hello`, an adapter, an adapter with `notifications` or
-with `sms`, or the CLI. It answers when the op's `peers` names one of them.
+connection before its `hello`, an adapter, an adapter with `notifications`,
+with `sms`, or with `calls`, or the CLI. It answers when the op's `peers` names one of them.
 No handler checks the peer again, so the file is the whole rule, and an op
 that the file does not list is refused to every peer.
 
@@ -922,6 +937,7 @@ joins.
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
 | `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
+| `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
@@ -1032,7 +1048,8 @@ The stream also tells an adapter when notifications of its packages were lost:
 `status.json` keeps the device's totals under `dropped`. See
 [One reconcile run](#one-reconcile-run). The ops on notifications
 need `hello` with an adapter whose `requires` has an app with `notifications`,
-and the [SMS ops](#sms-ops) need one whose `requires` sets `sms`.
+the [SMS ops](#sms-ops) need one whose `requires` sets `sms`, and the
+[call ops](#call-ops) need one whose `requires` sets `calls`.
 
 A lease belongs to one connection, and a connection holds or awaits one lease
 at a time. When the connection closes or the timeout passes, the owner ends the
@@ -1520,6 +1537,80 @@ to the emulator reached the test adapter through the store 1.1 seconds after
 the console sent it. RCS messages never reach the SMS store, see
 [the trust boundary](boundary.md).
 
+### Call ops
+
+An adapter sees the phone's calls, answers one, and ends one through
+[the companion](#the-companion), which holds Android's default dialer role
+while the device declares `calls`. The ops carry no audio. They need no
+lease and take no write turn, because a call does not touch the screen, so a
+lease or a reconcile run goes on beside a call. They need `hello` with an
+adapter whose `requires` sets `calls`. Any other adapter gets the error
+`adapter '<name>' requires no calls` from each of them. No op places a call.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. The calls that are on when the adapter subscribes come first, each as its current state |
+| `call.answer` | `call`: the ID from a `ringing` event | `outcome`, see below. The adapter then holds the call |
+| `call.end` | `call` | `outcome`. On a ringing call it declines the call. On an active call it hangs up |
+
+The events:
+
+```json
+{"event": "ringing", "call": "c7", "number": "5550100"}
+{"event": "active", "call": "c7"}
+{"event": "ended", "call": "c7", "why": "adapter"}
+```
+
+| Field | Content |
+| --- | --- |
+| `call` | An ID that the companion gives the call when Android hands it over. It holds no number, and a later call never has it again |
+| `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
+| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
+
+Every adapter of the device that requires `calls` gets the events. One
+connection holds one call subscription, beside its other subscriptions. An
+event is not kept, so an adapter that subscribes late learns of a call that
+is on from the first events of its subscription and of nothing that ended
+before.
+
+`call.answer` and `call.end` have the outcomes of a reply: `executed` when
+Android took the request, `failed` with a `reason`, and `unknown` when the
+link broke, or 30 seconds passed, before the companion's result. `executed`
+does not say that the call is active or ended. The adapter waits for the
+event.
+
+| `reason` | Who decided | What happened |
+| --- | --- | --- |
+| `not_connected` | The owner | No link to the companion was up |
+| `unknown_call` | The owner | The owner knows no call of that ID, because it never rang or it ended. A repeated `call.end` gets this, so it ends nothing else |
+| `not_ringing` | The owner | `call.answer` named a call that is already active |
+| `busy` | The owner | `call.answer` named a call while another call of the device is active or another answer is on its way. The owner sends nothing |
+| `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
+
+A call ends whatever happens to the owner. The companion ends a call that an
+adapter answered once its link to the owner has been down for 30 seconds,
+`call_grace` in [`wire/companion.json`](../wire/companion.json). A link that
+comes back within that time keeps the call. A call that ended while the link
+was down reaches the owner when the next link comes up, with its `why`. The
+companion keeps up to 16 such ends. When a new link lists the calls that are
+on, the owner ends each call that it knew and that the list leaves out, with
+`why` set to `other`.
+
+`puppetroid.adapter.calls` wraps the three ops for an adapter in Python.
+`event` returns a `Ringing`, an `Active`, or an `Ended`, and `answer` and
+`end` return `Executed`, `Failed`, or `Unknown`. `events` subscribes and
+yields the events. The module knows nothing of audio or of a model.
+
+In the check `calls` on the Android 14 emulator, a call that the
+emulator's console placed reached the adapter as `ringing` 0.187 seconds
+later, and a call became `active` 0.145 seconds after the adapter sent
+`call.answer`, each the median of 5 calls. With Do Not Disturb at `none`, a
+call still reached the adapter. While a call rang and while it was active,
+the taps of another adapter's lease reached the app under the lease. A call
+that the adapter answered ended 30.8 seconds after the owner began to stop,
+and its record says `link`. The real phone's vendor build is not checked,
+and neither is what number a call that the carrier forwarded shows.
+
 ### Files and shares
 
 Some apps take a file only through Android's share, and a share to one
@@ -1557,7 +1648,8 @@ failed, because the messenger could not read it.
 adb cannot run a notification's reply action with a text, so a small app on the
 phone does it. The companion is an Android app in `android/companion/`. It
 holds a notification listener and knows no specific app. It also reads the SMS
-store and sends SMS for the [SMS ops](#sms-ops).
+store and sends SMS for the [SMS ops](#sms-ops), and holds the default dialer
+role for the [call ops](#call-ops).
 
 `adb reverse` connects the companion to the owner. For each link the owner
 creates a token and a name, runs `adb reverse localabstract:<name> ...`, and
@@ -1587,6 +1679,8 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion saw |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
+| Phone to host | `call` | `call`, `state` (`ringing`, `active`, or `ended`), `number` or null, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Call ops](#call-ops) |
+| Phone to host | `calls` | `calls`: each call that is on, as `call`, `state`, and `number`. Sent once on each link, after the ends that the companion kept while the link was down |
 | Phone to host | `pong` | None. The answer to each `ping` |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
@@ -1594,6 +1688,7 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `limits` | `file`, `total`: the device's `media.maxFileBytes` and `media.maxTotalBytes` |
 | Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
+| Host to phone | `answer`, `end` | `id`, `call`. The companion answers each with one `result` |
 | Host to phone | `ping` | None. Every 2 seconds |
 | Host to phone | `piece`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
@@ -1661,7 +1756,8 @@ A notification moves from the phone to the host at these times:
   session, so only those that the phone no longer shows stay lost.
 
 The owner opens the link of a device while the phone is connected and one of
-the device's apps declares `notifications`, or the device declares `sms`:
+the device's apps declares `notifications`, or the device declares `sms` or
+`calls`:
 
 1. It picks a name, `puppetroid-` and 128 random bits in hex, listens on a
    socket of a random name under `companion/` in its runtime directory, and
@@ -1677,7 +1773,7 @@ the device's apps declares `notifications`, or the device declares `sms`:
    `adb reverse --remove`, also when no connection came. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 5 within 15
+4. The first line must be `hello` with that token and `version` 6 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
@@ -1730,6 +1826,48 @@ on every phone. nixpkgs has no
 from the packages of `x86_64-linux`, so it needs a builder or a cache for that
 system. The host signs the APK at start, as
 [The companion's signing key](#the-companions-signing-key) describes.
+
+### The dialer role
+
+With `calls`, the companion holds `android.app.role.DIALER`, so Android
+hands it every call through Telecom. Android 14 gives the role only to an app
+that has these, by `roles.xml` and `DialerRoleBehavior` of PermissionController
+on the branch `android14-release`:
+
+- An activity with an intent filter for `android.intent.action.DIAL`, and one
+  for `DIAL` with the data scheme `tel`. The companion's `.Dial` has both. It
+  uses the theme `Theme.NoDisplay` and finishes at once, so a dial request
+  shows nothing.
+- A service that requires `android.permission.BIND_INCALL_SERVICE`, handles
+  the action `android.telecom.InCallService`, and carries the meta-data
+  `android.telecom.IN_CALL_SERVICE_UI` set to true. The role asks this of an
+  app that targets SDK 33 or later. The meta-data
+  `android.telecom.IN_CALL_SERVICE_CAR_MODE_UI` must not be true. The
+  companion's `.Calls` is that service. It draws no call screen.
+- A phone that can place voice calls, by `TelephonyManager.isVoiceCapable`.
+  Without it, the role does not exist on the phone.
+
+The role does more than hand over calls:
+
+- One app holds it. Giving it to the companion takes it from the phone's own
+  dialer. Taking it from the companion gives it back to the package that the
+  build names in `config_defaultDialer`, because the role falls back to its
+  default holder. On the emulator that is `com.android.dialer`.
+- Android grants the holder each permission that it requests from the sets
+  phone, contacts, SMS, microphone, camera, and notifications. The companion
+  requests `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS` only, so it gets these
+  three, with the flag `GRANTED_BY_ROLE`, and loses them when the role goes.
+  On the emulator, a `pm revoke` of the three held after another app was
+  installed and one removed.
+- Android allows the app op `RUN_ANY_IN_BACKGROUND` for the holder, and makes
+  its `DIAL` activities the preferred ones.
+- Telecom binds the companion's service for each call. On the emulator,
+  `dumpsys telecom` showed Telecom holding the system dialer's in-call
+  service apart, as the connection for an emergency call.
+
+Whether a person can still place a call on the phone, an emergency call
+among them, and whether a vendor's build gives the role back to its own
+dialer, is not checked.
 
 ### Locking on unplug
 
@@ -1986,7 +2124,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, `run`, or `adb` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, or `adb` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
@@ -1996,6 +2134,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
+| `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 
@@ -2040,6 +2179,27 @@ The fields of an `op` record:
   the op ends.
 - `run` is the id of the `start` record of the run that `device.reconcile`
   asked for. That run's commands are listed by their `parent`, not in `adb`.
+
+The fields of a `call` record:
+
+```json
+{"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200}
+```
+
+- `call` is the ID that the [call ops](#call-ops) use.
+- `number` is the other party's number as its keyed hash, the hash that
+  `audit.find` computes. A call without a number has none. The number in
+  clear reaches neither the files nor the journal, and the owner logs no
+  line that holds it.
+- `peer` is the adapter whose `call.answer` holds the call. A call that
+  nobody answered through the owner has none, and neither does an
+  `answered` record of a call that a person answered on the phone.
+- `why` says who ended the call, as the `ended` event of
+  [the call ops](#call-ops) says it.
+- `ms` is the time from the moment the call became active to its end, as the
+  companion measured it. A call that never became active has none.
+- `call.answer` and `call.end` are ops, so each also leaves an `op` record,
+  whose `args` hold the `call` in plain.
 
 The fields of an `adb` record:
 
@@ -2214,7 +2374,8 @@ gets an answer, and an adapter gets an error.
 - `audit.find` hashes `value` as a record does and returns each line in
   which that hash stands as a JSON string, in any field: the `address` of
   `sms.send`, the `text` of a reply or of typed text, a selector, or a word of
-  an adb command. A number finds the `sms.send` records to it. A reply
+  an adb command. A number finds the `sms.send` records to it and the `call`
+  records of its calls. A reply
   through a notification names the notification's `key` and the text, not
   the chat, so its text finds it and a chat ID does not.
 - The record of `audit.find` holds `value` as its keyed hash, like a private
