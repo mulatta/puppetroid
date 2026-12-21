@@ -61,6 +61,7 @@ class Owner(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.peer = FakeCompanion()
+        self.addAsyncCleanup(self.peer.close)
         self.logged: list[str] = []
         self.owner = companion.Companion("phone", self.logged.append)
         running = asyncio.create_task(self.owner.run(self.peer.open))

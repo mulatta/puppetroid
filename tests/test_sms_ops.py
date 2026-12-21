@@ -66,6 +66,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.companion = FakeCompanion()
+        self.addAsyncCleanup(self.companion.close)
         self.recorded = Recorded()
         owner = Owner(
             config,

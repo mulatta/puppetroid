@@ -80,6 +80,7 @@ class AuditFile(unittest.IsolatedAsyncioTestCase):
         credentials(self, {"serial-phone": SERIAL})
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.companion = FakeCompanion()
+        self.addAsyncCleanup(self.companion.close)
         self.phone = FakeServer("phone")
         self.phone.answers = {DUMP: NOTES}
         self.ran: list[Sequence[str]] = []

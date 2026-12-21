@@ -246,6 +246,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.running = threading.Event()
         self.addCleanup(self.free.set)
         self.link = FakeCompanion()
+        self.addAsyncCleanup(self.link.close)
         self.owner = Owner(
             config,
             root / "state",

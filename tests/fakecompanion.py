@@ -158,12 +158,20 @@ class Phone:
 class FakeCompanion:
     def __init__(self) -> None:
         self.phones: asyncio.Queue[Phone] = asyncio.Queue()
+        self.writers: list[asyncio.StreamWriter] = []
 
     async def open(self, device: str, token: str) -> socket.socket:
         ours, theirs = socket.socketpair()
         reader, writer = await asyncio.open_connection(sock=theirs)
+        self.writers.append(writer)
         await self.phones.put(Phone(token, reader, writer))
         return ours
+
+    async def close(self) -> None:
+        for writer in self.writers:
+            writer.close()
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
 
     async def phone(self) -> Phone:
         return await asyncio.wait_for(self.phones.get(), WAIT)
