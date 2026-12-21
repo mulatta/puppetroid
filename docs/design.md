@@ -2356,9 +2356,9 @@ The fields of an `op` record:
   A test fails when an op of the socket has no entry.
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
-  `not met`, `device.shell` gives `exit` and the status, and an op without an
-  outcome gives `ok`. A refusal is `error:`
-  and the error that the caller got. A request whose connection closed before
+  `not met`, a `screen.scroll` that is `done` gives `found` or `not found`,
+  `device.shell` gives `exit` and the status, and an op without an outcome
+  gives `ok`. A refusal is `error:` and the error that the caller got. A request whose connection closed before
   its answer is `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`

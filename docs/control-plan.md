@@ -171,10 +171,9 @@ before any op.
       is round trips: one op and one record where the loop sent 23 for 11
       swipes, each read a screen of nodes. A line the list lacks took
       19.8 s, 16 swipes to the end of 100 lines.
-- [ ] Builds: the record of `screen.scroll` says whether the target came
-      into view. It says `done` either way today, because a scroll that
-      misses still moved the screen, so the audit alone cannot tell a hit
-      from a miss.
+- [x] Builds: the record of `screen.scroll` says whether the target came
+      into view, `found` or `not found` where it said `done` either way,
+      because a scroll that misses still moved the screen.
 - [x] Builds: `screen.wait` with `until` `idle` and no selector, which ends
       when no window has changed its content for one second and answers
       `met` and `version`, `d.wait_idle(timeout=10)` in `run`, and the MCP
