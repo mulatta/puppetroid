@@ -108,6 +108,28 @@ class Sources(Run):
         self.assertEqual(ran.stderr, "puppetroid: device 'tablet' is not declared\n")
 
 
+class Length(Run):
+    async def test_a_run_may_ask_for_a_longer_lease(self):
+        ran = await self.run_cli("--lease", "300", "-c", "d.press('home')")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        [typed] = self.recorded.records("maintenance")
+        self.assertEqual(typed["args"]["timeout"], 300)
+        opened = [r for r in self.recorded.records("lease") if "why" not in r]
+        self.assertEqual([r["timeout"] for r in opened], [300])
+
+    async def test_a_run_without_it_gets_the_lease_timeout(self):
+        ran = await self.run_cli("-c", "d.press('home')")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        opened = [r for r in self.recorded.records("lease") if "why" not in r]
+        self.assertEqual([r["timeout"] for r in opened], [60])
+
+    async def test_a_lease_past_the_devices_bound_opens_none(self):
+        ran = await self.run_cli("--lease", "601", "-c", "d.press('home')")
+        self.assertEqual(ran.returncode, cli.ERROR)
+        self.assertIn("600 s", ran.stderr)
+        self.assertEqual(self.ops(), [])
+
+
 class Scroll(Run):
     async def test_scroll_to_says_whether_the_target_came_into_view(self):
         script = (
@@ -299,10 +321,13 @@ class Hosted(Forwarded):
                 )
         self.assertNotIn("우유", "".join(command for _, command in self.ssh()))
 
-    def test_the_device_and_the_socket_reach_the_host(self):
-        [remote] = self.forwarded("run", "--socket", "/tmp/o.sock", "phone", "-c", "1")
+    def test_the_device_the_socket_and_the_lease_reach_the_host(self):
+        [remote] = self.forwarded(
+            "run", "--socket", "/tmp/o.sock", "--lease", "300", "phone", "-c", "1"
+        )
         self.assertEqual(
-            remote["argv"], ["--local", "run", "--socket", "/tmp/o.sock", "phone"]
+            remote["argv"],
+            ["--local", "run", "--socket", "/tmp/o.sock", "--lease", "300", "phone"],
         )
 
     def test_a_script_that_is_too_long_or_missing_stops_before_ssh(self):

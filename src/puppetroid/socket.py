@@ -693,8 +693,8 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
             if args.get(name) is not None:
                 raise RequestError(f"{name} is for the CLI only")
         device = owner.adapters[holder.adapter].device
-    longest = owner.lease_timeouts[device]
-    timeout = _seconds(args, "timeout", 1) or longest
+    longest = owner.longest_leases(holder)[device]
+    timeout = _seconds(args, "timeout", 1) or owner.lease_timeouts[device]
     if timeout > longest:
         raise RequestError(f"timeout is more than the device's {longest} s")
     wait = _seconds(args, "wait", 0)

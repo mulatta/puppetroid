@@ -43,6 +43,7 @@ CLAIM = re.compile(
     r"sms|calls|notifications/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)"
 )
 LEASE_TIMEOUT = 60
+CLI_LEASE_TIMEOUT = 600
 DAY = 86400
 MEBIBYTE = 1 << 20
 
@@ -74,6 +75,7 @@ class Config:
     devices: dict[str, Desired]
     adapters: dict[str, Adapter]
     lease_timeouts: dict[str, int]
+    cli_lease_timeouts: dict[str, int]
     media: dict[str, MediaLimits]
     operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
@@ -379,6 +381,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     apk = None if companion is None else _apk(COMPANION, companion, "companion")
     devices: dict[str, Desired] = {}
     lease_timeouts: dict[str, int] = {}
+    cli_lease_timeouts: dict[str, int] = {}
     media: dict[str, MediaLimits] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
@@ -388,6 +391,13 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         fields = dict(_object(device, where))
         lease_timeouts[name] = _seconds(
             fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
+        )
+        cli_lease_timeouts[name] = max(
+            lease_timeouts[name],
+            _seconds(
+                fields.pop("cliLeaseTimeout", CLI_LEASE_TIMEOUT),
+                f"{where}.cliLeaseTimeout",
+            ),
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         keep_apps = fields.pop("keepApps", [])
@@ -422,7 +432,15 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         isinstance(user, str) and user for user in operators
     ):
         raise ConfigError("operators: expected a list of user names")
-    return Config(devices, adapters, lease_timeouts, media, tuple(operators), popups)
+    return Config(
+        devices,
+        adapters,
+        lease_timeouts,
+        cli_lease_timeouts,
+        media,
+        tuple(operators),
+        popups,
+    )
 
 
 def only_device(names: Iterable[str]) -> str:

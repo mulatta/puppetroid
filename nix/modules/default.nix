@@ -277,6 +277,16 @@ let
         waits for the lease to end. An adapter's `requires` cannot set it.
       '';
     };
+    options.cliLeaseTimeout = mkOption {
+      type = types.ints.between 1 86400;
+      default = 600;
+      description = ''
+        The longest time in seconds that the CLI, such as
+        `puppetroid run --lease`, may ask for with one lease. A value below
+        `leaseTimeout` counts as `leaseTimeout`. An adapter's `requires`
+        cannot set it.
+      '';
+    };
   };
 
   mediaModule = {
@@ -494,7 +504,12 @@ let
       _: d:
       deviceJson d
       // {
-        inherit (d) leaseTimeout media keepApps;
+        inherit (d)
+          leaseTimeout
+          cliLeaseTimeout
+          media
+          keepApps
+          ;
         popups = lib.filterAttrs (_: p: p != { }) (
           lib.mapAttrs (
             _: app: lib.mapAttrs (_: lib.mapAttrs (_: step: lib.filterAttrs (_: v: v != null) step)) app.popups

@@ -260,7 +260,7 @@ def _run(args: argparse.Namespace) -> int:
     except SyntaxError as e:
         traceback.print_exception(e, limit=0)
         return ERROR
-    with leased(args.socket, PROTOCOL, args.device, args.script) as device:
+    with leased(args.socket, PROTOCOL, args.device, args.script, args.lease) as device:
         script = _Script({"__name__": "__main__", "d": device})
         script.runcode(compiled)
     return ERROR if script.failed else NO_DIFF
@@ -389,9 +389,9 @@ puppetroid shell [--socket SOCKET] [device] -- argv ...
        puppetroid shell [--socket SOCKET] [device] -i -- argv ... < input"""
 
 RUN_USAGE = """\
-puppetroid run [--socket SOCKET] [device] -c CODE
-       puppetroid run [--socket SOCKET] [device] -f FILE
-       puppetroid run [--socket SOCKET] [device] < script"""
+puppetroid run [--socket SOCKET] [--lease SECONDS] [device] -c CODE
+       puppetroid run [--socket SOCKET] [--lease SECONDS] [device] -f FILE
+       puppetroid run [--socket SOCKET] [--lease SECONDS] [device] < script"""
 
 RUN_FUNCTIONS = """\
 The script is Python, and d is the phone. The run holds one lease of the
@@ -569,6 +569,13 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     run.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    run.add_argument(
+        "--lease",
+        type=int,
+        metavar="SECONDS",
+        help="hold the device this long, up to its cliLeaseTimeout"
+        " (default: its leaseTimeout)",
+    )
     run.add_argument("device", nargs="?", help=device_help)
     source = run.add_mutually_exclusive_group()
     source.add_argument("-c", dest="code", metavar="CODE", help="the script itself")
@@ -715,6 +722,8 @@ def main(argv: list[str] | None = None) -> int:
             argv = ["run"]
             if args.socket != OWNER_SOCKET:
                 argv += ["--socket", str(args.socket)]
+            if args.lease is not None:
+                argv += ["--lease", str(args.lease)]
             if args.device is not None:
                 argv.append(args.device)
         if args.run is _find:

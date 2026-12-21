@@ -123,6 +123,11 @@ uiautomator server, not for `owner.sock`.
 - [x] Live: in a VM, a one-line run and a heredoc run open an app, wait, tap
       and read; every op carries the run's ref; a run that fails midway closes
       its lease. The flake check `operators` runs it.
+- [x] Builds: `puppetroid run --lease <seconds>` asks for a lease longer
+      than `leaseTimeout`, which stays the default. `lease.open` from the
+      CLI takes a `timeout` up to the device's `cliLeaseTimeout`, 600 s by
+      default, and an adapter's stays bounded by `leaseTimeout`. The
+      argument existed, so the protocol stays.
 
 The measure of the bytes and tokens of a read is under R4, which hands the
 read to agents.
@@ -139,7 +144,7 @@ shell. Each lands only when a script needs it.
 | `app.current` | `app_current` | landed as the `package` of `screen.info`, and `d.app_current()` in `run` |
 | `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
-| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 15 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
+| `screen.scroll` to a selector | `scroll.to` | the server already has it: its JSON-RPC `scrollTo` wraps `UiScrollable.scrollIntoView`, so the op adds the method to `wire/uiautomator.json` and maps the selectors. It first scrolls the container back to its beginning, then forward up to 30 swipes, and answers only whether the node came into view. It needs the selector of the container that scrolls |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
 | ratios for points | `click(0.5, 0.5)` | the client may convert, no op change, once an op gives the window's size |
 | the window's size | `window_size`, `info` | landed: `screen.info` gives `width`, `height` and `rotation`, and `run` has `d.window_size()` and `d.info` |
@@ -200,14 +205,13 @@ before any op.
       `operators` runs it against the 0.3 s screen and against one that
       draws for 6 s with a timeout of 2 s, and the check `mcp` through
       the tool.
-- [x] Builds: a bound on the swipes of `screen.scroll`, so that the op
-      ends within the owner's wait for a server call. The server rewinds up
-      to 30 swipes and goes forward up to 30, about 76 s at worst on the
-      emulator, past that wait of 60 s: the op would answer `unknown` and
-      the server restart. The same 60 s is the default lease. The server's
-      `scrollTo` takes no limit, so the build sets 15 each way in it: 30
-      swipes, about 37 s. Lists that scroll sideways are not covered
-      either; the op fixes the vertical direction.
+- [x] Builds: `screen.scroll` ends within the owner's wait for a server
+      call. The server rewinds up to 30 swipes and goes forward up to 30,
+      about 74 s at worst on the emulator, past the wait of 60 s for a
+      call: the op would answer `unknown` and the server restart. The owner
+      waits 120 s for `scrollTo` and keeps the server's 30 swipes each way,
+      so a target up to 30 swipes down stays reachable. Lists that scroll
+      sideways are not covered; the op fixes the vertical direction.
 
 ### Found in the first live tests
 
@@ -261,8 +265,8 @@ asks for.
   seconds and lost its lease of 60 seconds before the last tap. Each
   screen change spends up to 2 seconds in `waitForIdle` and each search
   below the fold a few swipes, so flows in real apps are longer than the
-  default `leaseTimeout`. This is the Open item on how long a run may hold
-  the turn.
+  default `leaseTimeout`. Built: a run asks for a longer lease with
+  `--lease`, under R2.
 - **A tap on the wrong screen can open a login.** A tap meant for a search
   field, on a tab where that field leads elsewhere, opened the service's
   account chooser. The run backed out with the back key. A write checks the
@@ -741,6 +745,3 @@ Open questions of the draft:
   changed the screen. The owner relays the control socket and counts each
   touch, or moves the `version` once when a `--control` lease ends. The
   operator takes this up again once the items above are built.
-- How long a run may hold the turn. Its lease lasts the device's
-  `leaseTimeout`, 60 seconds by default, and a script that takes longer
-  loses the lease midway.

@@ -17,6 +17,7 @@ APK = "/data/local/tmp/puppetroid-uiautomator.apk"
 
 START_TIMEOUT = 60
 CALL_TIMEOUT = 60
+SCROLL_TIMEOUT = 120
 STOP_TIMEOUT = 5
 
 

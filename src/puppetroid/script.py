@@ -210,9 +210,11 @@ async def _open(path: Path, protocol: int) -> Connection:
 
 @contextlib.contextmanager
 def leased(
-    path: Path, protocol: int, device: str | None, script: str
+    path: Path, protocol: int, device: str | None, script: str, timeout: int | None
 ) -> Generator[Device]:
-    named = {} if device is None else {"device": device}
+    named: dict[str, Any] = {} if device is None else {"device": device}
+    if timeout is not None:
+        named["timeout"] = timeout
     with asyncio.Runner() as runner:
         connection = runner.run(_open(path, protocol))
         try:
