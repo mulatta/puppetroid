@@ -32,7 +32,6 @@ from .phone import (
     ATTRIBUTES,
     Done,
     Failed,
-    Failure,
     Key,
     Node,
     Outcome,
@@ -259,7 +258,7 @@ def _outcome(outcome: Outcome | Scrolled) -> Message:
             return {"outcome": "unknown"}
         case Failed(reason, nodes, detail):
             message: Message = {"outcome": "failed", "reason": reason}
-            if reason is Failure.AMBIGUOUS:
+            if nodes:
                 message["nodes"] = [_node(node) for node in nodes]
             if detail is not None:
                 message["detail"] = detail

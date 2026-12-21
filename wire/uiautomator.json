@@ -26,6 +26,21 @@
       "params": ["selector", "string"],
       "result": "boolean"
     },
+    {
+      "method": "objInfoOfAllInstances",
+      "params": ["selector"],
+      "result": "array"
+    },
+    {
+      "method": "waitForExists",
+      "params": ["selector", "integer"],
+      "result": "boolean"
+    },
+    {
+      "method": "waitUntilGone",
+      "params": ["selector", "integer"],
+      "result": "boolean"
+    },
     { "method": "pressKeyCode", "params": ["integer"], "result": "boolean" },
     {
       "method": "swipe",

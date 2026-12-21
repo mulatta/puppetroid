@@ -36,7 +36,6 @@ LONG_TAP_MS = 1000
 STEP_MS = 5
 SETTLE_MS = 2000
 QUIET_MS = 1000
-POLL = 0.5
 
 
 @dataclass(frozen=True)
@@ -89,6 +88,7 @@ class Until(StrEnum):
 class Failure(StrEnum):
     NO_MATCH = "no_match"
     AMBIGUOUS = "ambiguous"
+    DISABLED = "disabled"
     NO_LAUNCHER = "no_launcher"
     NO_HANDLER = "no_handler"
     REJECTED = "rejected"
@@ -221,11 +221,11 @@ def _server_step(step: Step, instance: int | None) -> dict[str, Any]:
     return selector
 
 
-def server_selector(selector: Selector) -> dict[str, Any]:
+def server_selector(selector: Selector, every: bool = False) -> dict[str, Any]:
     *containers, node = selector
     first, *rest = [
         *(_server_step(step, step.index) for step in containers),
-        _server_step(node, node.index or 0),
+        _server_step(node, node.index if every else node.index or 0),
     ]
     return {
         **first,
@@ -241,6 +241,36 @@ def _resolve(call: Call, selector: Selector) -> Node | Failed:
     if len(found) > 1:
         return Failed(Failure.AMBIGUOUS, nodes=tuple(found))
     return found[0]
+
+
+def _centre(left: int, top: int, right: int, bottom: int) -> Point:
+    return Point((left + right) // 2, (top + bottom) // 2)
+
+
+def _target(call: Call, selector: Selector) -> Point | Failed:
+    match call(
+        "objInfoOfAllInstances", [server_selector(selector, True)], CALL_TIMEOUT
+    ):
+        case []:
+            return Failed(Failure.NO_MATCH)
+        case [
+            {
+                "enabled": True,
+                "visibleBounds": {
+                    "left": int(left),
+                    "top": int(top),
+                    "right": int(right),
+                    "bottom": int(bottom),
+                },
+            }
+        ]:
+            return _centre(left, top, right, bottom)
+    node = _resolve(call, selector)
+    if isinstance(node, Failed):
+        return node
+    if not node.enabled:
+        return Failed(Failure.DISABLED, nodes=(node,))
+    return _centre(*node.bounds)
 
 
 def _write(call: Call, method: str, *params: Any) -> Outcome:
@@ -344,14 +374,13 @@ def last_toast(call: Call) -> str | None:
 
 
 def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited:
-    deadline = time.monotonic() + timeout
-    while True:
-        nodes = find(read_screen(call), selector)
-        met = bool(nodes) if until is Until.PRESENT else not nodes
-        left = deadline - time.monotonic()
-        if met or left <= 0:
-            return Waited(met, nodes if until is Until.PRESENT else None)
-        time.sleep(min(POLL, left))
+    method = "waitForExists" if until is Until.PRESENT else "waitUntilGone"
+    params = [server_selector(selector), round(timeout * 1000)]
+    met = call(method, params, timeout + CALL_TIMEOUT) is True
+    if until is Until.ABSENT:
+        return Waited(met, None)
+    nodes = find(read_screen(call), selector) if met else []
+    return Waited(bool(nodes), nodes)
 
 
 def rest(call: Call, timeout: float) -> bool:
@@ -367,18 +396,17 @@ def rest(call: Call, timeout: float) -> bool:
 def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:
     if not isinstance(target, Point):
         call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
-        node = _resolve(call, target)
-        if isinstance(node, Failed):
-            return node
-        left, top, right, bottom = node.bounds
-        target = Point((left + right) // 2, (top + bottom) // 2)
+        point = _target(call, target)
+        if isinstance(point, Failed):
+            return point
+        target = point
     return _write(call, "click", target.x, target.y, LONG_TAP_MS if long else TAP_MS)
 
 
 def set_text(call: Call, selector: Selector, text: str) -> Outcome:
-    node = _resolve(call, selector)
-    if isinstance(node, Failed):
-        return node
+    point = _target(call, selector)
+    if isinstance(point, Failed):
+        return point
     return _write(call, "setText", server_selector(selector), text)
 
 
