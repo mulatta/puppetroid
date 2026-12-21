@@ -59,13 +59,14 @@ audited, and before any MCP adapter.
 | A5 | puppetroid | Check whether an app can pose as the companion | |
 | A6 | dots | The hash key, a log query, alerts, and the rule | A1 |
 | A7 | puppetroid | A companion link no app on the phone can close | A5 |
+| A8 | puppetroid | Refuse writes while the audit file cannot be written | A1 |
 | H2 | dots | Narrow root on the phone's host to the deploy key | A4, A6 |
 
 A1 and A5 branch from trunk. A2, A3, A4 and A7 wait for A1 or A5 and do not
 wait for one another. A6 waits for A1's option. H2 waits for A4, so that the
 operator has every tool before losing sudo, and comes last, because a mistake
 in it locks the operator out. S6 and S7 of the chat plan follow A1 to A4 and
-do not wait for A7 or H2.
+do not wait for A7 or H2. A8 waits for A1 only.
 
 | ID | Files |
 | --- | --- |
@@ -76,6 +77,7 @@ do not wait for A7 or H2.
 | A5 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `nix/`, `tests/`, `docs/boundary.md` |
 | A6 | dots `machines/pint/`, `clanServices/monitoring/` or `machines/cask/modules/grafana/` |
 | A7 | `companion/`, `src/puppetroid/companion.py`, `wire/`, `tests/`, `docs/boundary.md` |
+| A8 | `src/puppetroid/audit.py`, `src/puppetroid/socket.py`, `src/puppetroid/owner.py`, `tests/`, a VM check, `docs/design.md` |
 | H2 | dots `machines/pint/`, `nixosModules/users.nix` |
 
 ## The record
@@ -275,6 +277,91 @@ owner also took more than two minutes to see a dead link.
 - [ ] Unit and live: the posing app of A5 can no longer close the link; a link
       killed on the phone is seen as closed within the heartbeat period.
 
+## A8: refuse writes while the audit file cannot be written
+
+The design says that the owner writes each record before it answers, so an
+answer that a caller saw always has its record. The code does not hold to
+that when the file fails. `Audit._write` in `src/puppetroid/audit.py` catches
+an `OSError` from each sink, logs it and goes on, so on a full disk the owner
+keeps sending SMS and tapping the screen with no record in the file. Nothing
+in A8 is built.
+
+The operator decided the rule:
+
+- While the month's file `metadata-YYYY-MM.jsonl` cannot be written, the
+  owner refuses each new request for an op that takes the write turn or
+  acts on a channel. Reads stay open.
+- journald stays best effort. The owner does not wait for it, as before,
+  and a record that journald drops refuses nothing.
+- An op that already runs cannot be undone. It runs to its end, and only
+  new requests are refused.
+- The owner's status shows the audit as unavailable.
+
+The plan reads the two kinds of op from the contract:
+
+| Refused while the file fails | Op |
+| --- | --- |
+| Takes the write turn | `lease.open`, `device.reconcile`, `device.shell` |
+| Writes inside a lease | `app.start`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Acts on a channel | `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end`, the ops that L2 of [claim-plan.md](claim-plan.md) gives `claim` |
+
+Every other op stays open, `screen.read`, `screen.wait` and `lease.close`
+among them, so a lease that was open can still read and give the turn back.
+
+The state starts when a write to the file fails and ends at the next
+record that the file takes. The owner needs no probe for that. The state
+matters only to a request, and every request writes a record, a refused
+one included, so the record of the first request after the disk has room
+again ends it. That request is still answered by the state it met.
+
+A record that the file could not take is missing from it. The ids go on in
+the owner, so `puppetroid audit verify` names the first record after the
+state as the place where the chain breaks, and the journal copy holds the
+records in between when journald took them.
+
+- [ ] Depends on: A1.
+- [ ] Builds: `Audit` tells the file's sink from journald's. A failure of
+      the file sets the state, with the error, and the next record that
+      the file takes clears it. A failure of journald is logged as today.
+      The owner logs one line when the state starts and one when it ends,
+      not one per record.
+- [ ] Builds: the gate refuses the ops of the table while the state holds,
+      with the error `audit unavailable: <the error of the file>`, before
+      the op takes the turn or sends anything to the phone. The refusal
+      writes its record as any refusal does.
+- [ ] Builds: each device's `status.json` holds `"audit": "unavailable"`
+      and the error while the state holds, and loses the field when it
+      ends. `status.json` is the owner's status until the `status` op of
+      the design's [open decisions](design.md#open-decisions) lands.
+- [ ] Edits: `docs/design.md`, [The audit](design.md#the-audit). The
+      sentence that a record which cannot be written to one place is still
+      written to the other becomes this rule.
+- [ ] Unit: the test makes the file fail with a real `OSError`. It creates
+      a directory where the month's file goes, before the `Ledger`'s first
+      write, so `os.open` fails with `EISDIR`. Then:
+  - `sms.send`, `lease.open` and `device.shell` get the error, and the fake
+    companion and the fake phone receive nothing.
+  - `sms.read`, `notifications.subscribe`, `screen.read` inside a lease
+    opened before the failure, `lease.close` and `audit.verify` answer.
+  - `status.json` shows the audit as unavailable.
+  - The test removes the directory. The next request, a read, writes its
+    record to the file, and the request after it, `sms.send`, runs.
+    `status.json` no longer names the audit.
+- [ ] Unit: a journald sink that raises `OSError` on every record refuses
+      nothing.
+- [ ] Unit: an op that the gate admitted before the file failed runs to its
+      end and answers.
+- [ ] Live, in a VM check: the machine mounts a tmpfs of 1 MiB at
+      `/var/lib/puppetroid/audit` from boot. The test fills it with a file
+      of zeros until the write fails with `ENOSPC`. The test adapter's
+      `notifications.reply` and the CLI's `puppetroid shell -- true` get the
+      error, the test app's log holds no reply, and the device's
+      `status.json` shows the audit as unavailable. The test deletes the
+      file of zeros. Passes when the next reply is `executed`,
+      `status.json` no longer names the audit, and `puppetroid audit
+      verify` names the first record after the state as the break.
+- [ ] Perf: none. The gate reads one field.
+
 ## Root on the host
 
 | Task that needs root today | Without root |
@@ -345,6 +432,9 @@ from the discussion:
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.
+- A8 covers requests only. Whether the periodic reconcile run and the
+  return to `idleScreen`, which the owner starts on its own, also wait
+  while the audit file cannot be written is not decided.
 - A reply through a notification is recorded with the notification's `key`
   and its text, and `ref` names the outbox item, but no field names the chat.
   `puppetroid audit find` with a chat ID therefore finds no reply. A request
