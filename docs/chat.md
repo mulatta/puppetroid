@@ -8,14 +8,14 @@ the `puppetroid-adapter` package beside `puppetroid.adapter`.
 
 ```text
 3  adapter       an App with a parser    puppetroid-sms      a non-chat adapter
-2  chat          chat.notification       chat.sms                   │
-1  library       adapter.notifications   adapter.sms ───────────────┘
+2  chat          chat.notification       chat.sms                     │
+1  library       adapter.notifications   adapter.sms   adapter.calls ─┘
 0  socket        adapter.Connection
 ```
 
 A layer never imports a layer above it. The core outside its channels
 imports nothing that names a notification, a session, a reply target or
-SMS, neither library imports anything from the core, and one channel
+SMS, no library imports anything from the core, and one channel
 imports nothing of the other. A test fails when any does.
 
 `chat.notification` is the channel for an app that posts conversation
@@ -206,7 +206,7 @@ package `puppetroid-sms`. Its API and CLI are the ones above.
 | Thing | Is |
 | --- | --- |
 | Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`: the channel drops the `0` and puts the value of `PUPPETROID_SMS_NATIONAL`, such as `+82`, in front. Without that variable, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
-| Chat of several numbers | The sorted numbers joined with commas. It is read-only |
+| Group MMS | The chat of one number. The companion reads one address of an MMS: the sender of one the phone received, and the first recipient of one it sent |
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
 | Chat name | The chat ID; the channel reads no contacts |
@@ -237,8 +237,9 @@ The operator's `send` reaches any one number, with or without a client.
 A reply goes to the chat ID with `sms.send` and the `ref` of its outbox
 item. `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
 `generic_failure` or `null_pdu` are the outbox's outcome; `not_connected`
-queues the reply again. A reply to a chat of several numbers, or to an
-address that is no number, waits as `read_only` until it expires.
+queues the reply again. A reply to a chat whose ID is no single number,
+such as an address that is no number, waits as `read_only` until it
+expires.
 
 A host declares the adapter with puppetroid's module and the adapter's own:
 
