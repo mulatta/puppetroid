@@ -21,9 +21,8 @@ These rules have consequences that the rest of the design follows.
 - The host has no spare path to the phone. When USB is lost the phone locks,
   and screen control stops until USB is back. The planned audio link is no
   spare path, because the owner sends no operation over it. A lost USB cable
-  is planned to end an agent's call too. The companion ends a call that an
-  adapter answered, once its link to the owner has been down for a grace
-  time.
+  ends an agent's call too. The companion ends a call that an adapter
+  answered, once its link to the owner has been down for a grace time.
 - No server on the phone accepts requests from the network. The companion
   talks to the host over USB only.
 - A write whose result is unknown is reported as unknown. Nothing retries it.
