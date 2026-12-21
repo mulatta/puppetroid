@@ -984,7 +984,7 @@ joins.
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
+| `app.start`, `screen.read`, `screen.wait`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -1270,6 +1270,7 @@ typed in either case.
 | `app.start` | `package`. `seen`, outside a lease | `outcome`. Starts the app's launcher activity in a cleared task and brings it to the front. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector`. `until`: `present` or `absent`. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
+| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
 | `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text`. `seen`, outside a lease | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease | `outcome` |
@@ -1356,6 +1357,22 @@ answer says:
   means. The server then searches the visible nodes of the window in front in
   document order, the same nodes in the same order as its dump, and finds the
   node that the owner resolved.
+- A scroll goes to the server's `scrollTo` with both selectors in the
+  server's own form, after the owner resolved the container from its dump.
+  The server wraps Android's `UiScrollable.scrollIntoView`, which searches on
+  the phone and answers once. When the target is in view already, it does
+  not scroll. Otherwise it scrolls the container back to its beginning, up to
+  30 swipes, and then forward, up to 30 swipes, and checks after each swipe
+  whether a visible node under the container matches the target. A target
+  more than 30 swipes from the beginning is not found. The rewind cannot be
+  turned off, so a target below the current place costs the swipes back to
+  the beginning too. A target with an `index` takes that match among the
+  nodes in view, not in the whole list. `found` false comes after the
+  container stopped moving at its end, or after the 30th swipe. On the
+  emulator of the `operators` check each swipe took about 1.24 seconds:
+  0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
+  one. The owner waits 60 seconds for the answer, as for every call, so a
+  search of about 48 swipes or more answers `unknown` there.
 - A wait does not use the server's wait. That one searches every window for
   some selectors and only the window in front for others.
 - An app starts over adb, not through the server. The owner asks the package
@@ -1385,7 +1402,7 @@ runs the op, answers, and stops the server before the next party gets the
 turn. The server therefore still runs only while a party holds the turn.
 
 Each device counts the writes that ran on it. The count moves by one for each
-write op of a lease (`app.start` and the `input.*` ops), each reconcile run,
+write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
 each `device.shell`, each return to `idleScreen` after a lease, and each
 write with `seen`. A read moves nothing. `screen.read` and `screen.wait`
 return the count as `version`, read while the op holds the turn. The count
@@ -2269,7 +2286,7 @@ The fields of an `op` record:
   | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
-  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, and the `within` of `screen.read` |
+  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
   | Count | The number of entries | The `findings` of `health.report` |
   | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
@@ -2449,7 +2466,7 @@ inside a lease, or acts on a channel:
 | Kind | Ops |
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell` |
-| Writes inside a lease | `app.start`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Writes inside a lease | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
 | Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
@@ -2608,6 +2625,7 @@ node around it.
 | `click`, `long_click` | `input.tap` by selector |
 | `set_text` | `input.text`. `text` is what goes in, so the selector names the field by its other keys |
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
+| `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
 | `press` | `input.key` |
 | `app_start` | `app.start` |
 
@@ -2892,6 +2910,7 @@ EOF
 | `d(...).count`, `d(...).get_text()` | `screen.wait` until `present` with a `timeout` of 0 | The number of matches, and the text of the first one. `get_text` fails with `no_match` when there is none |
 | `d(...).nodes(all=False)` | `screen.read` with the selector as `within` | The nodes under the matches |
 | `d(...).child(...)` | None | A selector for a node under this one, which the op gets as `within` |
+| `d(...).scroll.to(...)` | `screen.scroll` with this selector as `container` and the keys of `to` as `target` | Whether the target is in view at the end |
 
 `d(...)` takes the keys of uiautomator2 and sends the owner's:
 

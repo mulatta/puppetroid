@@ -150,11 +150,26 @@ shell. Each lands only when a script needs it.
 | an empty field | `clear_text` | whether `input.text` with an empty text clears is not checked |
 | a wait until the screen comes to rest | none: scripts called `time.sleep` | scripts on a real phone slept between steps for the screen to settle; it sits beside R4's `then: "read"` |
 
-`run` has none of these functions today, and a selector key from this table
-raises before any op.
+`run` has none of these functions today but `scroll.to`, and a selector key
+from this table raises before any op.
 
 `send_keys`, which types through an input method, is not a candidate while
 `input.text` covers the fields scripts fill.
+
+- [x] Builds: `screen.scroll` with `container` and `target`, a write with
+      `seen`, `d(...).scroll.to(...)` in `run`, and the MCP tool `scroll`.
+      The server rewinds the container only when the target is out of
+      view, and the rewind cannot be turned off, so the op keeps it.
+- [x] Measure, on the emulator, against a script that swipes the same
+      span and reads the screen until the line shows, five runs of each,
+      alternating. To a line about 2, 5 and 10 screens down, the scroll
+      took 3.9, 7.6 and 13.8 s at the median, and the loop 2.7, 6.4 and
+      13.6 s, each run within 0.35 s of its median. The scroll makes one swipe more,
+      backwards at the top, and is no faster: both spend about 0.9 s of
+      each swipe in its 55 steps and 0.3 s between swipes. What it saves
+      is round trips: one op and one record where the loop sent 23 for 11
+      swipes, each read a screen of nodes. A line the list lacks took
+      19.8 s, 16 swipes to the end of 100 lines.
 
 ### Found in the first live tests
 
