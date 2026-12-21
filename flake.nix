@@ -97,7 +97,14 @@
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           puppetroid-sms = packages.${system}.puppetroid-sms;
+          unit = packages.${system}.puppetroid.overridePythonAttrs {
+            doCheck = true;
+          };
+          adapter-unit = packages.${system}.puppetroid-adapter.overridePythonAttrs {
+            doCheck = true;
+          };
           performance = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
+            doCheck = true;
             unittestFlags = old.unittestFlags ++ [
               "-p"
               "*performance.py"
@@ -144,6 +151,7 @@
           uiautomator = (androidPkgsFor system).callPackage ./nix/checks/vm/uiautomator.nix {
             inherit (packages.${system}) companion-test uiautomator;
           };
+          uiautomator-unit = packages.${system}.uiautomator.overrideAttrs { doCheck = true; };
           uiautomator-wire = (androidPkgsFor system).callPackage ./nix/checks/uiautomator-wire.nix {
             inherit (packages.${system}) uiautomator;
           };

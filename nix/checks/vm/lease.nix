@@ -86,7 +86,6 @@ testers.runNixOSTest {
       puppetroid = {
         enable = true;
         package = puppetroid.overridePythonAttrs {
-          doCheck = false;
           postInstall = ''
             cat ${testOp} >> $out/${python3.sitePackages}/puppetroid/socket.py
           '';

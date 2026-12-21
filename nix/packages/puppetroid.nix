@@ -37,6 +37,7 @@ python3Packages.buildPythonApplication {
 
   build-system = [ python3Packages.setuptools ];
 
+  doCheck = false;
   nativeCheckInputs = [ python3Packages.unittestCheckHook ];
   unittestFlags = [
     "-s"

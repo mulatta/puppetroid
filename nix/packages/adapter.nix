@@ -38,6 +38,7 @@ python3Packages.buildPythonPackage {
 
   build-system = [ python3Packages.setuptools ];
 
+  doCheck = false;
   nativeCheckInputs = [ python3Packages.unittestCheckHook ];
   unittestFlags = [
     "-s"

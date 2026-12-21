@@ -65,7 +65,6 @@ stdenv.mkDerivation (finalAttrs: {
   gradleBuildTask = ":app:assembleDebug";
   gradleCheckTask = ":app:testDebugUnitTest";
   gradleUpdateTask = "${finalAttrs.gradleBuildTask} ${finalAttrs.gradleCheckTask}";
-  doCheck = true;
 
   installPhase = ''
     runHook preInstall
