@@ -7,11 +7,13 @@ import unittest
 import urllib.error
 import urllib.request
 from typing import Any
+from unittest import mock
 
 from fakescreen import INFO, PACKAGE
 from test_seen import Seen
 
 from puppetroid import cli, mcp
+from puppetroid import socket as socket_module
 
 TOKEN = "a" * 64
 OTHER = "b" * 64
@@ -43,11 +45,13 @@ TOOLS = {
     "info",
 }
 LIST = {"className": "android.widget.FrameLayout"}
+AT_REST = "The screen after it, at rest:\n" + "\n".join(LINES)
 
 
 class Served(Seen):
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        self.phone.answers["waitForWindowUpdate"] = False
         self.users.connect_as("agent")
         self.server = await asyncio.to_thread(
             mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
@@ -176,21 +180,20 @@ class Tools(Served):
         self.assertEqual(text.splitlines(), LINES[5:7])
 
     async def test_each_tool_call_is_one_record_of_the_adapter_with_its_id(self):
+        done = (False, f"done. {AT_REST}")
         await self.tool("nodes")
-        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
+        self.assertEqual(await self.tool("click", **ROW), done)
         await self.tool("nodes")
         self.assertEqual(
             await self.tool(
                 "set_text", className="android.widget.EditText", text="달걀"
             ),
-            (False, "done"),
+            done,
         )
         await self.tool("nodes")
-        self.assertEqual(await self.tool("press", key="back"), (False, "done"))
+        self.assertEqual(await self.tool("press", key="back"), done)
         await self.tool("nodes")
-        self.assertEqual(
-            await self.tool("app_start", package_name=PACKAGE), (False, "done")
-        )
+        self.assertEqual(await self.tool("app_start", package_name=PACKAGE), done)
         error, text = await self.tool("wait", text="두부", timeout=0)
         self.assertEqual((error, text), (False, "present"))
         ops = [
@@ -219,8 +222,6 @@ class Tools(Served):
         )
 
     async def test_wait_idle_says_whether_the_screen_came_to_rest_and_is_no_read(self):
-        await self.tool("nodes")
-        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
         for changing, said in ((False, "at rest"), (True, "still changing")):
             with self.subTest(changing=changing):
                 self.phone.answers["waitForWindowUpdate"] = changing
@@ -236,6 +237,49 @@ class Tools(Served):
                 ({"until": "idle", "timeout": 1}, "not met"),
             ],
         )
+
+    async def test_a_write_shows_the_screen_after_it_and_counts_as_a_read(self):
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        self.assertEqual(
+            await self.tool("press", key="back"), (False, f"done. {AT_REST}")
+        )
+        ops = [r for r in self.recorded.records("op") if r["op"] != "hello"]
+        self.assertEqual(
+            [r["op"] for r in ops], ["screen.read", "input.tap", "input.key"]
+        )
+        self.assertEqual([r["args"]["then"] for r in ops[1:]], ["read", "read"])
+        self.assertEqual(ops[2]["args"]["seen"], ops[1]["args"]["seen"] + 1)
+
+    async def test_a_screen_still_changing_after_a_write_says_so(self):
+        self.enterContext(mock.patch.object(socket_module, "REST", 1))
+        self.phone.answers["waitForWindowUpdate"] = True
+        await self.tool("nodes")
+        error, text = await self.tool("click", **ROW)
+        self.assertFalse(error)
+        self.assertEqual(
+            text.splitlines()[0], "done. The screen after it, still changing:"
+        )
+        self.assertEqual(text.splitlines()[1:], LINES)
+
+    async def test_a_failed_write_shows_the_screen_and_counts_as_a_read(self):
+        await self.tool("nodes")
+        error, text = await self.tool("click", text="없는 줄")
+        self.assertTrue(error)
+        self.assertIn("no_match", text)
+        self.assertTrue(text.endswith(AT_REST), text)
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+
+    async def test_a_write_of_unknown_outcome_asks_for_a_read(self):
+        await self.tool("nodes")
+        self.phone.fails.add("click")
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("unknown", text)
+        self.phone.fails.discard("click")
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
 
     async def test_a_write_before_any_read_asks_for_one(self):
         error, text = await self.tool("click", **ROW)
@@ -255,7 +299,7 @@ class Tools(Served):
         self.assertIn("nodes", text)
         self.assertEqual(self.clicks(), [])
         await self.tool("nodes")
-        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
 
     async def test_each_client_has_its_own_read(self):
         await self.tool("nodes")
@@ -300,28 +344,26 @@ class Tools(Served):
         self.phone.answers["scrollTo"] = True
         await self.tool("nodes")
         self.assertEqual(
-            await self.tool("scroll", container=LIST, text="두부"), (False, "in view")
+            await self.tool("scroll", container=LIST, text="두부"),
+            (False, f"in view. {AT_REST}"),
         )
         self.phone.answers["scrollTo"] = False
-        await self.tool("nodes")
         self.assertEqual(
             await self.tool("scroll", container=LIST, text="없는 줄"),
-            (False, "not in view"),
+            (False, f"not in view. {AT_REST}"),
         )
         scrolls = [r for r in self.recorded.records("op") if r["op"] == "screen.scroll"]
         self.assertEqual(len(scrolls), 2)
         self.assertTrue(all("seen" in r["args"] for r in scrolls))
 
-    async def test_a_scroll_is_a_write_and_asks_for_a_read_before_and_after(self):
+    async def test_a_scroll_is_a_write_that_asks_for_a_read_and_shows_one(self):
         self.phone.answers["scrollTo"] = True
         error, text = await self.tool("scroll", container=LIST, text="두부")
         self.assertTrue(error)
         self.assertIn("nodes", text)
         await self.tool("nodes")
         await self.tool("scroll", container=LIST, text="두부")
-        error, _ = await self.tool("click", **ROW)
-        self.assertTrue(error)
-        self.assertEqual(self.clicks(), [])
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
 
     async def test_app_start_opens_a_link_in_the_app_named_or_alone(self):
         link = "puppetroid-test://open?a=1&b=2"
@@ -333,9 +375,10 @@ class Tools(Served):
                 await self.tool("nodes")
                 self.phone.calls.clear()
                 self.assertEqual(
-                    await self.tool("app_start", **arguments), (False, "done")
+                    await self.tool("app_start", **arguments),
+                    (False, f"done. {AT_REST}"),
                 )
-                self.assertEqual(self.phone.calls, [("am start", opened)])
+                self.assertEqual(self.phone.calls[0], ("am start", opened))
 
     async def test_app_start_without_a_package_or_a_link_starts_nothing(self):
         await self.tool("nodes")

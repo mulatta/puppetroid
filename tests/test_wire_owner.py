@@ -132,6 +132,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"package": PACKAGE},
         {"url": "https://example.org/a?b=c"},
         {"url": "puppetroid-test://open", "package": PACKAGE},
+        {"package": PACKAGE, "then": "read", "rest": 0},
         {"package": PACKAGE, "seen": 0},
     ],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
@@ -143,20 +144,39 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "screen.toast": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
+        {"container": LIST, "target": ROW, "then": "read", "rest": 0},
         {"container": LIST, "target": ROW, "seen": 0},
     ],
     "input.tap": [
         {"x": 1, "y": 2, "long": False},
         {"selector": ROW},
+        {"selector": ROW, "then": "read", "rest": 0},
         {"selector": ROW, "seen": 0},
     ],
     "input.text": [
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
+        {
+            "selector": {"class": "android.widget.EditText"},
+            "text": "달걀",
+            "then": "read",
+            "rest": 0,
+        },
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀", "seen": 0},
     ],
-    "input.key": [{"key": "back"}, {"key": "back", "seen": 0}],
+    "input.key": [
+        {"key": "back"},
+        {"key": "back", "then": "read", "rest": 0},
+        {"key": "back", "seen": 0},
+    ],
     "input.swipe": [
         {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50},
+        {
+            "from": {"x": 1, "y": 2},
+            "to": {"x": 3, "y": 4},
+            "ms": 50,
+            "then": "read",
+            "rest": 0,
+        },
         {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50, "seen": 0},
     ],
     "device.observe": [{"device": "phone", "packages": [MSG]}],
