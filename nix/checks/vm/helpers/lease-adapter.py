@@ -26,9 +26,9 @@ async def answer(connection, op, args):
 
 
 async def main():
-    connection = await connect("test")
+    connection = await connect(sys.argv[1])
     show("hello", ok=True, result={"device": connection.device})
-    for op, args, *want in json.loads(sys.argv[1]):
+    for op, args, *want in json.loads(sys.argv[2]):
         if op == "sleep":
             await asyncio.sleep(args)
             continue

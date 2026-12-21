@@ -108,6 +108,11 @@ testers.runNixOSTest {
             };
           };
         };
+        adapters.reader = {
+          device = "phone";
+          user = "reader-adapter";
+          requires.apps.${testPackage}.state = "installed";
+        };
       };
 
       users.users.test-adapter = {
@@ -115,6 +120,11 @@ testers.runNixOSTest {
         group = "test-adapter";
       };
       users.groups.test-adapter = { };
+      users.users.reader-adapter = {
+        isSystemUser = true;
+        group = "reader-adapter";
+      };
+      users.groups.reader-adapter = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -193,7 +203,7 @@ testers.runNixOSTest {
         assert "${testPackage}" in front(), front()
 
     def adapter(*steps):
-        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter {shlex.quote(json.dumps(steps))}")
+        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter test {shlex.quote(json.dumps(steps))}")
         batch = [json.loads(line) for line in output.splitlines()]
         unexpected = [answer for answer in batch if answer["op"] == "unexpected"]
         if unexpected:
@@ -210,7 +220,7 @@ testers.runNixOSTest {
 
     def start_adapter(name, *steps):
         started.append(name)
-        machine.succeed(f"systemd-run --unit={name} -p User=test-adapter -p StandardOutput=file:/run/{name}.jsonl lease-adapter {shlex.quote(json.dumps(steps))}")
+        machine.succeed(f"systemd-run --unit={name} -p User=test-adapter -p StandardOutput=file:/run/{name}.jsonl lease-adapter test {shlex.quote(json.dumps(steps))}")
 
     def answers(name, count):
         machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {count} ]", timeout=90)
@@ -290,6 +300,18 @@ testers.runNixOSTest {
     def by_id(read, name):
         [node] = [node for node in read["result"]["nodes"] if node["res_id"] == f"{ids}/{name}"]
         return node
+
+    with subtest("an adapter without the screen gets no lease, and one with it leases next"):
+        output = machine.succeed(f"runuser -u reader-adapter -- lease-adapter reader {shlex.quote(json.dumps([['lease.open', {}]]))}")
+        _, opened = [json.loads(line) for line in output.splitlines()]
+        refusal = "adapter 'reader' requires no screen"
+        assert opened == {"op": "lease.open", "time": opened["time"], "ok": False, "error": refusal}, opened
+        records = [json.loads(line) for line in ledger(machine)]
+        ops = [r for r in records if r["kind"] == "op" and r["peer"] == "adapter:reader" and r["op"] == "lease.open"]
+        assert [r["result"] for r in ops] == [f"error: {refusal}"], ops
+        leases = [r for r in records if r["kind"] == "lease" and r["peer"] == "adapter:reader"]
+        assert leases == [], leases
+        assert not processes() and "auncher" in front(), (processes(), front())
 
     with subtest("an adapter reads the screen, types Korean, taps a button by its resource ID, and waits for the text"):
         korean = "안녕하세요, 값 입력"

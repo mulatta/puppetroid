@@ -229,7 +229,7 @@ testers.runNixOSTest {
             ["input.tap", {"selector": {"res_id": f"{ids}/send"}}, done],
             present({"res_id": f"{ids}/shown", "text": text}),
         ]
-        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter {shlex.quote(json.dumps(steps))}")
+        output = machine.succeed(f"runuser -u test-adapter -- lease-adapter test {shlex.quote(json.dumps(steps))}")
         answers = [json.loads(line) for line in output.splitlines()]
         assert len(answers) == 1 + len(steps) and answers[-1]["result"]["met"], answers
         assert "${testPackage}" in front(), front()
