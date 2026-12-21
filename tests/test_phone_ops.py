@@ -437,8 +437,9 @@ class Reads(Ops):
         self.assertEqual(
             [node["parent"] for node in nodes], [None, None, 1, 1, None, 4, 4, None]
         )
-        every = (await adapter.call("screen.read", all=True))["nodes"]
-        self.assertEqual(len(every), 9)
+        every = await adapter.call("screen.read", all=True)
+        self.assertEqual(len(every["nodes"]), 9)
+        self.assertEqual(every["package"], PACKAGE)
 
     async def test_a_read_within_a_selector_returns_what_lies_under_it(self):
         adapter = await self.leased()

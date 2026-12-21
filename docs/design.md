@@ -1276,7 +1276,7 @@ Nothing is tapped or typed in any of these cases.
 | Op | Arguments | Result |
 | --- | --- | --- |
 | `app.start` | `package`, `url`, or both. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
-| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
+| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, `package`, the package of the first node, which is the app of the window it read, or empty without a node, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
 | `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
@@ -1291,12 +1291,12 @@ the write until the screen comes to rest, as `screen.wait` until `idle` does,
 for `rest` whole seconds: 5 by default, from 0 to the timeout of the lease,
 or outside a lease to the device's `leaseTimeout`. It then reads every node,
 as `screen.read` with `all` does, before it gives the turn back. The result
-holds, beside the outcome, `screen`: `nodes`, `version`, and `rested`, which
-says whether the screen came to rest within `rest`. A screen still changing
-at the end is read anyway, because the caller would read it next. `version`
-is the count after the write, the one that a `screen.read` right after it
-returns, so a caller outside a lease sends it as `seen` with its next write.
-A failed write reads too: nothing was written, and the screen shows why. A
+holds, beside the outcome, `screen`: `nodes`, `package`, `version`, and
+`rested`, which says whether the screen came to rest within `rest`. A screen
+still changing at the end is read anyway, because the caller would read it
+next. `version` is the count after the write, the one that a `screen.read`
+right after it returns, so a caller outside a lease sends it as `seen` with
+its next write. A failed write reads too: nothing was written, and the screen shows why. A
 write whose outcome is `unknown`, or that was refused with `stale`, reads
 nothing, except a `stale` for a [known popup](#known-popups), which reads the
 screen after the popup closed. When the wait or the read after the write
