@@ -12,15 +12,16 @@ from time import monotonic
 from typing import Any, Literal
 
 from .adb import connect
-from .audit import LinkRecord
+from .audit import Audit, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
+from .peer import AdapterUser, label
 from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 RECEIVER = f"{COMPANION}/.TokenReceiver"
 NAME = "puppetroid-"
-VERSION = 5
+VERSION = 6
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -34,8 +35,12 @@ OUTCOMES = ("executed", "failed")
 REMOVAL_REASONS = ("app", "user", "other")
 SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
 TABLES = ("sms", "mms")
+WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
 UNKNOWN = {"outcome": "unknown"}
 NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
+UNKNOWN_CALL = {"outcome": "failed", "reason": "unknown_call"}
+NOT_RINGING = {"outcome": "failed", "reason": "not_ringing"}
+BUSY = {"outcome": "failed", "reason": "busy"}
 IMAGES = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -47,6 +52,7 @@ type Opener = Callable[[str, str], Awaitable[socket.socket]]
 type Message = dict[str, Any]
 type Outcome = dict[str, str]
 type Where = Literal["owner", "phone"]
+type CallState = Literal["ringing", "active"]
 
 
 class LinkError(Exception):
@@ -106,6 +112,31 @@ def _field[T](message: Message, name: str, kind: type[T]) -> T:
     if not isinstance(value, kind) or isinstance(value, bool):
         raise LinkError(f"{message.get('type')}: {name} is not a {kind.__name__}")
     return value
+
+
+@dataclass
+class Call:
+    number: str | None
+    state: CallState | None = None
+    holder: str | None = None
+
+    @property
+    def taken(self) -> bool:
+        return self.state == "active" or self.holder is not None
+
+
+def _described(call: Message) -> tuple[str, str | None]:
+    id, number = call.get("call"), call.get("number")
+    if not isinstance(id, str) or not isinstance(number, str | None):
+        raise LinkError("the ID or the number of a call is no string")
+    return id, number
+
+
+def _call_state(call: Message) -> CallState:
+    state = call.get("state")
+    if state == "ringing" or state == "active":
+        return state
+    raise LinkError(f"a call has the unknown state {state!r}")
 
 
 def image_type(data: bytes) -> str | None:
@@ -283,7 +314,7 @@ class Companion:
         name: str,
         log: Callable[[str], None],
         changed: Callable[[], None] = lambda: None,
-        audit: Callable[[LinkRecord], object] = lambda record: None,
+        audit: Audit | None = None,
     ):
         self.name = name
         self.log = log
@@ -292,6 +323,9 @@ class Companion:
         self.feed = Feed(changed=changed)
         self.texters: AbstractSet[str] = frozenset()
         self.watchers: dict[str, set[asyncio.Queue[Message]]] = {}
+        self.takers: AbstractSet[str] = frozenset()
+        self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
+        self.calls: dict[str, Call] = {}
         self.failure = ""
 
     async def run(self, open: Opener) -> None:
@@ -333,7 +367,7 @@ class Companion:
             self.link = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
-            self.audit(LinkRecord(self.name, "up", session=up.session))
+            self._record(LinkRecord(self.name, "up", session=up.session))
             self.feed.hello(up.session, total)
             up.send(self._limits())
             if up.session in self.feed.through:
@@ -347,7 +381,7 @@ class Companion:
             raise LinkError("the companion closed the link")
         except BaseException as e:
             if isinstance(self.link, Up):
-                self.audit(LinkRecord(self.name, "closed", why=closed(e)))
+                self._record(LinkRecord(self.name, "closed", why=closed(e)))
             raise
         finally:
             link, self.link = self.link, Down()
@@ -357,6 +391,10 @@ class Companion:
                         future.set_result(None)
             if writer is not None:
                 writer.close()
+
+    def _record(self, record: LinkRecord | CallRecord) -> None:
+        if self.audit is not None:
+            self.audit.record(record)
 
     def _receive(self, up: Up, message: Message) -> None:
         match message.get("type"):
@@ -424,8 +462,65 @@ class Companion:
                 for adapter in self.texters:
                     for queue in self.watchers.get(adapter, ()):
                         queue.put_nowait(event)
+            case "call":
+                id, number = _described(message)
+                if message.get("state") != "ended":
+                    self._seen(id, _call_state(message), number)
+                    return
+                cause, ms = message.get("cause"), message.get("ms")
+                if cause not in WHYS or not isinstance(ms, int | None):
+                    raise LinkError("call: the cause or the time of an end is unknown")
+                self._ended(id, number, WHYS[cause], ms)
+            case "calls":
+                listed = [
+                    (*_described(call), _call_state(call))
+                    for call in _field(message, "calls", list)
+                    if isinstance(call, dict)
+                ]
+                if len(listed) != len(message["calls"]):
+                    raise LinkError("calls: a call is not an object")
+                for id in self.calls.keys() - {id for id, _, _ in listed}:
+                    self._ended(id, self.calls[id].number, "other", None)
+                for id, number, state in listed:
+                    self._seen(id, state, number)
             case other:
                 raise LinkError(f"unknown message type {other!r}")
+
+    def _hashed(self, number: str | None) -> str | None:
+        if number is None or self.audit is None:
+            return None
+        return self.audit.hash(number)
+
+    def _tell(self, event: Message) -> None:
+        for adapter in self.takers:
+            for queue in self.followers.get(adapter, ()):
+                queue.put_nowait(event)
+
+    def _seen(self, id: str, state: CallState, number: str | None) -> None:
+        call = self.calls.setdefault(id, Call(number))
+        if call.state in (state, "active"):
+            return
+        call.state = state
+        holder = None if call.holder is None else label(AdapterUser(call.holder))
+        if state == "ringing":
+            self._record(
+                CallRecord(self.name, "ringing", id, self._hashed(call.number))
+            )
+        else:
+            self._record(
+                CallRecord(self.name, "answered", id, self._hashed(call.number), holder)
+            )
+        self._tell(_told(id, call))
+
+    def _ended(self, id: str, number: str | None, why: str, ms: int | None) -> None:
+        call = self.calls.pop(id, None) or Call(number)
+        holder = None if call.holder is None else label(AdapterUser(call.holder))
+        self._record(
+            CallRecord(
+                self.name, "ended", id, self._hashed(call.number), holder, why, ms
+            )
+        )
+        self._tell({"event": "ended", "call": id, "why": why})
 
     def _answer(self, up: Up, message: Message) -> None:
         future = up.replies.get(_field(message, "id", str))
@@ -490,15 +585,42 @@ class Companion:
             return NOT_CONNECTED
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
-        answer = await _ask(link, request, "result", REPLY_TIMEOUT)
-        if answer is None:
-            return UNKNOWN
-        if answer["outcome"] == "executed":
-            return {"outcome": "executed"}
-        result = {"outcome": "failed", "reason": "rejected"}
-        if isinstance(detail := answer.get("reason"), str):
-            result["detail"] = detail
-        return result
+        return await _result(link, request)
+
+    async def answer_call(self, adapter: str, id: str) -> Outcome:
+        link, call = self.link, self.calls.get(id)
+        if not isinstance(link, Up):
+            return NOT_CONNECTED
+        if call is None:
+            return UNKNOWN_CALL
+        if any(other.taken for other in self.calls.values() if other is not call):
+            return BUSY
+        if call.state != "ringing":
+            return NOT_RINGING
+        call.holder = adapter
+        outcome = await _result(link, {"type": "answer", "call": id})
+        if outcome["outcome"] == "failed" and call.state == "ringing":
+            call.holder = None
+        return outcome
+
+    async def end_call(self, id: str) -> Outcome:
+        link = self.link
+        if not isinstance(link, Up):
+            return NOT_CONNECTED
+        if id not in self.calls:
+            return UNKNOWN_CALL
+        return await _result(link, {"type": "end", "call": id})
+
+    def follow(self, adapter: str) -> asyncio.Queue[Message]:
+        queue: asyncio.Queue[Message] = asyncio.Queue()
+        for id, call in self.calls.items():
+            if call.state is not None:
+                queue.put_nowait(_told(id, call))
+        self.followers.setdefault(adapter, set()).add(queue)
+        return queue
+
+    def unfollow(self, adapter: str, queue: asyncio.Queue[Message]) -> None:
+        self.followers.get(adapter, set()).discard(queue)
 
     async def read_sms(self, after: Mapping[str, int], limit: int) -> list[Message]:
         link = self.link
@@ -531,6 +653,12 @@ class Companion:
         self.watchers.get(adapter, set()).discard(queue)
 
 
+def _told(id: str, call: Call) -> Message:
+    if call.state == "ringing":
+        return {"event": "ringing", "call": id, "number": call.number}
+    return {"event": "active", "call": id}
+
+
 async def _beat(up: Up) -> None:
     while True:
         await asyncio.sleep(PERIOD)
@@ -542,6 +670,18 @@ async def _heard(reader: asyncio.StreamReader) -> Message | None:
         return await asyncio.wait_for(read_message(reader), SILENCE)
     except TimeoutError:
         raise LinkError(f"no line from the companion in {SILENCE} s") from None
+
+
+async def _result(link: Up, request: Message) -> Outcome:
+    answer = await _ask(link, request, "result", REPLY_TIMEOUT)
+    if answer is None:
+        return UNKNOWN
+    if answer["outcome"] == "executed":
+        return {"outcome": "executed"}
+    result = {"outcome": "failed", "reason": "rejected"}
+    if isinstance(detail := answer.get("reason"), str):
+        result["detail"] = detail
+    return result
 
 
 async def _ask(

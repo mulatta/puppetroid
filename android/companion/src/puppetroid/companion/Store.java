@@ -69,13 +69,22 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 5)
+                .put("version", 6)
                 .put("dropped", dropped));
         for (Held entry : held) {
             send(opened, entry);
         }
         opened.up();
+        Calls.linked(opened);
         Sms.watch(context);
+        return true;
+    }
+
+    synchronized boolean tell(JSONObject line) {
+        if (link == null || !link.isUp()) {
+            return false;
+        }
+        link.send(line);
         return true;
     }
 

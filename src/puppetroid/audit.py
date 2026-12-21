@@ -109,6 +109,18 @@ class LinkRecord:
 
 
 @dataclass(frozen=True)
+class CallRecord:
+    kind: ClassVar[str] = "call"
+    device: str
+    event: Literal["ringing", "answered", "ended"]
+    call: str
+    number: str | None = None
+    peer: str | None = None
+    why: str | None = None
+    ms: int | None = None
+
+
+@dataclass(frozen=True)
 class RunRecord:
     kind: ClassVar[str] = "run"
     device: str
@@ -161,7 +173,7 @@ class Work:
     repeats: dict[tuple[str, ...], Repeats] = field(default_factory=dict)
 
 
-type Record = OpRecord | LeaseRecord | LinkRecord | RunRecord | AdbRecord
+type Record = OpRecord | LeaseRecord | LinkRecord | CallRecord | RunRecord | AdbRecord
 type Sink = Callable[[str, float], None]
 type Last = tuple[int, str | None]
 

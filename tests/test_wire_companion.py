@@ -107,6 +107,18 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         sent.append(request)
         phone.send(type="sent", id=request["id"], outcome="executed")
         await sending
+        (ringing, *_) = examples("call")
+        phone.send(**ringing)
+        await self.barrier(phone)
+        for call in (
+            self.owner.answer_call("agent", ringing["call"]),
+            self.owner.end_call(ringing["call"]),
+        ):
+            running = asyncio.create_task(call)
+            request = await received(phone)
+            sent.append(request)
+            phone.send(type="result", id=request["id"], outcome="executed")
+            await running
         phone.close()
         phone = await self.up()
         sent += [await received(phone), await received(phone)]

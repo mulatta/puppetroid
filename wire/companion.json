@@ -8,6 +8,7 @@
   },
   "max_line": 262144,
   "heartbeat": { "period": 2, "silence": 6 },
+  "call_grace": 30,
   "free_form": ["extras"],
   "owner": [
     { "type": "limits", "file": 16777216, "total": 67108864 },
@@ -27,6 +28,8 @@
       "limit": 100
     },
     { "type": "send", "id": "t1", "address": "5550100", "text": "hi" },
+    { "type": "answer", "id": "k1", "call": "c1" },
+    { "type": "end", "id": "k2", "call": "c1" },
     { "type": "ping" }
   ],
   "companion": [
@@ -34,7 +37,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 5,
+      "version": 6,
       "dropped": 0
     },
     { "type": "piece", "stream": "m1", "data": "aGk=" },
@@ -168,6 +171,20 @@
       "outcome": "failed",
       "reason": "generic_failure",
       "detail": "IllegalArgumentException"
+    },
+    {
+      "type": "calls",
+      "calls": [{ "call": "c1", "state": "ringing", "number": "5550100" }]
+    },
+    { "type": "call", "call": "c1", "state": "ringing", "number": "5550100" },
+    { "type": "call", "call": "c1", "state": "active", "number": "5550100" },
+    {
+      "type": "call",
+      "call": "c1",
+      "state": "ended",
+      "number": "5550100",
+      "cause": "remote",
+      "ms": 1500
     },
     { "type": "pong" }
   ]

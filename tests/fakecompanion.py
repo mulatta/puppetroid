@@ -71,7 +71,7 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 5,
+        version: int = 6,
     ) -> None:
         self.send(
             type="hello",
@@ -122,6 +122,11 @@ class Phone:
     def picture(self, package: str, stream: str, data: bytes, **media: Any) -> int:
         self.stream(stream, data)
         return self.post(package, messages=[entry(ready(stream, data, **media))])
+
+    def call(
+        self, call: str, state: str, number: str | None = None, **ended: Any
+    ) -> None:
+        self.send(type="call", call=call, state=state, number=number, **ended)
 
     def remove(self, package: str, seq: int, reason: str = "app") -> None:
         self.send(type="removed", package=package, key=key(package, seq), reason=reason)

@@ -30,6 +30,10 @@ SMS_PERMISSIONS = ("READ_SMS", "RECEIVE_SMS", "SEND_SMS")
 SENDER = "5550100"
 LONG_TEXT = "가나다라마바사아자차" * 20
 EVERYTHING = {"sms": 0, "mms": 0}
+CALLER = "5550111"
+DIALER = "android.app.role.DIALER"
+GRACE = CONTRACT["call_grace"]
+IDLE, RINGING, OFF_HOOK = range(3)
 SENT: list[dict] = []
 
 
@@ -239,6 +243,38 @@ class Host:
         assert isinstance(hello["session"], str) and hello["session"], hello
         assert hello["dropped"] == 0, hello
         return peer, hello
+
+
+def call_state() -> int:
+    registry = shell("dumpsys telephony.registry")
+    return int(registry.split("mCallState=", 1)[1].split()[0])
+
+
+def wait_for_call_state(state: int, timeout: float = 30) -> float:
+    started = time.monotonic()
+    while call_state() != state:
+        assert time.monotonic() - started < timeout, call_state()
+        time.sleep(0.5)
+    return time.monotonic() - started
+
+
+def call_line(state: str) -> Callable[[dict], bool]:
+    return lambda message: message["type"] == "call" and message["state"] == state
+
+
+def ring(peer: "Peer") -> str:
+    adb("emu", "gsm", "call", CALLER)
+    ringing = peer.until(call_line("ringing"))
+    assert ringing["number"] == CALLER, ringing
+    return ringing["call"]
+
+
+def pick_up(peer: "Peer", id: str, call: str) -> None:
+    result = peer.run(id, type="answer", call=call)
+    assert result == {"type": "result", "id": id, "outcome": "executed"}, result
+    active = peer.until(call_line("active"))
+    assert (active["call"], active["number"]) == (call, CALLER), active
+    assert call_state() == OFF_HOOK, call_state()
 
 
 def is_test_post(message: dict) -> bool:
@@ -574,6 +610,85 @@ def main() -> None:
         "reason": "generic_failure",
         "detail": "IllegalArgumentException",
     }, sent
+
+    print("without the dialer role a call reaches no line")
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_state(RINGING)
+    assert not [m for m in peer.drain(3) if m["type"] == "call"]
+    adb("emu", "gsm", "cancel", CALLER)
+    wait_for_call_state(IDLE)
+    # Telecom keeps the dialer of the last call bound for 2 s after the call.
+    time.sleep(5)
+
+    print("with the dialer role a call arrives as ringing with its number")
+    shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
+    holders = shell(f"cmd role get-role-holders --user 0 {DIALER}").strip()
+    assert holders == COMPANION, holders
+    peer, _ = host.connect()
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    call = ring(peer)
+    assert call_state() == RINGING, call_state()
+
+    print("a new link lists the call that rings")
+    peer, _ = host.connect()
+    listed = peer.until(lambda m: m["type"] == "calls")["calls"]
+    assert listed == [{"call": call, "state": "ringing", "number": CALLER}], listed
+
+    print("an answer makes the call active, and a second answer fails")
+    pick_up(peer, "k1", call)
+    result = peer.run("k2", type="answer", call=call)
+    assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
+
+    print("an end ends the call, and a second end ends nothing")
+    result = peer.run("k3", type="end", call=call)
+    assert result == {"type": "result", "id": "k3", "outcome": "executed"}, result
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"], ended["number"]) == (call, "host", CALLER)
+    assert isinstance(ended["ms"], int) and ended["ms"] >= 0, ended
+    wait_for_call_state(IDLE)
+    result = peer.run("k4", type="end", call=call)
+    assert (result["outcome"], result["reason"]) == ("failed", "unknown call"), result
+
+    print("an end declines a call that rings")
+    call = ring(peer)
+    result = peer.run("k5", type="end", call=call)
+    assert result["outcome"] == "executed", result
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None), ended
+    wait_for_call_state(IDLE)
+
+    print("a call that the other party gives up ends as remote")
+    call = ring(peer)
+    adb("emu", "gsm", "cancel", CALLER)
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"], ended["ms"]) == (call, "remote", None), ended
+    call = ring(peer)
+    pick_up(peer, "k6", call)
+    adb("emu", "gsm", "cancel", CALLER)
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"]) == (call, "remote"), ended
+    assert isinstance(ended["ms"], int), ended
+
+    print("a link that returns within the grace time keeps an answered call")
+    call = ring(peer)
+    pick_up(peer, "k7", call)
+    peer.close()
+    time.sleep(GRACE / 2)
+    peer, _ = host.connect()
+    listed = peer.until(lambda m: m["type"] == "calls")["calls"]
+    assert listed == [{"call": call, "state": "active", "number": CALLER}], listed
+    time.sleep(GRACE)
+    assert call_state() == OFF_HOOK, call_state()
+
+    print("an answered call ends once the link was down for the grace time")
+    peer.close()
+    took = wait_for_call_state(IDLE, GRACE + 15)
+    print(f"the companion ended the call {took:.1f} s after the link closed")
+    assert GRACE - 2 <= took <= GRACE + 5, took
+    peer, _ = host.connect()
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"]) == (call, "link"), ended
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
 
     print("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:

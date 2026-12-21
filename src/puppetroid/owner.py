@@ -252,11 +252,9 @@ class Owner:
         self.reverts.clear()
         self.companions = {
             name: self.companions.get(name)
-            or Companion(
-                name, log, partial(self._status_changed, name), self.audit.record
-            )
+            or Companion(name, log, partial(self._status_changed, name), self.audit)
             for name, desired in self.devices.items()
-            if desired.notifications or desired.sms
+            if desired.notifications or desired.sms or desired.calls
         }
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
@@ -269,6 +267,11 @@ class Owner:
                 adapter
                 for adapter, spec in self.adapters.items()
                 if spec.device == name and spec.requires.sms
+            }
+            companion.takers = {
+                adapter
+                for adapter, spec in self.adapters.items()
+                if spec.device == name and spec.requires.calls
             }
         self._match_phones()
         self._end_unregistered()

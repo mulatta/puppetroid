@@ -71,9 +71,14 @@ final class Link {
 
     void close() {
         LocalSocket current;
+        boolean wasUp;
         synchronized (this) {
+            wasUp = state == State.UP;
             state = State.IDLE;
             current = socket;
+        }
+        if (wasUp) {
+            Calls.unlinked();
         }
         outbox.add(END);
         if (current != null) {
@@ -185,6 +190,10 @@ final class Link {
                         Log.w(TAG, "cannot encode the outcome of " + id + ": " + e);
                     }
                 });
+            } else if (type.equals("answer")) {
+                send(Calls.answer(message.getString("id"), message.getString("call")));
+            } else if (type.equals("end")) {
+                send(Calls.end(message.getString("id"), message.getString("call")));
             } else {
                 throw new JSONException("unknown message type " + type);
             }
