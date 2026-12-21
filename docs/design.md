@@ -1139,15 +1139,15 @@ command.
   `status`.
 - A script goes on standard input. `puppetroid shell < check.sh`, or
   a here-document, runs `sh` on the phone with the script as its input,
-  and `puppetroid shell -- sh -s arg1 < check.sh` gives the input to the
-  command after `--`. Without a command, the CLI sends `argv` `["sh"]`. The
-  CLI reads standard input only when it is not a terminal, and an empty
-  input is no input. Without a command and without input, it stops with a
-  hint instead of waiting. A command whose standard input is a pipe that
-  never closes, such as the loop of `while read`, waits for it like `ssh`
-  does, and `< /dev/null` ends that. Input over 16 KiB, or input that is not
-  UTF-8, stops the CLI before it reaches the owner, and the owner refuses
-  such input too.
+  and `puppetroid shell -i -- sh -s arg1 < check.sh` gives the input to
+  the command after `--`. Without a command, the CLI sends `argv` `["sh"]`.
+  The CLI reads standard input only when it is not a terminal, and an
+  empty input is no input. Without a command and without input, it stops
+  with a hint instead of waiting. A command after `--` gets standard input
+  only with `-i`, so a pipe that never closes, such as the one an agent's
+  tool or the loop of `while read` leaves open, does not hold it back.
+  Input over 16 KiB, or input that is not UTF-8, stops the CLI before it
+  reaches the owner, and the owner refuses such input too.
 - The `maintenance` record holds `stdin` as given, like `argv`, because the
   operator typed it. Its `adb` record holds only the command, such as
   `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
@@ -2652,7 +2652,7 @@ one it does not know.
 | `puppetroid apply [<device>]` | Asks the owner for a reconcile run now, waits for it, and prints its findings. Exits 0 when it converged, 2 when findings are left, and 1 on error |
 | `puppetroid status [<device>]` | Planned with the deferred `status` op of [Open decisions](#open-decisions). Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
-| `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Standard input that is not a terminal goes to the command, and without a command `sh` runs it as a script. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
+| `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>`, `puppetroid shell [<device>] -i -- <argv> < <input>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without a command, `sh` runs standard input as a script, and with `-i` standard input goes to the command. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid run [<device>] -c <code>`, `puppetroid run [<device>] -f <file>`, `puppetroid run [<device>] < <script>` | Runs a Python script whose functions drive the phone's screen through the owner, inside one lease. Exits 0 when the script ends, 1 when it fails, and with the script's own status when it exits. See [Run](#run) |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
@@ -2838,8 +2838,9 @@ here first, so a usage error stops it before `ssh` runs. It also reads the
 input of the commands that take one here, with the same rules as on the
 host, and sends it on standard input:
 
-- `shell` sends the script, or nothing. A script over 16 KiB, and a
-  terminal without a command, stop the CLI before `ssh` runs.
+- `shell` sends the script, the input of `-i`, or nothing. Input over
+  16 KiB, and a terminal without a command, stop the CLI before `ssh`
+  runs.
 - `run` reads the script here, from `-c`, from the file of `-f`, or from
   standard input, and sends it on standard input, never as an argument. The
   host runs it against its own owner, so the script reads no file of the

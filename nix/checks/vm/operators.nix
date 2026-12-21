@@ -170,7 +170,7 @@ testers.runNixOSTest {
     with subtest("an operator runs a script from a here-document"):
         output = machine.succeed(with_script("alice", "puppetroid shell <<'EOF'"))
         assert output == "34\nargs: 0\n", output
-        output = machine.succeed(with_script("alice", "puppetroid shell -- sh -s one two <<'EOF'"))
+        output = machine.succeed(with_script("alice", "puppetroid shell -i -- sh -s one two <<'EOF'"))
         assert output == "34\nargs: 2\n", output
 
     with subtest("the command leaves a maintenance record without its output"):

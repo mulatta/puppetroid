@@ -360,7 +360,7 @@ the owner, and only while it is stopped."""
 SHELL_USAGE = """\
 puppetroid shell [--socket SOCKET] [device] -- argv ...
        puppetroid shell [--socket SOCKET] [device] < script
-       puppetroid shell [--socket SOCKET] [device] -- argv ... < input"""
+       puppetroid shell [--socket SOCKET] [device] -i -- argv ... < input"""
 
 RUN_USAGE = """\
 puppetroid run [--socket SOCKET] [device] -c CODE
@@ -523,9 +523,15 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         "run a command or a script in the phone's shell",
         usage=SHELL_USAGE,
         epilog="Without a command, sh runs the script on standard input. A"
-        " command after -- gets standard input when it is not a terminal.",
+        " command after -- gets standard input only with -i.",
     )
     shell.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    shell.add_argument(
+        "-i",
+        dest="input",
+        action="store_true",
+        help="give standard input to the command after --",
+    )
     shell.add_argument("device", nargs="?", help=device_help)
     shell.set_defaults(run=_shell)
     run = command(
@@ -638,7 +644,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         given = None
         if args.run is _shell:
-            args.stdin = _piped("shell: the input")
+            args.stdin = (
+                _piped("shell: the input") if args.input or not command else None
+            )
             if not command and args.stdin is None:
                 parser.error(
                     "shell: give the command after --, or a script on standard"
