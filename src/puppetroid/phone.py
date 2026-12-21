@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 
 from .adb import Adb, TimedOut, reached
 from .reconcile import USER, CommandFailed
-from .uiautomator import CALL_TIMEOUT, MethodFailed, Unanswered
+from .uiautomator import CALL_TIMEOUT, SCROLL_TIMEOUT, MethodFailed, Unanswered
 
 type Call = Callable[[str, list[Any], float], Any]
 type Bounds = tuple[int, int, int, int]
@@ -324,9 +324,11 @@ def _target(call: Call, selector: Selector) -> Point | Failed:
     return _centre(*node.bounds)
 
 
-def _write(call: Call, method: str, *params: Any) -> Outcome:
+def _write(
+    call: Call, method: str, *params: Any, timeout: float = CALL_TIMEOUT
+) -> Outcome:
     try:
-        ran = call(method, list(params), CALL_TIMEOUT)
+        ran = call(method, list(params), timeout)
     except MethodFailed as e:
         if "UiObjectNotFoundException" in str(e):
             return Failed(Failure.NO_MATCH)
@@ -487,7 +489,12 @@ def scroll(
     if isinstance(node, Failed):
         return node
     match _write(
-        call, "scrollTo", server_selector(container), server_selector(target), True
+        call,
+        "scrollTo",
+        server_selector(container),
+        server_selector(target),
+        True,
+        timeout=SCROLL_TIMEOUT,
     ):
         case Done():
             return Scrolled(True)
