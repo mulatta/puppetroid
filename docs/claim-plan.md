@@ -351,33 +351,33 @@ L1 proves that a claim can be declared, that two claims of one key fail
 evaluation, and that the owner reads the claims. It does not change what
 the owner answers, so it proves nothing about the gate.
 
-- [ ] Depends on: nothing.
-- [ ] Builds: the option `puppetroid.adapters.<name>.claims`, a list of
+- [x] Depends on: nothing.
+- [x] Builds: the option `puppetroid.adapters.<name>.claims`, a list of
       keys as [The claim](#the-claim) describes, empty by default.
-- [ ] Builds: the read requirement of each claim, added to the adapter's
+- [x] Builds: the read requirement of each claim, added to the adapter's
       `requires` before the merge into the device.
-- [ ] Builds: an assertion per device and key that fails when two adapters
+- [x] Builds: an assertion per device and key that fails when two adapters
       claim the key. Its message names the device, the key and both
       adapters.
-- [ ] Builds: `claims` of each adapter in the owner's config, sorted and
+- [x] Builds: `claims` of each adapter in the owner's config, sorted and
       without duplicates.
-- [ ] Builds: `Adapter.claims` in `config.py`, with a `ConfigError` for a
+- [x] Builds: `Adapter.claims` in `config.py`, with a `ConfigError` for a
       malformed key, a key that two adapters of one device claim, and a
       key without its read requirement.
-- [ ] Edits: `nixosModules.sms` in `flake.nix` claims `sms`, in place of
+- [x] Edits: `nixosModules.sms` in `flake.nix` claims `sms`, in place of
       its `requires.sms = true`.
-- [ ] Edits: the test adapters that act claim their channel: `test` of
+- [x] Edits: the test adapters that act claim their channel: `test` of
       `notifications` and of `lock` claim `notifications/<the test app>`,
       `invented` of `operators` claims the same, and `agent` of `calls`
       claims `calls`. In `sms`, the adapter `sms` claims `sms` through its
       module, and `texts` keeps `requires.sms` without a claim.
-- [ ] Edits: `docs/design.md`, the `claims` row of
+- [x] Edits: `docs/design.md`, the `claims` row of
       [Adapter options](design.md#adapter-options), marked as enforced by
       evaluation only until L2.
-- [ ] Unit: `config.py` reads the claims of a hand-written config, and
+- [x] Unit: `config.py` reads the claims of a hand-written config, and
       refuses each of the three bad configs with a message that names the
       adapter and the key.
-- [ ] Unit, in `nix/checks/module-eval.nix`:
+- [x] Unit, in `nix/checks/module-eval.nix`:
   - Two adapters of `phone1` that claim `notifications/com.example.messenger`
     fail with the one expected assertion message.
   - The same claim by adapters of two devices passes.
@@ -390,10 +390,10 @@ the owner answers, so it proves nothing about the gate.
     `notifications` lists.
   - A claim of `calls` beside `requires.calls = false` fails evaluation.
   - `claims = [ "mail" ]` fails evaluation.
-- [ ] Live: none. L1 changes no answer of the owner. The VM checks that L1
+- [x] Live: none. L1 changes no answer of the owner. The VM checks that L1
       edits still pass unchanged, which shows that the implied requirements
       equal the ones the checks wrote by hand.
-- [ ] Measure: none.
+- [x] Measure: none.
 
 ## L2: the gate refuses an adapter without the claim
 
