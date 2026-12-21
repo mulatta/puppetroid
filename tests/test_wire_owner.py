@@ -123,13 +123,23 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"device": "phone", "script": "d.press('home')\n"},
     ],
     "lease.close": [{}],
-    "app.start": [{"package": PACKAGE}],
+    "app.start": [{"package": PACKAGE}, {"package": PACKAGE, "seen": 0}],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
     "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
-    "input.tap": [{"x": 1, "y": 2, "long": False}, {"selector": ROW}],
-    "input.text": [{"selector": {"class": "android.widget.EditText"}, "text": "달걀"}],
-    "input.key": [{"key": "back"}],
-    "input.swipe": [{"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}],
+    "input.tap": [
+        {"x": 1, "y": 2, "long": False},
+        {"selector": ROW},
+        {"selector": ROW, "seen": 0},
+    ],
+    "input.text": [
+        {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
+        {"selector": {"class": "android.widget.EditText"}, "text": "달걀", "seen": 0},
+    ],
+    "input.key": [{"key": "back"}, {"key": "back", "seen": 0}],
+    "input.swipe": [
+        {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50},
+        {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50, "seen": 0},
+    ],
     "device.observe": [{"device": "phone", "packages": [MSG]}],
     "device.plan": [{"device": "phone"}],
     "device.reconcile": [{"device": "phone"}],
@@ -166,8 +176,18 @@ def claim_of(op: str) -> str:
     return f"notifications/{MSG}" if claim == "notifications" else claim
 
 
-def permitted(op: str) -> str:
+def permitted(op: str, example: dict[str, Any]) -> str:
+    if "seen" in example:
+        return "screen"
     return next(peer for peer in PEERS if allowed(op, peer))
+
+
+def leases(op: str, peer: str, example: dict[str, Any]) -> bool:
+    return (
+        OPS[op]["turn"].startswith("lease")
+        and allowed("lease.open", peer)
+        and "seen" not in example
+    )
 
 
 class Read(dict[str, Any]):
@@ -287,14 +307,10 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(connection.close)
         return connection
 
-    async def leased(self, op: str, peer: str) -> Adapter:
-        connection = await self.connect(peer)
-        if OPS[op]["turn"] == "lease" and allowed("lease.open", peer):
-            await connection.call("lease.open")
-        return connection
-
     async def ask(self, op: str, peer: str, args: dict[str, Any]) -> dict[str, Any]:
-        connection = await self.leased(op, peer)
+        connection = await self.connect(peer)
+        if leases(op, peer, args):
+            await connection.call("lease.open")
         response = await asyncio.wait_for(connection.request(op, **args), 5)
         await connection.close()
         await self.owner.settle()
@@ -403,10 +419,12 @@ class Contract(Owned):
 
     async def test_an_op_that_needs_a_lease_is_refused_without_one(self):
         for op, entry in OPS.items():
-            if entry["turn"] != "lease":
+            if not entry["turn"].startswith("lease"):
                 continue
             for peer in PEERS:
                 if not allowed(op, peer):
+                    continue
+                if entry["turn"] == "lease or alone" and peer == "screen":
                     continue
                 with self.subTest(op=op, peer=peer):
                     connection = await self.connect(peer)
@@ -415,14 +433,38 @@ class Contract(Owned):
                     self.assertIn("lease.open", response["error"])
         self.assertEqual(self.server.calls, [])
 
+    async def test_seen_is_for_an_adapter_with_the_screen_outside_a_lease(self):
+        for op, entry in OPS.items():
+            if entry["turn"] != "lease or seen":
+                continue
+            [example] = [e for e in EXAMPLES[op] if "seen" in e]
+            with self.subTest(op=op):
+                alice = await self.connect("cli")
+                await alice.call("lease.open")
+                refused = await alice.request(op, **example)
+                self.assertEqual(
+                    refused["error"], "seen is for an adapter with the screen"
+                )
+                await alice.close()
+                await self.owner.settle()
+                response = await self.ask(op, "screen", example)
+                self.assertEqual(response["result"]["reason"], "stale", response)
+        self.assertEqual(self.server.calls, [])
+
     async def test_an_op_that_takes_the_turn_waits_for_a_run_and_others_do_not(self):
         for op, entry in OPS.items():
             if entry["turn"] == "lease":
                 continue
+            example = EXAMPLES[op][-1]
             with self.subTest(op=op):
                 await self.hold_turn()
-                connection = await self.connect(permitted(op))
-                asked = asyncio.create_task(connection.request(op, **EXAMPLES[op][0]))
+                peer = (
+                    "screen"
+                    if entry["turn"].startswith("lease")
+                    else permitted(op, example)
+                )
+                connection = await self.connect(peer)
+                asked = asyncio.create_task(connection.request(op, **example))
                 self.addCleanup(asked.cancel)
                 if entry["turn"] == "none":
                     self.assertTrue((await asyncio.wait_for(asked, 5))["ok"])
@@ -450,7 +492,7 @@ class Contract(Owned):
                     with self.subTest(op=op, arg=name):
                         self.assertIn(kind, KINDS[type(value)])
                         other = example | {name: OTHER_KIND[kind]}
-                        response = await self.ask(op, permitted(op), other)
+                        response = await self.ask(op, permitted(op, example), other)
                         self.assertFalse(response["ok"], response)
 
     async def test_an_op_reads_no_argument_the_contract_does_not_list(self):
@@ -475,7 +517,7 @@ class Contract(Owned):
         for op, examples in EXAMPLES.items():
             for example in examples:
                 with self.subTest(op=op):
-                    response = await self.ask(op, permitted(op), example)
+                    response = await self.ask(op, permitted(op, example), example)
                     self.assertTrue(response["ok"], response)
             with self.subTest(op=op):
                 self.assertLessEqual(read.get(op, set()), set(OPS[op]["args"]))
@@ -484,7 +526,7 @@ class Contract(Owned):
         hashed = self.recorded.audit.hash
         for op, examples in EXAMPLES.items():
             for example in examples:
-                await self.ask(op, permitted(op), example)
+                await self.ask(op, permitted(op, example), example)
                 record = self.records(op)[-1]
                 for name, value in example.items():
                     rule = OPS[op]["args"][name]["audit"]

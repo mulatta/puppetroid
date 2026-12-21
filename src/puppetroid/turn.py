@@ -1,6 +1,6 @@
 import asyncio
 import math
-import subprocess
+import secrets
 import time
 from collections import deque
 from collections.abc import Callable, Coroutine
@@ -20,7 +20,7 @@ class State(StrEnum):
     RECONCILING = "reconciling"
     LEASED = "leased"
     DRAINING = "draining"
-    SHELL = "shell"
+    SINGLE = "single"
 
 
 class Server(StrEnum):
@@ -44,15 +44,21 @@ class Lease:
 
 
 @dataclass(eq=False)
-class Shell:
+class Single:
     run: Callable[[], Coroutine[Any, Any, None]]
-    answer: asyncio.Future[subprocess.CompletedProcess[str]]
+    answer: asyncio.Future[Any]
+
+
+class Stale(Exception):
+    def __init__(self, version: int):
+        super().__init__(f"the screen changed since version {version}")
+        self.version = version
 
 
 TIMED_OUT = "the lease timed out"
 
 RECONCILE: Literal["reconcile"] = "reconcile"
-type Party = Lease | Shell | Literal["reconcile"]
+type Party = Lease | Single | Literal["reconcile"]
 
 
 @dataclass
@@ -62,6 +68,7 @@ class DeviceTurn:
     waiting: deque[Party] = field(default_factory=deque)
     server: Server = Server.UNKNOWN
     connection: int = 0
+    version: int = field(default_factory=lambda: secrets.randbits(52))
 
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
@@ -75,8 +82,8 @@ class DeviceTurn:
             self.state = State.LEASED
             self.holder = party
             party.settled.set()
-        elif isinstance(party, Shell):
-            self.state = State.SHELL
+        elif isinstance(party, Single):
+            self.state = State.SINGLE
         else:
             self.state = State.RECONCILING
         return party
@@ -109,8 +116,8 @@ class DeviceTurn:
         self.state = State.IDLE
         self.holder = None
 
-    def shells(self) -> list[Shell]:
-        return [party for party in self.waiting if isinstance(party, Shell)]
+    def singles(self) -> list[Single]:
+        return [party for party in self.waiting if isinstance(party, Single)]
 
     def leases(self) -> list[Lease]:
         held = [self.holder] if self.holder else []

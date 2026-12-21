@@ -43,7 +43,7 @@ from .phone import (
 )
 from .reconcile import CommandFailed
 from .stream import PIECE
-from .turn import Lease, LeaseError
+from .turn import Lease, LeaseError, Stale
 from .uiautomator import Uiautomator
 
 if TYPE_CHECKING:
@@ -86,13 +86,16 @@ CLAIMS: dict[object, Channel] = {
     for op, entry in OWNER["ops"].items()
     if "claim" in entry
 }
-LEASED = frozenset(op for op, entry in OWNER["ops"].items() if entry["turn"] == "lease")
-LOOKS = frozenset({"lease.close", "screen.read", "screen.wait"})
+LEASED = frozenset(
+    op
+    for op, entry in OWNER["ops"].items()
+    if entry["turn"] in ("lease", "lease or alone", "lease or seen")
+)
 WRITES = frozenset(
     op
     for op, entry in OWNER["ops"].items()
-    if entry["turn"] == "takes" or "claim" in entry
-) | (LEASED - LOOKS)
+    if entry["turn"] in ("takes", "lease or seen") or "claim" in entry
+)
 
 
 class RequestError(Exception):
@@ -437,8 +440,41 @@ class Connection:
             raise LeaseError("this op needs lease.open first")
         return self.lease
 
-    async def op[T](self, work: Callable[[Uiautomator], T]) -> T:
+    def alone(self) -> bool:
+        live = self.lease is not None and self.lease.ended is None
+        return not live and Role.SCREEN in self.roles()
+
+    def screen(self) -> str:
+        if self.alone():
+            return self.owner.adapters[self.bound()].device
+        return self.held().device
+
+    def longest(self) -> int:
+        if self.alone():
+            return self.owner.lease_timeouts[self.screen()]
+        return self.held().timeout
+
+    async def look[T](self, work: Callable[[Uiautomator], T]) -> tuple[T, int]:
+        if self.alone():
+            return await self.owner.alone(self.screen(), work, None)
         return await self.owner.op(self.held(), work)
+
+    async def act(
+        self, args: dict[str, Any], work: Callable[[Uiautomator], Outcome]
+    ) -> Message:
+        if args.get("seen") is None:
+            outcome, _ = await self.owner.op(self.held(), work, writes=True)
+            return _outcome(outcome)
+        seen = _arg(args, "seen", int)
+        if Role.SCREEN not in self.roles():
+            raise RequestError("seen is for an adapter with the screen")
+        if not self.alone():
+            raise RequestError("an op inside a lease takes no seen")
+        try:
+            outcome, _ = await self.owner.alone(self.screen(), work, seen)
+        except Stale as e:
+            return {"outcome": "failed", "reason": "stale", "version": e.version}
+        return _outcome(outcome)
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
@@ -628,29 +664,35 @@ async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
     package = _named(args, "package")
-    device = connection.held().device
+    device = connection.screen()
     launch = connection.owner.launch
-    return _outcome(await connection.op(lambda server: launch(device, package)))
+    return await connection.act(args, lambda server: launch(device, package))
 
 
 async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
     within = args.get("within")
     scope = None if within is None else _selector(within, "within")
     every = _flag(args, "all")
-    nodes = await connection.op(lambda server: phone.read(server.call, scope, every))
-    return {"nodes": [_node(node) for node in nodes]}
+    nodes, version = await connection.look(
+        lambda server: phone.read(server.call, scope, every)
+    )
+    return {"nodes": [_node(node) for node in nodes], "version": version}
 
 
 async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     selector = _selector(args.get("selector"), "selector")
     until = _choice(args, "until", {until.value: until for until in Until})
-    timeout = _whole(args, "timeout", connection.held().timeout)
-    waited = await connection.op(
+    timeout = _whole(args, "timeout", connection.longest())
+    waited, version = await connection.look(
         lambda server: phone.wait(server.call, selector, until, timeout)
     )
     if waited.nodes is None:
-        return {"met": waited.met}
-    return {"met": waited.met, "nodes": [_node(node) for node in waited.nodes]}
+        return {"met": waited.met, "version": version}
+    return {
+        "met": waited.met,
+        "nodes": [_node(node) for node in waited.nodes],
+        "version": version,
+    }
 
 
 async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
@@ -664,32 +706,30 @@ async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
         else _point(args, "a tap")
     )
     long = _flag(args, "long")
-    return _outcome(
-        await connection.op(lambda server: phone.tap(server.call, target, long))
+    return await connection.act(
+        args, lambda server: phone.tap(server.call, target, long)
     )
 
 
 async def input_text(connection: Connection, args: dict[str, Any]) -> Message:
     selector = _selector(args.get("selector"), "selector")
     text = _arg(args, "text", str)
-    return _outcome(
-        await connection.op(lambda server: phone.set_text(server.call, selector, text))
+    return await connection.act(
+        args, lambda server: phone.set_text(server.call, selector, text)
     )
 
 
 async def input_key(connection: Connection, args: dict[str, Any]) -> Message:
     key = _choice(args, "key", {key.name.lower(): key for key in Key})
-    return _outcome(
-        await connection.op(lambda server: phone.press_key(server.call, key))
-    )
+    return await connection.act(args, lambda server: phone.press_key(server.call, key))
 
 
 async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
     start = _point(args.get("from"), "from")
     end = _point(args.get("to"), "to")
     ms = _whole(args, "ms", MAX_SWIPE_MS)
-    return _outcome(
-        await connection.op(lambda server: phone.swipe(server.call, start, end, ms))
+    return await connection.act(
+        args, lambda server: phone.swipe(server.call, start, end, ms)
     )
 
 

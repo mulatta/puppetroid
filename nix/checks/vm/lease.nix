@@ -32,14 +32,13 @@ let
 
 
     async def test_call(connection, args):
-        return {
-            "value": await connection.owner.op(
-                connection.held(),
-                lambda server: server.call(
-                    args["method"], args["params"], args.get("timeout", 60)
-                ),
-            )
-        }
+        value, _ = await connection.owner.op(
+            connection.held(),
+            lambda server: server.call(
+                args["method"], args["params"], args.get("timeout", 60)
+            ),
+        )
+        return {"value": value}
 
 
     async def test_shell(connection, args):
@@ -360,7 +359,7 @@ testers.runNixOSTest {
         assert fields == ["", "첫째", "둘째"], read
         wait_restored()
 
-    with subtest("a wait gives up at its timeout, a swipe scrolls, a key leaves the app, and no op runs after the lease"):
+    with subtest("a wait gives up at its timeout, a swipe scrolls, a key leaves the app, and no write runs after the lease"):
         end = {"text": "끝"}
         appeared, hidden, swiped, revealed, back, left, closed, late = in_app(
             present(end, timeout=2),
@@ -369,24 +368,25 @@ testers.runNixOSTest {
             ["input.key", {"key": "back"}, done],
             ["screen.wait", {"selector": {"package": "${testPackage}"}, "until": "absent", "timeout": 20}, met],
             ["lease.close", {}, {}],
-            ["screen.read", {}],
+            ["input.key", {"key": "back"}],
         )
-        assert hidden["result"] == {"met": False, "nodes": []} and hidden["time"] - appeared["time"] >= 2, (appeared, hidden)
+        assert (hidden["result"]["met"], hidden["result"]["nodes"]) == (False, []) and hidden["time"] - appeared["time"] >= 2, (appeared, hidden)
         assert not late["ok"], late
         wait_restored()
 
-    with subtest("without a lease every phone op is refused and nothing starts on the phone"):
+    with subtest("without a lease or seen every write is refused, a read runs alone, and no server stays"):
         _, *refused = adapter(
             ["app.start", {"package": "${testPackage}"}],
-            ["screen.read", {}],
-            present(send, timeout=0),
             ["input.tap", {"x": 160, "y": 240}],
             ["input.text", {"selector": text_field, "text": "안 됨"}],
             ["input.key", {"key": "back"}],
             ["input.swipe", {"from": {"x": 160, "y": 400}, "to": {"x": 160, "y": 150}, "ms": 300}],
         )
         assert all(not answer["ok"] and "lease.open" in answer["error"] for answer in refused), refused
-        assert not processes() and "auncher" in front(), (processes(), front())
+        _, read, waited = adapter(["screen.read", {}], present(send, timeout=0))
+        assert read["ok"] and isinstance(read["result"]["version"], int), read
+        assert waited["result"] == {"met": False, "nodes": [], "version": read["result"]["version"]}, waited
+        wait_restored()
 
     with subtest("screen.read of the test app has a median under 2 seconds"):
         appeared, *reads = in_app(*[["screen.read", {}]] * 20)

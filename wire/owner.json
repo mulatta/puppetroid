@@ -103,12 +103,15 @@
     "lease.close": { "peers": ["screen", "cli"], "turn": "lease", "args": {} },
     "app.start": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
-      "args": { "package": { "kind": "string", "audit": "plain" } }
+      "turn": "lease or seen",
+      "args": {
+        "package": { "kind": "string", "audit": "plain" },
+        "seen": { "kind": "integer", "audit": "plain" }
+      }
     },
     "screen.read": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
+      "turn": "lease or alone",
       "args": {
         "within": { "kind": "selector", "audit": "selector" },
         "all": { "kind": "boolean", "audit": "plain" }
@@ -116,7 +119,7 @@
     },
     "screen.wait": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
+      "turn": "lease or alone",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
         "until": { "kind": "string", "audit": "plain" },
@@ -125,34 +128,40 @@
     },
     "input.tap": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
+      "turn": "lease or seen",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
         "x": { "kind": "integer", "audit": "plain" },
         "y": { "kind": "integer", "audit": "plain" },
-        "long": { "kind": "boolean", "audit": "plain" }
+        "long": { "kind": "boolean", "audit": "plain" },
+        "seen": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.text": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
+      "turn": "lease or seen",
       "args": {
         "selector": { "kind": "selector", "audit": "selector" },
-        "text": { "kind": "string", "audit": "text" }
+        "text": { "kind": "string", "audit": "text" },
+        "seen": { "kind": "integer", "audit": "plain" }
       }
     },
     "input.key": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
-      "args": { "key": { "kind": "string", "audit": "plain" } }
+      "turn": "lease or seen",
+      "args": {
+        "key": { "kind": "string", "audit": "plain" },
+        "seen": { "kind": "integer", "audit": "plain" }
+      }
     },
     "input.swipe": {
       "peers": ["screen", "cli"],
-      "turn": "lease",
+      "turn": "lease or seen",
       "args": {
         "from": { "kind": "point", "audit": "plain" },
         "to": { "kind": "point", "audit": "plain" },
-        "ms": { "kind": "integer", "audit": "plain" }
+        "ms": { "kind": "integer", "audit": "plain" },
+        "seen": { "kind": "integer", "audit": "plain" }
       }
     },
     "device.observe": {

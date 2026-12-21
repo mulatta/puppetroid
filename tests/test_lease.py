@@ -58,12 +58,13 @@ def calls(*methods: str) -> Callable[[Uiautomator], list[Any]]:
 
 
 async def call(connection: socket_module.Connection, args: dict[str, Any]) -> Any:
-    return await connection.owner.op(
+    result, _ = await connection.owner.op(
         connection.held(),
         lambda server: server.call(
             args["method"], args.get("params", []), args["timeout"]
         ),
     )
+    return result
 
 
 class OnePhone(unittest.IsolatedAsyncioTestCase):
@@ -772,7 +773,7 @@ class SeveralCalls(OnePhone):
         lease = Lease("phone", TEST, 5)
         await self.owner.open_lease(lease, 0)
         self.phone.fails = {"click"}
-        outcome = await self.owner.op(
+        outcome, _ = await self.owner.op(
             lease, lambda server: phone.tap(server.call, Point(1, 2), False)
         )
         self.assertEqual(outcome, Unknown())

@@ -43,7 +43,15 @@ from .reconcile import (
     snapshot,
 )
 from .socket import listen
-from .turn import RECONCILE, TIMED_OUT, DeviceTurn, Lease, LeaseError, Shell
+from .turn import (
+    RECONCILE,
+    TIMED_OUT,
+    DeviceTurn,
+    Lease,
+    LeaseError,
+    Single,
+    Stale,
+)
 from .uiautomator import MethodFailed, Uiautomator
 
 type Run = Callable[[str, Desired, frozenset[str]], Outcome]
@@ -371,8 +379,8 @@ class Owner:
                     future.set_exception(Stopping("the owner is stopping"))
         self.asked.clear()
         for turn in self.turns.values():
-            for shell in turn.shells():
-                shell.answer.set_exception(Stopping("the owner is stopping"))
+            for single in turn.singles():
+                single.answer.set_exception(Stopping("the owner is stopping"))
         self.audit.stop()
 
     def _advance(self, name: str) -> None:
@@ -390,7 +398,7 @@ class Owner:
             party.timer = asyncio.get_running_loop().call_later(
                 party.timeout, self.end_lease, party, TIMED_OUT
             )
-        elif isinstance(party, Shell):
+        elif isinstance(party, Single):
             self._hold(name, party.run())
         elif party is not None:
             self._hold(name, self._reconcile(name))
@@ -434,38 +442,93 @@ class Owner:
             )
             self._hold(name, self._drain(lease, ended))
 
-    async def op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
-        op = asyncio.create_task(self._op(lease, work))
+    async def op[T](
+        self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool = False
+    ) -> tuple[T, int]:
+        op = asyncio.create_task(self._op(lease, work, writes))
         self.ops.add(op)
         op.add_done_callback(self.ops.discard)
         return await asyncio.shield(op)
 
-    async def _op[T](self, lease: Lease, work: Callable[[Uiautomator], T]) -> T:
+    async def _op[T](
+        self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool
+    ) -> tuple[T, int]:
         turn = self.turns[lease.device]
-        server = self.servers[lease.device]
         scope = SCOPE.get()
         SCOPE.set(Scope(self.audit, lease.opened, None if scope is None else scope.ids))
         async with lease.ops:
             turn.require(lease)
-            while not turn.serving:
-                await self._confirm_stop(lease.device)
-                turn.require(lease)
+            if not turn.serving:
                 lease.used = True
-                turn.server_may_run()
-                connection = turn.connection
-                await self._write(server.start)
-                turn.server_started(connection)
-                turn.require(lease)
+            return await self._serve(
+                lease.device, work, writes, lambda: turn.require(lease)
+            )
+
+    async def _serve[T](
+        self,
+        name: str,
+        work: Callable[[Uiautomator], T],
+        writes: bool,
+        check: Callable[[], None],
+    ) -> tuple[T, int]:
+        turn = self.turns[name]
+        server = self.servers[name]
+        while not turn.serving:
+            await self._confirm_stop(name)
+            check()
             turn.server_may_run()
             connection = turn.connection
+            await self._write(server.start)
+            turn.server_started(connection)
+            check()
+        turn.server_may_run()
+        connection = turn.connection
+        if writes:
+            turn.version += 1
+        try:
+            result = await self._write(work, server)
+        except MethodFailed:
+            turn.server_started(connection)
+            raise
+        if not isinstance(result, Unknown):
+            turn.server_started(connection)
+        return result, turn.version
+
+    async def alone[T](
+        self, name: str, work: Callable[[Uiautomator], T], seen: int | None
+    ) -> tuple[T, int]:
+        async def run() -> None:
+            SCOPE.set(scope)
+            turn = self.turns[name]
+            if seen is not None and seen != turn.version:
+                single.answer.set_exception(Stale(turn.version))
+                return
             try:
-                result = await self._write(work, server)
-            except MethodFailed:
-                turn.server_started(connection)
-                raise
-            if not isinstance(result, Unknown):
-                turn.server_started(connection)
-            return result
+                single.answer.set_result(
+                    await self._serve(name, work, seen is not None, lambda: None)
+                )
+            except BaseException as e:
+                single.answer.set_exception(e)
+                if not isinstance(e, Exception):
+                    raise
+            try:
+                await self._confirm_stop(name)
+            except (LeaseError, CommandFailed, ValueError, OSError) as e:
+                log(f"{name}: the server was not stopped after an op: {e}")
+
+        scope = SCOPE.get()
+        single = Single(run, asyncio.get_running_loop().create_future())
+        return await self._single(name, single)
+
+    async def _single(self, name: str, single: Single) -> Any:
+        if self.stopping:
+            raise Stopping("the owner is stopping")
+        self.turns[name].ask(single)
+        self._advance(name)
+        try:
+            return await asyncio.shield(single.answer)
+        finally:
+            self.turns[name].withdraw(single)
 
     async def _write[**P, T](
         self, work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -477,27 +540,20 @@ class Owner:
     async def run_shell(
         self, name: str, argv: Sequence[str], stdin: str | None
     ) -> dict[str, Any]:
-        if self.stopping:
-            raise Stopping("the owner is stopping")
-        scope = SCOPE.get()
-
         async def run() -> None:
             SCOPE.set(scope)
             try:
                 await self._confirm_stop(name)
+                self.turns[name].version += 1
                 shell.answer.set_result(
                     await self._write(self.shell, name, argv, stdin)
                 )
             except (LeaseError, CommandFailed, OSError) as e:
                 shell.answer.set_exception(e)
 
-        shell = Shell(run, asyncio.get_running_loop().create_future())
-        self.turns[name].ask(shell)
-        self._advance(name)
-        try:
-            ran = await asyncio.shield(shell.answer)
-        finally:
-            self.turns[name].withdraw(shell)
+        scope = SCOPE.get()
+        shell = Single(run, asyncio.get_running_loop().create_future())
+        ran: subprocess.CompletedProcess[str] = await self._single(name, shell)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
     async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:
@@ -537,6 +593,7 @@ class Owner:
                     await self._confirm_stop(name)
                     connection = turn.connection
                     if self._restores(name):
+                        turn.version += 1
                         await self._write(self.home, name)
                     if connection == turn.connection:
                         return
@@ -649,6 +706,7 @@ class Owner:
             reverts = self.reverts.setdefault(name, Reverts())
             hold = frozenset() if name in self.forced else reverts.held()
             self.forced.discard(name)
+            self.turns[name].version += 1
             outcome = await self._write(self.run, name, desired, hold)
         except PhoneGone as e:
             outcome = Outcome([e.finding], observed=False)

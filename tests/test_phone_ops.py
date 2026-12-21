@@ -17,6 +17,11 @@ OPS: dict[str, dict[str, Any]] = {
     "input.key": {"key": "back"},
     "input.swipe": {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50},
 }
+WRITES = {op: args for op, args in OPS.items() if not op.startswith("screen.")}
+
+
+def met(waited: dict[str, Any]) -> tuple[list[Any] | None, bool]:
+    return waited.get("nodes"), waited["met"]
 
 
 class Ops(OnePhone):
@@ -35,14 +40,14 @@ class Ops(OnePhone):
 
 
 class Refused(Ops):
-    async def test_every_op_needs_a_lease(self):
+    async def test_every_write_needs_a_lease(self):
         adapter = await self.adapter()
-        for op, args in OPS.items():
+        for op, args in WRITES.items():
             with self.subTest(op=op):
                 self.assertIn("lease.open", await self.error(adapter, op, **args))
         await adapter.call("lease.open")
         await adapter.call("lease.close")
-        for op, args in OPS.items():
+        for op, args in WRITES.items():
             with self.subTest(op=op, after="close"):
                 await self.error(adapter, op, **args)
         await self.owner.settle()
@@ -274,7 +279,7 @@ class Reads(Ops):
         nodes = (await adapter.call("screen.read", within=SECOND_ROW))["nodes"]
         self.assertEqual([node["text"] for node in nodes], ["두부", "지우기"])
         none = await adapter.call("screen.read", within={"text": "없는 것"})
-        self.assertEqual(none, {"nodes": []})
+        self.assertEqual(none["nodes"], [])
 
     async def test_a_wait_tells_whether_its_condition_was_met(self):
         adapter = await self.leased(timeout=5)
@@ -285,22 +290,28 @@ class Reads(Ops):
         self.assertEqual([node["desc"] for node in present["nodes"]], ["둘째 줄"])
         missing = {"text": "없는 것"}
         self.assertEqual(
-            await adapter.call(
-                "screen.wait", selector=missing, until="present", timeout=0
+            met(
+                await adapter.call(
+                    "screen.wait", selector=missing, until="present", timeout=0
+                )
             ),
-            {"met": False, "nodes": []},
+            ([], False),
         )
         self.assertEqual(
-            await adapter.call(
-                "screen.wait", selector=missing, until="absent", timeout=0
+            met(
+                await adapter.call(
+                    "screen.wait", selector=missing, until="absent", timeout=0
+                )
             ),
-            {"met": True},
+            (None, True),
         )
         self.assertEqual(
-            await adapter.call(
-                "screen.wait", selector=DELETE, until="absent", timeout=0
+            met(
+                await adapter.call(
+                    "screen.wait", selector=DELETE, until="absent", timeout=0
+                )
             ),
-            {"met": False},
+            (None, False),
         )
         self.assertEqual(self.writes(), [])
 
