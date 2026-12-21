@@ -792,10 +792,15 @@ its session owns the device; puppetroid has split those layers.
       ref sends that identity as a selector; the owner finds it on the phone
       and acts only on exactly one match, as with any selector, so "the
       screen changed" needs no definition of its own.
-- [ ] Builds: a budget and the dialog first. A screen over a budget of
-      characters keeps its first 80 % and last 20 % with a line that names
-      `nodes within`; a dialog or a sheet on top, by `dumpsys window`, is
-      shown alone.
+- [x] Builds: a budget and the dialog first. A screen over a budget of
+      3000 characters keeps its first 80 % and last 20 % with a line that
+      names `nodes within`. browser-use cuts a page at the same number, and
+      the largest of the three real screens above takes 963. A dialog on top
+      is shown alone without `dumpsys window`: the server already dumps only
+      the active window, which holds the focus, so a read pays nothing for
+      it, where `dumpsys window` would name the same window for 155 to 177
+      ms more. The `mcp` check reads the test app's notice dialog as its two
+      lines alone.
 - [ ] Builds: deltas. After a write with `then: "read"`, the adapter shows
       the lines added and removed since the screen this agent last saw, and
       the whole screen when the app changed or the delta is over half of it.

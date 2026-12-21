@@ -2867,6 +2867,28 @@ order, and from their `parent`:
 - A name longer than 80 characters is cut to 79 and `…`.
 - The states are `checked`, `selected` and `disabled`.
 
+A screen whose lines take more than 3000 characters keeps the lines of its
+first 2400 characters and of its last 600, as browser-use cuts a page at
+3000 characters, and between them a line that says how many lines it left
+out and to read them with `nodes` `within` a node that holds them. A read
+within a node has the same budget. On the three real screens of R6 in
+[the control plan](control-plan.md) the largest took 963 characters in 50
+lines, so a screen of a native app fits with room; a long web page or a
+dense list is cut.
+
+While a dialog is up, a read shows the dialog alone, as agent-browser shows
+only the topmost modal. This takes no call of its own. The server's
+`dumpWindowHierarchy` with `rootInActive` dumps only the root of the active
+window, the window that holds the input focus, and a dialog takes the focus
+from the screen behind it. In the `mcp` check, the test app's notice dialog
+read as two lines, `text "새 소식이 있습니다"` and `button "닫기"`, with no
+line of the screen behind it, and a tap on `닫기` showed that screen again.
+`dumpsys window` names the same focused window and took 155 to 177 ms on the
+real phone, so the owner does not run it. A sheet or a menu that opens a
+window of its own takes the focus the same way. One drawn inside the app's
+window shows with the screen around it, and a popup that takes no focus, such
+as a tooltip, does not show at all.
+
 A ref numbers each node that acts in one read, from 1, in document order. A
 read within a node numbers its own refs from 1. `click`, `long_click` and
 `set_text` take `ref` in place of a selector, and a ref with any key of a
