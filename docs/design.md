@@ -1270,16 +1270,39 @@ Nothing is tapped or typed in any of these cases.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `app.start` | `package`, `url`, or both. `seen`, outside a lease | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
+| `app.start` | `package`, `url`, or both. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
 | `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
 | `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
-| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
-| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
-| `input.text` | `selector`, `text`. `seen`, outside a lease | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
-| `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease | `outcome` |
-| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000. `seen`, outside a lease | `outcome` |
+| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease. `then` and `rest`, see below | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
+| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
+| `input.text` | `selector`, `text`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
+| `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
+| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
+
+Each write takes `then`, optional. With `then` `read`, the owner waits after
+the write until the screen comes to rest, as `screen.wait` until `idle` does,
+for `rest` whole seconds: 5 by default, from 0 to the timeout of the lease,
+or outside a lease to the device's `leaseTimeout`. It then reads every node,
+as `screen.read` with `all` does, before it gives the turn back. The result
+holds, beside the outcome, `screen`: `nodes`, `version`, and `rested`, which
+says whether the screen came to rest within `rest`. A screen still changing
+at the end is read anyway, because the caller would read it next. `version`
+is the count after the write, the one that a `screen.read` right after it
+returns, so a caller outside a lease sends it as `seen` with its next write.
+A failed write reads too: nothing was written, and the screen shows why. A
+write whose outcome is `unknown`, or that was refused with `stale`, reads
+nothing. When the wait or the read after the write gets no answer, the op
+still answers its outcome, without `screen`, and the next op starts the
+server anew, as after `unknown`. `rest` without `then` is an error.
+
+The wait ends with a quiet second, so five seconds fit a screen that draws
+for about four. A web view on a real phone showed all but two of its nodes
+4.4 seconds after a tap, see [the control plan](control-plan.md). A screen
+that never comes to rest, such as a map that animates, holds the turn up to
+five seconds longer for each write, and a caller that knows it gives a
+shorter `rest`.
 
 The `url` of `app.start` needs a scheme, and the owner refuses one with a
 space or a control character, or of the schemes `file`, `content`,
@@ -2735,14 +2758,28 @@ No tool reaches `device.shell`, and the owner refuses that op to every
 adapter. No tool reads a toast, because each tool call starts a server
 that has seen none, see [Phone ops](#phone-ops).
 
-The adapter keeps the version of each client's last `nodes` or `wait` and
-sends it as `seen` with the client's next write. A write forgets the read,
-because the owner counts it. `wait_idle` shows no node, so it is no read and
-keeps no version. A write without a read since the last write
-fails in the adapter, and one that the owner answers with `stale` fails with
-a text that tells the agent to read again. A failed op is a tool result with
-`isError`, so the model reads it. The version stays inside the adapter, so
-an agent never passes one.
+Each write tool, `click`, `long_click`, `set_text`, `scroll`, `press` and
+`app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
+`not in view` for `scroll`, then `The screen after it, at rest:` or
+`The screen after it, still changing:` and the lines of `nodes` without
+bounds. A write that failed shows its reason and then the screen the same
+way. The tools have no way to turn it off. An agent reads after each write
+anyway, and the read inside the write saves it a tool call, a model turn and
+a start of the server. Its price is the quiet second at the end of each
+write, on a screen at rest too; see R4 of
+[the control plan](control-plan.md) for the time of an agent's step.
+
+The adapter keeps the version of each client's last `nodes` or `wait`, or of
+the screen that a write showed, and sends it as `seen` with the client's next
+write. A write forgets the read before it, because the owner counts it, and
+the screen it shows is the new read. A write of `unknown` outcome, one that
+the owner refused with `stale`, and one whose screen was not read show no
+screen, so the next write needs `nodes`. `wait_idle` shows no node, so it is
+no read and leaves the kept version as it was. A write without a read since
+the last write fails in the adapter, and one that the owner answers with
+`stale` fails with a text that tells the agent to read again. A failed op is
+a tool result with `isError`, so the model reads it. The version stays
+inside the adapter, so an agent never passes one.
 
 `nodes` prints one line for each node that has a text, a description or a
 resource ID, or that is clickable, long-clickable, checked or of a class that
@@ -2758,12 +2795,15 @@ EditText resourceId="org.example.notes:id/new_item" clickable long-clickable
 
 A selector that names several nodes fails with `ambiguous`, and the text
 lists each match as such a line with its bounds, led by the `instance` that
-names it, so the agent picks one without another read:
+names it, so the agent picks one without another read. The screen after the
+write follows, as after every write tool:
 
 ```text
 input.tap failed: ambiguous: the selector names 2 nodes. Add instance, or within a node that holds only one.
 instance=0: Button text="지우기" clickable [880,412,1040,508]
 instance=1: Button text="지우기" clickable [880,604,1040,700]
+The screen after it, at rest:
+TextView text="장보기" resourceId="org.example.notes:id/title"
 ```
 
 On three screens of the emulator such lines took 84 to 86 percent fewer
@@ -3042,6 +3082,11 @@ EOF
 Any other key, such as `textContains`, `clickable`, or uiautomator2's
 `index`, raises `puppetroid.script.Unsupported` with the key's name before
 any op is sent, because the ops match by none of them.
+
+No function sends `then`. uiautomator2's writes return no screen, so a
+script written for it reads with `d.nodes()` where it needs one, and a
+script that reads nothing after a write would pay the wait for rest on
+each of them.
 
 A write whose outcome is not `done` raises `puppetroid.script.Failed`, with
 the reason in `reason` and the op's answer in `result`. A request that the

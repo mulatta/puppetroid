@@ -242,7 +242,7 @@ asks for.
 - **A list draws after its screen.** A list of search results came a few
   seconds after the screen that holds it, so a read right after a tap
   missed it. A wait until the screen is at rest, `wait_idle` for scripts,
-  goes beside R4's `then: "read"`. `wait_idle` has landed, above.
+  goes beside R4's `then: "read"`. Both have landed, `wait_idle` above.
 - **The operator's own touches are changes the owner does not see.** A
   scroll by hand through scrcpy moved the page between two runs. A tap by
   point after such a change hits whatever is there now, as R4's Open list
@@ -490,12 +490,43 @@ with `ambiguous_selector` and `candidates[]`, and refuses a tap at the
 coordinates of an older screenshot with `stale_screenshot`. None of the
 items is built in puppetroid.
 
-- [ ] Builds: `then`, an optional argument of `app.start` and the
+- [x] Builds: `then`, an optional argument of `app.start` and the
       `input.*` ops. With `then: "read"`, the result holds, beside the
       outcome, the screen after it comes to rest, in the form of
       `screen.read`, with its `version`. The agent then needs no second
       call to see what its tap did. Without `then`, the op answers as
       today.
+      `screen.scroll` takes it too. The result's `screen` holds every
+      node, as `screen.read` with `all`, the `version` after the write,
+      and `rested`. The wait is `rest` seconds, 5 by default and at most
+      the turn's longest wait, chosen so that a screen drawing for about
+      four seconds still ends at rest while a map that never rests costs
+      five seconds a write. A screen still changing is read anyway with
+      `rested` false. A failed write reads too; `unknown` and `stale`
+      read nothing. The read runs inside the write's turn, so its
+      `version` is the one a `screen.read` right after names. The MCP
+      write tools always send it and keep that version as the next
+      `seen`, so the agent's next write needs no `nodes`. `run` sends no
+      `then`: uiautomator2's writes return nothing to put it in.
+- Measured in the check `mcp`, on the emulator under KVM: an agent's step
+  that taps a button and then has the screen, five steps a run after one
+  to warm up, three runs of each side on the same host, the last pair on
+  the phone-side search of writes, while other VM checks ran beside them.
+  A `click` that shows the screen after it took 2.32, 2.31 and 2.29 s at
+  the median, every step from 2.24 to 2.34 s. Before this change, `click`
+  then `nodes` took 1.82, 1.93 and 1.94 s, from 1.78 to 2.19 s, and
+  `click`, `wait_idle` and `nodes`, which also waits for the rest, 3.52,
+  3.70 and 3.58 s, from 3.43 to 4.39 s. The owner spent 2.19 to 2.28 s of
+  the new click in its op, against 1.11 to 1.30 s for a tap without
+  `then`, and the difference of about 1.1 s is the quiet second that ends
+  the wait on a screen at rest, plus the read. So a step with the screen
+  at rest costs 1.2 to 1.4 s less than the three calls, which start the
+  server three times, and 0.35 to 0.5 s more than the two calls that read
+  without waiting. The model's turn between two tool calls, which the
+  second call costs an agent and which takes seconds, is not in these
+  numbers. On the screen that draws 7 lines over 2.1 s, `app_start` with
+  the screen answered in 3.79 to 3.91 s, and on one that draws for 9 s in
+  4.87 to 4.97 s, still changing.
 - [x] Built for the phone ops: a selector that matches several nodes and
       has no `index` fails the op with `ambiguous`, lists the matches as
       `nodes`, and taps and types nothing. See
@@ -516,8 +547,10 @@ items is built in puppetroid.
       with the `screen` capability of L5 in [claim-plan.md](claim-plan.md)
       calls `screen.capture`. Its audit rule is the keyed hash of the image
       and its size in bytes.
-- [ ] Unit: an op with `then: "read"` returns the screen after it, and
-      the `version` that a `screen.read` right after it returns. A tap by the node ID of an
+- [x] Unit: an op with `then: "read"` returns the screen after it, and
+      the `version` that a `screen.read` right after it returns.
+      `tests/test_then.py`, and for the tools `tests/test_mcp.py`.
+- [ ] Unit: a tap by the node ID of an
       older version, and a tap at the point of an older capture, are
       refused with `stale` and touch nothing. `screen.capture` from an
       adapter without `screen` is refused, and its record holds a hash and

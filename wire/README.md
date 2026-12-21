@@ -102,7 +102,9 @@ Moving the lease and the screen ops from `adapter` to `screen` keeps it
 for the same reason: no request and no result change, and the host's
 config decides which adapter is `screen`. `seen` on the writes, `version`
 in the results of the reads, and the reason `stale` keep it too: an
-optional argument and fields that an old caller does not read.
+optional argument and fields that an old caller does not read. `then` and
+`rest` on the writes, and `screen` in their results, keep it for the same
+reason.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 
