@@ -741,13 +741,7 @@ def open_audit(state: Path) -> Audit:
     if key is None:
         log("audit: no hash key, so a hash matches only records since this start")
     secret = secrets.token_bytes(32) if key is None else key.encode()
-    return Audit(
-        secret,
-        [ledger.append, Journal().send],
-        ledger.last(),
-        log=log,
-        directory=ledger.directory,
-    )
+    return Audit(secret, [Journal().send], ledger.last(), log=log, ledger=ledger)
 
 
 async def serve(config: Path, interval: int, adapters_group: str | None) -> int:

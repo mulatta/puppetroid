@@ -586,25 +586,20 @@ class Files(unittest.TestCase):
         ledger = Ledger(self.directory)
         self.addCleanup(ledger.close)
         clock = Clock(now)
-        return (
-            Audit(
-                KEY,
-                [ledger.append],
-                ledger.last(),
-                clock=clock,
-                directory=self.directory,
-            ),
-            ledger,
-        )
+        return Audit(KEY, (), ledger.last(), clock=clock, ledger=ledger), ledger
 
     def file(self, month: str) -> Path:
         return self.directory / f"metadata-{month}.jsonl"
+
+    def written(self, recorder: Audit) -> None:
+        recorder.settled(recorder.last()[0]).result(5)
 
     def test_records_go_to_the_file_of_their_month(self):
         recorder, _ = self.audit(at(2026, 11, 30))
         recorder.record(RunRecord("phone", "start"))
         recorder.clock = Clock(at(2026, 12, 1))
         recorder.record(RunRecord("phone", "end"))
+        self.written(recorder)
         self.assertEqual(len(self.file("2026-11").read_text().splitlines()), 1)
         self.assertEqual(len(self.file("2026-12").read_text().splitlines()), 1)
         self.assertEqual(recorder.verify(), Intact(1, 2, False))
@@ -616,6 +611,7 @@ class Files(unittest.TestCase):
         ledger.close()
         second, _ = self.audit(at(2026, 12, 4))
         second.record(RunRecord("phone", "start"))
+        self.written(second)
         lines = self.file("2026-12").read_bytes().splitlines()
         self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
         self.assertEqual(second.verify(), Intact(1, 3, False))
@@ -631,15 +627,12 @@ class Files(unittest.TestCase):
         ledger = Ledger(self.directory, log=said.append)
         self.addCleanup(ledger.close)
         second = Audit(
-            KEY,
-            [ledger.append],
-            ledger.last(),
-            clock=Clock(at(2026, 12, 4)),
-            directory=self.directory,
+            KEY, (), ledger.last(), clock=Clock(at(2026, 12, 4)), ledger=ledger
         )
         self.assertEqual(len(said), 1)
         self.assertIn("13 bytes", said[0])
         second.record(RunRecord("phone", "start"))
+        self.written(second)
         lines = self.file("2026-12").read_bytes().splitlines()
         self.assertEqual([json.loads(line)["id"] for line in lines], [1, 2, 3])
         self.assertEqual(second.verify(), Intact(1, 3, False))
@@ -650,6 +643,7 @@ class Files(unittest.TestCase):
         ledger.close()
         second, _ = self.audit(at(2026, 12, 2))
         second.record(RunRecord("phone", "start"))
+        self.written(second)
         [line] = self.file("2026-12").read_bytes().splitlines()
         self.assertEqual(json.loads(line)["id"], 2)
 
@@ -661,6 +655,7 @@ class Files(unittest.TestCase):
         recorder, _ = self.audit(at(2026, 12, 1))
         self.assertTrue(self.file("2026-07").exists())
         recorder.record(RunRecord("phone", "start"))
+        self.written(recorder)
         self.assertEqual(
             sorted(path.name for path in self.directory.iterdir()),
             [
@@ -679,12 +674,35 @@ class Files(unittest.TestCase):
         self.file("2026-01").write_text("")
         again, _ = self.audit(at(2026, 12, 9))
         again.record(RunRecord("phone", "start"))
+        self.written(again)
         self.assertTrue(self.file("2026-01").exists())
 
     def test_the_file_is_readable_by_the_owner_alone(self):
         recorder, _ = self.audit(at(2026, 12, 1))
         recorder.record(RunRecord("phone", "start"))
+        self.written(recorder)
         self.assertEqual(self.file("2026-12").stat().st_mode & 0o777, 0o600)
+
+    def test_records_from_many_threads_keep_one_chain_in_the_file(self):
+        recorder, _ = self.audit(at(2026, 12, 1))
+        together = threading.Barrier(8)
+
+        def record() -> None:
+            together.wait()
+            for _ in range(50):
+                recorder.record(RunRecord("phone", "start"))
+
+        threads = [threading.Thread(target=record) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.written(recorder)
+        lines = self.file("2026-12").read_bytes().splitlines()
+        self.assertEqual(
+            [json.loads(line)["id"] for line in lines], list(range(1, 401))
+        )
+        self.assertEqual(recorder.verify(), Intact(1, 400, False))
 
 
 class Verify(Files):

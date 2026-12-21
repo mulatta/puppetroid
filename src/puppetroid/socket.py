@@ -278,6 +278,7 @@ class Connection:
         if isinstance(result, dict) and _scripted(request):
             result["record"] = written
             line = encode(response)
+        await asyncio.wrap_future(self.owner.audit.settled(written))
         self.writer.write(line)
 
     async def answer(self, request: Message, needed: list[Claim]) -> Message:
@@ -334,8 +335,9 @@ class Connection:
             )
         )
 
-    def refuse(self, id: object, error: str) -> None:
-        self.record({}, f"error: {error}", None, time.monotonic())
+    async def refuse(self, id: object, error: str) -> None:
+        written = self.record({}, f"error: {error}", None, time.monotonic())
+        await asyncio.wrap_future(self.owner.audit.settled(written))
         self.send({"id": id, "ok": False, "error": error})
 
     def peer_name(self) -> str:
@@ -791,16 +793,17 @@ async def _serve(
             except ValueError:
                 request = None
             if not isinstance(request, dict):
-                connection.refuse(None, "not a JSON object")
+                connection.spawn(connection.refuse(None, "not a JSON object"))
                 continue
             try:
                 encode(request)
             except UnicodeEncodeError:
                 id = request.get("id")
-                connection.refuse(
+                refused = connection.refuse(
                     id if isinstance(id, int) else None,
                     "a string is not valid Unicode",
                 )
+                connection.spawn(refused)
                 continue
             connection.spawn(connection.handle(request))
     except (ValueError, OSError):

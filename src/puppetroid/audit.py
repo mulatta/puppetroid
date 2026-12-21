@@ -1,12 +1,15 @@
 import hashlib
 import hmac
+import itertools
 import json
 import os
+import queue
 import re
 import socket
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
@@ -177,6 +180,7 @@ class Work:
 type Record = OpRecord | LeaseRecord | LinkRecord | CallRecord | RunRecord | AdbRecord
 type Sink = Callable[[str, float], None]
 type Last = tuple[int, str | None]
+type Pending = tuple[int, str, float]
 
 
 def chained(line: bytes) -> str:
@@ -294,10 +298,10 @@ class Audit:
         last: Last = (0, None),
         clock: Callable[[], float] = time.time,
         log: Callable[[str], None] = stderr.log,
-        directory: Path | None = None,
+        ledger: "Ledger | None" = None,
     ):
         self.key = key
-        self.directory = directory
+        self.ledger = ledger
         self.sinks = sinks
         self.id, self.prev = last
         self.clock = clock
@@ -314,24 +318,32 @@ class Audit:
         with self.lock:
             return self.id, self.prev
 
+    def settled(self, id: int) -> Future[None]:
+        if self.ledger is not None:
+            return self.ledger.settled(id)
+        done: Future[None] = Future()
+        done.set_result(None)
+        return done
+
     def verify(self) -> Verdict:
         until = self.last()
-        return verify([(m, _lines(p)) for m, p in self._kept()], until)
+        return verify([(m, _lines(p)) for m, p in self._kept(until[0])], until)
 
     def find(self, value: str) -> tuple[str, list[str]]:
         hashed = self.hash(value)
         named = f'"{hashed}"'.encode()
         return hashed, [
             line.decode()
-            for _, path in self._kept()
+            for _, path in self._kept(self.last()[0])
             for line in _lines(path)
             if named in line
         ]
 
-    def _kept(self) -> list[tuple[str, Path]]:
-        if self.directory is None:
+    def _kept(self, through: int) -> list[tuple[str, Path]]:
+        if self.ledger is None:
             raise FileNotFoundError("the owner keeps no audit file")
-        return kept(self.directory)
+        self.ledger.settled(through).result()
+        return kept(self.ledger.directory)
 
     def args(self, op: str, given: Mapping[str, Any]) -> dict[str, Any]:
         kept: dict[str, Any] = {}
@@ -426,6 +438,8 @@ class Audit:
         with self.lock:
             self._flush(0)
             self.works = None
+        if self.ledger is not None:
+            self.ledger.close()
 
     def _flush(self, age: float) -> None:
         now = self.clock()
@@ -454,6 +468,8 @@ class Audit:
             separators=(",", ":"),
         )
         self.prev = chained(line.encode())
+        if self.ledger is not None:
+            self.ledger.submit(self.id, line, now)
         for sink in self.sinks:
             try:
                 sink(line, now)
@@ -533,6 +549,12 @@ class Ledger:
         self.log = log
         self.month: str | None = None
         self.fd: int | None = None
+        self.lock = threading.Lock()
+        self.queue: queue.SimpleQueue[Pending | None] = queue.SimpleQueue()
+        self.writer: threading.Thread | None = None
+        self.closed = False
+        self.through = 0
+        self.waiting: list[tuple[int, Future[None]]] = []
 
     def last(self) -> Last:
         for _, path in reversed(kept(self.directory)):
@@ -557,18 +579,68 @@ class Ledger:
             "a record that was not written whole"
         )
 
-    def append(self, line: str, at: float) -> None:
-        month = _month(at)
+    def submit(self, id: int, line: str, at: float) -> None:
+        with self.lock:
+            if not self.closed:
+                if self.writer is None:
+                    self.writer = threading.Thread(
+                        target=self._run, name="audit-file", daemon=True
+                    )
+                    self.writer.start()
+                self.queue.put((id, line, at))
+                return
+        if self.writer is not None:
+            self.writer.join()
+        self._take([(id, line, at)])
+
+    def settled(self, id: int) -> Future[None]:
+        future: Future[None] = Future()
+        with self.lock:
+            if id > self.through:
+                self.waiting.append((id, future))
+                return future
+        future.set_result(None)
+        return future
+
+    def _run(self) -> None:
+        while True:
+            batch = [self.queue.get()]
+            while not self.queue.empty():
+                batch.append(self.queue.get())
+            pending = [item for item in batch if item is not None]
+            if pending:
+                self._take(pending)
+            if None in batch:
+                return
+
+    def _take(self, pending: list[Pending]) -> None:
+        try:
+            for month, lines in itertools.groupby(pending, lambda p: _month(p[2])):
+                self._append(month, b"".join(f"{p[1]}\n".encode() for p in lines))
+        except OSError as e:
+            self.log(
+                f"audit records {pending[0][0]} to {pending[-1][0]}"
+                f" were not written: {e}"
+            )
+        with self.lock:
+            self.through = pending[-1][0]
+            ready = [future for id, future in self.waiting if id <= self.through]
+            self.waiting = [(id, f) for id, f in self.waiting if id > self.through]
+        for future in ready:
+            if future.set_running_or_notify_cancel():
+                future.set_result(None)
+
+    def _append(self, month: str, data: bytes) -> None:
         if month != self.month:
             path = self.directory / f"metadata-{month}.jsonl"
             new = not path.exists()
             fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            self.close()
+            self._close_file()
             self.fd, self.month = fd, month
             if new:
                 self._expire(month)
         assert self.fd is not None
-        os.write(self.fd, (line + "\n").encode())
+        os.write(self.fd, data)
         os.fsync(self.fd)
 
     def _expire(self, month: str) -> None:
@@ -577,6 +649,15 @@ class Ledger:
                 path.unlink(missing_ok=True)
 
     def close(self) -> None:
+        with self.lock:
+            self.closed = True
+            if self.writer is not None:
+                self.queue.put(None)
+        if self.writer is not None:
+            self.writer.join()
+        self._close_file()
+
+    def _close_file(self) -> None:
         if self.fd is not None:
             os.close(self.fd)
             self.fd, self.month = None, None

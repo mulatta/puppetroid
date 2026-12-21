@@ -55,10 +55,11 @@ class Recorded:
             journal.send(line, time)
             drain()
 
-        self.audit.sinks = [ledger.append, sent, self.sink]
-        self.audit.directory = directory / "audit"
+        self.audit.sinks = [sent, self.sink]
+        self.audit.ledger = ledger
 
         def written() -> bytes:
+            self.audit.settled(self.audit.last()[0]).result(5)
             drain()
             files = b"".join(p.read_bytes() for p in (directory / "audit").iterdir())
             return files + b"".join(received)

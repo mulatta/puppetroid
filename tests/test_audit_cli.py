@@ -49,9 +49,9 @@ class Audited(OwnerSocket):
         await sending
 
     def file(self) -> Path:
-        directory = self.recorded.audit.directory
-        assert directory is not None
-        [(_, path)] = kept(directory)
+        ledger = self.recorded.audit.ledger
+        assert ledger is not None
+        [(_, path)] = kept(ledger.directory)
         return path
 
 

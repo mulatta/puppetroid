@@ -2320,12 +2320,16 @@ that a hash matches only records since that start.
 
 The owner writes each record before it answers the request, so an answer that
 a caller saw always has its record. The adb commands run in threads, so the
-owner numbers, chains and writes one record at a time. It writes the record to
-two places:
+owner numbers and chains one record at a time. It writes the record to two
+places:
 
 - `/var/lib/puppetroid/audit/metadata-YYYY-MM.jsonl`, by the month of
-  `time` in UTC. Only the owner's user can read it. The owner calls `fsync`
-  after each record. The first record of a month deletes the files of months
+  `time` in UTC. Only the owner's user can read it. One thread writes the
+  file. It appends the records that wait for it, in the order of their ids,
+  with one write, and then calls `fsync` once. The answer to a request waits
+  until that thread has written the request's record. The owner's event loop
+  does not wait for the disk, so the record of one adapter does not delay
+  the op of another. The first record of a month deletes the files of months
   more than three months before it, so in December the files of September to
   December remain. `prev` links the first record of a month to the last one
   of the month before.
