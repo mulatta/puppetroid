@@ -237,6 +237,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `apps.<pkg>.apk` | The APK to install. Its versionCode is a floor: an installed version that is equal or newer satisfies it. For an `installed` app without `apk`, puppetroid checks that the app is present and never installs it. An `apk` without a `state` fails evaluation and parsing |
 | `apps.<pkg>.permissions.<perm>` | `grant` or `deny`. puppetroid leaves undeclared permissions alone. A granted install-time permission satisfies `grant`. A declaration that would change an install-time permission, or that names a permission the package does not request, gets the finding `NOT_RUNTIME`. When the package is not on the phone and this run does not install it, `deny` needs nothing and `grant` gets the finding `NO_PACKAGE` |
 | `apps.<pkg>.appops.uid.<OP>`, `apps.<pkg>.appops.package.<OP>` | App op modes. The UID scope and the package scope are declared apart. `<OP>` is the name that `cmd appops get` prints, such as `RUN_IN_BACKGROUND`, not the `android:` form. When the package is not on the phone and this run does not install it, `ignore`, `deny`, and `default` need nothing, and `allow` and `foreground` get the finding `NO_PACKAGE`. An op that `cmd appops get` cannot read gets `COMMAND_FAILED`, and the rest of the run goes on |
+| `apps.<pkg>.popups.<name>` | A popup the app is known to show, with `when`, a node that the popup shows, and `tap`, the node that closes it. Each is one step of a selector: `text`, `desc`, `res_id`, `class`, and `index`. The owner searches both in the app's package. See [Known popups](#known-popups). An adapter that sets it in `requires` fails evaluation and parsing, because a rule taps on the device for every writer |
 | `apps.<pkg>.notifications` | `true` lets adapters receive the app's notifications. `false` is the default. One app with `true` makes the owner install the [companion](#the-companion) and allow it as a notification listener |
 | `settings.<ns>.<key>` | A string value. `ns` is one of `global`, `secure`, or `system`. `global.zen_mode` fails evaluation and parsing, because it never converges. Declare `dnd` instead. See [Types](#types) |
 | `inputMethod` | The component name of the default input method |
@@ -1348,7 +1349,7 @@ A write has one of three outcomes, the same three as a reply:
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
 | `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
-| `stale` | A write with `seen` met a device on which another write ran since that version. `version` is the current one |
+| `stale` | A write with `seen` met a device on which another write ran since that version, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
@@ -1470,8 +1471,9 @@ turn. The server therefore still runs only while a party holds the turn.
 
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
-each `device.shell`, each return to `idleScreen` after a lease, and each
-write with `seen`. A read moves nothing. `screen.read`, `screen.wait`,
+each `device.shell`, each return to `idleScreen` after a lease, each
+[known popup](#known-popups) that the owner closes, and each write with
+`seen`. A read moves nothing. `screen.read`, `screen.wait`,
 `screen.info` and `screen.toast` return the count as `version`, read while the op holds the turn. The count
 starts at a random number each time the owner starts, so a version from an
 earlier owner does not match. The count is the owner's: a change that the
@@ -1490,6 +1492,30 @@ and only outside a lease; the CLI gets
 lease gets `an op inside a lease takes no seen`. A write with neither a lease
 nor `seen` gets `this op needs lease.open first`, as before. The record of
 the op keeps `seen` as given.
+
+### Known popups
+
+Some apps show a dialog of their own on a screen that a script or an agent
+expects, such as a notice with a button that closes it. A device declares
+these under `apps.<pkg>.popups.<name>`, each with a `when` and a `tap`.
+
+Before each write of a lease, and each write with `seen`, the owner asks
+the server's `exist` for the `when` of each rule of the device, searched in
+the rule's package in the window in front. At the first match it taps the
+rule's `tap` the way `input.tap` taps a selector, waits for idle with the
+2 seconds of a tap, and asks again with the rules left, so each rule closes
+at most once before one write. Each tap moves the count and writes a
+`popup` record with the rule's name. Then the write runs and finds its node
+on the screen that the popup covered. A write with `seen` does not run: the
+count moved, so the owner answers `stale` with the rule's name in `popup`,
+and the caller reads the screen again.
+
+A device without rules asks the phone nothing more. Reads close nothing,
+and a person who uses the phone is never in a lease, so a rule acts only
+for a lease or a `screen` adapter. The server's watchers, which click on the
+phone when a lookup of its own fails, stay unused: the owner's writes never
+fail a lookup on the server, and the watchers' clicks would happen outside
+the turn, the audit and the count.
 
 ### Media of a message
 
@@ -2319,7 +2345,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, or `adb` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, or `adb` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
@@ -2331,6 +2357,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
+| `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 
 The fields of an `op` record:

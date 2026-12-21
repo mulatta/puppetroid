@@ -332,6 +332,65 @@ let
     };
   };
 
+  popupStep = types.submodule {
+    options =
+      lib.genAttrs [ "text" "desc" "res_id" "class" ] (
+        field:
+        mkOption {
+          type = types.nullOr types.nonEmptyStr;
+          default = null;
+          description = "The node's `${field}`, as `screen.read` names it.";
+        }
+      )
+      // {
+        index = mkOption {
+          type = types.nullOr types.ints.unsigned;
+          default = null;
+          description = "Which match in document order, from 0.";
+        };
+      };
+  };
+
+  popupsModule = {
+    options.apps = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options.popups = mkOption {
+            type = types.attrsOf (
+              types.submodule {
+                options = {
+                  when = mkOption {
+                    type = popupStep;
+                    description = "A node that the popup shows, searched in the app.";
+                  };
+                  tap = mkOption {
+                    type = popupStep;
+                    description = "The node to tap that closes the popup, searched in the app.";
+                  };
+                };
+              }
+            );
+            default = { };
+            example = {
+              notice = {
+                when.text = "Do not show for 7 days";
+                tap.text = "Do not show for 7 days";
+              };
+            };
+            description = ''
+              Popups the app is known to show, by name. Before each write of
+              a lease or of a `screen` adapter, the owner taps the `tap` of
+              the first popup whose `when` is on the screen, records the
+              tap with the name, and moves the version. A write with
+              `seen` is then refused with `stale` and the name. An
+              adapter's `requires` cannot set it.
+            '';
+          };
+        }
+      );
+    };
+  };
+
   device = types.submoduleWith {
     modules = [
       deviceModule
@@ -339,6 +398,7 @@ let
       leaseModule
       mediaModule
       keepModule
+      popupsModule
     ];
   };
 
@@ -431,7 +491,16 @@ let
     version = 1;
     companion = if signsCompanion then signedCompanion else null;
     devices = lib.mapAttrs (
-      _: d: deviceJson d // { inherit (d) leaseTimeout media keepApps; }
+      _: d:
+      deviceJson d
+      // {
+        inherit (d) leaseTimeout media keepApps;
+        popups = lib.filterAttrs (_: p: p != { }) (
+          lib.mapAttrs (
+            _: app: lib.mapAttrs (_: lib.mapAttrs (_: step: lib.filterAttrs (_: v: v != null) step)) app.popups
+          ) d.apps
+        );
+      }
     ) cfg.devices;
     adapters = lib.mapAttrs (_: a: {
       inherit (a) device user;

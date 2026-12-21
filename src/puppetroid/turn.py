@@ -50,9 +50,10 @@ class Single:
 
 
 class Stale(Exception):
-    def __init__(self, version: int):
+    def __init__(self, version: int, popup: str | None = None):
         super().__init__(f"the screen changed since version {version}")
         self.version = version
+        self.popup = popup
 
 
 TIMED_OUT = "the lease timed out"

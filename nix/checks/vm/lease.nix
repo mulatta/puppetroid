@@ -94,6 +94,10 @@ testers.runNixOSTest {
         devices.phone = {
           serialFile = "/etc/puppetroid-test/serial-phone";
           settings.global.puppetroid_test = "declared";
+          apps.${testPackage}.popups.notice = {
+            when.text = "새 소식이 있습니다";
+            tap.text = "닫기";
+          };
         };
         adapters.test = {
           device = "phone";
@@ -386,6 +390,25 @@ testers.runNixOSTest {
         assert waited["time"] - tapped["time"] >= 1, (tapped, waited)
         wait_restored()
 
+    with subtest("a known popup closes before a write, which finds its node behind it, and the record names the rule"):
+        notice = {"text": "새 소식이 있습니다"}
+        behind = "공지 뒤"
+        adapter(
+            ["lease.open", {}, {}],
+            ["app.start", {"url": "puppetroid-test://notice", "package": "${testPackage}"}, done],
+            [*present(notice), met],
+            ["input.text", {"selector": text_field, "text": behind}, done],
+            ["input.tap", {"selector": send}, done],
+            [*present({**shown, "text": behind}), met],
+            ["screen.wait", {"selector": notice, "until": "absent", "timeout": 0}, met],
+        )
+        records = [json.loads(line) for line in ledger(machine)]
+        [closed] = [r for r in records if r["kind"] == "popup"]
+        assert (closed["device"], closed["app"], closed["popup"], closed["result"]) == ("phone", "${testPackage}", "notice", "done"), closed
+        written = [r for r in records if r.get("op") in ("input.text", "input.tap") and r["id"] > closed["id"]]
+        assert [(r["op"], r["result"]) for r in written[:2]] == [("input.text", "done"), ("input.tap", "done")], written
+        wait_restored()
+
     with subtest("a wait gives up at its timeout, a swipe scrolls, a key leaves the app, and no write runs after the lease"):
         end = {"text": "끝"}
         appeared, hidden, swiped, revealed, back, left, closed, late = in_app(
@@ -528,8 +551,8 @@ testers.runNixOSTest {
             later = [json.loads(line) for line in printed.splitlines() if line.startswith("{")]
             return Counter(answer["op"] for answer in answered + later)
 
-        typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글"]
-        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "adb"}, typed)
+        typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글", behind]
+        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "popup", "adb"}, typed)
 
     with subtest("each adb command of the owner has a record under its run, op or lease"):
         records = [json.loads(line) for line in ledger(machine)]

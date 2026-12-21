@@ -52,6 +52,18 @@ class Step:
 type Selector = tuple[Step, ...]
 
 
+class SelectorError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Popup:
+    app: str
+    name: str
+    when: Selector
+    tap: Selector
+
+
 @dataclass(frozen=True)
 class Node:
     text: str
@@ -175,6 +187,44 @@ def read_screen(call: Call) -> list[Node]:
     return parse_screen(
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
+
+
+def _named(value: Any, field: str) -> str:
+    if not isinstance(value, str):
+        raise SelectorError(f"{field} is not a str")
+    if not value:
+        raise SelectorError(f"{field} is empty")
+    return value
+
+
+def parse_selector(value: object, name: str) -> Selector:
+    fields = {attribute.field: attribute.name for attribute in ATTRIBUTES}
+    steps: list[Step] = []
+    while value is not None:
+        if not isinstance(value, dict):
+            raise SelectorError(f"{name} is not a selector")
+        given = {field: v for field, v in value.items() if v is not None}
+        unknown = given.keys() - fields.keys() - {"within", "index"}
+        if unknown:
+            raise SelectorError(f"{name} has no field {min(unknown)!r}")
+        if not given:
+            raise SelectorError(f"{name} names no field")
+        wanted: dict[str, Any] = {
+            fields[field]: _named(given[field], field)
+            for field in given.keys() & fields
+        }
+        if "index" in given:
+            index = given["index"]
+            if not isinstance(index, int) or isinstance(index, bool):
+                raise SelectorError("index is not a int")
+            if index < 0:
+                raise SelectorError("index is below 0")
+            wanted["index"] = index
+        steps.append(Step(**wanted))
+        value = given.get("within")
+    if not steps:
+        raise SelectorError(f"{name} is not a selector")
+    return tuple(reversed(steps))
 
 
 def _wanted(step: Step) -> list[tuple[Attribute, str]]:
@@ -397,6 +447,20 @@ def rest(call: Call, timeout: float) -> bool:
             return True
         left = deadline - time.monotonic()
     return False
+
+
+def shown(call: Call, popups: Sequence[Popup]) -> Popup | None:
+    for popup in popups:
+        if call("exist", [server_selector(popup.when)], CALL_TIMEOUT) is True:
+            return popup
+    return None
+
+
+def close_popup(call: Call, popup: Popup) -> Outcome:
+    outcome = tap(call, popup.tap, False)
+    if isinstance(outcome, Done):
+        call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
+    return outcome
 
 
 def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:

@@ -357,6 +357,16 @@ lease or for a `screen` adapter, never while a person uses the phone. A
 popup that stops a script leaves its screen in the record, so the
 operator can add a rule for it.
 
+- [x] Builds: `apps.<pkg>.popups.<name>` with a `when` and a `tap` on a
+      device, not in `requires`; the check before each write of a lease
+      and each write with `seen`; the `popup` record; `popup` in `stale`.
+      The rules are named in an attribute set, not a list, so the record
+      and `stale` can name one. Writes stopped dumping the window with
+      `objInfoOfAllInstances`, so the check asks the server's `exist` for
+      each `when` in the app's package instead of a dump, and a device
+      without rules asks nothing. After the tap the owner waits for idle,
+      so the write does not resolve its node while the popup fades out.
+      The `lease` check opens a notice in the test app and types behind it.
 - [ ] Measure: the tap by selector with `objInfoOfAllInstances` in place
       of the dump, on the same screen as above.
       Emulator, partial; the real phone measure follows. Every run below

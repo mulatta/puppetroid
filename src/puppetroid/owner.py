@@ -27,12 +27,32 @@ from typing import Any
 from . import credential
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
-from .audit import SCOPE, Audit, Journal, LeaseRecord, Ledger, RunRecord, Scope
+from .audit import (
+    SCOPE,
+    Audit,
+    Journal,
+    LeaseRecord,
+    Ledger,
+    PopupRecord,
+    RunRecord,
+    Scope,
+)
 from .companion import Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peers, label, resolve, uid_of
-from .phone import Launch, Unknown, View, open_url, start_app
+from .phone import (
+    Done,
+    Failed,
+    Launch,
+    Popup,
+    Unknown,
+    View,
+    close_popup,
+    open_url,
+    shown,
+    start_app,
+)
 from .reconcile import (
     CommandFailed,
     Outcome,
@@ -223,6 +243,7 @@ class Owner:
         self.devices: dict[str, Desired] = {}
         self.adapters: dict[str, Adapter] = {}
         self.lease_timeouts: dict[str, int] = {}
+        self.popups: dict[str, tuple[Popup, ...]] = {}
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
         self.connected: set[str] = set()
@@ -254,6 +275,7 @@ class Owner:
         self.adapters = config.adapters
         self.peers = peers
         self.lease_timeouts = config.lease_timeouts
+        self.popups = config.popups
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():
@@ -472,6 +494,7 @@ class Owner:
         work: Callable[[Uiautomator], T],
         writes: bool,
         check: Callable[[], None],
+        seen: bool = False,
     ) -> tuple[T, int]:
         turn = self.turns[name]
         server = self.servers[name]
@@ -485,9 +508,13 @@ class Owner:
             check()
         turn.server_may_run()
         connection = turn.connection
-        if writes:
-            turn.version += 1
         try:
+            if writes:
+                closed = await self._close_popups(name, server)
+                if closed is not None and seen:
+                    turn.server_started(connection)
+                    raise Stale(turn.version, closed.name)
+                turn.version += 1
             result = await self._write(work, server)
         except MethodFailed:
             turn.server_started(connection)
@@ -495,6 +522,27 @@ class Owner:
         if not isinstance(result, Unknown):
             turn.server_started(connection)
         return result, turn.version
+
+    async def _close_popups(self, name: str, server: Uiautomator) -> Popup | None:
+        turn = self.turns[name]
+        left = list(self.popups.get(name, ()))
+        closed = None
+        while left:
+            popup = await self._write(shown, server.call, left)
+            if popup is None:
+                break
+            left.remove(popup)
+            started = time.monotonic()
+            turn.version += 1
+            outcome = await self._write(close_popup, server.call, popup)
+            ms = round((time.monotonic() - started) * 1000)
+            self.audit.record(
+                PopupRecord(name, popup.app, popup.name, _result(outcome), ms)
+            )
+            closed = popup
+            if not isinstance(outcome, Done):
+                break
+        return closed
 
     async def alone[T](
         self, name: str, work: Callable[[Uiautomator], T], seen: int | None
@@ -507,7 +555,9 @@ class Owner:
                 return
             try:
                 single.answer.set_result(
-                    await self._serve(name, work, seen is not None, lambda: None)
+                    await self._serve(
+                        name, work, seen is not None, lambda: None, seen is not None
+                    )
                 )
             except BaseException as e:
                 single.answer.set_exception(e)
@@ -765,6 +815,16 @@ class Owner:
         while self.tasks:
             await asyncio.gather(*self.tasks)
             await asyncio.sleep(0)
+
+
+def _result(outcome: Done | Failed | Unknown) -> str:
+    match outcome:
+        case Done():
+            return "done"
+        case Failed(reason):
+            return f"failed: {reason}"
+        case Unknown():
+            return "unknown"
 
 
 def notify(message: str) -> None:

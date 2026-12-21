@@ -373,6 +373,40 @@ assert lib.assertMsg (fails (machine {
     requires.keepApps = [ "com.example.maps" ];
   };
 })) "an adapter's requires sets keepApps";
+assert expect "the popups that a device knows"
+  {
+    plain = (json plain).devices.phone1.popups;
+    known =
+      (json (machine {
+        devices.phone1.apps."com.example.shop".popups.notice = {
+          when.text = "Do not show again";
+          tap = {
+            res_id = "com.example.shop:id/close";
+            index = 0;
+          };
+        };
+      })).devices.phone1.popups;
+  }
+  {
+    plain = { };
+    known."com.example.shop".notice = {
+      when.text = "Do not show again";
+      tap = {
+        res_id = "com.example.shop:id/close";
+        index = 0;
+      };
+    };
+  };
+assert lib.assertMsg (fails (machine {
+  adapters.messenger = {
+    device = "phone1";
+    user = "puppetroid-messenger";
+    requires.apps."com.example.shop".popups.notice = {
+      when.text = "Do not show again";
+      tap.text = "Close";
+    };
+  };
+})) "an adapter's requires sets popups";
 assert expect "an APK without a state" (failed (machine {
   devices.phone1.apps."com.example.listed".apk = ./module-eval.nix;
 })) [ "puppetroid.devices.phone1.apps.com.example.listed.apk: an APK needs a state." ];
