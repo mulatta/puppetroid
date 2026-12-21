@@ -194,6 +194,34 @@ asks for; none is built.
   that service. A credential must not go through `input.text`, which the
   audit records, as the unlock with a password must not.
 
+- **A run of one flow outlived its lease.** A script that searched, opened
+  a booking, picked a day, a time and a menu, scrolling to each, took 58
+  seconds and lost its lease of 60 seconds before the last tap. Each
+  screen change spends up to 2 seconds in `waitForIdle` and each search
+  below the fold a few swipes, so flows in real apps are longer than the
+  default `leaseTimeout`. This is the Open item on how long a run may hold
+  the turn.
+- **A tap on the wrong screen can open a login.** A tap meant for a search
+  field, on a tab where that field leads elsewhere, opened the service's
+  account chooser. The run backed out with the back key. A write checks the
+  app and window in front, as R4's Open list asks for taps by point.
+- **`puppetroid shell` waits for standard input.** With a command after
+  `--` and an input that stays open, as in an agent's tool or a pipe that
+  never closes, the shell waited more than two minutes for input that
+  never came. With `</dev/null` it ran at once. The shell reads standard
+  input only when it is asked to, such as with `-`.
+- **A link opens only through the shell.** A shared map link arrived by
+  KakaoTalk. Tapping it in the chat would have opened the chat and cleared
+  its notifications, which the KakaoTalk adapter reads, so the run opened
+  the link with `am start -a android.intent.action.VIEW` through
+  `device.shell`. `app.start` with `url`, in the table above, is the op
+  for this, and an MCP agent, which cannot reach `device.shell`, needs it.
+- **Emoji arrive broken.** A place name with an emoji read back as U+FFFD.
+  Whether the server's dump or the owner's parse breaks it is not checked.
+- **A link is not always what the request names.** A link sent as "an
+  address" opened a saved list of places. An agent reads what a link opened
+  before it picks the action, here "save the list".
+
 ### The server's own methods
 
 The owner calls six of the server's methods: `dumpWindowHierarchy`,
