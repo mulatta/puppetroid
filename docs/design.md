@@ -1118,6 +1118,12 @@ command.
   operator typed it. Its `adb` record holds only the command, such as
   `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
   so the script is recorded once.
+- A secret never goes through `puppetroid shell`. The audit file and the
+  journal keep `argv` and `stdin` in clear, and the journal's copy leaves
+  the host. A screen unlock that needs a password is planned as a path of
+  its own, which reads the password on standard input and records only its
+  keyed hash. See the [Open](control-plan.md#open) list of the control
+  plan. Until it lands, a person unlocks the phone by hand.
 
 ### A lease of the CLI
 

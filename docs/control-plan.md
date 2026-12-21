@@ -224,6 +224,11 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   the acknowledgements of the feed, and by its `requires`, which picks the
   packages, and an operator has neither.
 - Whether `run` scripts are Python only. They are Python today.
+- A screen unlock that needs a password. `device.shell` records its `argv`
+  and `stdin` in clear, so a password must not go through
+  `puppetroid shell`. The planned path reads the password on standard
+  input, enters it on the phone, and records only its keyed hash. Until it
+  lands, a person unlocks the phone by hand.
 - How long a run may hold the turn. Its lease lasts the device's
   `leaseTimeout`, 60 seconds by default, and a script that takes longer
   loses the lease midway.
