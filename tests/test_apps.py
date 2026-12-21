@@ -123,6 +123,67 @@ class ParseConfig(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self._device({"unlistedApps": "report"})
 
+    def test_reads_names_and_prefixes_to_keep(self):
+        desired = self._device(
+            {"unlistedApps": "remove", "keepApps": ["com.example.maps", "com.ex_1.*"]}
+        )
+        self.assertEqual(
+            desired.keep_apps,
+            {AppPattern("com.example.maps"), AppPattern("com.ex_1.*")},
+        )
+        self.assertEqual(self._device({}).keep_apps, frozenset())
+
+    def test_rejects_a_pattern_other_than_a_name_or_a_prefix(self):
+        for pattern in (
+            "*",
+            ".*",
+            "com.example.shop*",
+            "com.*.shop",
+            "*.shop",
+            "com.example.**",
+            "com.example.",
+            "com..shop",
+            "1com.example",
+            "com.example.[ab]",
+            "",
+            7,
+        ):
+            with (
+                self.subTest(pattern=pattern),
+                self.assertRaisesRegex(ConfigError, r"keepApps\[0\]"),
+            ):
+                self._device({"unlistedApps": "remove", "keepApps": [pattern]})
+        with self.assertRaisesRegex(ConfigError, "keepApps: expected a list"):
+            self._device({"unlistedApps": "remove", "keepApps": "com.example.*"})
+
+    def test_rejects_patterns_that_keep_apps_unlisted_apps_keep_anyway(self):
+        for device in (
+            {"keepApps": ["com.example.maps"]},
+            {"unlistedApps": "keep", "keepApps": ["com.example.maps"]},
+        ):
+            with (
+                self.subTest(device=device),
+                self.assertRaisesRegex(ConfigError, "unlistedApps"),
+            ):
+                self._device(device)
+        self.assertEqual(self._device({"keepApps": []}).keep_apps, frozenset())
+
+    def test_an_adapter_cannot_require_patterns_to_keep(self):
+        with self.assertRaises(ConfigError):
+            parse_config(
+                {
+                    "version": 1,
+                    "devices": {"p": {"unlistedApps": "remove"}},
+                    "adapters": {
+                        "a": {
+                            "device": "p",
+                            "user": "a",
+                            "requires": {"keepApps": ["com.example.maps"]},
+                        }
+                    },
+                }
+            )
+
 
 class Diff(unittest.TestCase):
     def test_installs_absent_app_with_apk(self):
