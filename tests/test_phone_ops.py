@@ -8,6 +8,8 @@ from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
 DELETE = {"text": "지우기"}
 SECOND_ROW = {"desc": "둘째 줄"}
 FIELD = {"class": "android.widget.EditText"}
+LIST = {"class": "android.widget.FrameLayout"}
+TOFU = {"text": "두부"}
 OPS: dict[str, dict[str, Any]] = {
     "app.start": {"package": PACKAGE},
     "screen.read": {},
@@ -246,6 +248,45 @@ class Writes(Ops):
                 self.assertEqual(await adapter.call(op, **args), {"outcome": "done"})
                 if call is not None:
                     self.assertEqual(self.phone.calls, [call])
+
+
+class Scrolls(Ops):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.phone.answers["scrollTo"] = True
+
+    async def test_a_scroll_names_the_container_and_the_target_to_the_server(self):
+        adapter = await self.leased()
+        result = await adapter.call("screen.scroll", container=LIST, target=TOFU)
+        self.assertEqual(result, {"outcome": "done", "found": True})
+        container = server_selector((Step(class_name=LIST["class"]),))
+        target = server_selector((Step(text=TOFU["text"]),))
+        self.assertEqual(self.writes(), [("scrollTo", [container, target, True])])
+
+    async def test_a_scroll_that_ends_without_the_target_says_so(self):
+        adapter = await self.leased()
+        self.phone.answers["scrollTo"] = False
+        result = await adapter.call("screen.scroll", container=LIST, target=TOFU)
+        self.assertEqual(result, {"outcome": "done", "found": False})
+
+    async def test_a_container_that_is_missing_or_ambiguous_scrolls_nothing(self):
+        adapter = await self.leased()
+        missing = await adapter.call(
+            "screen.scroll", container={"class": "android.widget.ListView"}, target=TOFU
+        )
+        self.assertEqual(missing, {"outcome": "failed", "reason": "no_match"})
+        rows = await adapter.call(
+            "screen.scroll", container={"res_id": f"{PACKAGE}:id/row"}, target=TOFU
+        )
+        self.assertEqual((rows["outcome"], rows["reason"]), ("failed", "ambiguous"))
+        self.assertEqual(len(rows["nodes"]), 2)
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_scroll_needs_a_lease(self):
+        adapter = await self.adapter()
+        error = await self.error(adapter, "screen.scroll", container=LIST, target=TOFU)
+        self.assertIn("lease.open", error)
+        self.assertEqual(self.phone.calls, [])
 
 
 class Reads(Ops):

@@ -130,6 +130,19 @@ class Write(Seen):
                     await agent.call(op, **args, seen=seen), {"outcome": "done"}
                 )
 
+    async def test_a_scroll_takes_seen_and_moves_the_count(self):
+        agent = await self.agent()
+        self.phone.answers["scrollTo"] = True
+        seen = await self.version(agent)
+        scrolled = await agent.call(
+            "screen.scroll",
+            container={"class": "android.widget.FrameLayout"},
+            target=ROW,
+            seen=seen,
+        )
+        self.assertEqual(scrolled, {"outcome": "done", "found": True})
+        self.assertEqual(await self.version(agent), seen + 1)
+
     async def test_a_write_after_another_writers_op_is_stale_and_touches_nothing(self):
         agent = await self.agent()
         seen = await self.version(agent)

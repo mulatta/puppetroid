@@ -30,7 +30,17 @@ LINES = [
     'EditText resourceId="org.example.notes:id/new_item" clickable long-clickable',
 ]
 ROW = {"text": "우유"}
-TOOLS = {"app_start", "press", "click", "long_click", "set_text", "wait", "nodes"}
+TOOLS = {
+    "app_start",
+    "press",
+    "click",
+    "long_click",
+    "set_text",
+    "wait",
+    "nodes",
+    "scroll",
+}
+LIST = {"className": "android.widget.FrameLayout"}
 
 
 class Served(Seen):
@@ -236,6 +246,33 @@ class Tools(Served):
         error, text = await self.tool("click", text="지우기")
         self.assertTrue(error)
         self.assertIn("ambiguous", text)
+        self.assertEqual(self.clicks(), [])
+
+    async def test_scroll_says_whether_the_node_came_into_view(self):
+        self.phone.answers["scrollTo"] = True
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool("scroll", container=LIST, text="두부"), (False, "in view")
+        )
+        self.phone.answers["scrollTo"] = False
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool("scroll", container=LIST, text="없는 줄"),
+            (False, "not in view"),
+        )
+        scrolls = [r for r in self.recorded.records("op") if r["op"] == "screen.scroll"]
+        self.assertEqual(len(scrolls), 2)
+        self.assertTrue(all("seen" in r["args"] for r in scrolls))
+
+    async def test_a_scroll_is_a_write_and_asks_for_a_read_before_and_after(self):
+        self.phone.answers["scrollTo"] = True
+        error, text = await self.tool("scroll", container=LIST, text="두부")
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        await self.tool("nodes")
+        await self.tool("scroll", container=LIST, text="두부")
+        error, _ = await self.tool("click", **ROW)
+        self.assertTrue(error)
         self.assertEqual(self.clicks(), [])
 
     async def test_a_selector_key_the_ops_lack_is_refused_before_any_op(self):

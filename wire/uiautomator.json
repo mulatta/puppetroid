@@ -26,6 +26,11 @@
       "method": "swipe",
       "params": ["integer", "integer", "integer", "integer", "integer"],
       "result": "boolean"
+    },
+    {
+      "method": "scrollTo",
+      "params": ["selector", "selector", "boolean"],
+      "result": "boolean"
     }
   ],
   "selector": {

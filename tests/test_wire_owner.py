@@ -45,6 +45,7 @@ SCREEN = (
     "app.start",
     "screen.read",
     "screen.wait",
+    "screen.scroll",
     "input.tap",
     "input.text",
     "input.key",
@@ -102,6 +103,7 @@ CLAIMED: dict[str, str] = {
     "calls": "calls",
 }
 ROW = {"text": "우유"}
+LIST = {"class": "android.widget.FrameLayout"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "hello": [{"adapter": "plain", "protocol": 1}],
     "device.wait_ready": [{}],
@@ -127,6 +129,10 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "app.start": [{"package": PACKAGE}, {"package": PACKAGE, "seen": 0}],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
     "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
+    "screen.scroll": [
+        {"container": LIST, "target": ROW},
+        {"container": LIST, "target": ROW, "seen": 0},
+    ],
     "input.tap": [
         {"x": 1, "y": 2, "long": False},
         {"selector": ROW},
@@ -237,6 +243,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "setText": True,
             "pressKeyCode": True,
             "swipe": True,
+            "scrollTo": True,
         }
         self.recorded = Recorded()
         self.recorded.to_real_sinks(self)

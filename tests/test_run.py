@@ -108,6 +108,31 @@ class Sources(Run):
         self.assertEqual(ran.stderr, "puppetroid: device 'tablet' is not declared\n")
 
 
+class Scroll(Run):
+    async def test_scroll_to_says_whether_the_target_came_into_view(self):
+        script = (
+            'print(d(className="android.widget.FrameLayout").scroll.to(text="두부"))'
+        )
+        for answer in (True, False):
+            with self.subTest(answer=answer):
+                self.phone.answers["scrollTo"] = answer
+                ran = await self.run_cli("-c", script)
+                self.assertEqual(
+                    (ran.returncode, ran.stdout, ran.stderr), (0, f"{answer}\n", "")
+                )
+        self.assertEqual(
+            self.ops(),
+            [("screen.scroll", "done"), ("lease.close", "ok")] * 2,
+        )
+
+    async def test_a_scroll_in_a_container_that_is_missing_stops_the_run(self):
+        ran = await self.run_cli(
+            "-c", 'd(className="android.widget.ListView").scroll.to(text="두부")'
+        )
+        self.assertEqual(ran.returncode, cli.ERROR)
+        self.assertIn("screen.scroll failed: no_match", ran.stderr)
+
+
 class Failures(Run):
     async def test_a_function_that_fails_stops_the_run_and_closes_its_lease(self):
         ran = await self.run_cli(stdin=FAILING.encode())

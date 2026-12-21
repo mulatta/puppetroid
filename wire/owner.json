@@ -126,6 +126,15 @@
         "timeout": { "kind": "integer", "audit": "plain" }
       }
     },
+    "screen.scroll": {
+      "peers": ["screen", "cli"],
+      "turn": "lease or seen",
+      "args": {
+        "container": { "kind": "selector", "audit": "selector" },
+        "target": { "kind": "selector", "audit": "selector" },
+        "seen": { "kind": "integer", "audit": "plain" }
+      }
+    },
     "input.tap": {
       "peers": ["screen", "cli"],
       "turn": "lease or seen",

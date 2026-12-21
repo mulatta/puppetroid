@@ -156,6 +156,7 @@ class Owner(unittest.TestCase):
             phone.swipe(call, Point(1, 2), Point(3, 4), 100),
         ]
         self.assertEqual(outcomes, [phone.Done()] * len(outcomes))
+        self.assertEqual(phone.scroll(call, FIELD[:1], FIELD[1:]), phone.Scrolled(True))
         self.assertEqual(len(phone.read(call, None, every=True)), 2)
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
