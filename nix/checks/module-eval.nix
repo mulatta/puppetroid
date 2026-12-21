@@ -85,6 +85,28 @@ let
 
   unit = served.systemd.services.puppetroid-invented;
 
+  mcp =
+    settings:
+    machine {
+      adapters.agent = {
+        device = "phone1";
+        mcp = lib.mkMerge [
+          {
+            enable = true;
+            clients.first.tokenHash = hash "0";
+          }
+          settings
+        ];
+      };
+    };
+
+  driven = mcp {
+    listen = "10.0.0.1:7442";
+    clients.second.tokenHash = hash "1";
+  };
+
+  driver = driven.systemd.services.puppetroid-agent;
+
   renamed = machine {
     adapters.invented = {
       device = "phone1";
@@ -437,6 +459,73 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
     ]
     [
       "puppetroid.adapters.invented.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start."
+    ]
+  ];
+assert expect "an MCP adapter's user and its screen"
+  {
+    inherit (driven.users.users.puppetroid-agent) isSystemUser group;
+    adapters = lib.elem "puppetroid-agent" driven.users.groups.puppetroid-adapters.members;
+    inherit ((json driven).adapters.agent.requires) screen;
+  }
+  {
+    isSystemUser = true;
+    group = "puppetroid-agent";
+    adapters = true;
+    screen = true;
+  };
+assert expect "an MCP adapter's unit"
+  {
+    inherit (driver) requires;
+    after = lib.elem "puppetroid.service" driver.after;
+    inherit (driver.serviceConfig) ExecStart User Group;
+  }
+  {
+    requires = [ "puppetroid.service" ];
+    after = true;
+    ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+      (lib.getExe driven.puppetroid.package)
+      "adapter-mcp"
+      "agent"
+      "--listen"
+      "10.0.0.1:7442"
+      "--client"
+      "first=${hash "0"}"
+      "--client"
+      "second=${hash "1"}"
+    ];
+    User = "puppetroid-agent";
+    Group = "puppetroid-agent";
+  };
+assert expect "an MCP adapter with an empty, a bad, or a shared client, or beside chat"
+  (map failed [
+    (mcp { clients = lib.mkForce { }; })
+    (mcp { clients.Second.tokenHash = hash "1"; })
+    (mcp { clients.second.tokenHash = hash "0"; })
+    (machine {
+      adapters.agent = {
+        device = "phone1";
+        package = invented;
+        mcp = {
+          enable = true;
+          clients.first.tokenHash = hash "0";
+        };
+        chat = {
+          enable = true;
+          clients.first.tokenHash = hash "1";
+        };
+      };
+    })
+  ])
+  [
+    [ "puppetroid.adapters.agent.mcp.clients is empty, so the adapter would not start." ]
+    [
+      "A name in puppetroid.adapters.agent.mcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
+    ]
+    [
+      "Two clients in puppetroid.adapters.agent.mcp.clients have the same tokenHash, so a token would not name one client."
+    ]
+    [
+      "puppetroid.adapters.agent: mcp and chat each run the service puppetroid-agent, so enable one of them."
     ]
   ];
 assert expect "an adapter that still sets conversation"
