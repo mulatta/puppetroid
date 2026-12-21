@@ -166,6 +166,10 @@
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
           };
+          mcp = (androidPkgsFor system).callPackage ./nix/checks/vm/mcp.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
+          };
           lease = (androidPkgsFor system).callPackage ./nix/checks/vm/lease.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid puppetroid-adapter;

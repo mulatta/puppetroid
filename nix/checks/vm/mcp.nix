@@ -1,0 +1,271 @@
+{
+  testers,
+  runCommand,
+  android-tools,
+  androidenv,
+  writers,
+  module,
+  companion-test,
+  puppetroid-adapter,
+}:
+let
+  testPackage = "puppetroid.testapp";
+  token = "a-bearer-token-made-for-this-test";
+
+  sdk =
+    (androidenv.composeAndroidPackages {
+      platformVersions = [ "34" ];
+      includeEmulator = true;
+      includeSystemImages = true;
+      systemImageTypes = [ "default" ];
+      abiVersions = [ "x86_64" ];
+    }).androidsdk;
+
+  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
+    mkdir $out
+    HOME=$TMPDIR adb keygen $out/adbkey
+  '';
+
+  leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/lease-adapter.py
+  );
+
+  mcpClient = writers.writePython3Bin "mcp-client" {
+    libraries = ps: [ ps.mcp ];
+    doCheck = false;
+  } (builtins.readFile ./helpers/mcp-client.py);
+in
+testers.runNixOSTest {
+  name = "puppetroid-mcp";
+
+  nodes.machine =
+    { lib, pkgs, ... }:
+    {
+      imports = [ module ];
+
+      virtualisation = {
+        memorySize = 6144;
+        cores = 4;
+        diskSize = 8192;
+      };
+      boot.kernelModules = [
+        "kvm-amd"
+        "kvm-intel"
+      ];
+
+      puppetroid = {
+        enable = true;
+        interval = 3600;
+        adbKeyFile = "/etc/puppetroid-test/adbkey";
+        devices.phone.serialFile = "/etc/puppetroid-test/serial-phone";
+        adapters.agent = {
+          device = "phone";
+          requires.apps.${testPackage} = {
+            state = "installed";
+            apk = companion-test;
+          };
+          mcp = {
+            enable = true;
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+          };
+        };
+        adapters.test = {
+          device = "phone";
+          user = "test-adapter";
+          requires.screen = true;
+        };
+      };
+
+      users.users.test-adapter = {
+        isSystemUser = true;
+        group = "test-adapter";
+      };
+      users.groups.test-adapter = { };
+
+      # adb scans emulator ports only when its server starts.
+      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
+      systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
+
+      environment.etc = {
+        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
+        "puppetroid-test/serial-phone".text = "emulator-5554";
+      };
+
+      environment.systemPackages = [
+        pkgs.android-tools
+        leaseAdapter
+        mcpClient
+      ];
+
+      systemd.services.emulator = {
+        environment = {
+          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
+          ANDROID_USER_HOME = "/var/lib/emulator";
+          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
+        };
+        serviceConfig.StateDirectory = "emulator";
+        script = ''
+          mkdir -p $ANDROID_AVD_HOME/phone.avd
+          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
+          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/phone.avd
+          target=android-34
+          EOF
+          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.ramSize=2048
+          disk.dataPartition.size=2G
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          target=android-34
+          EOF
+          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
+        '';
+      };
+    };
+
+  testScript = ''
+    import shlex
+    import statistics
+
+    ${builtins.readFile ./helpers/audit-check.py}
+
+    url = "http://127.0.0.1:7442/mcp"
+    ids = "${testPackage}:id"
+    korean = "안녕하세요, 에이전트"
+    cut_in = "끼어든 글"
+    field = {"resourceId": f"{ids}/field"}
+    send = {"resourceId": f"{ids}/send"}
+    shown = {"resourceId": f"{ids}/shown"}
+
+    answered = []
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "set_text": "input.text", "click": "input.tap"}
+
+    def show(lines):
+        for line in lines:
+            print(json.dumps(line, ensure_ascii=False))
+        return lines
+
+    def agent(*steps):
+        output = machine.succeed(f"mcp-client {url} ${token} {shlex.quote(json.dumps(steps))}")
+        lines = show([json.loads(line) for line in output.splitlines()])
+        answered.extend(lines)
+        return lines
+
+    def start_agent(name, *steps):
+        machine.succeed(f"systemd-run --unit={name} -p StandardOutput=file:/run/{name}.jsonl mcp-client {url} ${token} {shlex.quote(json.dumps(steps))}")
+
+    def answers(name, count):
+        machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {count} ]", timeout=300)
+        lines = [json.loads(line) for line in machine.succeed(f"cat /run/{name}.jsonl").splitlines()]
+        assert len(lines) == count, lines
+        return lines
+
+    def adapter(user, name, *steps):
+        output = machine.succeed(f"runuser -u {user} -- lease-adapter {name} {shlex.quote(json.dumps(steps))}")
+        batch = show([json.loads(line) for line in output.splitlines()])
+        assert not [answer for answer in batch if answer["op"] == "unexpected"], batch
+        return batch
+
+    def records():
+        return [json.loads(line) for line in ledger(machine)]
+
+    def calls(peer):
+        return [r for r in records() if r["kind"] in ("op", "maintenance") and r["peer"] == peer and r["op"] != "hello"]
+
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("systemctl start emulator.service")
+    machine.wait_for_console_text("Boot completed", timeout=900)
+    machine.succeed("systemctl start puppetroid.service")
+    adapter("test-adapter", "test", ["device.wait_ready", {}])
+    machine.succeed("systemctl start puppetroid-agent.service")
+    machine.wait_for_open_port(7442)
+
+    with subtest("an MCP client lists the tools and reaches no shell"):
+        connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
+        assert connected["version"] == "2025-11-25", connected
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "press", "app_start"}, listed
+        assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
+        assert "device.shell" in shell["error"], shell
+        _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
+        assert refused == {"op": "device.shell", "time": refused["time"], "ok": False, "error": "device.shell is for the CLI only"}, refused
+        machine.fail("runuser -u puppetroid-agent -- puppetroid shell -- id")
+        refusals = [(r["kind"], r["op"], r["result"]) for r in calls("adapter:agent")]
+        assert refusals == [
+            ("maintenance", "device.shell", "error: device.shell is for the CLI only"),
+            ("maintenance", "device.shell", "error: this op needs hello first"),
+        ], refusals
+
+    with subtest("an agent reads, starts the test app, types Korean, taps send and waits for the text"):
+        before = len(calls("adapter:agent"))
+        _, unread, home, started, opened, typed, read, tapped, waited, bounded = agent(
+            ["click", send],
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["wait", {**send, "timeout": 20}],
+            ["set_text", {**field, "text": korean}],
+            ["nodes", {}],
+            ["click", send],
+            ["wait", {**shown, "text": korean, "timeout": 20}],
+            ["nodes", {"bounds": True}],
+        )
+        assert unread["isError"] and "nodes" in unread["text"], unread
+        assert not any(answer["isError"] for answer in (home, started, opened, typed, read, tapped, waited, bounded))
+        assert (started["text"], opened["text"], typed["text"], tapped["text"], waited["text"]) == ("done", "present", "done", "done", "present")
+        assert f'EditText text="{korean}" resourceId="{ids}/field"' in read["text"], read["text"]
+        assert f'Button text="보내기" resourceId="{ids}/send" clickable' in read["text"], read["text"]
+        assert all("[" not in line for line in read["text"].splitlines()), read["text"]
+        assert all(line.endswith("]") for line in bounded["text"].splitlines()), bounded["text"]
+        made = calls("adapter:agent")[before:]
+        assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "input.text", "screen.read", "input.tap", "screen.wait", "screen.read"], made
+        assert [made[i]["result"] for i in (1, 2, 3, 5, 6)] == ["done", "met", "done", "done", "met"], made
+        assert all(r["ref"].startswith("first:") for r in made) and len({r["ref"] for r in made}) == len(made), made
+        assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
+
+    with subtest("while the agent thinks, another adapter's lease opens and closes without waiting, and the agent reads again"):
+        start_agent(
+            "thinking",
+            ["nodes", {}],
+            ["sleep", 25],
+            ["click", send],
+            ["nodes", {}],
+            ["click", send],
+            ["wait", {**shown, "text": cut_in, "timeout": 20}],
+        )
+        _, read = answers("thinking", 2)
+        assert not read["isError"], read
+        machine.sleep(5)
+        _, opened, typed, closed = adapter(
+            "test-adapter",
+            "test",
+            ["lease.open", {"wait": 0}, {"timeout": 60}],
+            ["input.text", {"selector": {"res_id": f"{ids}/field"}, "text": cut_in}, {"outcome": "done"}],
+            ["lease.close", {}, {}],
+        )
+        thought = answers("thinking", 6)
+        answered.extend(show(thought))
+        _, _, stale, again, tapped, waited = thought
+        assert read["time"] < opened["time"] < closed["time"] < stale["time"], (read, opened, closed, stale)
+        assert stale["isError"] and "changed" in stale["text"] and "nodes" in stale["text"], stale
+        assert not again["isError"] and f'text="{cut_in}"' in again["text"], again
+        assert (tapped["isError"], tapped["text"], waited["text"]) == (False, "done", "present"), (tapped, waited)
+        taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
+        assert [r["result"] for r in taps[-2:]] == ["failed: stale", "done"], taps
+
+    with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
+        def reached(answer):
+            return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Read the screen with nodes first")
+
+        def ran():
+            return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
+
+        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in])
+        took = {}
+        for answer in answered:
+            if reached(answer) and not answer["isError"]:
+                took.setdefault(answer["step"], []).append(answer["took"])
+        print("tool call seconds: " + ", ".join(f"{step} median {statistics.median(t):.2f} of {len(t)}, slowest {max(t):.2f}" for step, t in sorted(took.items())))
+  '';
+}
