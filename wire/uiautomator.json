@@ -31,16 +31,7 @@
       "params": ["selector"],
       "result": "array"
     },
-    {
-      "method": "waitForExists",
-      "params": ["selector", "integer"],
-      "result": "boolean"
-    },
-    {
-      "method": "waitUntilGone",
-      "params": ["selector", "integer"],
-      "result": "boolean"
-    },
+    { "method": "exist", "params": ["selector"], "result": "boolean" },
     { "method": "pressKeyCode", "params": ["integer"], "result": "boolean" },
     {
       "method": "swipe",

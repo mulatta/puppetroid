@@ -36,6 +36,7 @@ LONG_TAP_MS = 1000
 STEP_MS = 5
 SETTLE_MS = 2000
 QUIET_MS = 1000
+POLL = 0.5
 
 
 @dataclass(frozen=True)
@@ -374,9 +375,14 @@ def last_toast(call: Call) -> str | None:
 
 
 def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited:
-    method = "waitForExists" if until is Until.PRESENT else "waitUntilGone"
-    params = [server_selector(selector), round(timeout * 1000)]
-    met = call(method, params, timeout + CALL_TIMEOUT) is True
+    deadline = time.monotonic() + timeout
+    while True:
+        found = call("exist", [server_selector(selector)], CALL_TIMEOUT) is True
+        met = found if until is Until.PRESENT else not found
+        left = deadline - time.monotonic()
+        if met or left <= 0:
+            break
+        time.sleep(min(POLL, left))
     if until is Until.ABSENT:
         return Waited(met, None)
     nodes = find(read_screen(call), selector) if met else []
