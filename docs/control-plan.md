@@ -136,7 +136,7 @@ shell. Each lands only when a script needs it.
 | `app.start` with `activity`, `url`, `stop` | `app_start`, `open_url` | today it takes a package only |
 | `app.stop` | `app_stop` | |
 | `app.current` | `app_current` | or the package in `screen.read` |
-| `screen.capture` | `screenshot` | an image: its audit rule is a hash and a size |
+| `screen.capture` | `screenshot` | planned in [R4](#r4-an-mcp-adapter), with its `version` |
 | more keys for `input.key` | `press` | today home, back and enter |
 | `screen.scroll` to a selector | `scroll.to` | |
 | contains and regex matches in selectors | `textContains`, `textMatches` | private in the audit like `text` |
@@ -176,8 +176,9 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   `seen` with the count, and refuses with `stale` and the current count when
   they differ. Otherwise it runs the op and gives the turn back. An op with
   neither a lease nor `seen` is refused as today.
-- **Who may.** Only an adapter whose `requires` names the screen calls a
-  write with `seen`. R2's `run` keeps its lease: a script runs its ops one
+- **Who may.** Only an adapter whose `requires` sets `screen`, the
+  capability of L5 in [claim-plan.md](claim-plan.md), calls a write with
+  `seen`. R2's `run` keeps its lease: a script runs its ops one
   after another without a model between them, and holds the turn for
   seconds, not for a conversation.
 
@@ -207,6 +208,48 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       leaves out a node that can be clicked and has no name, and this form
       keeps it. Bounds are an option of the tool, for a tap or a swipe by
       point.
+
+The next items come from DroidPod
+([github.com/HyunSeob/droidpod](https://github.com/HyunSeob/droidpod), MIT),
+an MCP server that runs as an app on the phone. Its `docs/tools.md` and
+`contract/mcp-tools.json` describe them. DroidPod returns the settled tree
+after every input unless `return_tree` is false, gives each node a
+`node_id` that is valid only for the latest tree, answers several matches
+with `ambiguous_selector` and `candidates[]`, and refuses a tap at the
+coordinates of an older screenshot with `stale_screenshot`. None of the
+items is built in puppetroid.
+
+- [ ] Builds: `then`, an optional argument of `app.start` and the
+      `input.*` ops. With `then: "read"`, the result holds, beside the
+      outcome, the screen after it comes to rest, in the form of
+      `screen.read`, with its `version`. The agent then needs no second
+      call to see what its tap did. Without `then`, the op answers as
+      today.
+- [x] Built for the phone ops: a selector that matches several nodes and
+      has no `index` fails the op with `ambiguous`, lists the matches as
+      `nodes`, and taps and types nothing. See
+      [Phone ops](design.md#phone-ops).
+- [ ] Builds: the MCP tool shows the candidates of `ambiguous` as lines of
+      the compact read, each with its node ID, so the agent picks one
+      without another read.
+- [ ] Builds: a node ID on each node of `screen.read`, and a node ID in
+      place of a selector on `input.tap` and `input.text`. An ID is valid
+      only for the `version` that the read returned. An op with the ID of
+      an older version is refused with `stale` and the current version.
+- [ ] Builds: `screen.capture` returns an image of the screen with its
+      `version`. `input.tap` by `x` and `y` carries that version as `seen`,
+      and the owner refuses it with `stale` when the screen changed since
+      the capture. This serves apps whose accessibility tree is incomplete,
+      such as a map, where no node names the place to tap. Only an adapter
+      with the `screen` capability of L5 in [claim-plan.md](claim-plan.md)
+      calls `screen.capture`. Its audit rule is the keyed hash of the image
+      and its size in bytes.
+- [ ] Unit: an op with `then: "read"` returns the screen after it, and
+      the `version` that a `screen.read` right after it returns. A tap by the node ID of an
+      older version, and a tap at the point of an older capture, are
+      refused with `stale` and touch nothing. `screen.capture` from an
+      adapter without `screen` is refused, and its record holds a hash and
+      a size and no image.
 - [ ] Unit: a write with a current `seen` runs; one after another writer's
       op is refused with `stale`; a write with `seen` waits while a lease
       holds the turn and runs after it; neither a lease nor `seen` is refused.
@@ -229,6 +272,13 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   `puppetroid shell`. The planned path reads the password on standard
   input, enters it on the phone, and records only its keyed hash. Until it
   lands, a person unlocks the phone by hand.
+- What "the screen changed" means for a node ID and a capture. The
+  `version` moves only for writes through the owner, and a change that the
+  phone makes on its own, such as a dialog, does not move it. DroidPod also
+  refuses a screenshot's coordinates after a change of the screen's size,
+  its orientation, the app in front, or the active window. Whether the
+  owner compares those at the op as well, and how a node ID finds its node
+  in a window that changed without a write, is not decided.
 - How long a run may hold the turn. Its lease lasts the device's
   `leaseTimeout`, 60 seconds by default, and a script that takes longer
   loses the lease midway.
