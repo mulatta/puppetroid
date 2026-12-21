@@ -88,6 +88,16 @@ FUNCTIONS: list[tuple[str, Callable[[Device], Any], tuple[str, dict[str, Any]]]]
         ("screen.wait", {"selector": ROW, "until": "present", "timeout": 0}),
     ),
     (
+        "wait_idle",
+        lambda d: d.wait_idle(timeout=2.5),
+        ("screen.wait", {"until": "idle", "timeout": 3}),
+    ),
+    (
+        "wait_idle for the default time",
+        lambda d: d.wait_idle(),
+        ("screen.wait", {"until": "idle", "timeout": 10}),
+    ),
+    (
         "element nodes",
         lambda d: d(text="우유").nodes(all=True),
         ("screen.read", {"within": ROW, "all": True}),
@@ -138,6 +148,12 @@ class Functions(unittest.TestCase):
                 self.assertIs(d(text="우유").exists(timeout=1), met)
                 self.assertIs(bool(d(text="우유").exists), met)
                 self.assertEqual(repr(d(text="우유").exists), str(met))
+
+    def test_wait_idle_says_whether_the_screen_came_to_rest(self):
+        for met in (True, False):
+            with self.subTest(met=met):
+                d = Device(Owner(**{"screen.wait": {"met": met, "version": 4}}))
+                self.assertIs(d.wait_idle(timeout=1), met)
 
     def test_the_matches_give_their_number_and_the_text_of_the_first(self):
         d = Device(Owner())

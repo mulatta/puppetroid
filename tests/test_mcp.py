@@ -37,6 +37,7 @@ TOOLS = {
     "long_click",
     "set_text",
     "wait",
+    "wait_idle",
     "nodes",
     "scroll",
     "info",
@@ -215,6 +216,22 @@ class Tools(Served):
         self.assertEqual({peer for _, peer, _ in ops}, {"adapter:agent"})
         self.assertEqual(
             [ref for _, _, ref in ops[1:]], [f"alice:{n}" for n in range(1, 10)]
+        )
+
+    async def test_wait_idle_says_whether_the_screen_came_to_rest_and_is_no_read(self):
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", **ROW), (False, "done"))
+        for changing, said in ((False, "at rest"), (True, "still changing")):
+            with self.subTest(changing=changing):
+                self.phone.answers["waitForWindowUpdate"] = changing
+                self.assertEqual(await self.tool("wait_idle", timeout=1), (False, said))
+        error, text = await self.tool("click", **ROW)
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        waits = [r for r in self.recorded.records() if r.get("op") == "screen.wait"]
+        self.assertEqual(
+            [(r["args"], r["result"]) for r in waits],
+            [({"until": "idle", "timeout": 1}, "ok")] * 2,
         )
 
     async def test_a_write_before_any_read_asks_for_one(self):

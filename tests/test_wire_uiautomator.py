@@ -51,6 +51,8 @@ def kind(value: Any) -> str:
             return "array"
         case dict():
             return "selector"
+        case None:
+            return "string"
     return "null"
 
 
@@ -166,6 +168,7 @@ class Owner(unittest.TestCase):
         self.assertEqual(len(phone.read(call, None, every=True)), 2)
         self.assertEqual(phone.window(call), phone.Window(1, 1, 1, SCREEN))
         self.assertEqual(phone.last_toast(call), SCREEN)
+        self.assertFalse(phone.rest(call, phone.QUIET_MS / 1000))
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
             {(r["jsonrpc"], r["id"]) for _, r in self.server.requests}, {("2.0", 1)}

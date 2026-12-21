@@ -3,8 +3,10 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from credentials import credentials
@@ -355,6 +357,57 @@ class Wait(unittest.TestCase):
             phone.wait(Screen(NOTES).call, self.title, Until.ABSENT, 0),
             Waited(False, None),
         )
+
+
+class Drawing:
+    def __init__(self, every: float, until: float):
+        began = time.monotonic()
+        self.changes = [began + every * n for n in range(1, round(until / every) + 1)]
+        self.calls: list[tuple[str, list[Any]]] = []
+
+    def call(self, method: str, params: list[Any], timeout: float) -> Any:
+        self.calls.append((method, params))
+        now = time.monotonic()
+        window = params[1] / 1000
+        coming = [at for at in self.changes if now < at <= now + window]
+        time.sleep((coming[0] if coming else now + window) - now)
+        return bool(coming)
+
+
+class Rest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(phone, "QUIET_MS", 50))
+
+    def timed(self, screen: Drawing, timeout: float) -> tuple[bool, float]:
+        began = time.monotonic()
+        rested = phone.rest(screen.call, timeout)
+        return rested, time.monotonic() - began
+
+    def test_a_screen_comes_to_rest_a_quiet_time_after_its_last_change(self):
+        screen = Drawing(every=0.02, until=0.2)
+        rested, took = self.timed(screen, 5)
+        self.assertTrue(rested)
+        self.assertGreaterEqual(took, 0.25)
+        self.assertLess(took, 1)
+        self.assertGreater(len(screen.calls), 1)
+        self.assertEqual(
+            screen.calls, [("waitForWindowUpdate", [None, 50])] * len(screen.calls)
+        )
+
+    def test_a_screen_at_rest_takes_one_quiet_time(self):
+        screen = Drawing(every=1, until=0)
+        self.assertTrue(self.timed(screen, 5)[0])
+        self.assertEqual(len(screen.calls), 1)
+
+    def test_a_screen_that_keeps_changing_is_not_at_rest_by_the_timeout(self):
+        rested, took = self.timed(Drawing(every=0.02, until=10), 0.3)
+        self.assertFalse(rested)
+        self.assertLess(took, 0.35)
+
+    def test_a_timeout_shorter_than_the_quiet_time_asks_the_server_nothing(self):
+        screen = Drawing(every=1, until=0)
+        self.assertFalse(phone.rest(screen.call, 0))
+        self.assertEqual(screen.calls, [])
 
 
 FAKE_ADB = """\

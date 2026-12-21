@@ -135,7 +135,10 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"package": PACKAGE, "seen": 0},
     ],
     "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
-    "screen.wait": [{"selector": ROW, "until": "present", "timeout": 0}],
+    "screen.wait": [
+        {"selector": ROW, "until": "present", "timeout": 0},
+        {"until": "idle", "timeout": 0},
+    ],
     "screen.info": [{}],
     "screen.toast": [{}],
     "screen.scroll": [

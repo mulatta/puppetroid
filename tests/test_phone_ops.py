@@ -105,6 +105,9 @@ class Refused(Ops):
             ("screen.wait", {"selector": DELETE, "until": "present", "timeout": -1}),
             ("screen.wait", {"selector": DELETE, "until": "present", "timeout": 6}),
             ("screen.wait", {"selector": DELETE, "timeout": 1}),
+            ("screen.wait", {"until": "idle"}),
+            ("screen.wait", {"until": "idle", "timeout": 6}),
+            ("screen.wait", {"selector": DELETE, "until": "idle", "timeout": 1}),
             ("input.tap", {}),
             ("input.tap", {"x": 1}),
             ("input.tap", {"x": 1.5, "y": 2}),
@@ -425,6 +428,20 @@ class Reads(Ops):
             (None, False),
         )
         self.assertEqual(self.writes(), [])
+
+    async def test_a_wait_until_idle_says_whether_the_screen_came_to_rest(self):
+        adapter = await self.leased(timeout=5)
+        version = (await adapter.call("screen.read"))["version"]
+        for changing, timeout, met in ((False, 5, True), (True, 1, False)):
+            with self.subTest(changing=changing):
+                self.phone.answers["waitForWindowUpdate"] = changing
+                self.assertEqual(
+                    await adapter.call("screen.wait", until="idle", timeout=timeout),
+                    {"met": met, "version": version},
+                )
+        self.assertEqual(
+            {method for method, _ in self.phone.calls}, {DUMP, "waitForWindowUpdate"}
+        )
 
     async def test_a_screen_that_fits_no_line_is_an_error_and_the_connection_stays(
         self,
