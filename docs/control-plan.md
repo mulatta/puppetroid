@@ -785,13 +785,25 @@ its session owns the device; puppetroid has split those layers.
       of the lines), with 71 refs and 0 of 99 visible names lost. The role
       and the ref of each node that acts now take 826 of those characters,
       and the names with their quotes 808.
-- [ ] Builds: refs that last. The adapter keeps, per agent, a table from a
+- [x] Builds: refs that last. The adapter keeps, per agent, a table from a
       ref to the identity of its node: class, `resourceId`, name and the path
       of its ancestors. A ref keeps its number while a later read shows the
       same identity, and a number is never given to another node. A write by
       ref sends that identity as a selector; the owner finds it on the phone
       and acts only on exactly one match, as with any selector, so "the
-      screen changed" needs no definition of its own.
+      screen changed" needs no definition of its own. The identity holds each
+      ancestor that has a text, a description or a resource ID, and the table
+      keeps the 4096 identities read last. A ref no longer falls back to
+      `index`: the owner and the server count `instance` in the same order
+      on one screen, but the adapter counted on the screen the agent read and
+      the owner on the screen at the write, and a node an app adds between
+      them moves no version. A node that no identity names alone shows no
+      ref. Measured on the three real screens above, with five or six reads
+      of each: the identities name 29 of the 71 nodes that act alone, and
+      each keeps its number over all the reads of its screen. 38 of the 42
+      left without a ref are a clickable row with no field of its own under
+      no named node, named by the texts inside it. Computing the identities
+      of a screen took 5 to 23 ms.
 - [x] Builds: a budget and the dialog first. A screen over a budget of
       3000 characters keeps its first 80 % and last 20 % with a line that
       names `nodes within`. browser-use cuts a page at the same number, and

@@ -2837,11 +2837,11 @@ button "장바구니" [1]
 text "3"
 button [2] hint=menu
 textbox [4] hint=query
-button "사과 한 상자 12,000원" [5]
-button "찜" [6]
-switch "알림" [8] checked
-button "홈" [9] selected
-button "결제" [11] disabled
+button "사과 한 상자 12,000원"
+button "찜" [5]
+switch "알림" [7] checked
+button "홈" [8] selected
+button "결제" [10] disabled
 image "오늘의 할인"
 ```
 
@@ -2889,28 +2889,53 @@ window of its own takes the focus the same way. One drawn inside the app's
 window shows with the screen around it, and a popup that takes no focus, such
 as a tooltip, does not show at all.
 
-A ref numbers each node that acts in one read, from 1, in document order. A
-read within a node numbers its own refs from 1. `click`, `long_click` and
-`set_text` take `ref` in place of a selector, and a ref with any key of a
-selector fails. The adapter keeps, for each client, a table from each ref of
-the screen it showed last to a selector that names that node alone on that
-screen, and a write by ref sends that selector. The selector holds the
-node's `text`, `desc`, `res_id` and `class` that are set. When that names
-more than one node, it goes `within` the nearest node above it that has a
-text, a description or a resource ID, and when that still names more than
-one, it takes the node's `index` among the matches. A read within a node
-puts its `within` under the selector, so the selector names the node on the
-whole screen too. The owner then finds the node as it finds any selector
-and acts only on one match, so a ref whose node left the screen fails with
-`no_match` and taps nothing.
+`click`, `long_click` and `set_text` take `ref` in place of a selector, and a
+ref with any key of a selector fails. The adapter keeps, for each client, a
+table from the identity of a node to its ref. The identity is a selector: the
+node's `text`, `desc`, `res_id` and `class` that are set, `within` each node
+above it that has a text, a description or a resource ID, the nearest first.
+A read gives each node that acts the ref of its identity, or the next number
+when the table lacks it, so a node keeps its ref while later reads show the
+same identity, and a number never goes to another identity. Numbers start at
+1 for each client and only grow. A write by ref sends the identity as its
+selector. The owner finds the node as it finds any selector and acts only on
+one match, so a ref whose node left the screen fails with `no_match` and taps
+nothing, and one whose identity now names two nodes fails with `ambiguous`.
+"The screen changed" needs no definition of its own. A write still needs a
+read after the last write, whatever ref it names.
 
-A write empties the table before it runs, and the screen it shows fills the
-table anew, so a ref always comes from the screen the agent saw last. A
-write that shows no screen leaves the table empty, and a `wait` after it
-does not fill it, because it shows no node. A ref that the table lacks
-fails with a text that says to read again. The next item of R6 in
-[the control plan](control-plan.md) keeps a ref's number while later reads
-show the same node; it changes only how a read numbers its refs.
+A node that acts gets no ref when its identity names more than one node of
+the screen read, and its line shows no number, so the agent names it by a
+selector. The adapter never sends `index` for a ref. It would count on the
+screen the agent read, while the owner counts on the screen at the write; a
+node that an app adds between them moves no version, shifts the count onto
+another node, and leaves no second match for the owner to refuse. For the
+same reason a read within a selector that has `instance` gives no refs. On
+the three real screens of R6, identities name 29 of the 71 nodes that act
+alone. 38 of the other 42 are a clickable row with no text, description or
+resource ID of its own under no named node, which the screen names by the
+texts inside it, and the other 4 are a second node of the same text.
+
+Within one screen, the owner and the server count `instance` in the same
+order. The dump and the server's search both walk the visible nodes under
+the root of the active window, depth first, and since u2-0.5.5 the server's
+`instance` picks exactly the nth match, also of a `within`. The mcp VM check
+taps the `instance` that an `ambiguous` answer lists and checks which node it
+reached. The two differ only where the dump rewrites a text: a node with a
+range shows its current value as its text, and a character that XML forbids
+becomes a dot, so a selector by such a text matches in the dump but not on
+the server.
+
+A read within a node puts its `within` under each identity, so the identity
+names the node on the whole screen too. The adapter does not see the nodes
+above such a read, so the same node may have another ref in a read of the
+whole screen.
+
+The table holds 4096 identities. Each read moves the identities it shows to
+the end, and the oldest leave first. A ref that the table lacks, one never
+shown or one that left it, fails with a text that says to read again, and its
+number is not given again. A node whose line the budget leaves out still
+has its ref in the table, and the next read within a node shows it.
 
 A selector that names several nodes fails with `ambiguous`, and the text
 lists each match as such a line without a ref, led by the `instance` that
