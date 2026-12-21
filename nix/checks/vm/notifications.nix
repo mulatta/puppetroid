@@ -84,6 +84,11 @@ testers.runNixOSTest {
             };
           };
         };
+        adapters.reader = {
+          device = "phone";
+          user = "reader-adapter";
+          requires.apps.${testPackage}.notifications = true;
+        };
       };
 
       users.users.test-adapter = {
@@ -91,6 +96,11 @@ testers.runNixOSTest {
         group = "test-adapter";
       };
       users.groups.test-adapter = { };
+      users.users.reader-adapter = {
+        isSystemUser = true;
+        group = "reader-adapter";
+      };
+      users.groups.reader-adapter = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -103,6 +113,17 @@ testers.runNixOSTest {
           Group = "test-adapter";
           StateDirectory = "test-adapter";
           ExecStart = "${testAdapter}/bin/test-adapter /var/lib/test-adapter/events.jsonl ${testPackage}";
+        };
+      };
+
+      systemd.services.reader-adapter = {
+        after = [ "puppetroid.service" ];
+        requires = [ "puppetroid.service" ];
+        serviceConfig = {
+          User = "reader-adapter";
+          Group = "reader-adapter";
+          StateDirectory = "reader-adapter";
+          ExecStart = "${testAdapter}/bin/test-adapter /var/lib/reader-adapter/events.jsonl ${testPackage} reader reader-reply";
         };
       };
 
@@ -153,6 +174,7 @@ testers.runNixOSTest {
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     events = "/var/lib/test-adapter/events.jsonl"
+    read_only = "/var/lib/reader-adapter/events.jsonl"
     listener = "puppetroid.companion/puppetroid.companion.Listener"
     allowed = f"{adb} shell settings get secure enabled_notification_listeners | grep -q {listener}"
     silenced = f"[ \"$({adb} shell settings get global zen_mode)\" = 2 ]"
@@ -251,8 +273,9 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=120)
 
     with subtest("in total silence, a test adapter receives a Korean notification"):
-        machine.succeed("systemctl start test-adapter.service")
+        machine.succeed("systemctl start test-adapter.service reader-adapter.service")
         machine.wait_until_succeeds(f"jq -e 'select(.subscribed)' {events}", timeout=300)
+        machine.wait_until_succeeds(f"jq -e 'select(.subscribed)' {read_only}", timeout=300)
         post("greet", "안녕하세요")
         machine.wait_until_succeeds(f"[ $({received('안녕하세요')}) -ge 1 ]", timeout=30)
         machine.succeed(intercepted("pkg=com.android.shell .* tag=greet "))
@@ -280,6 +303,22 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q '답장 확인'", timeout=30)
         machine.succeed(intercepted("pkg=${testPackage} "))
         machine.succeed(silenced)
+
+    with subtest("a second reader of the test app is refused its reply, and the claimant's reply runs"):
+        claim = "notifications/${testPackage}"
+        refusal = f"adapter 'reader' holds no claim {claim}"
+        refused = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.refused)) | first' {read_only}", timeout=60))
+        assert refused == {"refused": refusal, "op": "notifications.reply"}, refused
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'reply: 답장 확인'", timeout=30)
+        machine.sleep(2)
+        replies = machine.succeed(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep '^reply: ' || true").splitlines()
+        assert replies == ["reply: 답장 확인"], replies
+        kept = [json.loads(line) for line in machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").splitlines()]
+        replied = sorted((r["peer"], r["result"], r.get("claim")) for r in kept if r.get("op") == "notifications.reply")
+        assert replied == [
+            ("adapter:reader", f"error: {refusal}", claim),
+            ("adapter:test", "executed", claim),
+        ], replied
 
     with subtest("two messages with the same text differ by the IDs in their extras"):
         machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Chat")
