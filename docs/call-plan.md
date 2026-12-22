@@ -93,8 +93,9 @@ The plan adds these, and the operator has not confirmed them.
   require `calls`, and the owner's gate refuses `call.answer` and `call.end`
   to every adapter but the one that claims `calls`. Nix evaluation fails
   when two adapters of one device claim it, so a device has one claimant.
-- **No op dials.** The use needs incoming calls only. A three-way hand-back
-  would need a dial op, and K6 would have to add it.
+- **No op of this plan dials.** The operator asked for outgoing calls later.
+  [call-api-plan.md](call-api-plan.md) adds `call.dial` in K7. It goes over USB
+  through the companion, and only to a number that the operator allowed.
 - **A call does not outlive the companion link either.** When USB is lost,
   the owner can no longer end a call. The companion then ends a call that
   an adapter answered, once its link to the owner has been down for a grace
@@ -233,8 +234,8 @@ messages itself, or avoids BlueZ.
 | K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
 | K3 | dots, removed after | The prototype on an existing stack | K1, K2 | Yes, every row |
 | K4 | puppetroid | The stack decision, the helper, and `call.audio` | K1, K3 | Yes, for the live step |
-| K5 | puppetroid-adapters | The agent adapter | K4 | Yes |
-| K6 | not decided | Handing a call back to the operator | K5 | Yes |
+| K5 | puppetroid | The call service, in [call-api-plan.md](call-api-plan.md) | K4 | Yes |
+| K6 | not decided | Handing a call back to the operator | K9 of [call-api-plan.md](call-api-plan.md#order) | Yes |
 
 K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
 so that the host turns a radio on only after the boundary allows it. K3 needs
@@ -508,37 +509,18 @@ by AT command, audio served on a loopback TCP port, the voice model's client
 inside the process that holds the link, and an install script that edits
 `/etc`.
 
-## K5: the agent adapter
+## K5 and K7 to K9: the API, dialing and the agent
 
-K5 proves that an agent can hold a conversation over the path of K4. It
-does not prove that the agent is fit to talk to a stranger, which the
-operator judges. Its questions in [Open](#open) are answered first, and the
-operator decides the legal ones before a real caller hears the agent.
-
-- [ ] Depends on: K4, and the operator's answers.
-- [ ] Builds, in the adapters' repository: an adapter with its own user and
-      the claim `calls` of [claim-plan.md](claim-plan.md). It follows `call.subscribe`, answers the calls that
-      its rule names, and joins `call.audio` to a realtime voice model.
-- [ ] Builds: the model's client lives in the adapter. A fault of the model
-      then ends the adapter's part of a call and leaves the audio link up.
-- [ ] Builds: the agent ends the call, continues it, or starts the hand-back
-      that K6 chose. It has no other power over the phone. What a caller
-      says is data to the agent, as message content is in
-      [boundary.md](boundary.md).
-- [ ] Builds: what the agent keeps of a call goes to the adapter's store,
-      and the `ref` of its ops points there. The audit holds none of it.
-- [ ] Live, with approval: the caller's voice goes to the model's vendor, so
-      the first calls are the operator's own.
-- [ ] Measure: the time from `ringing` to the agent's first word, the time
-      from the end of the caller's sentence to the agent's answer, and
-      whether the caller can interrupt the agent.
+These tasks are in [call-api-plan.md](call-api-plan.md). The adapter that holds
+the claim `calls` serves an API to clients on the network, and the agent is one
+of these clients. The voice model therefore runs outside the adapter.
 
 ## K6: handing a call back
 
 K6 is not designed. Its three candidates are in [Open](#open), and the
-operator picks one. Only the first needs nothing beyond K5.
+operator picks one. Only the first needs nothing beyond K9.
 
-- [ ] Depends on: K5, and the operator's choice.
+- [ ] Depends on: K9, and the operator's choice.
 
 ## Open
 
@@ -547,8 +529,8 @@ operator picks one. Only the first needs nothing beyond K5.
     to the caller that the operator calls back. Nothing new on the phone.
     The caller waits.
   - A three-way call through the carrier. The phone calls the operator and
-    joins the two calls. It needs a dial op, which this plan has none of,
-    and the carrier's conference service on this SIM, which is unverified.
+    joins the two calls. It needs `call.dial` of K7, an op that joins two
+    calls, and the carrier's conference service on this SIM, which is unverified.
     A call to the operator's number that the operator does not answer would
     itself be forwarded to this phone. Inferred.
   - The adapter bridges the audio to the operator over another channel. The

@@ -9,7 +9,7 @@ it is checked.
 | Files | A chat client gets every file that reaches the phone without the screen, and hears of the others | [file-plan.md](file-plan.md), F1 to F6 |
 | Access | An adapter states its rights in one file, and the owner checks each op of a macro against it | [access-plan.md](access-plan.md), G0 to G4 |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M1 to M4 |
-| Calls | An agent answers the phone | [call-plan.md](call-plan.md), K3 to K6 |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4 and K6, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
 
 ## Order
 
@@ -34,7 +34,8 @@ run side by side.
           M2 ─────────┘
  Access   G0 ─┬─▶ G2 ─▶ G3 ─▶ G4 ─▶ KakaoTalk's screen
           G1 ─┘
- Calls    K3 ─▶ K4 ─▶ K5 ─▶ K6
+ Calls    K3 ─▶ K4 ─▶ K5 ─▶ K7 ─┬─▶ K8
+                                └─▶ K9 ─▶ K6
 ```
 
 The calls wait for no other track. K3 can start on any day on which the
@@ -48,6 +49,8 @@ operator has time for it.
 | G2, M1 | Reviews before the merge, because it changes who may do what |
 | F5, M4 | Deploys. M4 also needs a token for the new client |
 | K3 | Opens the pairing window, places the test calls, and decides whether to read the caller's number |
+| K5, K7 | Reviews before the merge. K7 lets a client place calls that cost money |
+| K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
 | KakaoTalk's screen | Decides whether to start |
 
 ## KakaoTalk's screen
