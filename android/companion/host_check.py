@@ -212,9 +212,10 @@ class Peer:
         assert "rows" in answer, answer
         return answer["rows"]
 
-    def new_row(self, table: str, after: int) -> dict:
+    def new_row(self, table: str, after: int, timeout: float = 30) -> dict:
         return self.until(
-            lambda m: m["type"] == "row" and m["table"] == table and m["id"] > after
+            lambda m: m["type"] == "row" and m["table"] == table and m["id"] > after,
+            timeout,
         )
 
     def close(self) -> None:
@@ -304,6 +305,27 @@ def read_part(peer: "Peer", id: str, part: int, size: int) -> bytes:
             return data
 
 
+def insert_row(box: int) -> None:
+    shell(
+        f"content insert --uri content://mms --bind msg_box:i:{box} --bind m_type:i:132"
+        f" --bind date:l:{int(time.time())} --bind thread_id:l:1"
+    )
+
+
+def insert_sender(row: int) -> None:
+    shell(
+        f"content insert --uri content://mms/{row}/addr --bind address:s:{SENDER}"
+        " --bind type:i:137 --bind charset:i:106"
+    )
+
+
+def insert_text(row: int, text: str) -> None:
+    shell(
+        f"content insert --uri content://mms/{row}/part --bind seq:i:0"
+        f" --bind ct:s:text/plain --bind text:s:{text}"
+    )
+
+
 def insert_mms(row: int, box: int, pictures: list[bytes]) -> list[int]:
     part = f"content://mms/{row}/part"
     for name in range(len(pictures)):
@@ -319,10 +341,8 @@ def insert_mms(row: int, box: int, pictures: list[bytes]) -> list[int]:
             check=True,
             input=data,
         )
-    shell(
-        f"content insert --uri content://mms --bind msg_box:i:{box} --bind m_type:i:132"
-        f" --bind date:l:{int(time.time())} --bind thread_id:l:1"
-    )
+    insert_sender(row)
+    insert_row(box)
     return ids
 
 
@@ -619,10 +639,7 @@ def main() -> None:
         f" --bind date:l:{int(time.time())} --bind thread_id:l:{one['thread_id']}"
     )
     mms = peer.new_row("mms", newest["mms"])["id"]
-    shell(
-        f"content insert --uri content://mms/{mms}/addr --bind address:s:{SENDER}"
-        " --bind type:i:137 --bind charset:i:106"
-    )
+    insert_sender(mms)
     for seq, part in enumerate(
         (
             "--bind ct:s:application/smil --bind text:s:smil",
@@ -673,6 +690,43 @@ def main() -> None:
     assert answer == {"type": "part", "id": "p5", "reason": "too_large"}, answer
     assert read_part(peer, "p6", ids[1], PIECE) == pictures_sent[1]
     assert not peer.arriving and "p5" not in peer.streams
+
+    print("an MMS that is still being written holds back itself and the next MMS")
+    held = {"sms": two["id"], "mms": mms + 2}
+    insert_row(1)
+    writing = peer.new_row("mms", mms + 2)["id"]
+    assert peer.rows("w1", held) == []
+    insert_text(writing, "steps")
+    assert peer.rows("w2", held) == []
+    (after,) = insert_mms(writing + 1, 1, [jpeg(1000)])
+    peer.new_row("mms", writing)
+    assert peer.rows("w3", held) == []
+    insert_sender(writing)
+    peer.new_row("mms", mms + 2)
+    both = peer.rows("w4", held)
+    assert [(r["id"], r["address"], r["body"]) for r in both] == [
+        (writing, SENDER, "steps"),
+        (writing + 1, SENDER, None),
+    ], both
+    assert [m["part"] for m in both[1]["media"]] == [after], both
+
+    print("an MMS that never gets a sender holds back the next one for 30 s")
+    held["mms"] = writing + 1
+    insert_row(1)
+    nameless = peer.new_row("mms", writing + 1)["id"]
+    assert peer.rows("w5", held) == []
+    waited = time.monotonic()
+    insert_mms(nameless + 1, 1, [jpeg(1000)])
+    peer.new_row("mms", nameless)
+    assert peer.rows("w6", held) == []
+    peer.new_row("mms", writing + 1, timeout=60)
+    assert 25 < time.monotonic() - waited < 35, time.monotonic() - waited
+    given = peer.rows("w7", held)
+    assert [(r["id"], r["address"]) for r in given] == [
+        (nameless, None),
+        (nameless + 1, SENDER),
+    ], given
+    mms = nameless + 1
 
     print("a long text leaves in parts and is executed once every part is")
     sent = peer.ask("t1", type="send", address=SENDER, text=LONG_TEXT)

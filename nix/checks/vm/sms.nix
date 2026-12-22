@@ -320,6 +320,28 @@ testers.runNixOSTest {
         print(f"MMS with 1 MiB to the event stream: {arrived - started:.3f} s")
         assert arrived - started <= 5, f"{arrived - started:.3f} s is above 5 seconds"
 
+    with subtest("an MMS that Android writes in steps reaches the API whole and delays no SMS"):
+        machine.succeed(
+            f"{adb} shell content insert --uri {mms} --bind msg_box:i:1 --bind m_type:i:132"
+            " --bind date:l:$(date +%s) --bind thread_id:l:1 >&2"
+        )
+        machine.sleep(1)
+        started = float(machine.succeed(f"date +%s.%N; {adb} emu sms send ${sender} puppetroid-meanwhile >&2"))
+        arrived, _ = streamed("puppetroid-meanwhile")
+        print(f"SMS while an MMS is written to the event stream: {arrived - started:.3f} s")
+        assert arrived - started < 2, arrived - started
+        machine.succeed(
+            f"{adb} shell content insert --uri {mms}/2/part --bind seq:i:0 --bind ct:s:text/plain --bind text:s:puppetroid-steps",
+            f"{adb} shell content insert --uri {mms}/2/part --bind seq:i:1 --bind ct:s:image/png --bind name:s:two.png --bind cl:s:two.png",
+        )
+        listed = machine.succeed(f"{adb} shell content query --uri {mms}/2/part --projection _id --where \"\\\"name='two.png'\\\"\"")
+        machine.succeed(f"{adb} shell content write --uri {mms}/part/{listed.split('_id=')[1].strip()} < /tmp/two.png")
+        machine.sleep(1)
+        machine.succeed(f"{adb} shell content insert --uri {mms}/2/addr --bind address:s:${sender} --bind type:i:137 --bind charset:i:106")
+        _, message = streamed("puppetroid-steps")
+        assert (message["message_id"], message["chat_id"]) == ("mms:2", "${sender}"), message
+        assert [(f["name"], f["state"], f["size"]) for f in message["files"]] == [("two.png", "ready", 4096)], message
+
     with subtest("an SMS that comes while only the link is down reaches the adapters without a second one"):
         links = len(audited("link"))
         machine.succeed(
