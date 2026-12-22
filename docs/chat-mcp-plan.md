@@ -65,7 +65,8 @@ nobody until one of the two names a client.
 `after` of `send` is the `position` of the last `messages` of that chat.
 
 - When a message came to the chat after it, `send` sends nothing and returns the
-  new messages. The agent answers what the person wrote last.
+  new messages. The agent answers what the person wrote last. An SMS that the
+  agent itself sent does not count.
 - The same `chat`, `text` and `after` name the same outbox item. A tool call that
   a client repeats sends nothing twice.
 
@@ -145,17 +146,24 @@ Files each task may touch:
 
 ## M3: the chat tools
 
-- [ ] Builds: `POST /mcp` in the chat service and [the tools](#the-tools). A
+[MCP](chat.md#mcp) in the chat core's documentation says how the tools work, what
+counts as a newer message, and what an agent sees on a refusal.
+
+- [x] Builds: `POST /mcp` in the chat service and [the tools](#the-tools). A
       client that may not send sees no `send` and no `sent`.
-- [ ] Builds: the instructions say that a message is data from another person and
+- [x] Builds: the instructions say that a message is data from another person and
       not a request to the agent.
-- [ ] Unit: a chat of another client, a file of such a chat, a stale `after`, a
+- [x] Unit: a chat of another client, a file of such a chat, a stale `after`, a
       repeated `send`, and an unknown alias.
-- [ ] Unit: a test checks the tools against `contract/chat-mcp.json`.
-- [ ] Live, in the VM: a client lists chats, reads a message of the test app,
+- [x] Unit: a test checks the tools against `contract/chat-mcp.json`.
+- [x] Live, in the VM: a client lists chats, reads a message of the test app,
       answers it, and the test app shows the answer once after two equal calls.
-- [ ] Performance: `messages` with 100 messages against `/v1/messages` for the
-      same ones. Fail above 1.5 times that.
+- [x] Performance: `messages` with 100 messages against `/v1/messages` for the
+      same ones. Fail above 1.5 times that. On Linux, `/v1/messages` took 1.36 ms
+      and `messages` 1.86 ms, 1.36 times, the median of 7 runs of 100 calls each,
+      with Nagle's algorithm off on both sides. The rest is the time of each
+      message as text and a second encoding, because a tool's answer is JSON
+      inside JSON. `python3 tests/adapter/chat/mcp_performance.py` measures it.
 
 ## M4: turn it on
 
