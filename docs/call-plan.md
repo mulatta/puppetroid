@@ -191,10 +191,15 @@ in a lease, is unverified. If it cannot, an operator compares the two.
 
 ## The stack is not chosen
 
-The prototype of K3 uses PipeWire's native hands-free backend or oFono,
-whichever comes up first on the host, and is deleted after K3. Its only job
-is to answer the hardware questions. The product then takes one of three
-shapes.
+The prototype of K3 is BlueALSA in the hands-free role, and it is deleted
+after K3. Its only job is to answer the hardware questions. BlueALSA
+registers the profile through BlueZ's profile API, which works with every
+BlueZ plugin excluded, runs as root, and hands the call audio to
+`bluealsa-cli open` as raw samples, so K3 writes no client. PipeWire's
+native backend needs a user session and a bus policy for PipeWire's user.
+oFono hands the SCO socket to an audio agent that K3 would have to write.
+[call-k3-runbook.md](call-k3-runbook.md) has the steps. The product then
+takes one of three shapes.
 
 | | Own minimal hands-free over BlueZ, raw SCO socket | An existing stack, fenced by D-Bus policy | A controller held whole through an HCI user channel |
 | --- | --- | --- | --- |
@@ -392,9 +397,12 @@ what its table lists, for one phone and one host. It proves nothing about
 the product's code, which does not exist yet, and nothing about how well an
 agent talks. Each row needs the real phone and the operator's approval.
 
-The prototype's stack has a dial API, and nothing fences it yet. So the
-operator is present for each run, and nothing calls that API. The prototype
-is not packaged in puppetroid and is removed from the host when K3 ends.
+The prototype's stack has a dial API: BlueALSA's `RFCOMM1` interface, and
+`bluealsa-rfcomm` over it, send any AT command to the phone. Only a bus
+policy that lets root alone reach BlueALSA fences it. So the operator is
+present for each run, and nothing dials through that API. The prototype is
+not packaged in puppetroid and is removed from the host when K3 ends. The
+steps of each row are in [call-k3-runbook.md](call-k3-runbook.md).
 
 The operator approves each of these before its row runs:
 
