@@ -1756,7 +1756,7 @@ nothing is sent.
 | Op | Arguments | Result |
 | --- | --- | --- |
 | `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down, when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
-| `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row |
+| `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row, and one for each table that has a row each time the link comes up |
 | `sms.send` | `address`, `text`. Neither is empty | `outcome`, see below |
 
 A row is one SMS or one MMS:
@@ -1800,7 +1800,10 @@ reader that a later row moved past its id by then never reads it.
 
 The companion watches both tables with a content observer, and checks them
 again a second after Android's `SMS_RECEIVED` broadcast. Each time the
-highest id of a table rises, it sends that id. The event carries no content,
+highest id of a table rises, it sends that id. It also sends the highest id of
+each table when a link comes up, because a row may have come while no link was
+up, or on a link that was already dead. So an event may name a row that the
+adapter holds. The event carries no content,
 and the adapter reads from its own ids with `sms.read`. An event is not kept,
 so an adapter subscribes first and then reads what it missed. One connection
 holds one SMS subscription, beside its notification subscription.
@@ -1987,7 +1990,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `result` | `id`, `outcome` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
-| Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion saw |
+| Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Phone to host | `call` | `call`, `state` (`ringing`, `active`, or `ended`), `number` or null, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Call ops](#call-ops) |
 | Phone to host | `calls` | `calls`: each call that is on, as `call`, `state`, and `number`. Sent once on each link, after the ends that the companion kept while the link was down |

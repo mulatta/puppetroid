@@ -634,6 +634,20 @@ def main() -> None:
         "detail": "IllegalArgumentException",
     }, sent
 
+    print("a new link names the newest row, though it came while no link was up")
+    newest = max(r["id"] for r in peer.rows("s6", EVERYTHING) if r["table"] == "sms")
+    peer.close()
+    adb("emu", "sms", "send", SENDER, "puppetroid three")
+    deadline = time.monotonic() + 30
+    while "puppetroid three" not in shell(
+        "content query --uri content://sms --projection body"
+    ):
+        assert time.monotonic() < deadline, "the SMS never reached the store"
+        time.sleep(1)
+    time.sleep(2)
+    peer, _ = host.connect()
+    peer.new_row("sms", newest)
+
     print("without the dialer role a call reaches no line")
     adb("emu", "gsm", "call", CALLER)
     wait_for_call_state(RINGING)

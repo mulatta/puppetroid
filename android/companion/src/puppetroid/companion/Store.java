@@ -99,7 +99,7 @@ final class Store {
         }
         opened.up();
         Calls.linked(opened);
-        Sms.watch(context);
+        Sms.linked(context);
         return true;
     }
 
@@ -134,12 +134,6 @@ final class Store {
 
     Context context() {
         return context;
-    }
-
-    synchronized void row(String table, long id) throws JSONException {
-        if (link != null && link.isUp()) {
-            link.send(new JSONObject().put("type", "row").put("table", table).put("id", id));
-        }
     }
 
     synchronized void sending(String id, int parts) {

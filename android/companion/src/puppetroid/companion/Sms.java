@@ -14,6 +14,7 @@ import android.telephony.SmsManager;
 import android.util.Log;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -28,7 +29,7 @@ final class Sms {
     private static final long HINT_DELAY_MS = 1000;
     private static final Handler HANDLER = start();
     private static final AtomicInteger REQUESTS = new AtomicInteger();
-    private static final long[] SEEN = {-1, -1};
+    private static final long[] TOLD = {0, 0};
     private static boolean watching;
 
     private Sms() {}
@@ -46,8 +47,13 @@ final class Sms {
     static void hint(Context context) {
         HANDLER.postDelayed(() -> {
             watch(context);
-            check(context, true);
+            check(context);
         }, HINT_DELAY_MS);
+    }
+
+    static void linked(Context context) {
+        HANDLER.post(() -> Arrays.fill(TOLD, 0));
+        watch(context);
     }
 
     static void watch(Context context) {
@@ -56,7 +62,7 @@ final class Sms {
                 ContentObserver observer = new ContentObserver(HANDLER) {
                     @Override
                     public void onChange(boolean self) {
-                        check(context, false);
+                        check(context);
                     }
                 };
                 ContentResolver resolver = context.getContentResolver();
@@ -71,11 +77,11 @@ final class Sms {
                 }
                 watching = true;
             }
-            check(context, false);
+            check(context);
         });
     }
 
-    private static void check(Context context, boolean hinted) {
+    private static void check(Context context) {
         for (int i = 0; i < TABLES.length; i++) {
             long last;
             try (Cursor cursor = context.getContentResolver().query(
@@ -85,14 +91,17 @@ final class Sms {
                 Log.w(Link.TAG, "cannot read the newest " + TABLES[i] + " row: " + e);
                 continue;
             }
-            if (last > 0 && last > SEEN[i] && (SEEN[i] >= 0 || hinted)) {
-                try {
-                    Store.INSTANCE.row(TABLES[i], last);
-                } catch (JSONException e) {
-                    Log.w(Link.TAG, "cannot encode a new row: " + e);
+            try {
+                if (last > TOLD[i]
+                        && Store.INSTANCE.tell(new JSONObject()
+                                .put("type", "row")
+                                .put("table", TABLES[i])
+                                .put("id", last))) {
+                    TOLD[i] = last;
                 }
+            } catch (JSONException e) {
+                Log.w(Link.TAG, "cannot encode a new row: " + e);
             }
-            SEEN[i] = Math.max(SEEN[i], last);
         }
     }
 
