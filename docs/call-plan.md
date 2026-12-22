@@ -30,8 +30,8 @@ The audit holds, for each call, its start and end, its duration, the other
 party's number as a keyed hash, the adapter that took it, and how many bytes
 of audio went each way. It never holds the audio.
 
-K0 and K1 are built, and K2 is built and deployed with three live checks
-left. Nothing from K3 on is built, and nothing in this plan
+K0, K1 and K4a are built, and K2 is built and deployed with three live checks
+left. K3, K4b and what follows are not built, and nothing in this plan
 is measured on the phone. The Bluetooth stack is not chosen. The unknowns of the hardware come first,
 so a prototype on an existing stack answers them and is thrown away, and the
 stack of the product is decided from its results in K4b.
@@ -495,22 +495,23 @@ builds the owner's side and a fake helper for the tests. K4b builds the helper.
 
 ## K4a: `call.audio` in the owner
 
-- [ ] Depends on: K1.
-- [ ] Builds: the frames, `call.audio` in `contract/owner.json`, the helper's
+- [x] Depends on: K1.
+- [x] Builds: the frames, `call.audio` in `contract/owner.json`, the helper's
       socket, and the end of a call without audio, as the section above says.
-- [ ] Builds: `puppetroid.adapter.calls` opens the audio of a call and reads and
+- [x] Builds: `puppetroid.adapter.calls` opens the audio of a call and reads and
       writes frames.
-- [ ] Builds: the bytes of each direction in the `call` record. No record and no
+- [x] Builds: the bytes of each direction in the `call` record. No record and no
       log line holds audio.
-- [ ] Builds: a model of a call in `spec/`: ringing, active, ended, with the
+- [x] Builds: a model of a call in `spec/`: ringing, active, ended, with the
       exits for a lost link. Audio flows only to the holder of an active call,
       and an active call without an audio link ends.
-- [ ] Unit: against a fake helper. Another adapter is refused. What each side
+- [x] Unit: against a fake helper. Another adapter is refused. What each side
       sent arrives whole and in order. `clear` ends a long tone, and each mark
       comes back once. A dropped audio link sends one `end` to the companion. A
       hand-made byte pattern in the audio appears in neither sink of the audit.
-- [ ] Measure: the delay that the owner adds in each direction, and its CPU time
-      during a call.
+- [x] Measure: the delay that the owner adds in each direction, and its CPU time
+      during a call. [The audio of a call](design.md#the-audio-of-a-call) has
+      the numbers, which are not from the phone's host.
 
 ## K4b: the stack and the helper
 

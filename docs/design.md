@@ -2257,6 +2257,26 @@ owner's own end share it while the first one runs and once it was `executed`.
 When the companion's link closed before the end was answered, the next link
 that still lists the call gets the end again.
 
+The owner's own share was measured on a Linux machine with a 24-core AMD
+Ryzen Threadripper PRO 5965WX, in 5 calls of 60 seconds with a chunk every 20
+milliseconds at 16 kHz. Python processes stood in for the helper and the
+adapter. The numbers are not from the phone's host, a Raspberry Pi.
+
+| What | Median | 99th percentile | Longest |
+| --- | --- | --- | --- |
+| A chunk from the helper to the adapter, through the owner | 0.35 to 0.37 ms | 0.73 ms | 2.4 ms |
+| The same chunk with no owner between the two processes | 0.14 to 0.15 ms | 0.39 ms | 0.72 ms |
+| A chunk of the helper to the chunk that answers it | 0.27 to 0.30 ms | 0.58 ms | 2.1 ms |
+
+So the owner adds about 0.2 milliseconds towards the adapter. In the other
+direction the audio waits for the next chunk of the link, so audio that an
+adapter sends as soon as it hears a chunk leaves 20 milliseconds later. The
+owner used 1.02 to 1.05 seconds of CPU time in a call of 60 seconds, which is
+1.7 percent of a core. With chunks that follow each other without a pause, a
+chunk took 0.06 milliseconds from the helper and back, so waking three idle
+processes for each chunk takes most of the time above, and not the work on
+the frames.
+
 `audio` of `puppetroid.adapter.calls` takes a connection that said `hello`,
 opens a second one, and returns a `CallAudio`, or `Failed` with the reason.
 `read` of the `CallAudio` returns the next frame, or `None` once the owner

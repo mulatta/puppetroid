@@ -9,7 +9,8 @@
    operation on the phone starts on the host and travels over USB. Call
    audio alone travels over a Bluetooth link that the owner holds, declares
    and audits, and no operation is sent over it. That link, the audio link,
-   is planned in [call-plan.md](call-plan.md), and no part of it is built.
+   is planned in [call-plan.md](call-plan.md). The owner's end of it is
+   built, and nothing that reaches the phone over Bluetooth is.
 3. There is no fallback path. A fallback acts when nobody expects it to, so
    a path that fails stays failed until the host is repaired. The trust
    boundary is what the host does to the phone.

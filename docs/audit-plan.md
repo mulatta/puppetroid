@@ -438,8 +438,8 @@ from the discussion:
 - A Hermes warning logged one KakaoTalk chat ID; keeping IDs out of Hermes's
   logs is separate work.
 - A call goes through the owner and is recorded since K1 of
-  [call-plan.md](call-plan.md). Its audio over Bluetooth, and the audio
-  counts of its record, wait for K4a of that plan.
+  [call-plan.md](call-plan.md), and its record counts the bytes of audio since
+  K4a. The audio over Bluetooth waits for K4b of that plan.
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.

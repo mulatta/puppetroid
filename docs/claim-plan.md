@@ -211,9 +211,10 @@ it posted. An op without `claim` needs no claim.
 | `lease.open`, `lease.close`, `app.start`, `screen.*`, `input.*` | On the screen | | The write turn orders the screen, and from L5 the capability `screen` decides who may lease it. See [L5](#l5-only-an-adapter-with-the-screen-capability-leases) |
 | `device.*`, `audit.*` | For the CLI only | | The CLI is not subject to claims |
 
-`call.audio`, planned in K4a of [call-plan.md](call-plan.md), goes to the
-holder of an active call. Under claims only the claimant can hold a call,
-so K4a needs no claim of its own. K4a may still add `claim: calls` to it.
+`call.audio` of K4a of [call-plan.md](call-plan.md) goes to the adapter that
+holds a call, and needs the claim `calls` too, because it speaks to the other
+party. The gate then also refuses an adapter that held the call and lost the
+claim at a reload.
 
 ### The gate
 
