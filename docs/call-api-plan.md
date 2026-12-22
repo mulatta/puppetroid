@@ -6,7 +6,7 @@ the service play a recording. See [the roadmap](roadmap.md) for the place of
 this plan among the others.
 
 Nothing in this plan is built. [call-plan.md](call-plan.md) brings the audio of
-a call to the host, and K3 has not measured it yet. K5 and K7 to K9 are here, and
+a call to the host, and its first call on the phone carried the audio both ways. K5 and K7 to K9 are here, and
 the other tasks are there.
 
 ## Two uses
@@ -56,6 +56,7 @@ and has not confirmed each one.
 | Request | Answer |
 | --- | --- |
 | `POST /v1/calls` with `to`, `mode`, `client_key`, and `audio` for `play` | 202 with the call |
+| `GET /v1/calls` | The calls that ring or are on, so that a client that started again finds its call |
 | `GET /v1/calls/<id>` | The call as it is now |
 | `POST /v1/calls/<id>/answer` | Answers a ringing call |
 | `POST /v1/calls/<id>/end` | Ends the call, or declines a ringing one |
@@ -73,6 +74,9 @@ and has not confirmed each one.
   no second one. With another request it is refused. `POST /v1/outbox` of
   [the chat API](chat.md) has the same rule.
 - One client has the audio of a call: the one that placed it or answered it.
+- The call is the session. No client opens or closes one, because a call begins
+  when it is answered and ends when it is hung up. The owner knows the service
+  that holds a call, and only the service knows the client.
 
 ### The states of a call
 
@@ -98,8 +102,8 @@ message is JSON.
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| Service to client | `start` with `rate` | The first message. The rate is 8000 or 16000, and the call's codec decides it |
-| Service to client | `answered` | The other party picked up |
+| Service to client | `start` with `rate` | The first message. The rate is the number of samples a second, 8000 or 16000, and the call's codec decides it. The audio has no header, so the client cannot tell it from the samples |
+| Service to client | `answered` | The other party picked up a call that the service placed |
 | Service to client | `mark` with `name` | The audio before this mark has left for the phone |
 | Service to client | `ended` with `why` | The last message |
 | Client to service | `mark` with `name` | Asks for the mark above |
@@ -108,8 +112,12 @@ message is JSON.
 
 - `clear` lets the other party interrupt. Without it, the agent talks on until
   the audio that it already sent has run out.
-- When the WebSocket closes, the client has a few seconds to open it again. The
-  service then ends the call, so that no call goes on without an agent.
+- When the WebSocket closes, the client has 5 seconds to open it again. The
+  service then ends the call, so that no call goes on without an agent. A call
+  that was answered and got no WebSocket ends the same way.
+- The service itself may die. On a device with an audio link, the owner ends a
+  call that an adapter answered once the call has had no `call.audio` connection
+  for 10 seconds, counted from the answer or from the last one that closed.
 - The host sets the longest time of a call. The service ends the call then.
 - The service buffers a limited time of audio. Past that, it closes the
   WebSocket with an error and does not drop audio silently.
@@ -206,6 +214,9 @@ the operator and follows K9.
 - [ ] Builds: `calls allow <number>`, `calls deny` and `calls list` on the host. A
       call from a number that is not allowed reaches no client.
 - [ ] Builds: the longest time of a call as a host option, 3 minutes by default.
+- [ ] Builds, in the owner: the end of a call that has no audio connection, as
+      [the WebSocket](#the-websocket) says, with a `why` of its own, and in
+      `spec/call.qnt`.
 - [ ] Builds: the WebSocket, with every message of [the table](#the-websocket).
 - [ ] Decides: which WebSocket library the service depends on. The owner and the
       chat adapters stay without a dependency.

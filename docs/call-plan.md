@@ -163,8 +163,8 @@ them.
 - The helper accepts one peer address, the phone's, which the host keeps in
   a file outside the store like the phone's serial. It closes a connection
   from any other address.
-- The host is not pairable and not discoverable. An operator opens a pairing
-  window with a command, for a limited time.
+- The host is not pairable and not discoverable. The owner opens a pairing
+  window for a limited time, when the declared bond is missing.
 - The host and the phone both refuse the contact and the message profiles,
   which a phone may offer during pairing.
 
@@ -187,9 +187,9 @@ These stay open after all of that, and K0 writes them into
   the host could connect first. Inferred.
 
 Pairing compares the passkey that both sides show. hermes-phone-hfp accepts
-the pairing without the comparison, and this plan does not. Whether
-the owner can read the phone's side of the passkey, from the pairing dialog
-in a lease, is unverified. If it cannot, an operator compares the two.
+the pairing without the comparison, and this plan does not. The owner can read
+the phone's side of the passkey from the pairing dialog in a lease, as P11
+showed.
 
 ## The stack is not chosen
 
@@ -565,14 +565,28 @@ same.
       the SCO socket, and a second instance does not start. It sends the
       commands of the handshake and no other. It accepts the pinned address
       only. It exits when BlueZ goes away, and the owner starts it again.
-- [ ] Builds: the pairing. The host is pairable only inside a window that an
-      operator opens. The pairing compares the passkey, by the owner if P11
-      passed and by the operator if not. The contact and the message
-      profiles are refused.
+- [ ] Builds: the declaration. A device that declares the Bluetooth audio link
+      has Bluetooth on and is bonded to its host, and reconcile brings it there.
+      The declaration says that a bond exists and never holds its key. Both sides
+      make the key when they pair, and the phone takes none from outside
+      without root. The key stays in BlueZ's state on the host.
+- [ ] Builds: the pairing, as an action of reconcile that runs only when the bond
+      is missing. The owner makes the host pairable for a limited time, opens the
+      phone's Bluetooth settings under the write turn, picks the host, and
+      confirms on both sides only when the passkeys match, as P11 did by hand.
+      The host is not pairable at any other time. The texts of the settings
+      screen belong to the vendor's build, so a screen that does not match is a
+      finding and not a guess.
+- [ ] Builds: a finding for a bond with any device but the host, and for contact
+      or message access that is on for the host.
+- [ ] Builds: the link comes back by itself after a restart of the phone or of
+      the host.
 - [ ] Builds: the records of the audio link and of its signals, and the record
       of a disagreement.
 - [ ] Builds: the module's options for the audio link, the sandbox, and the
       D-Bus policy, moved from dots into puppetroid's module.
+- [ ] Unit: a passkey that differs is refused on both sides, and a bond that
+      exists starts no pairing.
 - [ ] Unit: the handshake against a fake phone, with a link that drops and
       comes back, and with an answer that the helper does not expect.
 - [ ] Live, on the real phone with approval: the operator calls the phone
