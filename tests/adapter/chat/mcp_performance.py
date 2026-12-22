@@ -6,12 +6,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 from urllib.parse import urlencode
 
 from lookup_performance import BUSY, CHATS, MESSAGES, WAIT, fill, serve
 
-from puppetroid.adapter.chat.api import Handler
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.store import Store
 
@@ -57,7 +55,6 @@ def seqs_of_mcp(answer):
     return [message["seq"] for message in json.loads(content["text"])["messages"]]
 
 
-@mock.patch.object(Handler, "disable_nagle_algorithm", True)
 def medians_ms(directory, count=MESSAGES, runs=RUNS, calls=CALLS):
     database = Path(directory) / "db"
     store = Store(database, SCHEMA)

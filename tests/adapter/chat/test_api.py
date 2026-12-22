@@ -3,8 +3,10 @@ import hashlib
 import http.client
 import io
 import json
+import statistics
 import tempfile
 import threading
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -197,6 +199,22 @@ def read_result(response):
     while (data := read_item(response))["state"] == "sending":
         pass
     return data
+
+
+class KeptConnection(ApiCase):
+    def test_an_answer_does_not_wait_for_the_client_to_acknowledge_the_headers(self):
+        connection = self.connect()
+        taken = []
+        for _ in range(21):
+            start = time.perf_counter()
+            connection.request(
+                "GET", "/v1/messages", headers={"Authorization": f"Bearer {TOKEN}"}
+            )
+            response = connection.getresponse()
+            response.read()
+            taken.append(time.perf_counter() - start)
+            self.assertEqual(response.status, 200)
+        self.assertLess(statistics.median(taken), 0.02)
 
 
 class Token(ApiCase):
