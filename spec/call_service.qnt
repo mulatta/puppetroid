@@ -62,6 +62,11 @@ module call_service {
   pure def letGo(w: World): World =
     { ...w, holder: NOBODY, timed: false, vacant: false, ending: "no", orphan: false }
 
+  pure def ringsAgain(w: World): World =
+    if (w.phase == "ringing" and w.allowed and not(w.orphan) and w.seat == NOBODY)
+      { ...w, seen: "on", holder: NOBODY }
+    else w
+
   action init = s' = {
     phase: "ringing",
     taken: false,
@@ -232,7 +237,7 @@ module call_service {
   action ownerRefusesTheEnd: bool = all {
     asks,
     endIsRefused,
-    s' = s.letGo(),
+    s' = s.letGo().ringsAgain(),
   }
 
   action endHasNoEffect: bool = all {
@@ -275,10 +280,7 @@ module call_service {
   action ownerIsBack: bool = all {
     s.running,
     not(s.owner),
-    val w = { ...s, owner: true }
-    s' = if (s.phase == "ringing" and s.allowed and not(s.orphan) and s.seat == NOBODY)
-        { ...w, seen: "on", holder: NOBODY }
-      else w,
+    s' = { ...s, owner: true }.ringsAgain(),
   }
 
   action serviceDies: bool = all {

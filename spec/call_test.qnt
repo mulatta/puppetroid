@@ -83,7 +83,7 @@ module lost_answer_counts {
       .then(answer("agent"))
       .then(becomesActive)
       .then(usbDrops)
-      .then(waitIsOver)
+      .then(unattendedIsOver)
       .then(usbUp)
       .then(ownerEnds)
       .then(endWorks)
@@ -318,7 +318,7 @@ module second_call_counts_as_silence {
   import call(
     ADAPTERS = Set("agent", "reader"),
     MAX_CUTS = 2,
-    LEFT_OUT = Set("second_call_stops_the_wait"),
+    LEFT_OUT = Set("pause_stops_the_wait"),
   ).* from "./call"
 
   run heldCallEndsForTheSilenceOfAnotherTest =
@@ -331,6 +331,64 @@ module second_call_counts_as_silence {
       .then(personPicksUpASecondCall)
       .then(waitIsOver)
       .expect(s.audio == "ended")
+}
+
+module second_call_in_a_break_is_carried {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("lost_link_pauses"),
+  ).* from "./call"
+
+  run holderHearsTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(personPicksUpASecondCall)
+      .then(chunk)
+      .expect(not(aSecondCallIsPrivate))
+
+  run holderHearsItUntilTheListTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(personPicksUpASecondCall)
+      .then(usbUp)
+      .then(chunk)
+      .expect(not(aSecondCallIsPrivate))
+}
+
+module lost_link_keeps_the_audio {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("lost_link_closes_the_audio"),
+  ).* from "./call"
+
+  run nobodyTellsTheAdapterTest =
+    init
+      .then(linkUp)
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(open("agent"))
+      .then(usbDrops)
+      .expect(and { s.connected == "agent", not(held(s)) })
+      .then(linkStaysAway)
+      .fail()
 }
 
 module as_coded {
@@ -587,6 +645,86 @@ module as_coded {
       .then(linkSounds)
       .then(chunk)
       .expect(and { s.audio == "carrying", aSecondCallIsPrivate })
+
+  run breakOfTheLinkStopsTheAudioTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(chunk)
+      .fail()
+
+  run listOfTheNextLinkStartsTheAudioAgainTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(usbUp)
+      .then(listArrives)
+      .then(chunk)
+      .expect(s.connected == "agent")
+
+  run listTellsOfTheSecondCallTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(personPicksUpASecondCall)
+      .then(usbUp)
+      .then(listArrives)
+      .then(chunk)
+      .fail()
+
+  run linkThatStaysAwayEndsTheCallTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(usbDrops)
+      .then(linkStaysAway)
+      .expect(s.connected == NOBODY)
+      .then(usbUp)
+      .then(listArrives)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
+
+  run linkThatStaysAwaySparesTheCallOfAPersonTest =
+    init
+      .then(linkUp)
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(open("agent"))
+      .then(usbDrops)
+      .then(linkStaysAway)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(s.connected == NOBODY)
+      .then(ownerEnds)
+      .fail()
 
   run aSecondCallIsNoSilenceTest =
     init

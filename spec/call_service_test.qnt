@@ -263,6 +263,16 @@ module as_coded {
       .then(ownerEnds)
       .expect(s.phase == "ended")
 
+  run lostAnswerBringsBackACallThatRingsTest =
+    init
+      .then(answer("first"))
+      .then(ownerIsLost)
+      .then(ownerIsBack)
+      .then(phoneSaysWhoAnswered)
+      .then(ownerRefusesTheEnd)
+      .then(answer("second"))
+      .expect(s.holder == "second")
+
   run ringingCallComesBackWithTheOwnerTest =
     init
       .then(ownerIsLost)

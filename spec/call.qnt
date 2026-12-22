@@ -32,6 +32,7 @@ module call {
     strayed: bool,
     intruded: bool,
     second: str,
+    told: str,
     overheard: bool,
   }
 
@@ -63,6 +64,16 @@ module call {
 
   pure def unanswered(w: World): bool = w.holder == NOBODY and not(w.counted)
 
+  pure def seen(w: World): bool = w.usb and w.listing == "none"
+
+  pure def paused(w: World): bool = or {
+    w.told == "on" and rule("second_call_pauses"),
+    not(w.seen()) and rule("lost_link_pauses"),
+  }
+
+  pure def secondIs(w: World, now: str): World =
+    { ...w, second: now, told: if (w.seen()) now else w.told }
+
   pure def spared(w: World): bool = w.declining and (w.phase == "active" or w.taken)
 
   action init = s' = {
@@ -89,6 +100,7 @@ module call {
     strayed: false,
     intruded: false,
     second: "none",
+    told: "none",
     overheard: false,
   }
 
@@ -184,17 +196,17 @@ module call {
   action personPicksUpASecondCall: bool = all {
     s.phase != "ended",
     s.second == "none",
-    s' = { ...s, second: "on" },
+    s' = s.secondIs("on"),
   }
 
   action secondCallEnds: bool = all {
     s.second == "on",
-    s' = { ...s, second: "over" },
+    s' = s.secondIs("over"),
   }
 
   action chunk: bool = all {
     s.held(),
-    s.second != "on" or not(rule("second_call_pauses")),
+    not(s.paused()),
     s.link == "sounding",
     s.audio != "ended",
     s' = {
@@ -211,7 +223,7 @@ module call {
   action waitIsOver: bool = all {
     s.held(),
     s.link != "sounding",
-    s.second != "on" or not(rule("second_call_stops_the_wait")),
+    not(s.paused()) or not(rule("pause_stops_the_wait")),
     s.audio == "no audio yet" or (s.audio == "carrying" and rule("silence_is_a_loss")),
     s' = s.lost(),
   }
@@ -219,6 +231,14 @@ module call {
   action unattendedIsOver: bool = all {
     s.held(),
     s.connected == NOBODY,
+    s.audio != "ended",
+    s' = s.lost(),
+  }
+
+  action linkStaysAway: bool = all {
+    rule("lost_link_closes_the_audio"),
+    not(s.seen()),
+    s.holder != NOBODY or s.counted,
     s.audio != "ended",
     s' = s.lost(),
   }
@@ -307,6 +327,7 @@ module call {
       cuts: s.cuts + 1,
       request: "none",
       link: "down",
+      told: "none",
       ends: 0,
       declining: false,
       asked: false,
@@ -320,7 +341,7 @@ module call {
 
   action listArrives: bool = all {
     s.listing != "none",
-    val w = { ...s, listing: "none" }
+    val w = { ...s, listing: "none", told: s.second }
     s' = if (not(rule("list_says_who_answered"))) w
       else if (s.listing == "taken") { ...w, counted: true, unsure: false }
       else if (s.request != "none" and rule("list_is_older_than_an_answer")) w
@@ -357,6 +378,7 @@ module call {
       chunk,
       waitIsOver,
       unattendedIsOver,
+      linkStaysAway,
       ownerEnds,
       adapterEnds,
       endWorks,
@@ -385,6 +407,7 @@ module call {
     weakFair(resultArrives, s),
     weakFair(waitIsOver, s),
     weakFair(unattendedIsOver, s),
+    weakFair(linkStaysAway, s),
     weakFair(ownerEnds, s),
     strongFair(endWorks, s),
     weakFair(declineComesTooLate, s),
@@ -403,6 +426,10 @@ module call {
     always((answered and s.connected == NOBODY) implies
       eventually(s.connected != NOBODY or s.phase == "ended"))
 
+  temporal noConnectionWithoutThePhone = ownerAndPhoneGoOn implies
+    always((not(s.seen()) and s.connected != NOBODY) implies
+      eventually(s.seen() or s.connected == NOBODY))
+
   val reachedConversation: bool =
     s.link == "sounding" and held(s) and s.connected != NOBODY
   val reachedEndOverASecondLink: bool = and {
@@ -414,6 +441,7 @@ module call {
   val reachedRestartInACall: bool = held(s) and s.holder == NOBODY
   val reachedLateDecline: bool = s.phase == "active" and s.declining and s.isAPersons()
   val reachedHeldCallBesideAPersons: bool = held(s) and s.second == "on"
+  val reachedSecondCallInABreak: bool = held(s) and s.second == "on" and s.told != "on"
   val reachedListDuringAnAnswer: bool = s.listing == "not taken" and s.request == "taken"
 }
 
