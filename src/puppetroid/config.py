@@ -7,6 +7,7 @@ from typing import Any, NewType
 
 from . import credential
 from .adapter.access import Grant, Grants, Screen, Whole, resource_id
+from .adapter.selector import Selector, SelectorError, parse_selector
 from .apk import ApkError, read_apk
 from .model import (
     APP_OP_MODES,
@@ -35,7 +36,7 @@ from .model import (
     Unlisted,
     WifiNetwork,
 )
-from .phone import Popup, Selector, SelectorError, parse_selector
+from .phone import Popup
 
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")

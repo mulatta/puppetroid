@@ -12,6 +12,7 @@ from typing import Any
 
 from . import phone
 from .adapter import SOCKET, Connection, Refused, connect, mcp
+from .adapter.selector import parse_selector
 from .audit import MAX_REF
 from .script import WAIT, Device, Element, Failed, Selector, Unsupported, _write
 from .script import _selector as step
@@ -364,7 +365,7 @@ def identities(nodes: list[Message], scope: Selector | None) -> list[Selector | 
 
 
 def _names_one(screen: list[phone.Node], wanted: Selector) -> bool:
-    return len(phone.find(screen, phone.parse_selector(wanted, "ref"))) == 1
+    return len(phone.find(screen, parse_selector(wanted, "ref"))) == 1
 
 
 def _presses(node: phone.Node) -> bool:

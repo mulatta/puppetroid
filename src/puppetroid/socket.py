@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from . import phone
 from .adapter import access
 from .adapter.access import Channel, Role, Rules, Whole
+from .adapter.selector import Selector, SelectorError, parse_selector
 from .adapter.stderr import log
 from .audit import (
     MAX_REF,
@@ -46,11 +47,8 @@ from .phone import (
     Outcome,
     Point,
     Scrolled,
-    Selector,
-    SelectorError,
     Unknown,
     Until,
-    parse_selector,
 )
 from .reconcile import CommandFailed
 from .stream import PIECE

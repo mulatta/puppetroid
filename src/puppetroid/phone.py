@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
 from typing import Any, NamedTuple
 
+from .adapter.selector import Selector, Step
 from .adb import Adb, TimedOut, reached
 from .reconcile import USER, CommandFailed
 from .uiautomator import CALL_TIMEOUT, SCROLL_TIMEOUT, MethodFailed, Unanswered
@@ -15,18 +16,17 @@ type Bounds = tuple[int, int, int, int]
 
 
 class Attribute(NamedTuple):
-    field: str
     name: str
     server: str
     mask: int
 
 
 ATTRIBUTES = (
-    Attribute("text", "text", "text", 0x01),
-    Attribute("desc", "desc", "description", 0x40),
-    Attribute("res_id", "res_id", "resourceId", 0x200000),
-    Attribute("class", "class_name", "className", 0x10),
-    Attribute("package", "package", "packageName", 0x080000),
+    Attribute("text", "text", 0x01),
+    Attribute("desc", "description", 0x40),
+    Attribute("res_id", "resourceId", 0x200000),
+    Attribute("class_name", "className", 0x10),
+    Attribute("package", "packageName", 0x080000),
 )
 INSTANCE = 0x01000000
 
@@ -38,23 +38,6 @@ STEP_MS = 5
 SETTLE_MS = 2000
 QUIET_MS = 1000
 POLL = 0.5
-
-
-@dataclass(frozen=True)
-class Step:
-    text: str | None = None
-    desc: str | None = None
-    res_id: str | None = None
-    class_name: str | None = None
-    package: str | None = None
-    index: int | None = None
-
-
-type Selector = tuple[Step, ...]
-
-
-class SelectorError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -210,44 +193,6 @@ def read_screen(call: Call) -> list[Node]:
     return parse_screen(
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
-
-
-def _named(value: Any, field: str) -> str:
-    if not isinstance(value, str):
-        raise SelectorError(f"{field} is not a str")
-    if not value:
-        raise SelectorError(f"{field} is empty")
-    return value
-
-
-def parse_selector(value: object, name: str) -> Selector:
-    fields = {attribute.field: attribute.name for attribute in ATTRIBUTES}
-    steps: list[Step] = []
-    while value is not None:
-        if not isinstance(value, dict):
-            raise SelectorError(f"{name} is not a selector")
-        given = {field: v for field, v in value.items() if v is not None}
-        unknown = given.keys() - fields.keys() - {"within", "index"}
-        if unknown:
-            raise SelectorError(f"{name} has no field {min(unknown)!r}")
-        if not given:
-            raise SelectorError(f"{name} names no field")
-        wanted: dict[str, Any] = {
-            fields[field]: _named(given[field], field)
-            for field in given.keys() & fields
-        }
-        if "index" in given:
-            index = given["index"]
-            if not isinstance(index, int) or isinstance(index, bool):
-                raise SelectorError("index is not a int")
-            if index < 0:
-                raise SelectorError("index is below 0")
-            wanted["index"] = index
-        steps.append(Step(**wanted))
-        value = given.get("within")
-    if not steps:
-        raise SelectorError(f"{name} is not a selector")
-    return tuple(reversed(steps))
 
 
 def _wanted(step: Step) -> list[tuple[Attribute, str]]:
