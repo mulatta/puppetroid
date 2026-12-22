@@ -3,15 +3,19 @@ import json
 from collections import Counter
 
 
+# The console of the test driver now and then drops a part of a long output.
+def whole_lines(machine, command):
+    machine.succeed(f"{command} > /tmp/shared/lines")
+    return (machine.shared_dir / "lines").read_text().split("\n")[:-1]
+
+
 def ledger(machine):
-    return machine.succeed("cat /var/lib/puppetroid/audit/metadata-*.jsonl").split(
-        "\n"
-    )[:-1]
+    return whole_lines(machine, "cat /var/lib/puppetroid/audit/metadata-*.jsonl")
 
 
 def check_audit(machine, peer, ran, kinds, absent):
     for _ in range(30):
-        journal = machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()
+        journal = whole_lines(machine, "journalctl -t puppetroid-audit -o cat")
         kept = ledger(machine)
         records = [json.loads(line) for line in kept]
         ops = Counter(
