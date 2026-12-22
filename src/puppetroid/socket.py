@@ -224,7 +224,14 @@ def _selector(value: object, name: str) -> Selector:
 def _look(rest: int, server: Uiautomator) -> Message:
     rested = phone.rest(server.call, rest)
     nodes = phone.read(server.call, None, True)
-    return {"nodes": [_node(node) for node in nodes], "rested": rested}
+    return _screen(nodes) | {"rested": rested}
+
+
+def _screen(nodes: list[Node]) -> Message:
+    return {
+        "nodes": [_node(node) for node in nodes],
+        "package": nodes[0].package if nodes else "",
+    }
 
 
 def _node(node: Node) -> Message:
@@ -747,7 +754,7 @@ async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
     nodes, version = await connection.look(
         lambda server: phone.read(server.call, scope, every)
     )
-    return {"nodes": [_node(node) for node in nodes], "version": version}
+    return _screen(nodes) | {"version": version}
 
 
 async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:

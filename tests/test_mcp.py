@@ -78,6 +78,7 @@ TOOLS = {
 }
 LIST = {"className": "android.widget.FrameLayout"}
 AT_REST = "The screen after it, at rest:\n" + "\n".join(LINES)
+SAME = "The screen after it, at rest, shows the same lines as your last screen."
 ADDED = hierarchy(
     element(
         "FrameLayout",
@@ -92,6 +93,19 @@ ADDED = hierarchy(
 LEFT = hierarchy(
     element("FrameLayout", TITLE, row("첫째 줄", "우유", 56), bounds="[0,0][320,480]")
 )
+ADDED_LINES = [
+    'text "장보기"',
+    'text "새 줄"',
+    'text "달걀"',
+    'button "지우기" [4]',
+    'text "첫째 줄"',
+    'text "우유"',
+    'button "지우기" [1]',
+    'text "둘째 줄"',
+    'text "두부"',
+    'button "지우기" [2]',
+    "textbox [3] hint=new_item",
+]
 OTHER_SCREEN = hierarchy(
     element("Button", text="다음", clickable="true", bounds="[0,0][320,48]")
 )
@@ -332,15 +346,13 @@ class Form(Served):
 class Refs(Served):
     async def test_a_write_by_ref_acts_on_the_node_of_that_ref(self):
         await self.tool("nodes")
-        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {SAME}"))
         self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
-        self.assertEqual(
-            await self.tool("long_click", ref=1), (False, f"done. {AT_REST}")
-        )
+        self.assertEqual(await self.tool("long_click", ref=1), (False, f"done. {SAME}"))
         self.assertEqual(self.clicks()[1], ("click", [280, 80, 1000]))
         self.assertEqual(
             await self.tool("set_text", ref=3, text="달걀"),
-            (False, f"done. {AT_REST}"),
+            (False, f"done. {SAME}"),
         )
         [typed] = [params for method, params in self.phone.calls if method == "setText"]
         self.assertEqual(
@@ -577,9 +589,196 @@ class Refs(Served):
         self.assertEqual(len(self.clicks()), 1)
 
 
+CHANGED = (
+    "The screen after it, at rest, as changes since your last screen (- gone,"
+    " + new; {} other lines unchanged):"
+)
+UNCHECKED = SHOP.replace('checked="true"', 'checked="false"')
+OTHER_APP = NOTES.replace(f'package="{PACKAGE}"', 'package="org.example.other"')
+WRITTEN = {"click", "setText", "pressKeyCode", "scrollTo", "am start"}
+
+
+def texts(names: list[str]) -> str:
+    return hierarchy(
+        *(
+            element("TextView", text=name, bounds=f"[0,{n}][320,{n + 1}]")
+            for n, name in enumerate(names, 1)
+        )
+    )
+
+
+def numbered(count: int, renamed: int) -> list[str]:
+    return [f"{'칸' if n <= renamed else '줄'} {n}" for n in range(1, count + 1)]
+
+
+class Deltas(Served):
+    def after_write(self, dump: str) -> None:
+        calls, start = self.phone.calls, len(self.phone.calls)
+
+        class Answers(dict[str, Any]):
+            def get(self, key: object, default: Any = None, /) -> Any:
+                written = any(method in WRITTEN for method, _ in calls[start:])
+                if key == DUMP and written:
+                    return dump
+                return super().get(key, default)
+
+        self.phone.answers = Answers(self.phone.answers)
+
+    async def test_a_write_that_changes_a_few_lines_shows_only_those(self):
+        [switch] = [line for line in SHOP_LINES if line.startswith("switch")]
+        ref = int(switch.split("[")[1].split("]")[0])
+        self.phone.answers[DUMP] = SHOP
+        await self.tool("nodes")
+        self.after_write(UNCHECKED)
+        self.assertEqual(
+            await self.tool("click", ref=ref),
+            (
+                False,
+                "\n".join(
+                    (
+                        f"done. {CHANGED.format(len(SHOP_LINES) - 1)}",
+                        f"- {switch}",
+                        f"+ {switch.removesuffix(' checked')}",
+                    )
+                ),
+            ),
+        )
+
+    async def test_lines_that_a_write_adds_show_in_their_order(self):
+        names = numbered(30, 0)
+        self.phone.answers[DUMP] = texts(names)
+        await self.tool("nodes")
+        self.after_write(texts([*names[:10], "새 줄", "달걀", *names[10:]]))
+        self.assertEqual(
+            await self.tool("click", text="줄 1"),
+            (
+                False,
+                "\n".join(
+                    (
+                        f"done. {CHANGED.format(30)}",
+                        '+ text "새 줄"',
+                        '+ text "달걀"',
+                    )
+                ),
+            ),
+        )
+
+    async def test_changes_over_half_of_a_small_screen_with_their_head_show_it_whole(
+        self,
+    ):
+        await self.tool("nodes")
+        self.after_write(ADDED)
+        self.assertEqual(
+            await self.tool("click", ref=2),
+            (False, "\n".join(("done. The screen after it, at rest:", *ADDED_LINES))),
+        )
+
+    async def test_a_write_that_changes_nothing_says_so(self):
+        await self.tool("nodes")
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {SAME}"))
+
+    async def test_a_write_that_changes_over_half_shows_the_whole_screen(self):
+        self.phone.answers[DUMP] = SHOP
+        await self.tool("nodes")
+        self.after_write(NOTES)
+        error, text = await self.tool("click", ref=1)
+        self.assertFalse(error)
+        self.assertEqual(unnumbered(text), f"done. {unnumbered(AT_REST)}")
+
+    async def test_a_write_that_brings_another_app_shows_the_whole_screen(self):
+        await self.tool("nodes")
+        self.after_write(OTHER_APP)
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
+
+    async def test_a_write_after_a_read_within_a_node_shows_the_whole_screen(self):
+        await self.tool("nodes", within={"description": "둘째 줄"})
+        error, text = await self.tool("click", ref=1)
+        self.assertFalse(error)
+        self.assertEqual(unnumbered(text), f"done. {unnumbered(AT_REST)}")
+        self.assertEqual(await self.tool("click", ref=1), (False, f"done. {SAME}"))
+
+    async def test_a_write_after_one_of_unknown_outcome_shows_the_whole_screen(self):
+        await self.tool("nodes")
+        self.phone.fails.add("click")
+        await self.tool("click", **ROW)
+        self.phone.fails.discard("click")
+        self.assertEqual(await self.tool("wait", **ROW), (False, "present"))
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+
+    async def test_a_wait_keeps_the_last_screen_shown(self):
+        self.phone.answers[DUMP] = texts(numbered(30, 0))
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = texts(numbered(30, 1))
+        self.assertEqual(await self.tool("wait", text="칸 1"), (False, "present"))
+        error, text = await self.tool("click", text="줄 2")
+        self.assertFalse(error)
+        self.assertTrue(text.startswith(f"done. {CHANGED.format(29)}"), text)
+
+    async def test_each_agent_has_its_own_last_screen(self):
+        self.phone.answers[DUMP] = texts(numbered(30, 0))
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = texts(numbered(30, 1))
+        _, answer = await self.post(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "nodes", "arguments": {}},
+            },
+            OTHER,
+        )
+        self.assertFalse(answer["result"]["isError"])
+        error, text = await self.tool("click", text="줄 2")
+        self.assertFalse(error)
+        self.assertTrue(text.startswith(f"done. {CHANGED.format(29)}"), text)
+
+    async def test_full_shows_the_whole_screen_after_a_write(self):
+        self.phone.answers[DUMP] = SHOP
+        await self.tool("nodes")
+        self.after_write(UNCHECKED)
+        error, text = await self.tool("click", text="알림", full=True)
+        self.assertFalse(error)
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "done. The screen after it, at rest:",
+                *(line.removesuffix(" checked") for line in SHOP_LINES),
+            ],
+        )
+        self.assertEqual(await self.tool("press", key="back"), (False, f"done. {SAME}"))
+        for arguments in ({"key": "back", "full": "yes"},):
+            error, text = await self.tool("press", **arguments)
+            self.assertTrue(error)
+            self.assertIn("full", text)
+
+    async def test_only_the_writes_take_full(self):
+        tools = (await self.rpc("tools/list"))["result"]["tools"]
+        self.assertEqual(
+            {
+                tool["name"]
+                for tool in tools
+                if "full" in tool["inputSchema"]["properties"]
+            },
+            {"click", "long_click", "set_text", "scroll", "press", "app_start"},
+        )
+
+    async def test_changes_over_the_budget_keep_their_head_and_tail(self):
+        self.phone.answers[DUMP] = texts(numbered(1000, 0))
+        await self.tool("nodes")
+        self.after_write(texts(numbered(1000, 200)))
+        error, text = await self.tool("click", text="줄 500")
+        self.assertFalse(error)
+        head, *shown = text.splitlines()
+        self.assertEqual(head, f"done. {CHANGED.format(800)}")
+        [cut] = [at for at, line in enumerate(shown) if "nodes within" in line]
+        self.assertEqual(shown[0], '- text "줄 1"')
+        self.assertEqual(shown[-1], '+ text "칸 200"')
+        self.assertLessEqual(len("\n".join(shown[:cut] + shown[cut + 1 :])), 3000)
+
+
 class Tools(Served):
     async def test_each_tool_call_is_one_record_of_the_adapter_with_its_id(self):
-        done = (False, f"done. {AT_REST}")
+        done = (False, f"done. {SAME}")
         await self.tool("nodes")
         self.assertEqual(await self.tool("click", **ROW), done)
         await self.tool("nodes")
@@ -639,10 +838,8 @@ class Tools(Served):
 
     async def test_a_write_shows_the_screen_after_it_and_counts_as_a_read(self):
         await self.tool("nodes")
-        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
-        self.assertEqual(
-            await self.tool("press", key="back"), (False, f"done. {AT_REST}")
-        )
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
+        self.assertEqual(await self.tool("press", key="back"), (False, f"done. {SAME}"))
         ops = [r for r in self.recorded.records("op") if r["op"] != "hello"]
         self.assertEqual(
             [r["op"] for r in ops], ["screen.read", "input.tap", "input.key"]
@@ -654,12 +851,16 @@ class Tools(Served):
         self.enterContext(mock.patch.object(socket_module, "REST", 1))
         self.phone.answers["waitForWindowUpdate"] = True
         await self.tool("nodes")
-        error, text = await self.tool("click", **ROW)
+        error, text = await self.tool("click", **ROW, full=True)
         self.assertFalse(error)
         self.assertEqual(
             text.splitlines()[0], "done. The screen after it, still changing:"
         )
         self.assertEqual(text.splitlines()[1:], LINES)
+        self.assertEqual(
+            await self.tool("click", **ROW),
+            (False, f"done. {SAME.replace('at rest', 'still changing')}"),
+        )
 
     async def test_a_failed_write_shows_the_screen_and_counts_as_a_read(self):
         await self.tool("nodes")
@@ -667,7 +868,7 @@ class Tools(Served):
         self.assertTrue(error)
         self.assertIn("no_match", text)
         self.assertTrue(text.endswith(AT_REST), text)
-        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
 
     async def test_a_write_of_unknown_outcome_asks_for_a_read(self):
         await self.tool("nodes")
@@ -698,7 +899,7 @@ class Tools(Served):
         self.assertIn("nodes", text)
         self.assertEqual(self.clicks(), [])
         await self.tool("nodes")
-        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
 
     async def test_a_write_behind_a_known_popup_names_it_and_shows_the_screen(self):
         cover(self)
@@ -710,9 +911,7 @@ class Tools(Served):
         self.assertTrue(unnumbered(text).endswith(unnumbered("\n".join(LINES))), text)
         self.assertEqual(self.clicks(), [CLOSE])
         error, text = await self.tool("click", **ROW)
-        self.assertEqual(
-            (error, unnumbered(text)), (False, f"done. {unnumbered(AT_REST)}")
-        )
+        self.assertEqual((error, unnumbered(text)), (False, f"done. {SAME}"))
         self.assertEqual(self.clicks(), [CLOSE, WRITE])
 
     async def test_a_screen_too_large_for_the_answer_says_to_read_a_part(self):
@@ -759,7 +958,7 @@ class Tools(Served):
         )
         self.assertEqual(
             await self.tool("click", text="지우기", instance=1),
-            (False, f"done. {AT_REST}"),
+            (False, f"done. {SAME}"),
         )
 
     async def test_scroll_says_whether_the_node_came_into_view(self):
@@ -767,12 +966,12 @@ class Tools(Served):
         await self.tool("nodes")
         self.assertEqual(
             await self.tool("scroll", container=LIST, text="두부"),
-            (False, f"in view. {AT_REST}"),
+            (False, f"in view. {SAME}"),
         )
         self.phone.answers["scrollTo"] = False
         self.assertEqual(
             await self.tool("scroll", container=LIST, text="없는 줄"),
-            (False, f"not in view. {AT_REST}"),
+            (False, f"not in view. {SAME}"),
         )
         scrolls = [r for r in self.recorded.records("op") if r["op"] == "screen.scroll"]
         self.assertEqual(len(scrolls), 2)
@@ -785,7 +984,7 @@ class Tools(Served):
         self.assertIn("nodes", text)
         await self.tool("nodes")
         await self.tool("scroll", container=LIST, text="두부")
-        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {AT_REST}"))
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
 
     async def test_app_start_opens_a_link_in_the_app_named_or_alone(self):
         link = "puppetroid-test://open?a=1&b=2"
@@ -798,7 +997,7 @@ class Tools(Served):
                 self.phone.calls.clear()
                 self.assertEqual(
                     await self.tool("app_start", **arguments),
-                    (False, f"done. {AT_REST}"),
+                    (False, f"done. {SAME}"),
                 )
                 self.assertEqual(self.phone.calls[0], ("am start", opened))
 

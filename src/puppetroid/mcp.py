@@ -7,7 +7,8 @@ import socket
 import threading
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,8 +35,9 @@ INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes before the first"
     " write: a write acts only on a screen that you read after the last"
     " write. Each write shows the screen after it comes to rest, which counts"
-    " as a read. Name the node of a write by its ref, the number in brackets"
-    " on a screen you read, or by a selector."
+    " as a read: only the lines that changed since the last screen you saw"
+    " when they are few, or the whole screen. Name the node of a write by its"
+    " ref, the number in brackets on a screen you read, or by a selector."
 )
 UNREAD = (
     "Read the screen with nodes first. A write acts only on a screen that you"
@@ -56,6 +58,11 @@ UNREAD_AFTER = (
 NO_REF = (
     "No screen you read lately has a ref {}. Read the screen with nodes, and"
     " name a node by a ref that it shows."
+)
+SAME = "The screen after {}, {}, shows the same lines as your last screen."
+CHANGED = (
+    "The screen after {}, {}, as changes since your last screen (- gone, + new;"
+    " {} other lines unchanged):"
 )
 LEFT_OUT = "{} lines left out here. Read them with nodes within a node that holds them."
 TOO_LARGE = (
@@ -156,10 +163,18 @@ class Refs:
             return self.selectors[ref]
 
 
+@dataclass(frozen=True)
+class Shown:
+    package: str
+    within: Selector | None
+    lines: list[str]
+
+
 @dataclass
 class Agent:
     seen: int | None = None
     refs: Refs = field(default_factory=Refs)
+    shown: Shown | None = None
 
 
 @dataclass(frozen=True)
@@ -167,9 +182,11 @@ class Caller:
     link: Link
     agent: Agent
     record: str
+    full: bool = False
 
     def __call__(self, op: str, **args: Any) -> Any:
         agent = self.agent
+        before = agent.shown
         if op in WRITES:
             seen, agent.seen = agent.seen, None
             if seen is None:
@@ -179,11 +196,25 @@ class Caller:
         if op in READS and args.get("until") != "idle":
             agent.seen = result["version"]
         if op == "screen.read":
-            result["nodes"] = agent.refs.number(result["nodes"], args.get("within"))
+            within = args.get("within")
+            result["nodes"] = agent.refs.number(result["nodes"], within)
+            agent.shown = Shown(result["package"], within, _lines(result["nodes"]))
+        if op in WRITES:
+            agent.shown = None
         if "screen" in result:
             screen = result["screen"]
             agent.seen = screen["version"]
             screen["nodes"] = agent.refs.number(screen["nodes"], None)
+            shown = Shown(screen["package"], None, _lines(screen["nodes"]))
+            agent.shown = shown
+            if (
+                not self.full
+                and result["outcome"] == "done"
+                and before is not None
+                and before.within is None
+                and before.package == shown.package
+            ):
+                screen["before"] = before.lines
         return result
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:
@@ -376,7 +407,7 @@ def _fit(lines: list[str]) -> list[str]:
     return [*head, LEFT_OUT.format(len(lines) - len(head) - len(tail)), *tail]
 
 
-def show(nodes: list[Message]) -> str:
+def _lines(nodes: list[Message]) -> list[str]:
     acts = [_acts(node) for node in nodes]
     names = [_name(node) if _sized(node) else "" for node in nodes]
     holders: list[int | None] = []
@@ -395,7 +426,22 @@ def show(nodes: list[Message]) -> str:
             lines.append(_line(node, True, label, node.get("ref")))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
             lines.append(_line(node, False, name, None))
-    return "\n".join(_fit(lines)) if lines else "no node"
+    return lines
+
+
+def show(nodes: list[Message]) -> str:
+    found = _lines(nodes)
+    return "\n".join(_fit(found)) if found else "no node"
+
+
+def _changes(before: list[str], now: list[str]) -> list[str]:
+    changed: list[str] = []
+    matcher = SequenceMatcher(None, before, now, autojunk=False)
+    for tag, start, end, new_start, new_end in matcher.get_opcodes():
+        if tag != "equal":
+            changed += [f"- {line}" for line in before[start:end]]
+            changed += [f"+ {line}" for line in now[new_start:new_end]]
+    return changed
 
 
 def _flag(arguments: Message, name: str, default: bool) -> bool:
@@ -429,7 +475,18 @@ def after(result: Message, event: str = "it") -> str:
         unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
         return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
-    return f"The screen after {event}, {state}:\n{show(screen['nodes'])}"
+    now = _lines(screen["nodes"])
+    whole = f"The screen after {event}, {state}:"
+    before = screen.get("before")
+    if before is not None:
+        changed = _changes(before, now)
+        if not changed:
+            return SAME.format(event, state)
+        added = sum(line.startswith("+") for line in changed)
+        head = CHANGED.format(event, state, len(now) - added)
+        if 2 * len("\n".join((head, *changed))) <= len("\n".join((whole, *now))):
+            return "\n".join((head, *_fit(changed)))
+    return f"{whole}\n{show(screen['nodes'])}"
 
 
 def nodes(call: Call, arguments: Message) -> str:
@@ -540,6 +597,14 @@ SELECTOR: Message = {
 }
 
 
+FULL: Message = {
+    "type": "boolean",
+    "default": False,
+    "description": "show the whole screen after the write, not only the lines"
+    " that changed",
+}
+
+
 REF: Message = {
     "type": "integer",
     "minimum": 1,
@@ -555,11 +620,12 @@ class Tool:
     properties: Message
     required: tuple[str, ...]
     run: Callable[[Caller, Message], str]
+    writes: bool = False
 
     def listed(self) -> Message:
         schema: Message = {
             "type": "object",
-            "properties": self.properties,
+            "properties": self.properties | ({"full": FULL} if self.writes else {}),
             "additionalProperties": False,
         }
         if self.required:
@@ -587,7 +653,9 @@ TOOLS = {
             " acts has no number when no selector names it or a text inside it"
             " alone: name it by a selector instead. Each write needs a"
             " read after the last write, and each write shows the screen after"
-            " it in these lines.",
+            " it in these lines: only the lines that changed since the last"
+            " screen you saw, marked - and +, when they are fewer than half of"
+            " it and the app in front is the same, or else the whole screen.",
             {"within": SELECTOR["within"]},
             (),
             nodes,
@@ -598,6 +666,7 @@ TOOLS = {
             {"ref": REF, **SELECTOR},
             (),
             click,
+            writes=True,
         ),
         Tool(
             "long_click",
@@ -606,6 +675,7 @@ TOOLS = {
             {"ref": REF, **SELECTOR},
             (),
             long_click,
+            writes=True,
         ),
         Tool(
             "set_text",
@@ -620,6 +690,7 @@ TOOLS = {
             },
             ("text",),
             set_text,
+            writes=True,
         ),
         Tool(
             "wait",
@@ -659,6 +730,7 @@ TOOLS = {
             },
             ("container",),
             scroll,
+            writes=True,
         ),
         Tool(
             "info",
@@ -675,6 +747,7 @@ TOOLS = {
             {"key": {"type": "string", "enum": ["home", "back", "enter"]}},
             ("key",),
             press,
+            writes=True,
         ),
         Tool(
             "app_start",
@@ -689,6 +762,7 @@ TOOLS = {
             },
             (),
             app_start,
+            writes=True,
         ),
     )
 }
@@ -771,6 +845,9 @@ class Mcp:
 
     def call(self, tool: Tool, call: Caller, arguments: Message) -> Message:
         try:
+            if tool.writes:
+                call = replace(call, full=_flag(arguments, "full", False))
+                arguments = {k: v for k, v in arguments.items() if k != "full"}
             text, error = tool.run(call, arguments), False
         except Failed as e:
             text, error = _failure(e), True

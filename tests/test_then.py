@@ -3,7 +3,7 @@ import unittest
 from typing import Any
 from unittest import mock
 
-from fakescreen import DUMP, FIELD, TITLE, element, hierarchy, row
+from fakescreen import DUMP, FIELD, PACKAGE, TITLE, element, hierarchy, row
 from test_seen import ROW, SEEN, TAP, Seen
 
 from puppetroid import socket as socket_module
@@ -59,6 +59,7 @@ class Owner(Then):
         screen = tapped["screen"]
         read = await agent.call("screen.read", all=True)
         self.assertEqual(screen, read | {"rested": True})
+        self.assertEqual(screen["package"], PACKAGE)
         self.assertEqual(screen["version"], seen + 1)
         self.assertIn("달걀", [node["text"] for node in screen["nodes"]])
         clicked = self.methods().index("click")

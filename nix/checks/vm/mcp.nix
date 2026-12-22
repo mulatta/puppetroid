@@ -216,8 +216,10 @@ testers.runNixOSTest {
         assert unread["isError"] and "nodes" in unread["text"], unread
         assert not any(answer["isError"] for answer in (home, started, opened, typed, read, tapped, waited))
         assert [said(a) for a in (started, opened, typed, tapped, waited)] == ["done", "present", "done", "done", "present"], (started, opened, typed, tapped, waited)
-        assert typed["text"].startswith("done. The screen after it, at rest:\n"), typed["text"]
+        assert typed["text"].startswith("done. The screen after it, at rest"), typed["text"]
         assert f'textbox "{korean}" [' in typed["text"], typed["text"]
+        assert tapped["text"].startswith("done. The screen after it, at rest, as changes since your last screen ("), tapped["text"]
+        assert tapped["text"].endswith(f'\n+ text "{korean}"'), tapped["text"]
         assert f'textbox "{korean}" [' in read["text"], read["text"]
         assert 'button "보내기" [' in read["text"] and 'button "닫힘" [' in read["text"], read["text"]
         assert 'text "첫째 줄"' in read["text"], read["text"]
@@ -235,7 +237,7 @@ testers.runNixOSTest {
             ["app_start", {"package_name": "${testPackage}"}],
             ["wait", {**send, "timeout": 20}],
             ["click", {"text": "고르기"}],
-            ["click", {"text": "고르기", "instance": 1}],
+            ["click", {"text": "고르기", "instance": 1, "full": True}],
             ["wait", {"resourceId": f"{ids}/picked", "text": "second", "timeout": 20}],
         )
         head, *rest = refused["text"].splitlines()
@@ -244,6 +246,7 @@ testers.runNixOSTest {
         assert len(candidates) == 2 and rest[2] == "The screen after it, at rest:", refused
         assert candidates == [f'instance={n}: button "고르기"' for n in range(2)], refused
         assert (second["isError"], said(second), picked_second["text"]) == (False, "done", "present"), (second, picked_second)
+        assert second["text"].startswith("done. The screen after it, at rest:\n"), second["text"]
         made = calls("adapter:agent")[before:]
         assert [(r["op"], r["result"]) for r in made if r["op"] == "input.tap"] == [("input.tap", "failed: ambiguous"), ("input.tap", "done")], made
         picks = [line for line in second["text"].splitlines() if line.startswith('button "고르기" [')]
@@ -374,10 +377,11 @@ testers.runNixOSTest {
             ["click", {"text": "칸 1"}],
             ["app_start", {"package_name": "${testPackage}", "url": f"{draw}30"}],
         )
-        assert started["text"].startswith("done. The screen after it, at rest:\n"), started["text"]
+        assert started["text"].startswith("done. The screen after it, at rest"), started["text"]
         assert all(f'text "칸 {n}"' in started["text"] for n in range(1, 8)), started["text"]
         assert [(a["isError"], said(a)) for a in (tapped, rested, again)] == [(False, "done"), (False, "at rest"), (False, "done")], (tapped, rested, again)
-        assert busy["text"].startswith("done. The screen after it, still changing:\n"), busy["text"]
+        assert again["text"] == "done. The screen after it, at rest, shows the same lines as your last screen.", again["text"]
+        assert busy["text"].startswith("done. The screen after it, still changing"), busy["text"]
         assert 4 <= busy["took"] < 8, busy
         made = calls("adapter:agent")[before:]
         assert [r["op"] for r in made] == ["screen.read", "app.start", "input.tap", "screen.wait", "input.tap", "app.start"], made

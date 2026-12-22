@@ -1276,7 +1276,7 @@ Nothing is tapped or typed in any of these cases.
 | Op | Arguments | Result |
 | --- | --- | --- |
 | `app.start` | `package`, `url`, or both. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
-| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
+| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, `package`, the package of the first node, which is the app of the window it read, or empty without a node, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
 | `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
 | `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
@@ -1291,12 +1291,12 @@ the write until the screen comes to rest, as `screen.wait` until `idle` does,
 for `rest` whole seconds: 5 by default, from 0 to the timeout of the lease,
 or outside a lease to the device's `leaseTimeout`. It then reads every node,
 as `screen.read` with `all` does, before it gives the turn back. The result
-holds, beside the outcome, `screen`: `nodes`, `version`, and `rested`, which
-says whether the screen came to rest within `rest`. A screen still changing
-at the end is read anyway, because the caller would read it next. `version`
-is the count after the write, the one that a `screen.read` right after it
-returns, so a caller outside a lease sends it as `seen` with its next write.
-A failed write reads too: nothing was written, and the screen shows why. A
+holds, beside the outcome, `screen`: `nodes`, `package`, `version`, and
+`rested`, which says whether the screen came to rest within `rest`. A screen
+still changing at the end is read anyway, because the caller would read it
+next. `version` is the count after the write, the one that a `screen.read`
+right after it returns, so a caller outside a lease sends it as `seen` with
+its next write. A failed write reads too: nothing was written, and the screen shows why. A
 write whose outcome is `unknown`, or that was refused with `stale`, reads
 nothing, except a `stale` for a [known popup](#known-popups), which reads the
 screen after the popup closed. When the wait or the read after the write
@@ -2802,14 +2802,44 @@ that has seen none, see [Phone ops](#phone-ops).
 
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `press` and
 `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
-`not in view` for `scroll`, then `The screen after it, at rest:` or
-`The screen after it, still changing:` and the lines of `nodes` without
-bounds. A write that failed shows its reason and then the screen the same
-way. The tools have no way to turn it off. An agent reads after each write
-anyway, and the read inside the write saves it a tool call, a model turn and
-a start of the server. Its price is the quiet second at the end of each
-write, on a screen at rest too; see R4 of
+`not in view` for `scroll`, then the screen after it. The whole screen is
+`The screen after it, at rest:` or `The screen after it, still changing:`
+and the lines of `nodes`. A write that failed shows its reason and then the
+whole screen. The tools have no way to turn the read off. An agent reads
+after each write anyway, and the read inside the write saves it a tool
+call, a model turn and a start of the server. Its price is the quiet second
+at the end of each write, on a screen at rest too; see R4 of
 [the control plan](control-plan.md) for the time of an agent's step.
+
+A write that succeeded shows only the lines that changed since the last
+screen that the agent saw, as Playwright's MCP server and agent-browser do
+for a page. The adapter keeps, for each client, the lines of the last screen
+it showed to that client, from `nodes` or from a write, with the `package`
+of the read and the `within` of `nodes`. It compares them with the lines of
+the screen after the write by their text. The text of a line holds its ref,
+and a node keeps its ref from read to read, so a line that did not change
+reads the same. The answer is one of these:
+
+- `The screen after it, at rest, shows the same lines as your last screen.`
+  when no line changed.
+- `The screen after it, at rest, as changes since your last screen (- gone,
+  + new; 14 other lines unchanged):` and a line `- ` or `+ ` for
+  each line gone or new, in the order of the screens, when that answer takes
+  at most half the characters of the whole screen's answer. The changes have
+  the same budget as a screen.
+- The whole screen in every other case.
+
+The whole screen also comes back when the agent has no last screen to
+compare with: before its first read, after `nodes` `within` a node, which
+showed only a part, and after a write that failed, ended `unknown`, was
+refused with `stale` or showed no screen. It comes back when the app in
+front changed, by the `package` of the read. The package costs nothing,
+because the dump names it, where `screen.info` would be another op and
+could see another window than the read. A write with `full` `true` shows the
+whole screen too. `wait` and `wait_idle` show no screen and keep the last
+one. On the shop screen of the unit tests, a tap on its switch answers 150
+characters in place of 378, and a tap that opens the notes screen changes 23
+lines and answers the whole screen, 147 characters.
 
 The adapter keeps the version of each client's last `nodes` or `wait`, or of
 the screen that a write showed, and sends it as `seen` with the client's next

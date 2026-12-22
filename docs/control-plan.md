@@ -822,9 +822,31 @@ its session owns the device; puppetroid has split those layers.
       it, where `dumpsys window` would name the same window for 155 to 177
       ms more. The `mcp` check reads the test app's notice dialog as its two
       lines alone.
-- [ ] Builds: deltas. After a write with `then: "read"`, the adapter shows
+- [x] Builds: deltas. After a write with `then: "read"`, the adapter shows
       the lines added and removed since the screen this agent last saw, and
       the whole screen when the app changed or the delta is over half of it.
+      The adapter keeps, per agent, the lines of the last screen it showed,
+      with the package and the scope of its read, and compares lines by their
+      text, refs included. A write that changed nothing says so in one line.
+      `screen.read` and the screen of a write now carry `package` from the
+      dump, which costs nothing, where `screen.info` is another op. The whole
+      screen also comes before the first read, after `nodes within`, after a
+      write that failed, ended `unknown` or showed no screen, and with `full`
+      true; `wait` keeps the last screen. The head of the changes takes about
+      100 characters and counts toward the half, or three new lines on the
+      notes screen of the unit tests would answer more than its 182
+      characters. Measured on the fixtures of the unit tests: a tap on the
+      shop screen's switch answers 150 characters against 378, and a tap that
+      opens the notes screen changes 23 lines in 520 characters and answers
+      the whole screen, 147. In the `mcp` check the send tap, which adds one
+      line to a screen of 12, answered 133 characters against 273 for the
+      whole screen, and of the 27 answers `done` 8 were the same screen, 2
+      changes and 17 whole screens. Between consecutive dumps of the saved
+      list and the map home of the prototype above, 9 of 10 pairs showed the
+      same lines, 71 characters against 440 to 963, and the swipe of the list
+      changed 17 of 18 lines and answered the whole screen. Changes pay on a
+      screen of 20 lines or more where a step changes a few; a swipe or a new
+      screen gets the whole screen.
 - [ ] Measure: an MCP step on the real phone with `serverIdle` set, against
       the 4 s above.
 
