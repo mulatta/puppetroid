@@ -80,7 +80,8 @@ treats it. An item is added here when it is found.
 - **Other radios.** Bluetooth, NFC, and Wi-Fi Direct stay available to the
   phone and to its apps unless a declared setting turns them off. A phone
   that declares calls is planned to have Bluetooth on, because the audio
-  link of [call-plan.md](call-plan.md) is a Bluetooth link.
+  link of [audio-link.md](audio-link.md) is a Bluetooth link. The phone's radio
+  then stays on between calls, and the host's does not.
 - **The time between two reconcile runs.** A setting that drifts stays
   wrong until the next run finds it.
 
@@ -183,17 +184,19 @@ after that.
   can reach the adb server.
 - **A local user outside a sandboxed unit.** The kernel creates a Bluetooth
   socket for any user and asks for no capability. The planned sandbox covers
-  the adapters' units, so a user such as an operator can still open one. In a VM
-  such a user dialed the bonded fake phone while the audio link was down. While
-  the link was up, the kernel answered that the device is busy.
+  the adapters' units, so a user such as an operator can still open one. The
+  planned link turns the host's radio off while no adapter has a call. In a VM
+  such a user then reached nothing. During a call he can open a channel to the
+  phone below the one that carries commands, and speak that protocol himself.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may
   bond first while a pairing window is open. The plan keeps the host not
   pairable and not discoverable outside a window that the owner opens for a
-  limited time when the declared bond is missing. Attacks that weaken the
-  session key of classic Bluetooth are published. Whether the phone and the
-  chip's firmware are patched against them is unverified.
+  limited time when the declared bond is missing. The owner confirms a pairing
+  only when both sides show the same passkey. Attacks that weaken the session key
+  of classic Bluetooth are published. Whether the phone and the chip's firmware
+  are patched against them is unverified.
 - **Another hands-free device bonded to the phone.** It has the same
   commands. The planned reconcile reads the phone's list of bonds and reports
   each other device. It removes none.

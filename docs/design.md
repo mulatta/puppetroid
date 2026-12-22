@@ -3074,9 +3074,9 @@ process Android kills during the call: it then forgets that it answered.
 `spec/call_service.qnt` models [the call service](calls.md#the-model) on top of
 these rules.
 
-`spec/audio_link.qnt` models the planned audio link from the helper to the phone:
-the bond, the pairing window, and the link that comes back.
-[The model](audio-link.md#the-model) has its properties and what they assume.
+`spec/audio_link.qnt` models when the planned audio link is up, and
+`spec/pairing.qnt` how its bond is made.
+[The models](audio-link.md#the-models) has their properties and what they assume.
 
 ### Several phones
 

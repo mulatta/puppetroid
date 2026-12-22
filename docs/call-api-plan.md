@@ -36,8 +36,10 @@ and has not confirmed each one.
   alias to the number, so a client never needs to know it.
 - **Nix says whether a client may dial.** `dial` of a client has no default, as
   `send` of a chat client has none.
-- **No call without audio.** `call.dial` is refused while the audio link is
-  down. The other party would hear silence, and the call would still cost money.
+- **No call without audio.** `call.dial` waits for the audio link as
+  [`call.answer` does](audio-link.md#an-adapter-answers), and is refused when the
+  link does not come up. The other party would hear silence, and the call would
+  still cost money.
 - **Nobody dials again by itself.** When the outcome of a dial is not known, the
   service says `unknown` and stops there.
 - **The dial goes over USB.** The companion places the call. The audio link still
