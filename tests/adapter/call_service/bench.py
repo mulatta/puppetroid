@@ -7,14 +7,15 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from aiohttp import ClientSession, ClientWebSocketResponse, WSMsgType, web
+from aiohttp import ClientSession, ClientWebSocketResponse, WSMsgType
 from fakecompanion import WAIT, Phone
 from fakelink import FakeLink
 from test_call_audio import RATE, Linked
 from test_call_ops import NUMBER
 
+from puppetroid.adapter.call_service import api
 from puppetroid.adapter.call_service import desk as desk_module
-from puppetroid.adapter.call_service.api import Api
+from puppetroid.adapter.call_service.api import Api, listening
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.numbers import Allowed
 
@@ -81,13 +82,11 @@ class Service(Linked):
         self.addCleanup(self.allowed.close)
         self.allowed.allow(NUMBER)
         self.desk = Desk(self.allowed, "+1", self.longest_s, "agent", self.socket)
-        runner = web.AppRunner(
-            Api(self.desk, CLIENTS).app(), access_log=None, shutdown_timeout=0.1
+        self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
+        port = await self.enterAsyncContext(
+            listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
         )
-        await runner.setup()
-        self.addAsyncCleanup(runner.cleanup)
-        await web.TCPSite(runner, "127.0.0.1", 0).start()
-        self.url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        self.url = f"http://127.0.0.1:{port}"
         self.first = await self.client("first")
         self.second = await self.client("second")
 

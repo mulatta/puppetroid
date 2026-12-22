@@ -9,13 +9,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from aiohttp import web
-
 from puppetroid.adapter import COMMAND_FD, SOCKET
 from puppetroid.adapter.clients import declared_client, listen_address
 from puppetroid.adapter.stderr import STDERR
 
-from .api import Api
+from .api import Api, listening
 from .desk import LONGEST_S, Desk
 from .numbers import COUNTRY, Allowed, written
 
@@ -123,16 +121,9 @@ async def _serve(args: argparse.Namespace, allowed: Allowed) -> None:
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
     desk = Desk(allowed, args.country, args.longest_call, args.adapter, args.socket)
-    runner = web.AppRunner(
-        Api(desk, dict(args.clients)).app(), access_log=None, shutdown_timeout=1
-    )
-    await runner.setup()
-    try:
-        await web.TCPSite(runner, *args.listen).start()
-        log.info("the API listens on port %d", runner.addresses[0][1])
+    async with listening(Api(desk, dict(args.clients)), args.listen) as port:
+        log.info("the API listens on port %d", port)
         await desk.run()
-    finally:
-        await runner.cleanup()
 
 
 def _seconds(value: str) -> int:

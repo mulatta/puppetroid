@@ -95,6 +95,16 @@ refusal is `{"error": <name>}`.
 `answer` and `end` have no body and return the call as it is then. A 200 says that
 the phone took the request. The change of the call comes as an event.
 
+The service closes a connection that sent no whole request for 60 seconds, and one
+that sent an unknown token at once. It keeps at most 100 connections that have not
+sent a known token, and closes the oldest of them when another one comes, so
+strangers cannot keep a client out by holding connections open.
+
+A client with a token is trusted not to flood the service. Nothing limits how many
+requests, connections and messages it sends, and one process serves all clients
+and the audio. A client that sends without a pause can therefore delay the events,
+the requests and the audio of the others.
+
 ### A call
 
 ```json

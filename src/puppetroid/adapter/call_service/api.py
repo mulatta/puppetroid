@@ -1,6 +1,8 @@
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from http import HTTPStatus
 
 from aiohttp import web
@@ -11,6 +13,9 @@ from .desk import Declined, Desk, Error, Seen
 from .talk import carry
 
 KEEPALIVE_S = 15
+STOP_S = 1
+IDLE_S = 60
+MAX_WAITING = 100
 CLIENT = web.RequestKey("client", str)
 STATUS: dict[Error, HTTPStatus] = {
     "not_found": HTTPStatus.NOT_FOUND,
@@ -55,6 +60,7 @@ class Api:
     def __init__(self, desk: Desk, clients: Mapping[str, bytes]) -> None:
         self.desk = desk
         self.clients = clients
+        self.known: set[web.RequestHandler] = set()
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._guard])
@@ -76,7 +82,10 @@ class Api:
     ) -> web.StreamResponse:
         client = known_client(self.clients, request.headers.get("Authorization"))
         if client is None:
-            return failed(HTTPStatus.UNAUTHORIZED, "unauthorized")
+            refusal = failed(HTTPStatus.UNAUTHORIZED, "unauthorized")
+            refusal.force_close()
+            return refusal
+        self.known.add(request.protocol)
         request[CLIENT] = client
         try:
             return await handler(request)
@@ -130,6 +139,39 @@ async def _next(news: asyncio.Queue[Seen | None]) -> Seen | str | None:
         return await asyncio.wait_for(news.get(), KEEPALIVE_S)
     except TimeoutError:
         return "keep-alive"
+
+
+@dataclass(frozen=True)
+class Door:
+    server: web.Server
+    known: set[web.RequestHandler]
+
+    def __call__(self) -> web.RequestHandler:
+        there = self.server.connections
+        self.known.intersection_update(there)
+        waiting = [one for one in there if one not in self.known]
+        for one in waiting[: max(0, len(waiting) + 1 - MAX_WAITING)]:
+            one.force_close()
+        return self.server()
+
+
+@asynccontextmanager
+async def listening(api: Api, address: tuple[str, int]) -> AsyncGenerator[int]:
+    runner = web.AppRunner(
+        api.app(), access_log=None, keepalive_timeout=IDLE_S, shutdown_timeout=STOP_S
+    )
+    await runner.setup()
+    assert runner.server is not None
+    door = Door(runner.server, api.known)
+    try:
+        loop = asyncio.get_running_loop()
+        server = await loop.create_server(door, *address)
+        try:
+            yield server.sockets[0].getsockname()[1]
+        finally:
+            server.close()
+    finally:
+        await runner.cleanup()
 
 
 def _event(seen: Seen | str, client: str) -> bytes:

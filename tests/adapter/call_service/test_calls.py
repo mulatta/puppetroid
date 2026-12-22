@@ -7,7 +7,7 @@ from aiohttp import WSServerHandshakeError
 from bench import NUMBER, STRANGER, WAIT, Events, Phone, Service
 
 from puppetroid import companion
-from puppetroid.adapter.call_service import desk
+from puppetroid.adapter.call_service import api, desk
 
 NOT_FOUND = (404, {"error": "not_found"})
 
@@ -55,6 +55,53 @@ class Access(Service):
                 status, _ = await self.first.ask(method, path)
                 self.assertIn(status, (404, 405))
         self.assertEqual(self.allowed.numbers(), [NUMBER])
+
+
+class Strangers(Service):
+    async def asyncSetUp(self) -> None:
+        self.enterContext(mock.patch.object(api, "IDLE_S", 0.3))
+        self.enterContext(mock.patch.object(api, "MAX_WAITING", 5))
+        await super().asyncSetUp()
+
+    async def knock(self, said: bytes = b"") -> asyncio.StreamReader:
+        port = int(self.url.rpartition(":")[2])
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        self.addCleanup(writer.close)
+        writer.write(said)
+        return reader
+
+    async def test_a_connection_without_a_whole_request_is_closed(self):
+        for said in (
+            b"",
+            b"GET /v1/calls HT",
+            b"GET /v1/calls HTTP/1.1\r\nHost: a\r\n",
+        ):
+            with self.subTest(said=said):
+                reader = await self.knock(said)
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(reader.read(), 0.1)
+                self.assertEqual(await asyncio.wait_for(reader.read(), WAIT), b"")
+
+    async def test_a_connection_without_a_known_token_is_closed_at_once(self):
+        reader = await self.knock(
+            b"GET /v1/calls HTTP/1.1\r\nHost: a\r\nAuthorization: Bearer no\r\n\r\n"
+        )
+        self.assertIn(b" 401 ", await asyncio.wait_for(reader.read(), 0.2))
+
+    async def test_a_new_connection_takes_the_place_of_the_oldest_silent_one(self):
+        self.serve()
+        phone = await self.up()
+        await self.said("the owner tells of calls")
+        events = await self.follow(self.first)
+        silent = [await self.knock() for _ in range(4)]
+        await asyncio.sleep(0.05)
+        self.assertEqual([one.at_eof() for one in silent], [False] * 4)
+        silent += [await self.knock() for _ in range(3)]
+        self.assertEqual(await self.second.calls(), [])
+        self.assertEqual([one.at_eof() for one in silent], [True] * 3 + [False] * 4)
+        await asyncio.sleep(0.4)
+        phone.call("c7", "ringing", NUMBER)
+        self.assertEqual(await events.next(), call("ringing"))
 
 
 class Rings(Service):
