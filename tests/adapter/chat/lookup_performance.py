@@ -28,7 +28,8 @@ BATCH = 100
 RUNS = 30
 LIMIT_MS = 100
 WAIT = 60
-CLIENTS = ("first", "second")
+CLIENTS = ("first", "second", "third", "fourth")
+READERS = ("third", "fourth")
 SERVED = ("2000", "2005", "2050", "2200")
 WORDS = (
     "안녕하세요",
@@ -81,6 +82,8 @@ def fill(store, count):
     for chat_id in SERVED:
         store.allow(chat_id)
         store.assign(chat_id, "first")
+        for client in READERS:
+            store.add_reader(chat_id, client)
     for start in range(0, count - 1, BATCH):
         chat_id = str(2000 + min(int(chosen.paretovariate(1.2)) - 1, CHATS - 1))
         store.record(
