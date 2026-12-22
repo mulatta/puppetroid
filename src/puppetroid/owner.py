@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from . import credential
+from . import credential, helper
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
 from .audit import (
@@ -250,6 +250,7 @@ class Owner:
         self.server_idle: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
+        self.helpers: dict[str, int] = {}
         self.connected: set[str] = set()
         self.ran: dict[str, Ran] = {}
         self.health: dict[str, list[Finding]] = {}
@@ -270,6 +271,7 @@ class Owner:
             config = parse_config(json.loads(data))
             self._check_serials(config.devices.keys())
             peers = resolve(config.adapters, os.getuid(), self.uid_of, config.operators)
+            helpers = helper.resolve_helpers(config.audio_links, peers, self.uid_of)
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
             log(f"keeping the last config: {self.config_error}")
@@ -299,6 +301,8 @@ class Owner:
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
             companion.carry_audio(name in config.audio_links)
+            if companion.line and helpers.get(name) != self.helpers.get(name):
+                companion.line.unplug(companion.line.link)
             companion.listened = self.devices[name].listener
             companion.feed.readers = {
                 adapter: spec.requires.notifications
@@ -315,6 +319,7 @@ class Owner:
                 for adapter, spec in self.adapters.items()
                 if spec.device == name and spec.requires.calls
             }
+        self.helpers = helpers
         self._match_phones()
         self._end_unregistered()
         self._sync_links()
@@ -981,6 +986,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     adapters = await listen(owner, runtime / "owner.sock")
     if adapters_group is not None:
         admit(runtime / "owner.sock", adapters_group)
+    helpers = await helper.listen(owner, runtime / "audio.sock")
     adb_dir = runtime / "adb"
     adb_dir.mkdir(mode=0o700, exist_ok=True)
     adb_socket = adb_dir / "adb.sock"
@@ -1053,6 +1059,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
         return 0
     finally:
         adapters.close()
+        helpers.close()
         for process in (tracker, server):
             if process is not None and process.returncode is None:
                 process.terminate()

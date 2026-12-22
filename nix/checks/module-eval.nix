@@ -179,6 +179,20 @@ let
     };
   };
 
+  sounding =
+    settings:
+    machine (
+      lib.mkMerge [
+        {
+          devices.phone1 = {
+            calls = true;
+            audioLink = "puppetroid-audio";
+          };
+        }
+        settings
+      ]
+    );
+
   drivers = machine {
     adapters.agent = {
       device = "phone1";
@@ -334,6 +348,75 @@ assert lib.assertMsg (fails (machine {
     requires.calls = true;
   };
 })) "two values for the calls of one device pass evaluation";
+assert expect "the audio link, off by default, whose socket opens to its helper only"
+  (map
+    (config: {
+      link = (json config).devices.phone1.audioLink or null;
+      acl = map (
+        command: lib.last (lib.splitString "/bin/" command)
+      ) config.systemd.services.puppetroid.serviceConfig.ExecStartPost or [ ];
+      failed = failed config;
+    })
+    [
+      agent
+      (sounding { })
+      (sounding { operators = [ "alice" ]; })
+    ]
+  )
+  [
+    {
+      link = null;
+      acl = [ ];
+      failed = [ ];
+    }
+    {
+      link = "puppetroid-audio";
+      acl = [ "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock" ];
+      failed = [ ];
+    }
+    {
+      link = "puppetroid-audio";
+      acl = [
+        "setfacl -m g:puppetroid-operators:rw /run/puppetroid/owner.sock"
+        "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock"
+      ];
+      failed = [ ];
+    }
+  ];
+assert expect "an audio link without calls"
+  (failed (machine {
+    devices.phone1.audioLink = "puppetroid-audio";
+  }))
+  [
+    "puppetroid.devices.phone1.audioLink: the audio link carries the audio of calls, so it needs calls = true."
+  ];
+assert expect "a helper that is someone else"
+  (map (settings: lib.length (failed (sounding settings))) [
+    { operators = [ "puppetroid-audio" ]; }
+    {
+      adapters.agent = {
+        device = "phone1";
+        user = "puppetroid-audio";
+      };
+    }
+    {
+      devices.phone2 = {
+        calls = true;
+        audioLink = "puppetroid-audio";
+      };
+    }
+  ])
+  [
+    1
+    1
+    2
+  ];
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.audioLink = "puppetroid-audio";
+  };
+})) "an adapter that requires an audio link passes evaluation";
 assert expect "screen, off by default, and shared by two adapters of one device"
   {
     device = (json plain).devices.phone1.screen;

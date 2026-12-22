@@ -267,6 +267,23 @@ let
     };
   };
 
+  audioModule = {
+    options.audioLink = mkOption {
+      type = types.nullOr types.nonEmptyStr;
+      default = null;
+      example = "puppetroid-audio";
+      description = ''
+        The user of the helper that carries the audio of the phone's calls.
+        The host has to define the user. Only this user can open
+        `/run/puppetroid/audio.sock`, and the owner takes it for this
+        device's audio link. An adapter that answered a call then gets its
+        audio, and the owner ends the call when the audio link drops. It
+        needs {option}`calls`. With `null` the calls carry no audio. An
+        adapter's `requires` cannot set it.
+      '';
+    };
+  };
+
   leaseModule = {
     options.leaseTimeout = mkOption {
       type = types.ints.between 1 86400;
@@ -418,6 +435,7 @@ let
     modules = [
       deviceModule
       serialModule
+      audioModule
       leaseModule
       mediaModule
       keepModule
@@ -534,6 +552,8 @@ let
   adaptersGroup = "puppetroid-adapters";
   operatorsGroup = "puppetroid-operators";
 
+  audioLinks = lib.filterAttrs (_: d: d.audioLink != null) cfg.devices;
+
   signsCompanion = cfg.companion.keystoreFile != null;
   signedCompanion = "/var/lib/puppetroid/companion.apk";
 
@@ -585,6 +605,7 @@ let
           ) d.apps
         );
       }
+      // lib.optionalAttrs (d.audioLink != null) { inherit (d) audioLink; }
     ) cfg.devices;
     adapters = lib.mapAttrs (
       _: a:
@@ -890,6 +911,23 @@ in
       assertion = d.keepApps == [ ] || d.unlistedApps == "remove";
       message = "puppetroid.devices.${name}.keepApps: unlistedApps is \"keep\", so no unlisted app is removed and the patterns would do nothing. Set unlistedApps = \"remove\" or remove keepApps.";
     }) cfg.devices
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.calls;
+      message = "puppetroid.devices.${name}.audioLink: the audio link carries the audio of calls, so it needs calls = true.";
+    }) audioLinks
+    ++ lib.mapAttrsToList (name: d: {
+      assertion =
+        !lib.elem d.audioLink (
+          [
+            "root"
+            "puppetroid"
+          ]
+          ++ cfg.operators
+          ++ lib.mapAttrsToList (_: a: a.user) cfg.adapters
+          ++ lib.mapAttrsToList (_: other: other.audioLink) (removeAttrs audioLinks [ name ])
+        );
+      message = "puppetroid.devices.${name}.audioLink: the helper runs as a user of its own, and ${d.audioLink} is root, the owner, an operator, an adapter, or the helper of another device.";
+    }) audioLinks
     ++ lib.optional cfg.accessPoint.enable {
       assertion = lib.elem cfg.accessPoint.device declared;
       message = "puppetroid.accessPoint.device: no device ${cfg.accessPoint.device} is declared on this machine.";
@@ -1024,9 +1062,14 @@ in
           "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android"
         ]
         ++ lib.optional signsCompanion signCompanion;
-        ExecStartPost = lib.mkIf (cfg.operators != [ ]) [
-          "${lib.getExe' pkgs.acl "setfacl"} -m g:${operatorsGroup}:rw /run/puppetroid/owner.sock"
-        ];
+        ExecStartPost = lib.mkIf (cfg.operators != [ ] || audioLinks != { }) (
+          lib.optional (
+            cfg.operators != [ ]
+          ) "${lib.getExe' pkgs.acl "setfacl"} -m g:${operatorsGroup}:rw /run/puppetroid/owner.sock"
+          ++ lib.mapAttrsToList (
+            _: d: "${lib.getExe' pkgs.acl "setfacl"} -m u:${d.audioLink}:rw /run/puppetroid/audio.sock"
+          ) audioLinks
+        );
         LoadCredential = credentials;
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)
