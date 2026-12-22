@@ -169,8 +169,8 @@ class Call:
         return self.state == "active" or self.holder is not None
 
     @property
-    def a_persons(self) -> bool:
-        return self.state == "active" and self.holder is None and self.answered is False
+    def unanswered(self) -> bool:
+        return self.holder is None and self.answered is False
 
 
 def _described(call: Message) -> tuple[str, str | None]:
@@ -823,11 +823,11 @@ class Companion:
             self._begin_audio(id, call)
         return outcome
 
-    async def end_for_adapter(self, id: str) -> Outcome:
+    async def end_for_adapter(self, id: str, held: bool = False) -> Outcome:
         call = self.calls.get(id)
         if call is not None and call.answering is not None:
             await asyncio.wait({call.answering})
-        if call is not None and call.a_persons:
+        if call is not None and call.unanswered and (held or call.state == "active"):
             return NOT_HOLDER
         if call is not None and call.holder is not None and not call.answered:
             return NOT_CONNECTED

@@ -628,7 +628,7 @@ async def call_answer(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
     _, companion = connection.companion()
-    return await companion.end_for_adapter(_named(args, "call"))
+    return await companion.end_for_adapter(_named(args, "call"), _flag(args, "held"))
 
 
 async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:

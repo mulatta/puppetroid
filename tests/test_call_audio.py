@@ -724,6 +724,33 @@ class Listed(Answering):
         await self.event(agent)
         self.assertNotIn("audio_in", self.calls()[-1])
 
+    async def test_an_end_of_a_held_call_declines_none_that_still_rings(self):
+        agent, phone, answering, _ = await self.answering()
+        phone.close()
+        self.assertEqual(await answering, calls.Unknown())
+        phone = await self.up()
+        self.listed(phone, "ringing", answered=False)
+        async with asyncio.timeout(WAIT):
+            while (ended := await calls.end(agent, "c7", held=True)) == Failed(
+                "not_connected"
+            ):
+                await asyncio.sleep(0.005)
+        self.assertEqual(ended, Failed("not_holder"))
+        await self.quiet(phone)
+        declining = asyncio.create_task(calls.end(agent, "c7"))
+        await self.settle(phone, "end")
+        self.assertEqual(await declining, calls.Executed())
+
+    async def test_an_end_of_a_held_call_takes_the_one_of_the_last_owner(self):
+        phone = await self.up()
+        agent = await self.agent()
+        self.listed(phone, "active", answered=True)
+        await calls.subscribe(agent)
+        await self.event(agent)
+        ending = asyncio.create_task(calls.end(agent, "c7", held=True))
+        await self.settle(phone, "end")
+        self.assertEqual(await ending, calls.Executed())
+
     async def test_an_end_waits_until_the_phone_says_who_answered(self):
         agent, _, phone, _ = await self.lost_answer()
         self.assertEqual(await calls.end(agent, "c7"), Failed("not_connected"))

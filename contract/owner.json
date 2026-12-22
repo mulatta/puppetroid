@@ -97,7 +97,10 @@
       "peers": ["calls"],
       "claim": "calls",
       "turn": "none",
-      "args": { "call": { "kind": "string", "audit": "plain" } }
+      "args": {
+        "call": { "kind": "string", "audit": "plain" },
+        "held": { "kind": "boolean", "audit": "plain" }
+      }
     },
     "call.audio": {
       "peers": ["calls"],

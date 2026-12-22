@@ -130,7 +130,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
     "call.subscribe": [{}],
     "call.answer": [{"call": "c7"}],
-    "call.end": [{"call": "c7"}],
+    "call.end": [{"call": "c7"}, {"call": "c7", "held": True}],
     "call.audio": [{"call": "c7"}],
     "lease.open": [
         {"timeout": 5, "wait": 5},

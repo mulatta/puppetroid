@@ -90,8 +90,11 @@ async def answer(connection: Connection, call: str, ref: str | None = None) -> O
     return _outcome(await connection.call("call.answer", ref, call=call))
 
 
-async def end(connection: Connection, call: str, ref: str | None = None) -> Outcome:
-    return _outcome(await connection.call("call.end", ref, call=call))
+async def end(
+    connection: Connection, call: str, ref: str | None = None, held: bool = False
+) -> Outcome:
+    only = {"held": True} if held else {}
+    return _outcome(await connection.call("call.end", ref, call=call, **only))
 
 
 class CallAudio:
