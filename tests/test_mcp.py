@@ -892,18 +892,31 @@ class Deltas(Served):
             {"click", "long_click", "set_text", "scroll", "press", "app_start"},
         )
 
-    async def test_changes_over_the_budget_keep_their_head_and_tail(self):
+    async def test_a_write_after_a_read_cut_by_the_budget_shows_the_whole_screen(
+        self,
+    ):
         self.phone.answers[DUMP] = texts(numbered(1000, 0))
-        await self.tool("nodes")
-        self.after_write(texts(numbered(1000, 200)))
+        _, read = await self.tool("nodes")
+        self.assertIn("nodes within", read)
+        self.after_write(texts(numbered(1000, 1)))
         error, text = await self.tool("click", text="줄 500")
         self.assertFalse(error)
         head, *shown = text.splitlines()
-        self.assertEqual(head, f"done. {CHANGED.format(800)}")
-        [cut] = [at for at, line in enumerate(shown) if "nodes within" in line]
-        self.assertEqual(shown[0], '- text "줄 1"')
-        self.assertEqual(shown[-1], '+ text "칸 200"')
-        self.assertLessEqual(len("\n".join(shown[:cut] + shown[cut + 1 :])), 3000)
+        self.assertEqual(head, "done. The screen after it, at rest:")
+        self.assertEqual(shown[0], 'text "칸 1"')
+        self.assertTrue(any("nodes within" in line for line in shown), text)
+
+    async def test_a_write_after_a_write_cut_by_the_budget_shows_the_whole_screen(
+        self,
+    ):
+        self.phone.answers[DUMP] = texts(numbered(10, 0))
+        await self.tool("nodes")
+        self.after_write(texts(numbered(1000, 0)))
+        _, cut = await self.tool("click", text="줄 5")
+        self.assertIn("nodes within", cut)
+        error, text = await self.tool("click", text="줄 5")
+        self.assertFalse(error)
+        self.assertEqual(text, cut)
 
 
 class Tools(Served):

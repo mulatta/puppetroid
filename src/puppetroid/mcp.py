@@ -179,6 +179,10 @@ class Shown:
     lines: list[str]
 
 
+def _whole(package: str, within: Selector | None, lines: list[str]) -> Shown | None:
+    return Shown(package, within, lines) if len("\n".join(lines)) <= BUDGET else None
+
+
 @dataclass
 class Agent:
     seen: int | None = None
@@ -207,21 +211,20 @@ class Caller:
         if op == "screen.read":
             within = args.get("within")
             result["nodes"] = agent.refs.number(result["nodes"], within)
-            agent.shown = Shown(result["package"], within, _lines(result["nodes"]))
+            agent.shown = _whole(result["package"], within, _lines(result["nodes"]))
         if op in WRITES:
             agent.shown = None
         if "screen" in result:
             screen = result["screen"]
             agent.seen = screen["version"]
             screen["nodes"] = agent.refs.number(screen["nodes"], None)
-            shown = Shown(screen["package"], None, _lines(screen["nodes"]))
-            agent.shown = shown
+            agent.shown = _whole(screen["package"], None, _lines(screen["nodes"]))
             if (
                 not self.full
                 and result["outcome"] == "done"
                 and before is not None
                 and before.within is None
-                and before.package == shown.package
+                and before.package == screen["package"]
             ):
                 screen["before"] = before.lines
         return result
@@ -494,7 +497,7 @@ def after(result: Message, event: str = "it") -> str:
         added = sum(line.startswith("+") for line in changed)
         head = CHANGED.format(event, state, len(now) - added)
         if 2 * len("\n".join((head, *changed))) <= len("\n".join((whole, *now))):
-            return "\n".join((head, *_fit(changed)))
+            return "\n".join((head, *changed))
     return f"{whole}\n{show(screen['nodes'])}"
 
 

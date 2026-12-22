@@ -2826,14 +2826,17 @@ reads the same. The answer is one of these:
 - `The screen after it, at rest, as changes since your last screen (- gone,
   + new; 14 other lines unchanged):` and a line `- ` or `+ ` for
   each line gone or new, in the order of the screens, when that answer takes
-  at most half the characters of the whole screen's answer. The changes have
-  the same budget as a screen.
+  at most half the characters of the whole screen's answer.
 - The whole screen in every other case.
 
 The whole screen also comes back when the agent has no last screen to
 compare with: before its first read, after `nodes` `within` a node, which
-showed only a part, and after a write that failed, ended `unknown`, was
-refused with `stale` or showed no screen. It comes back when the app in
+showed only a part, after a screen that the budget cut, whose middle lines
+the agent never saw, and after a write that failed, ended `unknown`, was
+refused with `stale` or showed no screen. Because the last screen fits the
+budget and the changes take at most half of the answer, the changes are
+shorter than the lines the two screens share, and they always fit the
+budget too. It comes back when the app in
 front changed, by the `package` of the read. The package costs nothing,
 because the dump names it, where `screen.info` would be another op and
 could see another window than the read. A write with `full` `true` shows the
