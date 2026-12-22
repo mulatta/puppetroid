@@ -579,8 +579,9 @@ items is built in puppetroid.
 - [x] Live: an agent reads, taps and types in the emulator through MCP; the
       records show each tool call; the agent cannot reach `device.shell`.
       The flake check `mcp` drives the adapter with the official MCP SDK's
-      client, which falls back from its `server/discover` probe to the
-      2025-11-25 handshake. Each tool call that reached the owner is one
+      client, which connects at 2026-07-28 after its `server/discover`
+      probe, and lists the tools once more with the 2025-11-25 handshake.
+      Each tool call that reached the owner is one
       record of `adapter:agent` with its own `ref`. `tools/call` of
       `device.shell` is no tool, and the adapter's user gets
       `device.shell is for the CLI only` from the owner.
