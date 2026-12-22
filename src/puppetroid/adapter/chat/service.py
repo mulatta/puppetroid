@@ -99,11 +99,13 @@ class Service:
                 try:
                     news = await asyncio.shield(step)
                 except asyncio.CancelledError:
-                    await self._stop(sending)
-                    sending = None
-                    step.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await step
+                    try:
+                        await self._stop(sending)
+                    finally:
+                        sending = None
+                        step.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await step
                     raise
                 match news:
                     case Connected():
