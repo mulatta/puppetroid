@@ -2873,6 +2873,16 @@ owner stopped waiting for it, a version that a read inside a lease returned,
 the start of a server, the owner's check of `seen` after it, and every op
 that takes no turn, such as `notifications.reply` and the call ops.
 
+`spec/call.qnt` models [the audio of a call](#the-audio-of-a-call): a call
+that rings, is active, and ends, two adapters, an audio link and a companion
+link that drop and come back, and an owner and an adapter that both ask for
+the end. TLC checks in 272 states that only the adapter that holds an active
+call hears it, that no companion link carries two ends of it, and that a call
+that lost its audio, or that got none, ends. `spec/call_test.qnt` shows the
+traces that break the first two without the check of the holder and with an
+end for each party that asks. The model leaves out the frames, the queue, and
+the length of each wait.
+
 ### Several phones
 
 A host owns every phone that its configuration declares, through one owner
