@@ -2451,29 +2451,44 @@ for every order of events:
 
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
 scheduled ones and those `device.reconcile` asks for, adapters' leases and
-their ops, `device.shell`, a handoff, an operator who holds a lease as an
-adapter does, which R2 of [the control plan](control-plan.md) adds, and an
-agent that reads outside a lease and writes with `seen`, which R4 adds, and
-the warm server that R6 adds. The model keeps the owner's count as whether the agent's version is still
+their ops, `device.shell`, `notifications.act`, a handoff, an operator who
+holds a lease as an adapter does, which R2 of [the control
+plan](control-plan.md) adds, and an agent that reads outside a lease and
+writes with `seen`, which R4 adds, and the warm server that R6 adds. A write
+of a lease or with `seen` may first tap a [known popup](#known-popups). An
+action in the adapter's own lease is one of its ops there.
+
+The model keeps the owner's count as whether the agent's version is still
 current, and apart from it whether any write started, or still ran on the
-phone, since the agent's read. The invariant `seenOnItsVersion` says that no
-write with `seen` starts after such a write, and `warmOnlyWhenIdle` holds the
-property of the warm server. Which ops
-take the turn comes from `spec/owner.qnt`, and a unit test compares that set
-with the ops whose `turn` is `takes` in `contract/owner.json`. The flake check
-`spec` checks every property but the fourth with TLC for two devices, two
-adapters, an operator and an agent per device, in 33728 distinct states. It
-checks the fourth for one device, two adapters and an operator, because the
-check did not end within 10 minutes for two devices.
-It also fails when the simulator cannot reach a state that a `reached…` value
-of the model names, because an invariant holds for free over states that no
-step reaches.
+phone, or the phone went away, since the agent's read. A read has a start and
+an end, so that something can happen in between. The invariant
+`seenOnItsVersion` says that no write with `seen` starts after such a write
+or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
+Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
+that set with the ops whose `turn` is `takes` in `contract/owner.json`.
+
+The flake check `spec` checks every property but the last with TLC for two
+devices, two adapters, an operator and an agent per device, in 46189
+distinct states. It checks that every state reaches `idle` for one device,
+two adapters and an operator, because the check did not end within 10 minutes
+for two devices. It also fails when the simulator cannot reach a state that a
+`reached…` value of the model names, because an invariant holds for free over
+states that no step reaches.
+
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
-`device.shell` is left out, and when a read does not wait for the stop of an
-abandoned op, or when a warm server whose call got no answer serves the next
-op. With the count left out of the return to `idleScreen`, TLC finds a write
-with `seen` over the restored screen.
+`device.shell` or `notifications.act` is left out, and when a read does not
+wait for the stop of an abandoned op, or when a warm server whose call got no
+answer serves the next op. It shows them too when the owner goes on after a
+popup tap without an answer, when an unplug does not move the count, and when
+a read takes its version after it read the phone. With the count left out of
+the return to `idleScreen`, TLC finds a write with `seen` over the restored
+screen.
+
+The model leaves these out: an action that still runs on the phone after the
+owner stopped waiting for it, a version that a read inside a lease returned,
+the start of a server, the owner's check of `seen` after it, and every op
+that takes no turn, such as `notifications.reply` and the call ops.
 
 ### Several phones
 
