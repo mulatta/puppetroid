@@ -193,21 +193,21 @@ the same decision.
 
 ## G1: the file and the config
 
-- [ ] Builds: the module option `rights`, which takes the file, and `grants`. Evaluation
-      fails for an unknown key, for `notifications` or a macro without `app`,
-      and for `grants` beside `requires.screen = true`. The message names the
-      adapter and the key.
-- [ ] Builds: `config.py` parses the screen right of an adapter into one type
+- [x] Builds: the module option `rights`, which takes the file, and `grants`.
+      Evaluation fails for an unknown key, for `notifications` or a macro
+      without `app`, and for `grants` beside `requires.screen = true`. The
+      message names the adapter and the key.
+- [x] Builds: `config.py` parses the screen right of an adapter into one type
       with three cases: none, whole, and grants. It is `Screen` of `access.py`,
       and `decide` gets it as `Adapter.screen`.
-- [ ] Unit: until G2, the owner refuses every op on the screen to an adapter
+- [x] Unit: until G2, the owner refuses every op on the screen to an adapter
       with grants. The table of G0 has a row for it, at `decide` and at the
       socket.
-- [ ] Unit: each form, and each failure above. The file of an adapter without
+- [x] Unit: each form, and each failure above. The file of an adapter without
       macros gives the same config as the options that it replaces.
-- [ ] Live: the config of a host with a chat adapter and an MCP adapter does not
-      change.
-- [ ] Performance: none. The owner reads the config at the start and on a
+- [x] Live: the config of a host with a chat adapter and an MCP adapter does not
+      change. The derivation of the config is the one of trunk.
+- [x] Performance: none. The owner reads the config at the start and on a
       reload.
 
 ## G2: the owner enforces the grant
