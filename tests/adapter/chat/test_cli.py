@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import io
+import itertools
 import os
 import tempfile
 import unittest
@@ -252,6 +253,25 @@ class Clients(ChatsCase):
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("first, second", err)
                 self.assertEqual(self.clients(), ["denied", "-", "-"])
+
+    def test_client_that_the_host_lets_only_read_is_no_client_that_answers(self):
+        self.declare("first", readers=["second"])
+        self.allow("--client", "first")
+        code, out, err = self.run_chats("allow", "2003", "--client", "second")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("--reader second", err)
+        self.assertEqual(self.clients(), ["allowed", "first", "-"])
+        self.assertEqual(self.allow("--reader", "second"), "")
+        self.assertEqual(self.clients(), ["allowed", "first", "second"])
+        self.assertEqual(self.run_chats("list")[2], "")
+
+    def test_list_names_a_client_that_answers_and_may_no_longer_send(self):
+        self.allow("--client", "first")
+        self.declare("second", readers=["first"])
+        code, _, err = self.run_chats("list")
+        self.assertEqual(code, 0)
+        self.assertIn("first", err)
+        self.assertEqual(self.clients(), ["allowed", "first", "-"])
 
     def test_no_client_is_taken_before_the_service_declared_one(self):
         self.declare()
@@ -633,21 +653,31 @@ class Defaults(unittest.TestCase):
         self.assertEqual(args.state_dir, Path("/var/lib/puppetroid-invented"))
 
     def test_serve_needs_an_address_and_a_client(self):
-        for words in ((), ("--listen", "10.0.0.1:7441"), ("--client", FIRST)):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        for words, said in (
+            ((), "--listen"),
+            (("--client", FIRST), "--listen"),
+            (("--listen", "10.0.0.1:7441"), "--client"),
+        ):
+            err = io.StringIO()
             with (
                 self.subTest(words=words),
-                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stderr(err),
                 self.assertRaises(SystemExit) as exit,
             ):
-                parser(APP).parse_args(["serve", *words])
+                main(APP, ["--state-dir", state, "serve", *words])
             self.assertEqual(exit.exception.code, 2)
+            self.assertIn(said, err.getvalue())
+        self.assertEqual(list(Path(state).iterdir()), [])
 
     def test_serve_reads_each_client_s_name_and_token_hash(self):
         second = "second=sha256:" + "1" * 64
-        args = parser(APP).parse_args([*SERVE, "--client", second])
+        reader = "third=sha256:" + "2" * 64
+        args = parser(APP).parse_args([*SERVE, "--client", second, "--reader", reader])
         self.assertEqual(
             args.clients, [("first", bytes(32)), ("second", bytes([0x11] * 32))]
         )
+        self.assertEqual(args.readers, [("third", bytes([0x22] * 32))])
 
     def test_serve_refuses_a_client_that_is_no_name_and_a_token_hash(self):
         for client in (
@@ -669,14 +699,17 @@ class Defaults(unittest.TestCase):
 
     def test_serve_refuses_two_clients_with_one_name_or_one_token(self):
         state = self.enterContext(tempfile.TemporaryDirectory())
-        for client in ("first=sha256:" + "1" * 64, "second=sha256:" + "0" * 64):
+        for option, client in itertools.product(
+            ("--client", "--reader"),
+            ("first=sha256:" + "1" * 64, "second=sha256:" + "0" * 64),
+        ):
             err = io.StringIO()
             with (
-                self.subTest(client=client),
+                self.subTest(option=option, client=client),
                 contextlib.redirect_stderr(err),
                 self.assertRaises(SystemExit) as exit,
             ):
-                main(APP, ["--state-dir", state, *SERVE, "--client", client])
+                main(APP, ["--state-dir", state, *SERVE, option, client])
             self.assertEqual(exit.exception.code, 2)
             self.assertIn("--client", err.getvalue())
         self.assertEqual(list(Path(state).iterdir()), [])

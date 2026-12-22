@@ -71,7 +71,10 @@ let
         chat = lib.mkMerge [
           {
             enable = true;
-            clients.first.tokenHash = hash "0";
+            clients.first = {
+              tokenHash = hash "0";
+              send = true;
+            };
           }
           settings
         ];
@@ -80,7 +83,10 @@ let
 
   served = chat {
     listen = "10.0.0.1:7441";
-    clients.second.tokenHash = hash "1";
+    clients.second = {
+      tokenHash = hash "1";
+      send = false;
+    };
   };
 
   unit = served.systemd.services.puppetroid-invented;
@@ -114,8 +120,14 @@ let
       conversation = {
         enable = true;
         listen = "10.0.0.1:7441";
-        clients.first.tokenHash = hash "0";
-        clients.second.tokenHash = hash "1";
+        clients.first = {
+          tokenHash = hash "0";
+          send = true;
+        };
+        clients.second = {
+          tokenHash = hash "1";
+          send = false;
+        };
       };
     };
   };
@@ -141,7 +153,10 @@ let
       package = invented;
       chat = {
         enable = true;
-        clients.first.tokenHash = hash "0";
+        clients.first = {
+          tokenHash = hash "0";
+          send = true;
+        };
       };
     };
   };
@@ -485,7 +500,7 @@ assert expect "a chat adapter's unit"
       "10.0.0.1:7441"
       "--client"
       "first=${hash "0"}"
-      "--client"
+      "--reader"
       "second=${hash "1"}"
       "--reply-lifetime"
       "600"
@@ -515,6 +530,12 @@ assert expect "an adapter without chat"
     units = [ ];
     user = false;
   };
+assert expect "a chat adapter's client that does not say whether it may send"
+  (builtins.tryEval
+    (chat { clients.second.tokenHash = hash "1"; })
+    .systemd.services.puppetroid-invented.serviceConfig.ExecStart
+  ).success
+  false;
 assert expect "a chat adapter with an empty, a bad, or a shared client"
   (map failed [
     (chat { clients = lib.mkForce { }; })

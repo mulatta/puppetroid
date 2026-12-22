@@ -102,6 +102,17 @@ in
             clients = mkOption {
               type = types.attrsOf (
                 types.submodule {
+                  options.send = mkOption {
+                    type = types.bool;
+                    description = ''
+                      Whether the client may send. It has no default, because a
+                      message can carry instructions from a stranger, and a
+                      program that follows them must not answer unless the host
+                      says so. With `false`, the client only reads: it cannot
+                      be the client that answers in a chat, and its replies are
+                      refused also in a chat where it answered before.
+                    '';
+                  };
                   options.tokenHash = mkOption {
                     type = types.strMatching "sha256:[0-9a-f]{64}";
                     example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -204,7 +215,7 @@ in
                 ]
                 ++ lib.concatLists (
                   lib.mapAttrsToList (client: c: [
-                    "--client"
+                    (if c.send then "--client" else "--reader")
                     "${client}=${c.tokenHash}"
                   ]) a.chat.clients
                 )

@@ -69,7 +69,10 @@ testers.runNixOSTest {
           device = "phone";
           chat = {
             enable = true;
-            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+            clients.first = {
+              tokenHash = "sha256:${builtins.hashString "sha256" token}";
+              send = true;
+            };
           };
         };
       };

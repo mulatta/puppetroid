@@ -221,7 +221,10 @@ puppetroid takes these rules from nix-android, which tested them on phones:
     };
     chat = {
       enable = true;
-      clients.first.tokenHash = "sha256:<hex>";
+      clients.first = {
+        tokenHash = "sha256:<hex>";
+        send = true;
+      };
     };
   };
 }
@@ -293,6 +296,7 @@ command. A unit test checks that file against the CLI's parser.
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
 | `chat.clients.<client>.tokenHash` | The SHA-256 of a client's bearer token, as `sha256:<hex>`. At least one client is declared. A client name matches `[a-z][a-z0-9-]{0,31}`, and two clients do not share a hash, or Nix evaluation fails |
+| `chat.clients.<client>.send` | Whether the client may send. It has no default, so Nix evaluation fails with the client's name until the host states it. With `false` the client only reads, whatever `chats allow` said |
 | `chat.replyLifetime` | The seconds that a queued reply may wait, 600 by default |
 | `screenMcp.enable` | Runs `puppetroid adapter-mcp <name>` from the puppetroid package as the service `puppetroid-<name>`, and sets `screen = true` in `requires`. It and `chat.enable` both name that service, so one adapter that sets both fails evaluation |
 | `screenMcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |

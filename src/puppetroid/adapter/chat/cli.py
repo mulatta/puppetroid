@@ -96,11 +96,20 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         "--client",
         action="append",
         type=_declared,
-        required=True,
+        default=[],
         dest="clients",
         metavar="NAME=sha256:HEX",
-        help="a client of the API: its name and the SHA-256 hash of its token."
-        " Give it once for each client",
+        help="a client of the API that may send: its name and the SHA-256 hash of"
+        " its token. Give it once for each client",
+    )
+    serve.add_argument(
+        "--reader",
+        action="append",
+        type=_declared,
+        default=[],
+        dest="readers",
+        metavar="NAME=sha256:HEX",
+        help="a client of the API that never sends, whatever `chats allow` said",
     )
     serve.add_argument(
         "--reply-lifetime",
@@ -356,11 +365,13 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
         case "serve":
             if args.max_file_bytes > args.max_total_bytes:
                 root.error("--max-file-bytes is above --max-total-bytes")
-            clients = dict(args.clients)
-            if len(clients) < len(args.clients):
-                root.error("--client names one client twice")
-            if len(set(clients.values())) < len(clients):
-                root.error("--client gives two clients the same token")
+            declared = [*args.clients, *args.readers]
+            if not declared:
+                root.error("serve needs a client, as --client or --reader")
+            if len(dict(declared)) < len(declared):
+                root.error("--client and --reader name one client twice")
+            if len(set(dict(declared).values())) < len(declared):
+                root.error("--client and --reader give two clients the same token")
             return _serve(app, args)
         case "account":
             return _reset(args.state_dir, app.schema)
@@ -397,6 +408,14 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
 def _allow(store: Store, args: argparse.Namespace) -> int:
     named = [*args.readers, *([] if args.client is None else [args.client])]
     if not _declared_all(store, named):
+        return 1
+    if args.client is not None and not store.declared()[args.client]:
+        print(
+            f"the service lets {args.client} only read, so it cannot answer in a"
+            f" chat. `chats allow {args.chat_id} --reader {args.client}` lets it"
+            " read this one.",
+            file=sys.stderr,
+        )
         return 1
     sender_keys = _sender_keys(store, args.chat_id, args.senders)
     if sender_keys is None:
@@ -741,8 +760,8 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             log.error("another process serves or resets this state directory")
             return 1
         path = database(args.state_dir)
-        clients = dict(args.clients)
-        _declare(path, app.schema, clients.keys())
+        clients = dict([*args.clients, *args.readers])
+        _declare(path, app.schema, set(dict(args.clients)), set(dict(args.readers)))
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
         kept = files(args.state_dir)
@@ -779,16 +798,24 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
     return 0
 
 
-def _declare(path: Path, schema: Schema, clients: Collection[str]) -> None:
+def _declare(path: Path, schema: Schema, clients: set[str], readers: set[str]) -> None:
     store = Store(path, schema)
     try:
-        store.declare(clients)
-        chats = Counter(
-            client for kept in store.assigned().values() for client in kept.names()
-        )
+        store.declare(clients, readers)
+        kept = store.assigned().values()
     finally:
         store.close()
-    for client in sorted(chats.keys() - clients):
+    answered = Counter(chat.answers for chat in kept)
+    for client in sorted(readers):
+        if answered[client]:
+            log.warning(
+                "%d chats have %s as the client that answers, which this service"
+                " lets only read, so no client answers there",
+                answered[client],
+                client,
+            )
+    chats = Counter(client for chat in kept for client in chat.names())
+    for client in sorted(chats.keys() - clients - readers):
         log.warning(
             "%d chats have the client %s, which this service does not declare,"
             " so the API does not serve them to it",
@@ -823,8 +850,17 @@ def _list(store: Store) -> None:
         answers = clients.answers or "-"
         readers = ",".join(sorted(clients.readers)) or "-"
         print(chat_id, state.value, kind, alias, answers, readers, name, sep="\t")
+    declared = store.declared()
+    answering = {clients.answers for clients in assigned.values()}
+    for client in sorted(name for name, send in declared.items() if not send):
+        if client in answering:
+            print(
+                f"the service lets {client} only read, so no client answers in the"
+                f" chats where {client} is the one that does.",
+                file=sys.stderr,
+            )
     named = {client for clients in assigned.values() for client in clients.names()}
-    for client in sorted(named - store.declared().keys()):
+    for client in sorted(named - declared.keys()):
         print(
             f"the service declared no client {client} at its last start, so the"
             f" API serves no chat to {client}.",

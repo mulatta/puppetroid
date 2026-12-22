@@ -16,6 +16,7 @@ from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready, unready
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import ChatClients, Kept
 from puppetroid.adapter.chat.notification import SCHEMA
+from puppetroid.adapter.chat.outbox import clock_ms, enqueue
 from puppetroid.adapter.chat.store import Store
 
 ADAPTER = Path(__file__).with_name("adapter.py")
@@ -87,13 +88,14 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         store.close()
 
     async def start_adapter(
-        self, *options, port=None, stderr=asyncio.subprocess.DEVNULL
+        self, *options, clients=(), port=None, stderr=asyncio.subprocess.DEVNULL
     ):
         adapter = await asyncio.create_subprocess_exec(
             sys.executable,
             *(str(ADAPTER), "--state-dir", str(self.state), "serve"),
             *("--listen", f"127.0.0.1:{port or self.port}"),
-            *("--client", f"first={TOKEN_HASH}", "--socket", str(self.owner.path)),
+            *(clients or ("--client", f"first={TOKEN_HASH}")),
+            *("--socket", str(self.owner.path)),
             *options,
             stderr=stderr,
         )
@@ -155,6 +157,30 @@ class Declared(LiveCase):
             self.in_store(Store.assigned),
             {"2002": ChatClients("gone", frozenset({"first"}))},
         )
+
+    async def test_service_starts_for_an_answering_client_that_may_send_no_more(self):
+        queued = self.in_store(
+            lambda store: enqueue(
+                store, "first", "2002", "invented answer", "key-1", clock_ms(), 60_000
+            )
+        )
+        adapter = await self.start_adapter(
+            clients=("--reader", f"first={TOKEN_HASH}"), stderr=asyncio.subprocess.PIPE
+        )
+        async with asyncio.timeout(WAIT):
+            refused = await self.answer("invented other answer", "key-2")
+            while b"first" not in (line := await adapter.stderr.readline()):
+                self.assertNotEqual(line, b"")
+            shown = await asyncio.to_thread(
+                self.request, "GET", f"/v1/outbox/{queued.id}"
+            )
+        self.assertIn(b"WARNING", line)
+        self.assertEqual(refused, {"error": "chat_not_allowed"})
+        self.assertEqual(
+            (shown["state"], shown["reason"]), ("failed", "chat_not_allowed")
+        )
+        self.assertEqual(self.in_store(Store.declared), {"first": False})
+        self.assertEqual(self.in_store(Store.assigned), {"2002": ChatClients("first")})
 
 
 class Journal(LiveCase):

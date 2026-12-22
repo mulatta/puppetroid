@@ -91,7 +91,10 @@ puppetroid.adapters.example = {
   chat = {
     enable = true;
     listen = "127.0.0.1:7441";
-    clients.first.tokenHash = "sha256:<hex>";
+    clients.first = {
+      tokenHash = "sha256:<hex>";
+      send = true;
+    };
   };
 };
 ```
@@ -282,7 +285,10 @@ puppetroid.adapters.sms = {
   device = "phone1";
   chat = {
     enable = true;
-    clients.first.tokenHash = "sha256:<hex>";
+    clients.first = {
+      tokenHash = "sha256:<hex>";
+      send = true;
+    };
   };
 };
 systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL = "+82";
@@ -326,6 +332,13 @@ given to a client is ever served. A lookup, the stream and a file follow
 this one rule, so giving a chat to a client does not open the chat's earlier
 messages to it.
 
+- The host states with `send` of each client whether it may send, and passes
+  `serve` the client as `--client` or as `--reader`. A client without `send`
+  can be a reader of any chat and is refused by `chats allow --client`.
+- When the host turns `send` off for a client that answers in a chat, the
+  service starts, says so in its log, and fails the client's queued replies.
+  No client answers in the chat then. The chat keeps the client as the one that
+  answers, so it answers again when the host turns `send` on.
 - A client keeps the message from which it reads for as long as it is a
   reader of the chat. `--client` and `--reader` for a client that already
   reads the chat change only whether it answers.
@@ -334,10 +347,10 @@ messages to it.
   to it again, it reads from that moment on.
 - `--reader` for the client that answers leaves the chat without a client
   that answers, until `--client` names one.
-- A denied chat has no clients. `chats allow` with no client serves it to
-  nobody, so opening a chat again never brings back a client that the command
-  does not name. A chat whose last allowed sender was taken away keeps its
-  clients, and `chats allow` names the ones that get it back.
+- `chats deny <chat>` forgets the clients of the chat. `chats allow` after it
+  serves the chat to nobody until the command names a client. A chat whose last
+  allowed sender was taken away keeps its clients, and `chats allow` names the
+  ones that get it back.
 - `chats allow` changes nothing when it refuses a client, a sender or the
   alias.
 
@@ -407,7 +420,7 @@ Root and the adapter's user have neither limit.
 
 Every request but `GET /healthz` carries `Authorization: Bearer <token>`. The
 service hashes the token with SHA-256 and compares it with each client's hash
-from `serve --client <name>=sha256:<hex>`.
+from `serve --client <name>=sha256:<hex>` and `--reader <name>=sha256:<hex>`.
 
 A token names a client program, not a channel. One program uses one token on
 every chat adapter that it reaches, and each of those adapters may declare
@@ -626,13 +639,14 @@ per minute.
 
 Only the client that answers in a chat queues a reply to it. For every other
 client, a reader of the chat included, `POST /v1/outbox` is refused with
-`chat_not_allowed`.
+`chat_not_allowed`. So is every request of a client that the host does not let
+send.
 
 An item stays its client's after the client may no longer answer in its chat.
 When a chat is denied or loses its last allowed sender, or when its client is
-taken off it, becomes only a reader, or is followed by another client that
-answers, the queued replies of that client fail as `chat_not_allowed` in
-the same change. A reply that was already leaving keeps its outcome. The
+taken off it, becomes only a reader, is followed by another client that
+answers, or may no longer send on this host, the queued replies of that client
+fail as `chat_not_allowed` in the same change. A reply that was already leaving keeps its outcome. The
 client still reads each of its items, through `GET /v1/outbox/<id>` and
 the stream, because an item holds what the client sent and nothing that
 arrived in the chat. A chat that comes back does not send a failed reply.
