@@ -177,6 +177,10 @@ testers.runNixOSTest {
     def wait_for_call_state(state, adb=owned, timeout=60):
         machine.wait_until_succeeds(f"{adb} shell dumpsys telephony.registry | grep -q 'mCallState={state}'", timeout=timeout)
 
+    def link_service(adb=owned):
+        dumped = machine.succeed(f"{adb} shell dumpsys activity services puppetroid.companion")
+        return next((r for r in dumped.split("* ServiceRecord{") if ".LinkService}" in r.splitlines()[0]), "")
+
     def now():
         return float(machine.succeed("date +%s.%N"))
 
@@ -256,6 +260,12 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=300)
         assert machine.succeed(f"{owned} shell {holders}").strip() == "puppetroid.companion"
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
+
+    with subtest("the link stays up while nothing happens on the phone, held by the service"):
+        machine.sleep(60)
+        links = [r["event"] for r in records() if r["kind"] == "link"]
+        assert links == ["up"], links
+        assert "isForeground=true" in link_service(), link_service()
 
     with subtest("the next run leaves the SMS permissions that Android gave with the role"):
         before = int(machine.succeed(runs))
@@ -390,6 +400,7 @@ testers.runNixOSTest {
         machine.succeed("systemctl stop puppetroid")
         machine.succeed(f"{alone} wait-for-device")
         assert call_state(alone) == off_hook
+        assert not link_service(alone), link_service(alone)
         wait_for_call_state(idle, alone, grace + 30)
         took = now() - stopping
         print(f"the call ended {took:.1f} s after the owner began to stop")
@@ -397,6 +408,7 @@ testers.runNixOSTest {
         machine.succeed("adb kill-server")
         machine.succeed("systemctl start puppetroid")
         machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
+        assert "isForeground=true" in link_service(), link_service()
         for _ in range(60):
             if len(recorded(rang["call"])) == 3:
                 break

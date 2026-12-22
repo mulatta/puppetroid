@@ -177,6 +177,14 @@ testers.runNixOSTest {
         arrived, data = line.split(" ", 1)
         return float(arrived), json.loads(data.removeprefix("data: "))
 
+    def link_service(adb=adb):
+        dumped = machine.succeed(f"{adb} shell dumpsys activity services puppetroid.companion")
+        return next((r for r in dumped.split("* ServiceRecord{") if ".LinkService}" in r.splitlines()[0]), "")
+
+    def audited(kind):
+        lines = machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c 'select(.kind == \"{kind}\")'").splitlines()
+        return [json.loads(line) for line in lines]
+
     def row(kind, body):
         found = f"map(select(.type == \"{kind}\" and .body == \"{body}\")) | first"
         return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
@@ -194,6 +202,30 @@ testers.runNixOSTest {
         for permission in ("READ_SMS", "RECEIVE_SMS", "SEND_SMS"):
             assert f"android.permission.{permission}: granted=true" in granted, permission
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
+
+    with subtest("the link stays up while nothing happens on the phone"):
+        machine.sleep(60)
+        links = audited("link")
+        assert [link["event"] for link in links] == ["up"], links
+
+    with subtest("the service holds the link though the companion may show no notification"):
+        assert "isForeground=true" in link_service(), link_service()
+        assert "POST_NOTIFICATIONS" not in machine.succeed(f"{adb} shell dumpsys package puppetroid.companion")
+        machine.fail(f"{adb} shell dumpsys notification | grep -q 'NotificationRecord.*pkg=puppetroid.companion '")
+
+    with subtest("a companion that a person stops in the list of active apps is linked again after one retry"):
+        def starts():
+            return [r for r in audited("adb") if "start-foreground-service" in r["argv"]]
+
+        links, started = len(audited("link")), len(starts())
+        # SystemUI's FgsManagerController calls stopAppForUser, as this command does.
+        stopped = float(machine.succeed(f"date +%s.%N; {adb} shell am stop-app puppetroid.companion"))
+        machine.sleep(20)
+        closed, up = audited("link")[links:]
+        assert (closed["event"], up["event"]) == ("closed", "up"), (closed, up)
+        assert len(starts()) == started + 1, starts()[started:]
+        assert "isForeground=true" in link_service(), link_service()
+        print(f"closed {closed['time'] - stopped:.1f} s and up again {up['time'] - stopped:.1f} s after the stop")
 
     with subtest("an adapter that reads sms without the claim is refused its send"):
         machine.succeed("systemctl start sms-adapter.service")

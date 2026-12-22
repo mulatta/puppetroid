@@ -281,6 +281,8 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{adb} shell pm list packages puppetroid.companion | grep -q .", timeout=300)
         machine.wait_until_succeeds(allowed, timeout=120)
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
+        services = machine.succeed(f"{adb} shell dumpsys activity services puppetroid.companion")
+        assert ".Listener}" in services and ".LinkService}" not in services, services
 
     with subtest("the run turns Do Not Disturb to total silence"):
         machine.wait_until_succeeds(silenced, timeout=120)
