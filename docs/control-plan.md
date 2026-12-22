@@ -840,10 +840,11 @@ its session owns the device; puppetroid has split those layers.
       dump, which costs nothing, where `screen.info` is another op. The whole
       screen also comes before the first read, after `nodes within`, after a
       write that failed, ended `unknown` or showed no screen, and with `full`
-      true; `wait` keeps the last screen. The head of the changes takes about
-      100 characters and counts toward the half, or three new lines on the
-      notes screen of the unit tests would answer more than its 182
-      characters. Measured on the fixtures of the unit tests: a tap on the
+      true; `wait` keeps the last screen. A screen that the budget cut is no
+      last screen, since the agent never saw its middle. The head of the
+      changes takes about 100 characters and counts toward the half, or three
+      new lines on the notes screen of the unit tests would answer more than
+      its 182 characters. Measured on the fixtures of the unit tests: a tap on the
       shop screen's switch answers 150 characters against 378, and a tap that
       opens the notes screen changes 23 lines in 520 characters and answers
       the whole screen, 147. In the `mcp` check the send tap, which adds one
