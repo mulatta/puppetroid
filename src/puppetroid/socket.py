@@ -6,14 +6,15 @@ import socket
 import struct
 import sys
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict
-from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
+from .adapter import access
+from .adapter.access import Channel, Role, Rules, Whole
 from .adapter.stderr import log
 from .audit import (
     MAX_REF,
@@ -33,7 +34,7 @@ from .companion import (
     Unlinked,
     encode,
 )
-from .config import DAY, Claim, ConfigError, only_device
+from .config import DAY, ConfigError, only_device
 from .contract import OWNER
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
@@ -78,22 +79,6 @@ LOCAL_SCHEMES = frozenset(
 )
 
 
-class Role(StrEnum):
-    HELLO = "hello"
-    ADAPTER = "adapter"
-    NOTIFICATIONS = "notifications"
-    SMS = "sms"
-    CALLS = "calls"
-    SCREEN = "screen"
-    CLI = "cli"
-
-
-class Channel(StrEnum):
-    NOTIFICATIONS = "notifications"
-    SMS = "sms"
-    CALLS = "calls"
-
-
 PEERS: dict[object, frozenset[Role]] = {
     op: frozenset(Role(peer) for peer in entry["peers"])
     for op, entry in OWNER["ops"].items()
@@ -103,6 +88,7 @@ CLAIMS: dict[object, Channel] = {
     for op, entry in OWNER["ops"].items()
     if "claim" in entry
 }
+RULES = Rules(PEERS, CLAIMS)
 LEASED = frozenset(
     op
     for op, entry in OWNER["ops"].items()
@@ -305,7 +291,7 @@ class Connection:
     async def handle(self, request: Message) -> None:
         started = time.monotonic()
         ran: list[int] = []
-        needed: list[Claim] = []
+        needed: list[str] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
             response = await self.answer(request, needed)
@@ -340,7 +326,7 @@ class Connection:
         await asyncio.wrap_future(self.owner.audit.settled(written))
         self.writer.write(line)
 
-    async def answer(self, request: Message, needed: list[Claim]) -> Message:
+    async def answer(self, request: Message, needed: list[str]) -> Message:
         id = request.get("id")
         try:
             first = FIRST if isinstance(self.peer(), Cli) else PROTOCOL
@@ -355,7 +341,13 @@ class Connection:
             args = request.get("args", {})
             if not isinstance(args, dict):
                 raise RequestError("args is not an object")
-            self.admit(request["op"], args, needed)
+            decision = access.decide(
+                RULES, self.who(), request["op"], args, access.State(self.posted)
+            )
+            if decision.claim is not None:
+                needed.append(decision.claim)
+            if isinstance(decision, access.Refused):
+                raise RequestError(decision.error)
             unavailable = self.owner.audit.unavailable()
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
@@ -375,7 +367,7 @@ class Connection:
         started: float,
         ran: list[int] | None = None,
         run: int | None = None,
-        needed: Sequence[Claim] = (),
+        needed: Sequence[str] = (),
     ) -> int:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
@@ -423,60 +415,32 @@ class Connection:
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
 
-    def roles(self) -> frozenset[Role]:
+    def who(self) -> access.Who:
         match self.peer():
             case Cli():
-                return frozenset({Role.CLI})
+                return access.Cli(self.adapter)
             case AdapterUser() if self.adapter is None:
-                return frozenset({Role.HELLO})
+                return access.Unnamed()
             case AdapterUser(name) if name == self.adapter:
                 spec = self.owner.adapters[name]
-                roles = {Role.ADAPTER}
-                if spec.device in self.owner.companions:
-                    if spec.requires.notifications:
-                        roles.add(Role.NOTIFICATIONS)
-                    if spec.requires.sms:
-                        roles.add(Role.SMS)
-                    if spec.requires.calls:
-                        roles.add(Role.CALLS)
-                if spec.requires.screen:
-                    roles.add(Role.SCREEN)
-                return frozenset(roles)
+                channels = {
+                    Channel.NOTIFICATIONS: spec.requires.notifications,
+                    Channel.SMS: spec.requires.sms,
+                    Channel.CALLS: spec.requires.calls,
+                }
+                linked = spec.device in self.owner.companions
+                return access.Adapter(
+                    name,
+                    frozenset(c for c, read in channels.items() if linked and read),
+                    spec.claims,
+                    Whole() if spec.requires.screen else None,
+                )
             case _:
-                return frozenset()
+                return access.Unregistered(self.adapter)
 
-    def admit(self, op: object, args: dict[str, Any], needed: list[Claim]) -> None:
-        wanted = PEERS.get(op, frozenset())
-        roles = self.roles()
-        if roles & wanted:
-            channel = CLAIMS.get(op)
-            if channel is not None and Role.ADAPTER in roles:
-                self.hold(channel, args, needed)
-            return
-        if self.adapter is None and Role.HELLO in wanted:
-            raise RequestError("hello is for the user of a registered adapter")
-        name = self.bound()
-        if Role.ADAPTER not in roles:
-            raise RequestError(f"adapter {name!r} is no longer registered to this user")
-        if Role.HELLO in wanted:
-            raise RequestError("hello was already said")
-        for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS, Role.SCREEN):
-            if role in wanted:
-                raise RequestError(f"adapter {name!r} requires no {role}")
-        raise RequestError(f"{op} is for the CLI only")
-
-    def hold(self, channel: Channel, args: dict[str, Any], needed: list[Claim]) -> None:
-        name, companion = self.companion()
-        claim = Claim(channel.value)
-        if channel is Channel.NOTIFICATIONS:
-            session, key = _arg(args, "session", str), _arg(args, "key", str)
-            posted = companion.posted(session)
-            if posted is None or key not in posted:
-                return
-            claim = Claim(f"notifications/{posted[key]}")
-        needed.append(claim)
-        if claim not in self.owner.adapters[name].claims:
-            raise RequestError(f"adapter {name!r} holds no claim {claim}")
+    def posted(self, session: str) -> Mapping[str, str] | None:
+        _, companion = self.companion()
+        return companion.posted(session)
 
     def bound(self) -> str:
         if self.adapter is None:
@@ -490,7 +454,11 @@ class Connection:
 
     def alone(self) -> bool:
         live = self.lease is not None and self.lease.ended is None
-        return not live and Role.SCREEN in self.roles()
+        return not live and self.whole()
+
+    def whole(self) -> bool:
+        who = self.who()
+        return isinstance(who, access.Adapter) and isinstance(who.screen, Whole)
 
     def screen(self) -> str:
         if self.alone():
@@ -541,7 +509,7 @@ class Connection:
                 )
             else:
                 seen = _arg(args, "seen", int)
-                if Role.SCREEN not in self.roles():
+                if not self.whole():
                     raise RequestError("seen is for an adapter with the screen")
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")

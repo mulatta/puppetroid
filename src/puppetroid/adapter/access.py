@@ -1,0 +1,130 @@
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+
+class Role(StrEnum):
+    HELLO = "hello"
+    ADAPTER = "adapter"
+    NOTIFICATIONS = "notifications"
+    SMS = "sms"
+    CALLS = "calls"
+    SCREEN = "screen"
+    CLI = "cli"
+
+
+class Channel(StrEnum):
+    NOTIFICATIONS = "notifications"
+    SMS = "sms"
+    CALLS = "calls"
+
+
+@dataclass(frozen=True)
+class Rules:
+    peers: Mapping[object, frozenset[Role]]
+    claims: Mapping[object, Channel]
+
+
+@dataclass(frozen=True)
+class Whole:
+    pass
+
+
+@dataclass(frozen=True)
+class Cli:
+    hello: str | None = None
+
+
+@dataclass(frozen=True)
+class Unnamed:
+    pass
+
+
+@dataclass(frozen=True)
+class Unregistered:
+    hello: str | None = None
+
+
+@dataclass(frozen=True)
+class Adapter:
+    name: str
+    channels: frozenset[Channel] = frozenset()
+    claims: frozenset[str] = frozenset()
+    screen: Whole | None = None
+
+
+type Who = Cli | Unnamed | Unregistered | Adapter
+
+
+@dataclass(frozen=True)
+class State:
+    posted: Callable[[str], Mapping[str, str] | None]
+
+
+@dataclass(frozen=True)
+class Allowed:
+    claim: str | None = None
+
+
+@dataclass(frozen=True)
+class Refused:
+    error: str
+    claim: str | None = None
+
+
+def decide(
+    rules: Rules, who: Who, op: str, args: Mapping[str, Any], state: State
+) -> Allowed | Refused:
+    peers = rules.peers.get(op, frozenset())
+    if not _roles(who) & peers:
+        return Refused(_error(who, op, peers))
+    channel = rules.claims.get(op)
+    if channel is None or not isinstance(who, Adapter):
+        return Allowed()
+    if channel is not Channel.NOTIFICATIONS:
+        return _claimed(who, channel.value)
+    session, key = args.get("session"), args.get("key")
+    if not isinstance(session, str):
+        return Refused("session is not a str")
+    if not isinstance(key, str):
+        return Refused("key is not a str")
+    package = (state.posted(session) or {}).get(key)
+    if package is None:
+        return Allowed()
+    return _claimed(who, f"notifications/{package}")
+
+
+def _roles(who: Who) -> frozenset[Role]:
+    match who:
+        case Cli():
+            return frozenset({Role.CLI})
+        case Unnamed():
+            return frozenset({Role.HELLO})
+        case Unregistered():
+            return frozenset()
+        case Adapter(channels=channels, screen=screen):
+            roles = frozenset({Role.ADAPTER, *(Role(channel) for channel in channels)})
+            return roles if screen is None else roles | {Role.SCREEN}
+
+
+def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
+    match who:
+        case Adapter(name):
+            if Role.HELLO in peers:
+                return "hello was already said"
+            for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS, Role.SCREEN):
+                if role in peers:
+                    return f"adapter {name!r} requires no {role}"
+            return f"{op} is for the CLI only"
+        case Cli(hello) | Unregistered(hello) if hello is not None:
+            return f"adapter {hello!r} is no longer registered to this user"
+    if Role.HELLO in peers:
+        return "hello is for the user of a registered adapter"
+    return "this op needs hello first"
+
+
+def _claimed(who: Adapter, claim: str) -> Allowed | Refused:
+    if claim in who.claims:
+        return Allowed(claim)
+    return Refused(f"adapter {who.name!r} holds no claim {claim}", claim)

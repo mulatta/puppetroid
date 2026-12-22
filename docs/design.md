@@ -933,6 +933,13 @@ its device has a companion. The lease and the [phone ops](#phone-ops) list
 `screen` and the CLI, so an adapter without it gets
 `adapter '<name>' requires no screen`, and nothing reaches the phone.
 
+The gate is the function `decide` in
+[`access.py`](../src/puppetroid/adapter/access.py) of the adapter package. It
+takes the rules of the file, the peer, the op with its arguments, and a lookup
+of the posted notifications, and returns an allowance or a refusal with its
+error. It does no I/O. The package cannot read the owner's file, so the owner
+passes the rules in, and no second list of them exists.
+
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](#adapter-options), may act on it. The ops that act
 carry `claim` in the file: `notifications.reply` and `notifications.act`

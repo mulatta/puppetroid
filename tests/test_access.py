@@ -14,10 +14,12 @@ from recorded import Recorded
 
 from puppetroid import companion
 from puppetroid import socket as socket_module
+from puppetroid.adapter import access
+from puppetroid.adapter.access import Channel, State, Whole, decide
 from puppetroid.contract import OWNER
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
-from puppetroid.socket import listen
+from puppetroid.socket import RULES, listen
 
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
@@ -186,6 +188,32 @@ NAMED: list[tuple[str, dict[str, Any], Answer]] = [
 ]
 
 
+WHO: dict[str, access.Who] = {
+    "cli": access.Cli(),
+    "cli that said hello before": access.Cli("promoted"),
+    "before hello": access.Unnamed(),
+    "gone before hello": access.Unregistered(),
+    "gone after hello": access.Unregistered("leaver"),
+    "user of another adapter": access.Unregistered("moved"),
+    "plain": access.Adapter("plain"),
+    "messenger": access.Adapter(
+        "messenger", frozenset({Channel.NOTIFICATIONS}), frozenset({CLAIM})
+    ),
+    "other": access.Adapter(
+        "other",
+        frozenset({Channel.NOTIFICATIONS}),
+        frozenset({f"notifications/{OTHER}"}),
+    ),
+    "texts": access.Adapter("texts", frozenset({Channel.SMS}), frozenset({"sms"})),
+    "agent": access.Adapter("agent", frozenset({Channel.CALLS}), frozenset({"calls"})),
+    "reader": access.Adapter("reader", frozenset(Channel)),
+    "driver": access.Adapter("driver", screen=Whole()),
+    "unlinked": access.Adapter("unlinked"),
+}
+UP = State({"s1": {KEY: MSG}}.get)
+DOWN = State({}.get)
+
+
 def expected(answer: Answer, op: str) -> Answer:
     if answer.error is None:
         return answer
@@ -200,6 +228,39 @@ class Table(unittest.TestCase):
     def test_the_table_covers_every_op_of_the_contract_once(self):
         ops = [op for group in GROUPS.values() for op in group]
         self.assertEqual(sorted(ops), sorted(OWNER["ops"]))
+
+
+class Decide(unittest.TestCase):
+    def check(
+        self, peer: str, op: str, args: dict[str, Any], state: State, answer: Answer
+    ) -> None:
+        with self.subTest(peer=peer, op=op, args=args):
+            self.assertEqual(
+                decide(RULES, WHO[peer], op, args, state),
+                access.Allowed(answer.claim)
+                if answer.error is None
+                else access.Refused(answer.error, answer.claim),
+            )
+
+    def test_each_peer_gets_the_answer_of_the_table_for_each_op(self):
+        self.assertEqual(set(TABLE), set(WHO))
+        for peer, row in TABLE.items():
+            for group, answer in row.items():
+                for op in GROUPS[group]:
+                    self.check(peer, op, AT, UP, expected(answer, op))
+
+    def test_a_claim_is_named_only_for_a_key_posted_in_the_session(self):
+        for op in GROUPS["act on notifications"]:
+            for peer, args, answer in NAMED:
+                self.check(peer, op, args, UP, answer)
+            for peer in ("messenger", "reader"):
+                self.check(peer, op, AT, DOWN, OK)
+
+    def test_an_op_without_a_rule_is_refused_to_every_peer(self):
+        for peer, who in WHO.items():
+            with self.subTest(peer=peer):
+                decision = decide(RULES, who, "test.unlisted", {}, UP)
+                self.assertIsInstance(decision, access.Refused)
 
 
 class Gate(unittest.IsolatedAsyncioTestCase):
