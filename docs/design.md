@@ -3076,7 +3076,7 @@ An adapter has these duties:
 - It checks the state inside its app, such as a login, and sends the result
   with `health.report`.
 - It changes the screen only inside a lease, which it keeps short, or with
-  `seen` outside one.
+  `seen` outside one. A [macro](#a-macro) opens its own lease.
 - It acknowledges a notification only after it stored what it needs.
 
 What an adapter offers its consumers is not part of this design. The contract
@@ -3087,7 +3087,7 @@ send operation.
 An adapter of an app lives in its own repository, which holds its own
 design and its parser for that app. The SMS adapter `puppetroid-sms` needs
 no parser, so it lives in this repository. `puppetroid-adapter` gives an
-adapter four libraries:
+adapter these libraries beside [macros](#a-macro):
 
 - `puppetroid.adapter.notifications` subscribes to the notifications of the
   adapter's packages, connects again after a lost link, and acknowledges a
@@ -3104,6 +3104,39 @@ notifications uses one alone. An adapter that serves chats can take its
 store, its API, and its CLI from [the chat core](chat.md), which
 `puppetroid-adapter` also holds. The core's notification channel sits on
 the notifications library, and its SMS channel on the SMS library.
+
+#### A macro
+
+An adapter with [`grants`](#adapter-options) writes a macro as a function that
+opens the grant's lease with `screen` of its connection:
+
+```python
+phone = await puppetroid.adapter.connect("messenger")
+async with phone.screen("send") as d:
+    await d.app_start("com.example.messenger")
+    await d(resourceId="message").set_text("...")
+    await d(resourceId="submit_button").click()
+```
+
+`d` has the functions of [`puppetroid run`](#run), and each one is awaited,
+`count`, `info`, `last_toast` and `exists` too. One implementation,
+[`adapter/screen.py`](../src/puppetroid/adapter/screen.py), serves both. It
+puts `<app>:id/` in front of each `resourceId` without a colon, so a macro
+names an ID as the adapter's file does. An ID with its package, such as
+`android:id/content`, stays as it is.
+
+`screen` takes `timeout` and `wait` of `lease.open`. It connects to the owner
+again for each block, so the lease ends with the block in every case: after an
+error, after a cancellation, and when the adapter dies. A task that is
+cancelled while it waits for the turn gives up its place. Two blocks of one
+adapter wait for each other, and the adapter's own connection keeps its
+events.
+
+An op that the grant does not cover raises `puppetroid.adapter.Refused` with
+the owner's error. A write whose outcome is not `done`, and a read that ended
+with `outside_grant`, raise `puppetroid.adapter.screen.Failed`. The functions
+that a grant never covers, such as `d.click(x, y)` and `d.swipe`, are there
+and are refused.
 
 ### The MCP adapter
 

@@ -4,8 +4,11 @@ import contextlib
 import hashlib
 import itertools
 import json
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
+
+from .screen import Device
 
 PROTOCOL = 1
 SOCKET = Path("/run/puppetroid/owner.sock")
@@ -40,9 +43,12 @@ class Connection:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         protocol: int | None = None,
+        path: str | Path = SOCKET,
     ):
         self.device: str | None = None
+        self._adapter: str | None = None
         self._protocol = protocol
+        self._path = path
         self._writer = writer
         self._ids = itertools.count(1)
         self._responses: dict[int, asyncio.Future[Message]] = {}
@@ -84,6 +90,7 @@ class Connection:
                 f"and this module speaks {PROTOCOL}"
             )
         self.device = result["device"]
+        self._adapter = adapter
 
     async def call(self, op: str, /, ref: str | None = None, **args: Any) -> Any:
         id = next(self._ids)
@@ -133,6 +140,25 @@ class Connection:
             )
         return data
 
+    @contextlib.asynccontextmanager
+    async def screen(
+        self, macro: str, timeout: int | None = None, wait: int | None = None
+    ) -> AsyncGenerator[Device]:
+        if self._adapter is None:
+            raise ValueError("a macro needs hello first")
+        given: dict[str, Any] = {"timeout": timeout, "wait": wait}
+        given = {name: value for name, value in given.items() if value is not None}
+        connection = await connect(self._adapter, self._path)
+        try:
+            opened = await connection.call("lease.open", grant=macro, **given)
+            try:
+                yield Device(connection.call, opened["app"])
+            finally:
+                with contextlib.suppress(Refused, ConnectionError):
+                    await connection.call("lease.close")
+        finally:
+            await connection.close()
+
     async def event(self) -> Message:
         event = await self._events.get()
         if event is None:
@@ -150,7 +176,7 @@ class Connection:
 
 async def connect(adapter: str, path: str | Path = SOCKET) -> Connection:
     reader, writer = await asyncio.open_unix_connection(path, limit=MAX_LINE)
-    connection = Connection(reader, writer)
+    connection = Connection(reader, writer, path=path)
     try:
         await connection.hello(adapter)
     except BaseException:
