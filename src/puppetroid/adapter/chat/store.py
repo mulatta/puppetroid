@@ -359,6 +359,7 @@ class UnknownVersion(Exception):
 class Store:
     def __init__(self, path: Path, schema: Schema) -> None:
         self.schema = schema
+        self._writing = False
         self.db = sqlite3.connect(path, autocommit=True)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode = WAL")
@@ -385,13 +386,20 @@ class Store:
 
     @contextmanager
     def transaction(self) -> Generator[sqlite3.Connection]:
+        if self._writing:
+            yield self.db
+            return
         self.db.execute("BEGIN IMMEDIATE")
+        self._writing = True
         try:
             yield self.db
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
-        self.db.execute("COMMIT")
+        else:
+            self.db.execute("COMMIT")
+        finally:
+            self._writing = False
 
     @contextmanager
     def snapshot(self) -> Generator[None]:

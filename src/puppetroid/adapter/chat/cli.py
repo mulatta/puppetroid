@@ -407,9 +407,11 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
             case "allow":
                 if args.client in args.readers:
                     root.error(f"--client and --reader both name {args.client}")
-                return _allow(store, args)
+                with store.transaction():
+                    return _allow(store, args)
             case "deny" if args.clients:
-                return _take_off(store, args.chat_id, args.clients)
+                with store.transaction():
+                    return _take_off(store, args.chat_id, args.clients)
             case "deny":
                 return _deny(store, args.chat_id, args.senders)
             case "alias":
@@ -435,7 +437,7 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     if args.alias is not None and _name(store, args.chat_id, args.alias) != 0:
         return 1
     if not store.allowed(args.chat_id):
-        _tell_of_kept(store, args.chat_id, named.names())
+        _tell_of_kept(store, args.chat_id, named)
     _open(store, args.chat_id, sender_keys, args.everyone)
     if args.client is not None:
         former = store.assign(args.chat_id, args.client)
@@ -476,16 +478,22 @@ def _fit(store: Store, chat_id: str, clients: ChatClients) -> bool:
     return True
 
 
-def _tell_of_kept(store: Store, chat_id: str, named: frozenset[str]) -> None:
+def _tell_of_kept(store: Store, chat_id: str, named: ChatClients) -> None:
     kept = store.assigned().get(chat_id, ChatClients())
-    others = sorted(kept.names() - named)
-    if others:
-        print(
-            f"this chat was closed and kept its clients, so {', '.join(others)}"
-            f" gets it again too. `chats deny {chat_id} --client <client>` takes"
-            " one off.",
-            file=sys.stderr,
-        )
+    others = sorted(kept.names() - named.names())
+    if not others:
+        return
+    answers = (
+        f" {kept.answers} answers in it."
+        if kept.answers in others and named.answers is None
+        else ""
+    )
+    print(
+        f"this chat was closed and kept its clients, so {', '.join(others)}"
+        f" gets it again too.{answers} `chats deny {chat_id} --client <client>`"
+        " takes one off.",
+        file=sys.stderr,
+    )
 
 
 def _tell_of_former(client: str) -> None:

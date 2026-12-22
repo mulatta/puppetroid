@@ -195,7 +195,7 @@ A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
 cannot take one. The channel's tables define the view `sendable`, the chats
 that can take a reply now. The outbox sends only to those, and the API's
-`can_reply` is whether a chat is one of them.
+`can_reply` is whether a chat is one of them and the client answers in it.
 
 ## The notifications library
 
@@ -353,6 +353,8 @@ messages to it.
   serves the chat to nobody until the command names a client. A chat whose last
   allowed sender was taken away keeps its clients, and `chats allow` names the
   ones that get it back.
+- `chats allow` with several options changes the chat in one transaction, so no
+  client is ever served it, or answers in it, half way.
 - `chats allow` changes nothing when it refuses a client, a sender or the
   alias.
 
@@ -727,6 +729,8 @@ file an `id` of its own. A file from before has the `seq` of its message as its
 `id`, because clients fetched it by that number, and a later file gets a higher
 one. One at version 13 has one client for each chat, which becomes a reader of
 the chat and the client that answers in it, and reads from the same message on.
+A chat that was denied at version 13 keeps its client too, because that version
+kept it. `chats allow` names such a client when it opens the chat.
 A store at any other version is refused. A lock file beside it keeps a
 second `serve` or a `reset` out.
 

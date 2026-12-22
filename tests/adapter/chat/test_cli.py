@@ -347,6 +347,31 @@ class Clients(ChatsCase):
         self.assertNotIn("first", err)
         self.assertEqual(self.allow("--client", "first"), "")
 
+    def test_closed_chat_that_opens_for_a_reader_names_the_client_that_answers(self):
+        store = Store(database(self.state), SCHEMA)
+        store.assign("2003", "first")
+        store.close()
+        self.assertIn("first answers", self.allow("--reader", "second"))
+        self.assertEqual(self.clients(), ["allowed", "first", "second"])
+
+    def test_allow_is_seen_whole_or_not_at_all(self):
+        store = Store(database(self.state), SCHEMA)
+        self.addCleanup(store.close)
+        store.assign("2003", "first")
+        seen = []
+        for name in ("allow", "assign", "add_reader"):
+            change = getattr(Store, name)
+
+            def changed(*given, change=change):
+                done = change(*given)
+                seen.append((store.allowed("2003"), store.assigned()["2003"].answers))
+                return done
+
+            self.enterContext(mock.patch.object(Store, name, changed))
+        self.allow("--client", "second", "--reader", "first")
+        self.assertEqual(seen, [(False, "first")] * 3)
+        self.assertEqual(self.clients(), ["allowed", "second", "first"])
+
     def test_list_names_a_client_that_the_service_declares_no_longer(self):
         self.allow("--client", "first", "--reader", "second")
         self.assertEqual(self.run_chats("list")[2], "")
