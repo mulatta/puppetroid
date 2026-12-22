@@ -152,16 +152,19 @@ the same decision.
 
 ## G0: one function decides
 
-- [ ] Builds: `decide(who, op, args, state)` returns an allowance or a refusal
-      with its reason. `Connection.admit` and `Connection.hold` move into it.
-      It does no I/O, and it refuses an op without a rule.
-- [ ] Unit: every kind of peer against every op of the contract, as one table.
+- [x] Builds: `decide(rules, who, op, args, state)` returns an allowance or a
+      refusal with its reason. `Connection.admit` and `Connection.hold` move
+      into it. It does no I/O, and it refuses an op without a rule. The owner
+      passes the rules of `contract/owner.json`, which the adapter package does
+      not ship.
+- [x] Unit: every kind of peer against every op of the contract, as one table.
       The table passes on trunk's checks first and on `decide` after.
-- [ ] Unit: the error texts and the audit records stay the same.
-- [ ] Live, in the VM: the `lease`, `sms` and `notifications` checks pass
+- [x] Unit: the error texts and the audit records stay the same.
+- [x] Live, in the VM: the `lease`, `sms` and `notifications` checks pass
       unchanged.
-- [ ] Performance: the median of 20 taps in a lease. Measure trunk first. Fail
-      above 1.1 times trunk.
+- [x] Performance: the median of 20 taps in a lease. Measure trunk first. Fail
+      above 1.1 times trunk. Measured 1.00 times trunk, between 0.97 and 1.03,
+      over 12 rounds of 20 taps on each side in one VM.
 
 ## G1: the file and the config
 
