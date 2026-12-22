@@ -75,10 +75,10 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         return phone
 
     async def barrier(self, phone: Phone) -> None:
-        acting = asyncio.create_task(self.owner.act(SESSION, "k", 0))
+        reading = asyncio.create_task(self.owner.read_sms({"sms": 0, "mms": 0}, 1))
         request = await received(phone)
-        phone.send(type="result", id=request["id"], outcome="executed")
-        self.assertEqual(await acting, {"outcome": "executed"}, self.logged)
+        phone.send(type="rows", id=request["id"], rows=[])
+        self.assertEqual(await reading, [], self.logged)
 
     async def test_the_owner_sends_what_the_contract_lists(self):
         self.enterContext(mock.patch.object(companion, "PERIOD", 0.05))

@@ -37,6 +37,7 @@ TABLES = ("sms", "mms")
 WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
 UNKNOWN = {"outcome": "unknown"}
 NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
+UNKNOWN_KEY = {"outcome": "failed", "reason": "unknown_key"}
 UNKNOWN_CALL = {"outcome": "failed", "reason": "unknown_call"}
 NOT_RINGING = {"outcome": "failed", "reason": "not_ringing"}
 BUSY = {"outcome": "failed", "reason": "busy"}
@@ -600,20 +601,22 @@ class Companion:
     async def act(self, session: str, key: str, action: int) -> Outcome:
         return await self._run(session, {"type": "act", "key": key, "action": action})
 
-    def _of(self, session: str) -> Up | Outcome:
+    def _of(self, session: str, key: str) -> Up | Outcome:
         link = self.link
         if not isinstance(link, Up):
             return NOT_CONNECTED
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
+        if key not in self.keys[session]:
+            return UNKNOWN_KEY
         return link
 
-    def refusal(self, session: str) -> Outcome | None:
-        link = self._of(session)
+    def refusal(self, session: str, key: str) -> Outcome | None:
+        link = self._of(session, key)
         return None if isinstance(link, Up) else link
 
     async def _run(self, session: str, request: Message) -> Outcome:
-        link = self._of(session)
+        link = self._of(session, request["key"])
         return await _result(link, request) if isinstance(link, Up) else link
 
     async def answer_call(self, adapter: str, id: str) -> Outcome:

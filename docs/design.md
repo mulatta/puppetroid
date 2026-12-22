@@ -945,12 +945,11 @@ For a notification the package is the one that the companion posted with
 the request's `key` in its `session`. The owner keeps that package for each
 key that the companion posted and has not removed, for the session of the
 link that is up, and a new session starts an empty map. It does not read the
-package from the request or from the key. A key outside the map is refused
-with `no notification of session '<session>' has this key`, because the
-owner cannot tell which claim it needs. When the link is down, or `session`
-is not the session of the link that is up, the owner names no package, lets
-the op through, and the op answers `not_connected` or `session_ended` as it
-would for the claimant.
+package from the request or from the key. When the key is outside the map, the
+link is down, or `session` is not the session of the link that is up, the
+owner names no package and sends nothing. The op answers `unknown_key`,
+`not_connected`, or `session_ended` to an adapter with the claim and to one
+without it.
 
 The owner turns each `user` and each operator into a uid when it reads the
 config. A user that the host lacks, an adapter's user that is root or the
@@ -1059,8 +1058,8 @@ away:
 or a listener dismissed it, and `other` for the rest. A `removed` event has no
 `seq` and is not kept. An adapter gets it only through a subscription that is
 open when it happens, and a removal while the link is down is lost. The
-companion keeps the notification's actions after the removal, so a reply
-through its `key` still runs. An adapter learns from the event
+owner answers `unknown_key` to a reply through the `key` of a notification
+that it knows to be gone. An adapter learns from the event
 that an app handled a reply whose outcome was only `executed`. An app also removes a notification
 when its conversation opens on the screen, so an adapter that opened the
 conversation itself must not read that as a deleted message.
@@ -1561,8 +1560,8 @@ abandoned call. A warm server runs no call, so it stays.
 - An action of the adapter that holds the lease runs as one op of that lease,
   whichever of its connections asks. Otherwise an adapter that awaits the
   action before it closes its lease would wait for its own lease to time out.
-- When the link is down or up under another `session`, the op answers
-  `not_connected` or `session_ended` at once. The owner checks again when the
+- When the link is down or up under another `session`, or the `key` is gone,
+  the op answers `not_connected`, `session_ended`, or `unknown_key` at once. The owner checks again when the
   turn comes. When the phone leaves in between, it may answer an error, and
   sent nothing.
 - An action that waits gives up its place when its connection closes, and
@@ -2122,6 +2121,7 @@ branches on the code:
 | --- | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up, so the owner sent nothing | It may send the same reply again later. The owner opens a new link every 5 seconds while the phone is connected. If the companion restarted in the meantime, the next try gets `session_ended` |
 | `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It may send the same reply again, to a notification of the new session. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
+| `unknown_key` | The owner | The link is up under this `session`, and the companion never posted the `key` or already removed it, so the owner sent nothing | It may send the same reply again, to a newer notification. The refusal may reach the adapter before the `removed` event that explains it |
 | `rejected` | The companion | The companion received the reply and did not run the action. `detail` holds the companion's text, such as `unknown key`, `no action 1`, `action takes no text`, or `action canceled` | It does not repeat this reply, because the companion would give the same answer |
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is

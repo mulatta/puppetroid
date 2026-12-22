@@ -37,7 +37,7 @@ CONFIG = {
     },
 }
 EXECUTED = {"outcome": "executed"}
-UNPOSTED = "no notification of session 's1' has this key"
+UNPOSTED = {"outcome": "failed", "reason": "unknown_key"}
 
 
 def refused(adapter: str, claim: str) -> str:
@@ -159,11 +159,11 @@ class Notifications(Claims):
             await self.reply(agent, at), {"ok": False, "error": refused("agent", CLAIM)}
         )
 
-    async def test_a_key_that_the_companion_did_not_post_or_removed_is_refused(self):
+    async def test_a_key_that_the_companion_did_not_post_or_removed_is_unknown(self):
         phone = await self.up()
         agent = await self.subscribed("agent")
         at = await self.posted(phone, agent)
-        unposted = {"ok": False, "error": UNPOSTED}
+        unposted = {"ok": True, "result": UNPOSTED}
         self.assertEqual(await self.reply(agent, key(MSG, 9)), unposted)
         phone.remove(MSG, 1)
         self.assertEqual((await agent.event())["event"], "removed")
@@ -208,7 +208,7 @@ class Notifications(Claims):
         await self.up("s2")
         self.assertEqual(
             await self.reply(agent, at, session="s2"),
-            {"ok": False, "error": "no notification of session 's2' has this key"},
+            {"ok": True, "result": UNPOSTED},
         )
 
     async def test_the_record_names_the_claim_when_the_owner_could_name_it(self):
@@ -229,7 +229,7 @@ class Notifications(Claims):
             [
                 ("adapter:reader", f"error: {refused('reader', CLAIM)}", CLAIM),
                 ("adapter:agent", "executed", CLAIM),
-                ("adapter:agent", f"error: {UNPOSTED}", None),
+                ("adapter:agent", "failed: unknown_key", None),
                 ("adapter:agent", "failed: session_ended", None),
             ],
         )

@@ -37,6 +37,7 @@ from puppetroid.adapter.notifications import (
 
 EXECUTED = Outcome(Ran.EXECUTED)
 SESSION_ENDED = Outcome(Ran.FAILED, "session_ended")
+UNKNOWN_KEY = Outcome(Ran.FAILED, "unknown_key")
 
 
 def message(message_id, text="invented text"):
@@ -198,6 +199,7 @@ class FakeSource:
     def __init__(self, *answers):
         self.answers = list(answers)
         self.calls = []
+        self.on_reply = lambda: None
 
     async def events(self):
         yield Subscribed()
@@ -212,6 +214,7 @@ class FakeSource:
     async def reply(self, target, text, ref):
         self.calls.append((target, text))
         answer = self.answers.pop(0) if self.answers else EXECUTED
+        self.on_reply()
         if isinstance(answer, BaseException):
             raise answer
         return answer
@@ -309,6 +312,44 @@ class Send(ChannelCase):
         sender.send_next(lambda: 0)
         target = ReplyTarget("invented-newer-session", "invented-key-2003", 1)
         self.assertEqual(self.source.calls[1], (target, "invented other"))
+
+    def test_reply_to_a_key_the_owner_does_not_know_waits_for_a_newer_notification(
+        self,
+    ):
+        self.notify("2002")
+        self.notify("2003")
+        sender = self.sender(UNKNOWN_KEY)
+        queued = self.answer("2002", "invented answer", "key-1")
+        other = self.answer("2003", "invented other", "key-2")
+        sender.send_next(lambda: 0)
+        self.assertEqual(self.shown(queued), (State.QUEUED, "no_reply_target"))
+        sender.send_next(lambda: 0)
+        self.assertIsNone(sender.send_next(lambda: 0))
+        self.assertEqual(self.shown(other), (State.EXECUTED, None))
+        self.notify("2002")
+        sender.send_next(lambda: 0)
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+        self.assertEqual(
+            self.source.texts(),
+            ["invented answer", "invented other", "invented answer"],
+        )
+
+    def test_notification_posted_while_its_key_was_unknown_stays_the_target(self):
+        self.notify("2002")
+        sender = self.sender(UNKNOWN_KEY)
+
+        def newer():
+            store = Store(self.path, SCHEMA)
+            ingest(store, posted(9, 3009, "2002"))
+            store.close()
+
+        self.source.on_reply = newer
+        queued = self.answer("2002", "invented answer", "key-1")
+        sender.send_next(lambda: 0)
+        self.source.on_reply = lambda: None
+        self.assertEqual(len(self.targets()), 1)
+        sender.send_next(lambda: 0)
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
 
     def test_reply_that_never_reached_the_owner_is_queued_again(self):
         self.notify("2002")

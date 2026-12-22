@@ -54,6 +54,7 @@ from puppetroid.adapter.notifications import (
 NO_REPLY_TARGET = "no_reply_target"
 NOT_CONNECTED = "not_connected"
 SESSION_ENDED = "session_ended"
+UNKNOWN_KEY = "unknown_key"
 REFUSED = "refused"
 TOO_LONG = "too_long"
 
@@ -166,7 +167,8 @@ class NotificationChannel:
 
     def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
         row = store.db.execute(
-            "SELECT session, key, action FROM notification_targets WHERE chat_id = ?",
+            "SELECT session, key, action, (SELECT seq FROM cursor) AS seq"
+            " FROM notification_targets WHERE chat_id = ?",
             (chat_id,),
         ).fetchone()
         if row is None:
@@ -199,6 +201,14 @@ class NotificationChannel:
                     (target.session,),
                 )
             return Retry(SESSION_ENDED)
+        if outcome.reason == UNKNOWN_KEY:
+            with store.transaction() as db:
+                db.execute(
+                    "DELETE FROM notification_targets WHERE session = ? AND key = ?"
+                    " AND (SELECT seq FROM cursor) IS ?",
+                    (target.session, target.key, row["seq"]),
+                )
+            return Retry(NO_REPLY_TARGET)
         if outcome.reason == NOT_CONNECTED:
             return Retry(NOT_CONNECTED)
         return Failed(outcome.reason)

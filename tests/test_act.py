@@ -186,6 +186,17 @@ class Act(OwnerSocket):
             {"outcome": "failed", "reason": "session_ended"},
         )
 
+    async def test_an_action_of_a_key_that_is_gone_answers_during_a_lease(self):
+        messenger, phone = await self.posted()
+        phone.remove(MSG, 1)
+        await messenger.event()
+        agent = await self.agent()
+        await agent.call("lease.open")
+        self.assertEqual(
+            await asyncio.wait_for(self.act(messenger), 2),
+            {"outcome": "failed", "reason": "unknown_key"},
+        )
+
     async def test_an_action_whose_adapter_left_while_it_waited_never_runs(self):
         messenger, phone = await self.posted()
         agent = await self.agent()

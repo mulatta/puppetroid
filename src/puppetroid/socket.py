@@ -456,12 +456,8 @@ class Connection:
         if channel is Channel.NOTIFICATIONS:
             session, key = _arg(args, "session", str), _arg(args, "key", str)
             posted = companion.posted(session)
-            if posted is None:
+            if posted is None or key not in posted:
                 return
-            if key not in posted:
-                raise RequestError(
-                    f"no notification of session {session!r} has this key"
-                )
             claim = Claim(f"notifications/{posted[key]}")
         needed.append(claim)
         if claim not in self.owner.adapters[name].claims:
@@ -639,7 +635,7 @@ async def act(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     session, key = _arg(args, "session", str), _arg(args, "key", str)
     action = _arg(args, "action", int)
-    refused = companion.refusal(session)
+    refused = companion.refusal(session, key)
     if refused is not None:
         return refused
     return await connection.owner.act(

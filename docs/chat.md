@@ -120,8 +120,9 @@ notifications, and sends through the owner's `notifications.reply`.
 - A `removed` event for the notification that a chat's replies go through
   takes that reply target away, so replies to the chat wait with
   `no_reply_target` until its next notification instead of going to a
-  notification that the phone no longer shows. A removal while the owner link
-  is down is not seen, and replies then still go to the old notification.
+  notification that the phone no longer shows. A reply may leave before the
+  channel has read that event. The owner then answers `unknown_key` without
+  sending it, and the reply waits in the same way.
 - A file that an entry offers is read from the owner only for an allowed chat
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over
@@ -176,7 +177,9 @@ channel passes it to the owner with the op that sends, so the owner's
 connection had already ended, with `session_ended` when the companion
 restarted, after it forgot every target of that session, and with
 `no_reply_target` when the chat lost its target after the reply left the
-queue.
+queue or the owner answered `unknown_key`. In the last case it forgets the
+target first, unless a notification was stored while the reply was on its
+way, because that one may have renewed the target.
 
 A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
@@ -531,7 +534,8 @@ the owner connection had already ended, goes back to `queued` with
 `not_connected` and leaves again later. A reply that the owner did not send
 because the companion restarted, `session_ended`, goes back to `queued` too,
 and it waits with the other replies of that session for its chat's next
-notification. A repeated
+notification. So does a reply to a notification that the phone removed before
+the owner sent the reply. A repeated
 `client_key` with the same chat and text returns the existing item, and an
 alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the
