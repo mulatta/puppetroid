@@ -129,6 +129,10 @@ async def follow(connection: Connection, after: Cursor) -> AsyncIterator[Batch]:
         after = batch.cursor
 
 
+async def media(connection: Connection, part: int) -> bytes:
+    return await connection.pieces("sms.media", part=part)
+
+
 async def send(
     connection: Connection, address: str, text: str, ref: str | None = None
 ) -> Outcome:

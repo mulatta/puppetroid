@@ -110,19 +110,19 @@ class Connection:
             raise Refused(response["error"], response.get("reason"))
         return response["result"]
 
-    async def media(self, session: str, seq: int, media: Message) -> bytes:
+    async def pieces(self, op: str, **args: Any) -> bytes:
         data = bytearray()
         last = False
         while not last:
-            piece = await self.call(
-                "notifications.media",
-                session=session,
-                seq=seq,
-                media=media["id"],
-                offset=len(data),
-            )
+            piece = await self.call(op, **args, offset=len(data))
             data += base64.b64decode(piece["data"])
             last = piece["last"]
+        return bytes(data)
+
+    async def media(self, session: str, seq: int, media: Message) -> bytes:
+        data = await self.pieces(
+            "notifications.media", session=session, seq=seq, media=media["id"]
+        )
         if (
             len(data) != media["size"]
             or hashlib.sha256(data).hexdigest() != media["sha256"]
@@ -131,7 +131,7 @@ class Connection:
                 f"media {media['id']!r} is not the {media['size']} bytes "
                 "that its entry describes"
             )
-        return bytes(data)
+        return data
 
     async def event(self) -> Message:
         event = await self._events.get()

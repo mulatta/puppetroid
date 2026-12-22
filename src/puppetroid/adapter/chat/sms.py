@@ -22,6 +22,7 @@ from puppetroid.adapter.chat.channel import (
     Link,
     News,
     Open,
+    Read,
     Ready,
     Retry,
     SendResult,
@@ -31,7 +32,6 @@ from puppetroid.adapter.chat.model import (
     FailureReason,
     Message,
     Missing,
-    NotKept,
     Offered,
     Parsed,
     ParseFailure,
@@ -139,8 +139,10 @@ class SmsChannel:
                     yield Open(self._lost)
                     while True:
                         after = cursor(store)
-                        read = await sms.next_rows(connection, after)
-                        for batch in self._batches(read.rows, after):
+                        found = await sms.next_rows(connection, after)
+                        for batch in self._batches(
+                            found.rows, after, _reader(connection)
+                        ):
                             yield batch
                 except (ConnectionError, Refused) as e:
                     why = f"lost the owner: {e}"
@@ -193,13 +195,15 @@ class SmsChannel:
             case sms.Failed(reason=reason):
                 return Failed(reason)
 
-    def _batches(self, rows: Sequence[sms.Row], after: sms.Cursor) -> list[Batch]:
+    def _batches(
+        self, rows: Sequence[sms.Row], after: sms.Cursor, read: Read
+    ) -> list[Batch]:
         batches = []
         for _, group in groupby(rows, key=lambda row: self._chat(row) or row):
             taken = tuple(group)
             for row in taken:
                 after = after.past(row)
-            batches.append(Batch(self._parsed(taken), _advance(after), _unread))
+            batches.append(Batch(self._parsed(taken), _advance(after), read))
         return batches
 
     def _chat(self, row: sms.Row) -> str | None:
@@ -213,7 +217,7 @@ class SmsChannel:
             messages=tuple(_message(chat_id, row) for row in rows),
             files={
                 _message_id(row): tuple(
-                    NotKept(Missing.UNREADABLE, part.mime, name=part.name)
+                    Offered(str(part.part), None, None, part.mime, part.name)
                     for part in row.media
                 )
                 for row in rows
@@ -253,8 +257,17 @@ def _advance(after: sms.Cursor) -> Write:
     return write
 
 
-async def _unread(offer: Offered) -> Missing:
-    return Missing.UNREADABLE
+def _reader(connection: Connection) -> Read:
+    async def read(offer: Offered) -> bytes | Missing:
+        try:
+            return await sms.media(connection, int(offer.id))
+        except Refused as e:
+            if e.reason == NOT_CONNECTED:
+                await connection.close()
+                raise ConnectionError(str(e)) from e
+            return Missing(e.reason) if e.reason in Missing else Missing.UNREADABLE
+
+    return read
 
 
 def main(argv: Sequence[str] | None = None) -> int:

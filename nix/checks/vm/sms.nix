@@ -281,6 +281,45 @@ testers.runNixOSTest {
         assert message["message_id"].startswith("sms:"), message
         assert arrived - started < 2, arrived - started
 
+    with subtest("an MMS with two pictures reaches the API as two ready files with the same bytes"):
+        attached = (
+            ("image/jpeg", "one.jpg", "\\377\\330\\377", 1 << 20),
+            ("image/png", "two.png", "\\211PNG\\r\\n\\032\\n", 4096),
+            ("video/3gpp", "three.3gp", "invented", 4096),
+            ("application/pdf", "four.pdf", "%%PDF-", 4096),
+        )
+        mms = "content://mms"
+        machine.succeed(
+            f"{adb} shell cmd appops set com.android.shell WRITE_SMS allow",
+            f"{adb} shell content insert --uri {mms}/1/addr --bind address:s:${sender} --bind type:i:137 --bind charset:i:106",
+            f"{adb} shell content insert --uri {mms}/1/part --bind seq:i:0 --bind ct:s:text/plain --bind text:s:puppetroid-pictures",
+        )
+        for seq, (mime, name, start, size) in enumerate(attached, 1):
+            machine.succeed(
+                f"{adb} shell content insert --uri {mms}/1/part --bind seq:i:{seq} --bind ct:s:{mime} --bind name:s:{name} --bind cl:s:{name}",
+                f"(printf '{start}'; head -c {size} /dev/urandom) | head -c {size} > /tmp/{name}",
+            )
+        listed = machine.succeed(f"{adb} shell content query --uri {mms}/1/part --projection _id:name")
+        parts = {row.split("name=")[1]: row.split("_id=")[1].split(",")[0] for row in listed.splitlines()}
+        for _, name, _, _ in attached:
+            machine.succeed(f"{adb} shell content write --uri {mms}/part/{parts[name]} < /tmp/{name}")
+        started = float(machine.succeed(
+            f"date +%s.%N; {adb} shell content insert --uri {mms} --bind msg_box:i:1 --bind m_type:i:132"
+            " --bind date:l:$(date +%s) --bind thread_id:l:1 >&2"
+        ))
+        arrived, message = streamed("puppetroid-pictures")
+        assert (message["message_id"], message["chat_id"]) == ("mms:1", "${sender}"), message
+        assert [(f["name"], f["state"], f["mime"], f["size"], f.get("reason")) for f in message["files"]] == [
+            ("one.jpg", "ready", "image/jpeg", 1 << 20, None),
+            ("two.png", "ready", "image/png", 4096, None),
+            ("three.3gp", "failed", "video/3gpp", None, "unsupported_type"),
+            ("four.pdf", "failed", "application/pdf", None, "unsupported_type"),
+        ], message
+        for file in message["files"][:2]:
+            machine.succeed(f"{api}/v1/files/{file['id']} | cmp - /tmp/{file['name']}")
+        print(f"MMS with 1 MiB to the event stream: {arrived - started:.3f} s")
+        assert arrived - started <= 5, f"{arrived - started:.3f} s is above 5 seconds"
+
     with subtest("an SMS that comes while only the link is down reaches the adapters without a second one"):
         links = len(audited("link"))
         machine.succeed(

@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import hashlib
 import logging
 import threading
 from collections import Counter
@@ -208,11 +209,12 @@ class Service:
                 ):
                     file = NotKept(reason, offer.mime, offer.size, offer.name)
                 else:
-                    if offer.sha256 not in fetched:
-                        fetched[offer.sha256] = store.kept(
-                            offer.sha256
-                        ) or await self._read(read, offer)
-                    file = replace(fetched[offer.sha256], name=offer.name)
+                    content = offer.sha256 or offer.id
+                    if content not in fetched:
+                        fetched[content] = store.kept(content) or await self._read(
+                            read, offer
+                        )
+                    file = replace(fetched[content], name=offer.name)
                 if isinstance(file, NotKept) and file.reason in WORTH_A_LINE:
                     log.warning(
                         "a file of a message was not kept: %s", file.reason.value
@@ -228,11 +230,15 @@ class Service:
             return NotKept(Missing.TIMEOUT, file.mime, file.size)
         if isinstance(data, Missing):
             return NotKept(data, file.mime, file.size)
+        size = len(data)
+        if size > self.limits.max_file:
+            return NotKept(Missing.TOO_LARGE, file.mime, size)
         mime = picture_type(data)
         if mime is None:
-            return NotKept(Missing.UNSUPPORTED_TYPE, file.mime, file.size)
-        await asyncio.to_thread(self.files.write, file.sha256, data)
-        return Kept(file.sha256, mime, file.size)
+            return NotKept(Missing.UNSUPPORTED_TYPE, file.mime, size)
+        sha256 = file.sha256 or hashlib.sha256(data).hexdigest()
+        await asyncio.to_thread(self.files.write, sha256, data)
+        return Kept(sha256, mime, size)
 
     def _start(self, channel: Channel, lost: threading.Event) -> Sending:
         task = asyncio.current_task()
@@ -273,7 +279,7 @@ def _declined(
         return Missing.SENDER_NOT_ALLOWED
     if file.mime is not None and not file.mime.startswith("image/"):
         return Missing.UNSUPPORTED_TYPE
-    if file.size > max_file:
+    if file.size is not None and file.size > max_file:
         return Missing.TOO_LARGE
     return None
 

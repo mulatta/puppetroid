@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import subprocess
@@ -19,6 +20,7 @@ from puppetroid.adapter.sms import (
     Row,
     Unknown,
     follow,
+    media,
     read,
     send,
 )
@@ -184,6 +186,34 @@ class Follow(Library):
         )
         with self.assertRaises(Refused):
             await asyncio.wait_for(anext(follow(connection, Cursor())), WAIT)
+
+
+class Media(Library):
+    DATA = bytes(range(250)) * 4
+
+    async def test_it_reads_every_piece_of_a_part(self):
+        def answer(request: dict[str, Any]) -> dict[str, Any]:
+            offset = request["args"]["offset"]
+            piece = self.DATA[offset : offset + 400]
+            return {
+                "data": base64.b64encode(piece).decode(),
+                "last": offset + len(piece) == len(self.DATA),
+            }
+
+        owner, connection = await self.connected(answer)
+        self.assertEqual(await media(connection, 11), self.DATA)
+        self.assertEqual(
+            owner.requests,
+            [{"op": "sms.media", "part": 11, "offset": n} for n in (0, 400, 800)],
+        )
+
+    async def test_a_refusal_keeps_its_reason(self):
+        _, connection = await self.connected(
+            lambda request: {"error": "no part 11", "reason": "gone"}
+        )
+        with self.assertRaises(Refused) as refused:
+            await media(connection, 11)
+        self.assertEqual(refused.exception.reason, "gone")
 
 
 class Send(Library):

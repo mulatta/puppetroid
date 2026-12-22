@@ -1,22 +1,31 @@
 import asyncio
+import contextlib
 import hashlib
 import http.client
 import json
+import logging
 import os
 import socket
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
-from fakeowner import SILENT, FakeOwner
+from fakeowner import PIECE, SILENT, FakeOwner, picture
 from test_store import ELEVENTH_CORE, layout
 
 from puppetroid.adapter import sms
+from puppetroid.adapter.chat.channel import Link
 from puppetroid.adapter.chat.cli import database
-from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, chat_of, cursor
+from puppetroid.adapter.chat.feed import Feed
+from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.model import Kept, Missing, NotKept
+from puppetroid.adapter.chat.service import Limits, Service
+from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, App, chat_of, cursor
+from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
 
 WAIT = 10
@@ -29,6 +38,7 @@ GROUP = f"{FIRST},{SECOND}"
 PICTURE = {"part": 11, "mime": "image/jpeg", "name": "invented.jpg"}
 REPORT = {"part": 12, "mime": "application/pdf", "name": "보고서.pdf"}
 UNTYPED = {"part": 13, "mime": None, "name": None}
+PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def row(table, id, address, type="inbox", body="invented text", media=()):
@@ -160,6 +170,23 @@ class SmsCase(unittest.IsolatedAsyncioTestCase):
                 except ConnectionRefusedError:
                     await asyncio.sleep(0.02)
 
+    async def fetched(self, file_id):
+        def fetch():
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", self.port, timeout=WAIT
+            )
+            try:
+                connection.request(
+                    "GET",
+                    f"/v1/files/{file_id}",
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+                return connection.getresponse().read()
+            finally:
+                connection.close()
+
+        return await asyncio.to_thread(fetch)
+
     async def events(self, count, kind="message"):
         found = []
         async with asyncio.timeout(WAIT):
@@ -211,6 +238,8 @@ class Backfill(SmsCase):
             row("sms", 2, FIRST, type="sent", body="invented reply"),
             row("mms", 1, "01000000001", body=None, media=[PICTURE, REPORT, UNTYPED]),
         ]
+        large, small = picture(200_000), picture(signature=PNG)
+        self.owner.parts = {11: large, 12: b"%PDF-", 13: small}
         self.allow(FIRST)
         await self.start()
         said = await self.events(3)
@@ -234,20 +263,31 @@ class Backfill(SmsCase):
             said[2]["files"],
             [
                 {
+                    "state": "ready",
+                    "id": 1,
+                    "name": "invented.jpg",
+                    "mime": "image/jpeg",
+                    "size": 200_000,
+                },
+                {
                     "state": "failed",
-                    "id": file_id,
-                    "name": name,
-                    "mime": mime,
+                    "id": 2,
+                    "name": "보고서.pdf",
+                    "mime": "application/pdf",
                     "size": None,
-                    "reason": "unreadable",
-                }
-                for file_id, name, mime in (
-                    (1, "invented.jpg", "image/jpeg"),
-                    (2, "보고서.pdf", "application/pdf"),
-                    (3, None, None),
-                )
+                    "reason": "unsupported_type",
+                },
+                {
+                    "state": "ready",
+                    "id": 3,
+                    "name": None,
+                    "mime": "image/png",
+                    "size": 64,
+                },
             ],
         )
+        for file_id, data in ((1, large), (3, small)):
+            self.assertEqual(await self.fetched(file_id), data)
 
     async def test_a_store_larger_than_one_read_is_read_whole(self):
         self.owner.rows += [row("sms", id, "010-0000-0001") for id in range(1, 2501)]
@@ -264,6 +304,154 @@ class Backfill(SmsCase):
         self.assertEqual([e["message_id"] for e in await self.events(1)], ["sms:1"])
         health = await self.call("GET", "/v1/health")
         self.assertEqual(health["reported"]["parse_failures"], {"no_chat_id": 1})
+
+
+class Attached(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.owner = FakeOwner(root / "owner.sock", adapter="sms")
+        await self.owner.start()
+        self.addAsyncCleanup(self.owner.stop)
+        self.root = root
+        self.store = Store(root / "db", SCHEMA)
+        self.addCleanup(self.store.close)
+        self.store.allow(FIRST)
+        self.store.assign(FIRST, "first")
+        logger, quiet = logging.getLogger("puppetroid.adapter"), logging.NullHandler()
+        logger.addHandler(quiet)
+        self.addCleanup(logger.removeHandler, quiet)
+
+    def serve(self, limits=None):
+        service = Service(
+            self.root / "db",
+            App(None),
+            Link(self.owner.path, "sms", retry_s=0.01),
+            Feed(),
+            threading.Event(),
+            Board(Status(Down(1))),
+            Files(self.root / "files"),
+            limits or Limits(),
+        )
+        task = asyncio.create_task(service.run())
+
+        async def stop():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        self.addAsyncCleanup(stop)
+
+    async def listed(self, count=1, chat_id=FIRST):
+        async with asyncio.timeout(WAIT):
+            while len(self.store.messages(chat_id)) < count:
+                await asyncio.sleep(0.002)
+        return [
+            [file.file for file in stored.files]
+            for stored in self.store.messages(chat_id)
+        ]
+
+    async def test_a_part_that_no_client_may_see_is_not_read(self):
+        self.store.allow(SECOND)
+        self.owner.rows += [
+            row("mms", 1, SECOND, media=[PICTURE]),
+            row("mms", 2, NEVER_WROTE, media=[PICTURE]),
+        ]
+        self.owner.parts[11] = picture()
+        self.serve()
+        declined = NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", name="invented.jpg")
+        for chat_id in (SECOND, NEVER_WROTE):
+            self.assertEqual(await self.listed(chat_id=chat_id), [[declined]])
+        self.assertEqual(self.owner.part_reads, [])
+
+    async def test_a_video_and_a_document_are_listed_and_not_read(self):
+        video = {"part": 14, "mime": "video/3gpp", "name": "invented.3gp"}
+        self.owner.rows.append(row("mms", 1, FIRST, media=[video, REPORT]))
+        self.serve()
+        self.assertEqual(
+            await self.listed(),
+            [
+                [
+                    NotKept(
+                        Missing.UNSUPPORTED_TYPE, "video/3gpp", name="invented.3gp"
+                    ),
+                    NotKept(
+                        Missing.UNSUPPORTED_TYPE, "application/pdf", name="보고서.pdf"
+                    ),
+                ]
+            ],
+        )
+        self.assertEqual(self.owner.part_reads, [])
+
+    async def test_a_part_that_the_owner_cannot_give_keeps_the_reason(self):
+        reasons = (Missing.GONE, Missing.TOO_LARGE, Missing.UNREADABLE, Missing.LOST)
+        parts = [
+            {"part": n, "mime": "image/jpeg", "name": None} for n in range(len(reasons))
+        ]
+        self.owner.parts = {n: reason.value for n, reason in enumerate(reasons)}
+        self.owner.rows.append(row("mms", 1, FIRST, media=parts))
+        self.serve()
+        self.assertEqual(
+            await self.listed(), [[NotKept(reason, "image/jpeg") for reason in reasons]]
+        )
+
+    async def test_a_part_over_the_file_limit_of_the_adapter_is_not_kept(self):
+        other = {"part": 14, "mime": "image/jpeg", "name": "other.jpg"}
+        self.owner.parts = {11: picture(101), 14: picture(100)}
+        self.owner.rows.append(row("mms", 1, FIRST, media=[PICTURE, other]))
+        self.serve(Limits(max_file=100, max_total=1000))
+        self.assertEqual(
+            await self.listed(),
+            [
+                [
+                    NotKept(Missing.TOO_LARGE, "image/jpeg", 101, "invented.jpg"),
+                    Kept(
+                        hashlib.sha256(picture(100)).hexdigest(),
+                        "image/jpeg",
+                        100,
+                        "other.jpg",
+                    ),
+                ]
+            ],
+        )
+
+    async def test_a_link_that_closes_between_two_pieces_loses_no_file(self):
+        data = picture(2 * PIECE)
+        self.owner.parts[11] = data
+        self.owner.rows += [
+            row("mms", 1, FIRST, media=[PICTURE]),
+            row("mms", 2, SECOND),
+        ]
+
+        def close(part, offset):
+            self.owner.unlinked = offset > 0
+
+        self.owner.on_part = close
+        self.serve()
+        async with asyncio.timeout(WAIT):
+            while len(self.owner.sms_reads) < 2:
+                await asyncio.sleep(0.002)
+        self.assertEqual(self.store.messages(FIRST), [])
+        self.assertEqual(self.store.messages(SECOND), [])
+        self.assertEqual(self.owner.part_reads, [(11, 0), (11, PIECE)])
+        self.owner.on_part = lambda part, offset: None
+        self.owner.link()
+        [[kept]] = await self.listed()
+        self.assertEqual(
+            (kept.sha256, kept.size), (hashlib.sha256(data).hexdigest(), 2 * PIECE)
+        )
+        self.assertEqual(await self.listed(chat_id=SECOND), [[]])
+
+    async def test_a_message_stored_with_a_failed_file_is_not_read_again(self):
+        self.owner.rows.append(row("mms", 1, FIRST, media=[PICTURE]))
+        self.serve()
+        [[failed]] = await self.listed()
+        self.owner.parts[11] = picture()
+        self.owner.part_reads.clear()
+        with self.store.transaction() as db:
+            db.execute("DELETE FROM sms_cursor")
+        self.owner.add_row(row("mms", 2, FIRST))
+        self.assertEqual(await self.listed(2), [[failed], []])
+        self.assertEqual(self.owner.part_reads, [])
 
 
 class Arrival(SmsCase):

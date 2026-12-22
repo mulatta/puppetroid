@@ -49,9 +49,10 @@ puppetroid.adapter.chat.notification.App(name, title, parse, kind, truncated)
 are stored, the entries that the parser left out by reason, and the files of
 each message, by message ID. The files of a message are a list in the order of
 the message. Each is an `Offered` file that the channel can read, or a
-`NotKept` one with the reason, and either may have a name. A parser that learns
-of a file that its source does not carry gives a `NotKept` with
-`Missing.NOT_CARRIED`. The service writes a log line for each file that it did
+`NotKept` one with the reason, and either may have a name. An `Offered` file
+has its `sha256` and `size` when the source tells them before the read. A
+parser that learns of a file that its source does not carry gives a
+`NotKept` with `Missing.NOT_CARRIED`. The service writes a log line for each file that it did
 not keep, except for this reason and for a chat or a sender that is not
 allowed. Each `Message` carries a chat ID, an account ID or none, a message
 ID, a sender, a sender key or none, the text, the time in milliseconds,
@@ -131,7 +132,8 @@ notifications, and sends through the owner's `notifications.reply`.
 - A file that an entry offers is read from the owner only for an allowed chat
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over
-  `--max-total-bytes` the oldest files go and their entries say `evicted`.
+  `--max-total-bytes` the oldest files go and their entries say `evicted`. A
+  file whose size is not known before the read is measured after it.
 
 ## Channels
 
@@ -221,7 +223,22 @@ package `puppetroid-sms`. Its API and CLI are the ones above.
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
 | Chat name | The chat ID; the channel reads no contacts |
-| Files | Each part of an MMS other than text and SMIL, as `failed` with the reason `unreadable`, its MIME type and its name. No op reads its bytes yet |
+| Files | Each part of an MMS other than text and SMIL, in its order, with its name. A picture within the limits is `ready`. See the next table |
+
+The core reads the parts of an MMS as it reads the files of a notification,
+and the channel gets the bytes with `sms.media`:
+
+| Part | The client gets |
+| --- | --- |
+| A JPEG, PNG, GIF or WebP picture | A `ready` file |
+| A video, a sound, a PDF, a contact, or any other type that is not `image/` | A `failed` entry with `unsupported_type`, its MIME type and its name. The part is not read |
+| A picture of another format, such as HEIC, or a part without a type that is no picture | A `failed` entry with `unsupported_type`. The part is read |
+| A picture larger than the device's `media.maxFileBytes` or than `--max-file-bytes` | A `failed` entry with `too_large` |
+| A part that the phone no longer has, or that Android refuses | A `failed` entry with `gone` or `unreadable` |
+
+A part of a chat that is not allowed is not read. An MMS that an earlier
+version stored keeps the failed entries that it had, and its parts are not
+read again.
 
 The store's `thread_id` names no chat, because Android changes it when a
 thread is deleted and has none before a first message. A national number
@@ -234,7 +251,10 @@ channel reads the store from the beginning, so the store keeps everything
 the phone kept; after that it reads from the cursor whenever the owner
 tells it of a new row, and after a restart it neither loses nor repeats a
 row. A read that the phone's link does not answer because it closed waits for
-the event that the next link brings, on the same owner connection. A row without an address is counted as `no_chat_id`.
+the event that the next link brings, on the same owner connection. When the
+link closes between two pieces of a part, the channel stores neither that row
+nor a later one, opens a new owner connection, and reads the rows again from
+its cursor. A row without an address is counted as `no_chat_id`.
 
 A chat of one number can take a client's reply as soon as it is allowed and
 has a client, also before the number ever wrote:

@@ -59,6 +59,9 @@ class FakeOwner:
         self.answers_reads = True
         self.rows: list[Message] = []
         self.sms_reads: list[Message] = []
+        self.parts: dict[int, bytes | str] = {}
+        self.part_reads: list[tuple[int, int]] = []
+        self.on_part: Callable[[int, int], None] = lambda part, offset: None
         self.unlinked = False
         self.sends: list[Message] = []
         self.send_answers: list[Message | None] = []
@@ -188,15 +191,7 @@ class FakeOwner:
                 if data is None:
                     _refuse(writer, request, f"no file {args['media']!r}")
                 elif self.answers_reads:
-                    piece = data[offset : offset + PIECE]
-                    _answer(
-                        writer,
-                        request,
-                        {
-                            "data": base64.b64encode(piece).decode(),
-                            "last": offset + len(piece) == len(data),
-                        },
-                    )
+                    _answer(writer, request, _piece(data, offset))
             case "notifications.reply":
                 self.replies.append(args)
                 self.refs.append(request.get("ref"))
@@ -217,6 +212,18 @@ class FakeOwner:
                     return
                 rows = [row for row in self.rows if row["id"] > after[row["table"]]]
                 _answer(writer, request, {"rows": rows[: args["limit"]]})
+            case "sms.media":
+                part, offset = args["part"], args["offset"]
+                self.on_part(part, offset)
+                self.part_reads.append((part, offset))
+                if self.unlinked:
+                    _refuse(writer, request, "no link", "not_connected")
+                    return
+                match self.parts.get(part, "gone"):
+                    case str(reason):
+                        _refuse(writer, request, f"no part {part}", reason)
+                    case bytes(data):
+                        _answer(writer, request, _piece(data, offset))
             case "sms.send":
                 self.sends.append(args | {"ref": request.get("ref")})
                 answer = self.send_answers.pop(0) if self.send_answers else EXECUTED
@@ -237,6 +244,14 @@ def _send(writer: asyncio.StreamWriter, message: Message) -> None:
 
 def _answer(writer: asyncio.StreamWriter, request: Message, result: Message) -> None:
     _send(writer, {"id": request["id"], "ok": True, "result": result})
+
+
+def _piece(data: bytes, offset: int) -> Message:
+    piece = data[offset : offset + PIECE]
+    return {
+        "data": base64.b64encode(piece).decode(),
+        "last": offset + len(piece) == len(data),
+    }
 
 
 def _refuse(

@@ -53,8 +53,8 @@ class Missing(Enum):
 @dataclass(frozen=True, slots=True)
 class Offered:
     id: str
-    sha256: str
-    size: int
+    sha256: str | None
+    size: int | None
     mime: str | None
     name: str | None = None
 

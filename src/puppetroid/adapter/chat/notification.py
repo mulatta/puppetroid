@@ -217,6 +217,7 @@ class NotificationChannel:
         parsed = self._app.parse(posted.event)
 
         async def read(offer: Offered) -> bytes | Missing:
+            assert offer.sha256 is not None and offer.size is not None
             media = Media(offer.id, offer.sha256, offer.size, offer.mime)
             try:
                 return await self._source.media(posted, media)
