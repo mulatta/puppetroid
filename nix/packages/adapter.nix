@@ -31,10 +31,10 @@ python3Packages.buildPythonPackage {
       ../../contract/chat-mcp.json
       ../../contract/owner.json
       ../../src/puppetroid/__init__.py
-      ../../src/puppetroid/adapter
+      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/call_service)
       ../../src/puppetroid/contract.py
       ../../src/puppetroid/owner.json
-      ../../tests/adapter
+      ../../tests/adapter/chat
     ];
   };
 

@@ -31,7 +31,8 @@ python3Packages.buildPythonApplication {
         (
           lib.fileset.unions [
             ../../src/puppetroid/adapter/chat
-            ../../tests/adapter/chat
+            ../../src/puppetroid/adapter/call_service
+            ../../tests/adapter
           ]
         );
   };

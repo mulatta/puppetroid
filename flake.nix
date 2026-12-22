@@ -97,6 +97,7 @@
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           puppetroid-sms = packages.${system}.puppetroid-sms;
+          calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
           unit = packages.${system}.puppetroid.overridePythonAttrs {
             doCheck = true;
           };

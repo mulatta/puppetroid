@@ -7,7 +7,7 @@ pkgs.mkShellNoCC {
     formatter
     pkgs.android-tools
     pkgs.scrcpy
-    pkgs.python3
+    (pkgs.python3.withPackages (ps: [ ps.aiohttp ]))
     pkgs.ruff
     pkgs.ty
   ];
