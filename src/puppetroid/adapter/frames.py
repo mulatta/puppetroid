@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from typing import Any
 
 HEADER = struct.Struct("!BH")
-KINDS = START, AUDIO, MARK, CLEAR, STOP = range(1, 6)
+KINDS = START, AUDIO, MARK, CLEAR, STOP, TELL = range(1, 7)
 SAMPLE = 2
 MAX_SAMPLES = 65534
 MAX_MARK = 64
+MAX_TELL = 1024
 MAX_RATE = 48000
 
 
@@ -41,7 +42,12 @@ class Stop:
     pass
 
 
-type Frame = Start | Audio | Mark | Clear | Stop
+@dataclass(frozen=True, slots=True)
+class Tell:
+    text: bytes
+
+
+type Frame = Start | Audio | Mark | Clear | Stop | Tell
 
 
 def _rate(value: Any) -> int:
@@ -64,6 +70,12 @@ def _name(name: bytes) -> bytes:
     return name
 
 
+def _text(text: bytes) -> bytes:
+    if len(text) > MAX_TELL:
+        raise FrameError(f"tell: {len(text)} bytes are over {MAX_TELL}")
+    return text
+
+
 def encode(frame: Frame) -> bytes:
     match frame:
         case Start(rate):
@@ -76,6 +88,8 @@ def encode(frame: Frame) -> bytes:
             kind, payload = CLEAR, b""
         case Stop():
             kind, payload = STOP, b""
+        case Tell(text):
+            kind, payload = TELL, _text(text)
     return HEADER.pack(kind, len(payload)) + payload
 
 
@@ -93,6 +107,8 @@ def _decode(kind: int, payload: bytes) -> Frame:
             return Mark(_name(payload).decode())
         except UnicodeDecodeError:
             raise FrameError("mark: the name is not UTF-8") from None
+    if kind == TELL:
+        return Tell(_text(payload))
     if payload:
         raise FrameError(f"a frame of kind {kind} has a payload")
     return Clear() if kind == CLEAR else Stop()

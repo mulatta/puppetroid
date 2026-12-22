@@ -9,9 +9,24 @@ from test_call_audio import CHUNK, LINKED, RATE, Linked, tone
 from puppetroid import helper
 from puppetroid.adapter import Connection, calls, frames
 from puppetroid.adapter.calls import Failed
-from puppetroid.adapter.frames import Audio, Frame, Start
+from puppetroid.adapter.frames import Audio, Frame, Start, Tell
 from puppetroid.config import ConfigError
+from puppetroid.helper import Helper
 from puppetroid.peer import Peers
+from puppetroid.tell import (
+    Asked,
+    Confirm,
+    Ends,
+    FromHelper,
+    LinkState,
+    Moved,
+    Pair,
+    Refuse,
+    ToHelper,
+    Want,
+    tell,
+    to_helper,
+)
 
 OWN = 990
 UIDS = {
@@ -33,9 +48,21 @@ class FakeHelper:
     def send(self, frame: Frame) -> None:
         self.writer.write(frames.encode(frame))
 
+    def tell(self, message: FromHelper) -> None:
+        self.send(tell(message))
+
+    async def told(self) -> ToHelper:
+        frame = await self.frame()
+        assert isinstance(frame, Tell), frame
+        return to_helper(frame)
+
+    async def frame(self) -> Frame | None:
+        return await asyncio.wait_for(frames.read(self.reader), WAIT)
+
     async def exchange(self, samples: bytes) -> bytes:
         self.send(Audio(samples))
-        answer = await asyncio.wait_for(frames.read(self.reader), WAIT)
+        while isinstance(answer := await self.frame(), Tell):
+            pass
         assert isinstance(answer, Audio), answer
         return answer.samples
 
@@ -131,7 +158,7 @@ class Socket(Linked):
         agent, phone, connected = await self.carrying()
         connected.writer.close()
         await self.ended_once(phone)
-        await self.logged("audio link closed: the helper closed it")
+        await self.logged("audio helper left: it closed the connection")
         self.assertEqual(await calls.audio(agent, "c7"), Failed("no_audio_link"))
         again = await self.helper()
         again.send(Start(RATE))
@@ -172,6 +199,71 @@ class Socket(Linked):
         await self.ended_once(phone)
         self.assertTrue(await (await self.helper("audio")).closed())
         self.assertEqual(await self.started(await self.helper("radio")), bytes(CHUNK))
+
+    async def reported(self, message: FromHelper) -> Helper:
+        link = self.owner.audio_links["phone"]
+        async with asyncio.timeout(WAIT):
+            while link.helper is None or message not in (
+                link.helper.moved,
+                link.helper.ends,
+                Asked(link.helper.passkey or ""),
+            ):
+                await asyncio.sleep(0.001)
+        return link.helper
+
+    async def test_the_owner_says_first_which_link_it_wants(self):
+        connected = await self.helper()
+        self.assertEqual(await connected.told(), Want.DOWN)
+        self.owner.audio_links["phone"].want(Want.UP)
+        self.assertEqual(await connected.told(), Want.UP)
+        connected.writer.close()
+        await self.logged("audio helper left")
+        self.assertEqual(await (await self.helper()).told(), Want.UP)
+
+    async def test_the_owner_knows_what_the_helper_says_and_answers_it(self):
+        connected = await self.helper()
+        await connected.told()
+        link = self.owner.audio_links["phone"]
+        ends = Ends("02:00:00:00:00:01", "02:00:00:00:00:02")
+        connected.tell(ends)
+        connected.tell(Moved(LinkState.PAIRING))
+        connected.tell(Asked("012345"))
+        await self.reported(ends)
+        await self.reported(Asked("012345"))
+        for message in (Pair(120), Confirm("012345"), Refuse("012345")):
+            self.assertTrue(link.ask(message))
+            self.assertEqual(await connected.told(), message)
+        connected.tell(Moved(LinkState.UNBONDED, "nobody paired"))
+        said = await self.reported(Moved(LinkState.UNBONDED, "nobody paired"))
+        self.assertIsNone(said.passkey)
+        await self.logged("phone: audio link is unbonded: nobody paired")
+        for secret in ("012345", "02:00:00"):
+            self.assertNotIn(secret, self.stderr.getvalue())
+        connected.writer.close()
+        await self.logged("audio helper left")
+        self.assertFalse(link.ask(Pair(120)))
+
+    async def test_a_helper_that_says_something_else_loses_the_link(self):
+        connected = await self.helper()
+        connected.send(Tell(b'{"link": "up"}'))
+        self.assertTrue(await connected.closed())
+        await self.logged("audio helper left: tell: unknown keys")
+
+    async def test_a_helper_writes_no_line_of_its_own_into_the_log(self):
+        connected = await self.helper()
+        connected.tell(Moved(LinkState.IDLE, 'x\n{"kind": "forged"}'))
+        self.assertTrue(await connected.closed())
+        await self.logged("audio helper left: tell: why holds")
+        self.assertNotIn("forged", self.stderr.getvalue())
+
+    async def test_an_adapter_tells_nothing(self):
+        agent, _, connected = await self.carrying()
+        audio = await self.opened(agent)
+        await connected.exchange(tone(CHUNK))
+        await self.frames(audio, 2)
+        audio._writer.write(frames.encode(tell(Want.UP)))
+        await self.gone(audio)
+        self.assertEqual(self.owner.audio_links["phone"].wanted, Want.DOWN)
 
     async def started(self, connected: FakeHelper) -> bytes:
         connected.send(Start(RATE))

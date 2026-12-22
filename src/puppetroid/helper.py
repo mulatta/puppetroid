@@ -1,13 +1,28 @@
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import socket
+from .adapter.frames import Frame, Tell
 from .adapter.stderr import log
+from .audio import End
 from .config import ConfigError
 from .peer import Lookup, Peers, label, uid_of
+from .tell import (
+    Asked,
+    Confirm,
+    Ends,
+    LinkState,
+    Moved,
+    Pair,
+    Refuse,
+    Want,
+    from_helper,
+    tell,
+)
 
 if TYPE_CHECKING:
     from .owner import Owner
@@ -35,6 +50,62 @@ def resolve_helpers(
     return helpers
 
 
+@dataclass(eq=False)
+class Helper:
+    end: End
+    moved: Moved
+    ends: Ends | None = None
+    passkey: str | None = None
+
+
+class AudioLink:
+    def __init__(self, name: str):
+        self.name = name
+        self.wanted = Want.DOWN
+        self.helper: Helper | None = None
+
+    def plug(self, end: End) -> None:
+        self.helper = Helper(end, Moved(LinkState.STARTING))
+        self.want(self.wanted)
+
+    def unplug(self) -> None:
+        self.helper = None
+
+    def want(self, wanted: Want) -> None:
+        self.wanted = wanted
+        if self.helper is not None:
+            self.helper.end.send(tell(wanted))
+
+    def ask(self, message: Pair | Confirm | Refuse) -> bool:
+        if self.helper is None:
+            return False
+        self.helper.end.send(tell(message))
+        return True
+
+    def told(self, said: Tell) -> None:
+        if self.helper is None:
+            return
+        match from_helper(said):
+            case Moved(state, why) as moved:
+                self.helper.moved = moved
+                self.helper.passkey = None
+                because = "" if why is None else f": {why}"
+                log(f"{self.name}: audio link is {state.value}{because}")
+            case Ends() as ends:
+                self.helper.ends = ends
+            case Asked(passkey):
+                self.helper.passkey = passkey
+
+
+def _told(
+    audio_link: AudioLink, received: Callable[[Frame], None], frame: Frame
+) -> None:
+    if isinstance(frame, Tell):
+        audio_link.told(frame)
+    else:
+        received(frame)
+
+
 async def _serve(
     owner: "Owner", reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
@@ -46,10 +117,14 @@ async def _serve(
             continue
         link = line.plug(wire)
         if link is not None:
-            log(f"{name}: audio link up")
-            lost = await socket.carried(reader, wire, partial(line.received, link))
+            log(f"{name}: audio helper connected")
+            audio_link = owner.audio_links[name]
+            audio_link.plug(wire)
+            told = partial(_told, audio_link, partial(line.received, link))
+            lost = await socket.carried(reader, wire, told)
+            audio_link.unplug()
             line.unplug(link)
-            log(f"{name}: audio link closed: {lost or 'the helper closed it'}")
+            log(f"{name}: audio helper left: {lost or 'it closed the connection'}")
         break
     writer.close()
 

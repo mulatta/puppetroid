@@ -2,7 +2,7 @@ import asyncio
 import sys
 
 from puppetroid.adapter import frames
-from puppetroid.adapter.frames import Audio, Start
+from puppetroid.adapter.frames import Audio, Start, Tell
 
 SOCKET = "/run/puppetroid/audio.sock"
 RATE = 8000
@@ -20,6 +20,8 @@ async def main():
         said = VOICE if heard >= until else SILENCE
         writer.write(frames.encode(Audio(said)))
         spoken = await frames.read(reader)
+        while isinstance(spoken, Tell):
+            spoken = await frames.read(reader)
         if spoken is None:
             sys.exit("the owner closed the audio link")
         if any(spoken.samples):

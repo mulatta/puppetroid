@@ -252,6 +252,7 @@ class Owner:
         self.companions: dict[str, Companion] = {}
         self.links: dict[str, asyncio.Task[None]] = {}
         self.helpers: dict[str, int] = {}
+        self.audio_links: dict[str, helper.AudioLink] = {}
         self.connected: set[str] = set()
         self.ran: dict[str, Ran] = {}
         self.health: dict[str, list[Finding]] = {}
@@ -323,6 +324,10 @@ class Owner:
         for companion in self.companions.values():
             companion.check_audio()
         self.helpers = helpers
+        self.audio_links = {
+            name: self.audio_links.get(name) or helper.AudioLink(name)
+            for name in helpers
+        }
         self._match_phones()
         self._end_unregistered()
         self._sync_links()

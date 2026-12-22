@@ -472,9 +472,9 @@ testers.runNixOSTest {
 
     def helper(until):
         machine.execute("systemctl stop helper")
-        links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio link up' || true")
+        links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
         machine.succeed(f"systemd-run --collect --unit=helper -p User=audio-helper audio-helper {until}")
-        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio link up') -gt {int(links)} ]", timeout=30)
+        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
 
     def client(name):
         machine.succeed(

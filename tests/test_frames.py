@@ -10,6 +10,7 @@ from puppetroid.adapter.frames import (
     Mark,
     Start,
     Stop,
+    Tell,
     encode,
     read,
 )
@@ -20,6 +21,7 @@ WIRE: list[tuple[Frame, bytes]] = [
     (Mark("끝"), b"\x03\x00\x03\xeb\x81\x9d"),
     (Clear(), b"\x04\x00\x00"),
     (Stop(), b"\x05\x00\x00"),
+    (Tell(b"{}"), b"\x06\x00\x02{}"),
 ]
 
 
@@ -51,7 +53,8 @@ class Frames(unittest.IsolatedAsyncioTestCase):
     async def test_a_payload_that_its_kind_does_not_allow_is_refused(self):
         for wire in (
             b"\x00\x00\x00",
-            b"\x06\x00\x00",
+            b"\x07\x00\x00",
+            b"\x06\x04\x01" + b" " * 1025,
             b"\x02\x00\x00",
             b"\x02\x00\x03\x01\x02\x03",
             b"\x03\x00\x41" + b"m" * 65,
@@ -86,6 +89,7 @@ class Frames(unittest.IsolatedAsyncioTestCase):
             Audio(bytes(MAX_SAMPLES + 2)),
             Mark("m" * 65),
             Start(0),
+            Tell(bytes(1025)),
         ):
             with self.subTest(frame=type(frame)), self.assertRaises(FrameError):
                 encode(frame)
