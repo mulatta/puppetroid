@@ -417,7 +417,10 @@ on a screen that still loads.
   .wait_gone(timeout=10)       wait until no node matches
   .exists  .count  .get_text() read the matches once
   .nodes(all=False)            read the nodes under the matches
-  .child(text=..., ...)        name a node under this one"""
+  .child(text=..., ...)        name a node under this one
+  .scroll.to(text=..., ...)    scroll this list until a node under it is in
+                               view; true when it is
+  .scroll.horiz.to(...)        the same for a list that scrolls sideways"""
 
 
 def _wrappers(builtins: frozenset[str]) -> list[str]:

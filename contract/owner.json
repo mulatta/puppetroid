@@ -145,6 +145,7 @@
       "args": {
         "container": { "kind": "selector", "audit": "selector" },
         "target": { "kind": "selector", "audit": "selector" },
+        "direction": { "kind": "string", "audit": "plain" },
         "seen": { "kind": "integer", "audit": "plain" },
         "then": { "kind": "string", "audit": "plain" },
         "rest": { "kind": "integer", "audit": "plain" }

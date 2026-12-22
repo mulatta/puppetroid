@@ -1280,7 +1280,7 @@ Nothing is tapped or typed in any of these cases.
 | `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
 | `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
 | `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
-| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `seen`, outside a lease. `then` and `rest`, see below | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it vertically, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
+| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `direction`: `vertical`, the default, or `horizontal` for a container that scrolls sideways. `seen`, outside a lease. `then` and `rest`, see below | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it in that direction, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
 | `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
@@ -1452,7 +1452,8 @@ follow were chosen for what their answer says:
   document order, the same nodes in the same order as its dump, and finds the
   node that the owner resolved.
 - A scroll goes to the server's `scrollTo` with both selectors in the
-  server's own form, after the owner resolved the container from its dump.
+  server's own form and whether the container scrolls vertically, after the
+  owner resolved the container from its dump.
   The server wraps Android's `UiScrollable.scrollIntoView`, which searches on
   the phone and answers once. When the target is in view already, it does
   not scroll. Otherwise it scrolls the container back to its beginning, up to
@@ -2787,7 +2788,7 @@ node around it.
 | `set_text` | `input.text`, by `ref` or by selector. `text` is what goes in, so a selector names the field by its other keys |
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
 | `wait_idle` | `screen.wait` until `idle`, for `timeout` seconds, 10 by default. The answer is `at rest` or `still changing` |
-| `scroll` | `screen.scroll`. `container` is the selector of the list, and the other keys name the target. The answer is `in view` or `not in view` |
+| `scroll` | `screen.scroll`. `container` is the selector of the list, `direction` is `vertical` or `horizontal`, and the other keys name the target. The answer is `in view` or `not in view` |
 | `press` | `input.key` |
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
@@ -3273,7 +3274,7 @@ EOF
 | `d(...).count`, `d(...).get_text()` | `screen.wait` until `present` with a `timeout` of 0 | The number of matches, and the text of the first one. `get_text` fails with `no_match` when there is none |
 | `d(...).nodes(all=False)` | `screen.read` with the selector as `within` | The nodes under the matches |
 | `d(...).child(...)` | None | A selector for a node under this one, which the op gets as `within` |
-| `d(...).scroll.to(...)` | `screen.scroll` with this selector as `container` and the keys of `to` as `target` | Whether the target is in view at the end |
+| `d(...).scroll.to(...)`, `d(...).scroll.horiz.to(...)`, `d(...).scroll.vert.to(...)` | `screen.scroll` with this selector as `container`, the keys of `to` as `target`, and `direction` `horizontal` after `horiz` and `vertical` otherwise | Whether the target is in view at the end |
 
 `d(...)` takes the keys of uiautomator2 and sends the owner's:
 

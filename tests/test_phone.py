@@ -27,6 +27,7 @@ from fakescreen import (
 from puppetroid import adb, phone
 from puppetroid.adb import PhoneGone
 from puppetroid.phone import (
+    Axis,
     Done,
     Failed,
     Failure,
@@ -338,7 +339,9 @@ class Others(unittest.TestCase):
 
         container = (Step(class_name="android.widget.FrameLayout"),)
         target = (Step(text="두부"),)
-        self.assertEqual(phone.scroll(call, container, target), Scrolled(True))
+        self.assertEqual(
+            phone.scroll(call, container, target, Axis.VERTICAL), Scrolled(True)
+        )
         self.assertGreater(waits.pop("scrollTo"), (30 + 30) * 1.24)
         self.assertEqual(set(waits.values()), {60})
 

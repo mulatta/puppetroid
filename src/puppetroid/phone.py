@@ -99,6 +99,11 @@ class Until(StrEnum):
     IDLE = "idle"
 
 
+class Axis(StrEnum):
+    VERTICAL = "vertical"
+    HORIZONTAL = "horizontal"
+
+
 class Failure(StrEnum):
     NO_MATCH = "no_match"
     AMBIGUOUS = "ambiguous"
@@ -499,7 +504,7 @@ def set_text(call: Call, selector: Selector, text: str) -> Outcome:
 
 
 def scroll(
-    call: Call, container: Selector, target: Selector
+    call: Call, container: Selector, target: Selector, axis: Axis
 ) -> Scrolled | Failed | Unknown:
     node = _resolve(call, container)
     if isinstance(node, Failed):
@@ -509,7 +514,7 @@ def scroll(
         "scrollTo",
         server_selector(container),
         server_selector(target),
-        True,
+        axis is Axis.VERTICAL,
         timeout=SCROLL_TIMEOUT,
     ):
         case Done():

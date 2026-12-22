@@ -145,6 +145,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "screen.scroll": [
         {"container": LIST, "target": ROW},
         {"container": LIST, "target": ROW, "then": "read", "rest": 0},
+        {"container": LIST, "target": ROW, "direction": "horizontal"},
         {"container": LIST, "target": ROW, "seen": 0},
     ],
     "input.tap": [

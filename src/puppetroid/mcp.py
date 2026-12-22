@@ -554,7 +554,8 @@ def scroll(call: Call, arguments: Message) -> str:
         call,
         "screen.scroll",
         container=selector(container, frozenset()),
-        target=selector(arguments, frozenset({"container"})),
+        target=selector(arguments, frozenset({"container", "direction"})),
+        direction=arguments.get("direction", "vertical"),
     )
     return f"{'in view' if scrolled['found'] else 'not in view'}. {after(scrolled)}"
 
@@ -729,12 +730,18 @@ TOOLS = {
             " selector names is in view, and say whether it is. A node out of"
             " view is not in nodes. The list first scrolls back to its"
             " beginning unless the node is in view already, and it goes at"
-            " most 30 swipes each way.",
+            " most 30 swipes each way. A list that scrolls sideways, such as a"
+            " row of cards or a pager, needs direction horizontal.",
             {
                 **SELECTOR,
                 "container": {
                     "type": "object",
                     "description": "a selector, with the same fields, of the list",
+                },
+                "direction": {
+                    "type": "string",
+                    "enum": ["vertical", "horizontal"],
+                    "default": "vertical",
                 },
             },
             ("container",),

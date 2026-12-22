@@ -30,6 +30,7 @@ from .contract import OWNER
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
+    Axis,
     Done,
     Failed,
     Key,
@@ -793,8 +794,13 @@ async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
 async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message:
     container = _selector(args.get("container"), "container")
     target = _selector(args.get("target"), "target")
+    axis = (
+        Axis.VERTICAL
+        if args.get("direction") is None
+        else _choice(args, "direction", {axis.value: axis for axis in Axis})
+    )
     return await connection.act(
-        args, lambda server: phone.scroll(server.call, container, target)
+        args, lambda server: phone.scroll(server.call, container, target, axis)
     )
 
 

@@ -67,9 +67,18 @@ class Exists:
 
 
 class Scroll:
-    def __init__(self, call: Call, container: Selector):
+    def __init__(self, call: Call, container: Selector, direction: str = "vertical"):
         self._call = call
         self._container = container
+        self._direction = direction
+
+    @property
+    def horiz(self) -> "Scroll":
+        return Scroll(self._call, self._container, "horizontal")
+
+    @property
+    def vert(self) -> "Scroll":
+        return Scroll(self._call, self._container, "vertical")
 
     def to(self, **keys: Any) -> bool:
         return _write(
@@ -77,6 +86,7 @@ class Scroll:
             "screen.scroll",
             container=self._container,
             target=_selector(keys, None),
+            direction=self._direction,
         )["found"]
 
 

@@ -318,6 +318,24 @@ testers.runNixOSTest {
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
+    with subtest("an agent scrolls a sideways list and a pager to a node out of view only across"):
+        strip = {"resourceId": f"{ids}/strip"}
+        pager = {"resourceId": f"{ids}/pager"}
+        before = len(calls("adapter:agent"))
+        _, _, opened, down, cell, page = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://cards"}],
+            ["scroll", {"container": strip, "text": "칸 30"}],
+            ["scroll", {"container": strip, "text": "칸 30", "direction": "horizontal"}],
+            ["scroll", {"container": pager, "text": "쪽 3", "direction": "horizontal"}],
+        )
+        shown_first = [line in opened["text"] for line in ('text "칸 1"', 'text "칸 30"', 'text "쪽 1"', 'text "쪽 3"')]
+        assert shown_first == [True, False, True, False], opened["text"]
+        assert [(a["isError"], said(a)) for a in (down, cell, page)] == [(False, "not in view"), (False, "in view"), (False, "in view")], (down, cell, page)
+        assert 'text "칸 30"' in cell["text"] and 'text "쪽 3"' in page["text"], (cell, page)
+        scrolls = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
+        assert [(r["args"]["direction"], r["result"]) for r in scrolls] == [("vertical", "not found"), ("horizontal", "found"), ("horizontal", "found")], scrolls
+
     with subtest("an agent names the window and the app in front"):
         before = len(calls("adapter:agent"))
         _, _, _, info = agent(
@@ -432,7 +450,7 @@ testers.runNixOSTest {
         def ran():
             return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
 
-        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "open-link-of-the-test", "고르기"])
+        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "칸 30", "open-link-of-the-test", "고르기"])
         took = {}
         for answer in answered:
             if reached(answer) and not answer["isError"]:

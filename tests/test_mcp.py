@@ -1107,6 +1107,22 @@ class Tools(Served):
         self.assertEqual(len(scrolls), 2)
         self.assertTrue(all("seen" in r["args"] for r in scrolls))
 
+    async def test_a_scroll_sideways_tells_the_server_so(self):
+        self.phone.answers["scrollTo"] = True
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool(
+                "scroll", container=LIST, text="두부", direction="horizontal"
+            ),
+            (False, f"in view. {SAME}"),
+        )
+        [vertical] = [p[2] for method, p in self.phone.calls if method == "scrollTo"]
+        self.assertIs(vertical, False)
+        [scroll] = [
+            r for r in self.recorded.records("op") if r["op"] == "screen.scroll"
+        ]
+        self.assertEqual(scroll["args"]["direction"], "horizontal")
+
     async def test_a_scroll_is_a_write_that_asks_for_a_read_and_shows_one(self):
         self.phone.answers["scrollTo"] = True
         error, text = await self.tool("scroll", container=LIST, text="두부")

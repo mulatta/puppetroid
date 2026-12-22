@@ -152,6 +152,19 @@ class Scroll(Run):
             ],
         )
 
+    async def test_scroll_horiz_and_vert_name_the_direction_as_in_uiautomator2(self):
+        self.phone.answers["scrollTo"] = True
+        page = 'd(className="android.widget.FrameLayout").scroll'
+        ran = await self.run_cli(
+            "-c",
+            f'print({page}.horiz.to(text="두부"), {page}.vert.to(text="두부"))',
+        )
+        self.assertEqual((ran.returncode, ran.stdout), (0, "True True\n"), ran.stderr)
+        sent = [
+            params[2] for method, params in self.phone.calls if method == "scrollTo"
+        ]
+        self.assertEqual(sent, [False, True])
+
     async def test_a_scroll_in_a_container_that_is_missing_stops_the_run(self):
         ran = await self.run_cli(
             "-c", 'd(className="android.widget.ListView").scroll.to(text="두부")'

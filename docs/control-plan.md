@@ -211,8 +211,15 @@ before any op.
       about 74 s at worst on the emulator, past the wait of 60 s for a
       call: the op would answer `unknown` and the server restart. The owner
       waits 120 s for `scrollTo` and keeps the server's 30 swipes each way,
-      so a target up to 30 swipes down stays reachable. Lists that scroll
-      sideways are not covered; the op fixes the vertical direction.
+      so a target up to 30 swipes down stays reachable.
+- [x] Builds: `screen.scroll` with `direction` `horizontal` for a list
+      that scrolls sideways, such as a row of cards or a pager. The server
+      takes the direction as the third argument of `scrollTo` and swipes
+      from right to left. `run` has `scroll.horiz.to(...)` and
+      `scroll.vert.to(...)` as in uiautomator2, and the MCP tool `scroll`
+      takes `direction`. The flake checks `operators` and `mcp` scroll a
+      row of 40 cells and a pager of three pages in the test app, and a
+      vertical scroll of the row finds nothing.
 
 ### Found in the first live tests
 

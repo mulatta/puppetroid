@@ -307,6 +307,22 @@ testers.runNixOSTest {
         assert [(r["args"]["container"], r["result"]) for r in scrolls] == [({"class": "android.widget.ScrollView"}, result) for result in ("found", "not found")], scrolls
         assert "줄 60" not in json.dumps(scrolls, ensure_ascii=False), scrolls
 
+    with subtest("an operator's run scrolls a sideways list and a pager only across"):
+        typed = "\n".join([
+            'd.app_start("${testPackage}", url="puppetroid-side://cards")',
+            'assert d(text="칸 1").wait(timeout=20)',
+            f'strip, pager = d(resourceId="{ids}/strip"), d(resourceId="{ids}/pager")',
+            'print(d(text="칸 30").exists(), strip.scroll.to(text="칸 30"), strip.scroll.horiz.to(text="칸 30"), d(text="칸 30").exists())',
+            'print(d(text="쪽 3").exists(), pager.scroll.horiz.to(text="쪽 3"), d(text="쪽 3").exists(), d(text="쪽 1").exists())',
+            "",
+        ])
+        output = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed))
+        assert output == "False False True True\nFalse True True False\n", output
+        records = kept()
+        run = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-1]
+        scrolls = [r for r in records if r.get("ref") == f"run:{run['id']}" and r["op"] == "screen.scroll"]
+        assert [(r["args"]["direction"], r["result"]) for r in scrolls] == [("vertical", "not found"), ("horizontal", "found"), ("horizontal", "found")], scrolls
+
     with subtest("an operator's run waits until a screen that draws comes to rest"):
         adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
         machine.succeed(f"{adb} logcat -c")

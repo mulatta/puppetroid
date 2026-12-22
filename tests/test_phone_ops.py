@@ -338,6 +338,29 @@ class Scrolls(Ops):
         target = server_selector((Step(text=TOFU["text"]),))
         self.assertEqual(self.writes(), [("scrollTo", [container, target, True])])
 
+    async def test_a_scroll_tells_the_server_its_direction(self):
+        adapter = await self.leased()
+        container = server_selector((Step(class_name=LIST["class"]),))
+        target = server_selector((Step(text=TOFU["text"]),))
+        for direction, vertical in (("horizontal", False), ("vertical", True)):
+            with self.subTest(direction=direction):
+                self.phone.calls.clear()
+                result = await adapter.call(
+                    "screen.scroll", container=LIST, target=TOFU, direction=direction
+                )
+                self.assertEqual(result, {"outcome": "done", "found": True})
+                self.assertEqual(
+                    self.writes(), [("scrollTo", [container, target, vertical])]
+                )
+
+    async def test_a_scroll_in_no_known_direction_scrolls_nothing(self):
+        adapter = await self.leased()
+        error = await self.error(
+            adapter, "screen.scroll", container=LIST, target=TOFU, direction="left"
+        )
+        self.assertIn("direction", error)
+        self.assertEqual(self.writes(), [])
+
     async def test_a_scroll_that_ends_without_the_target_says_so(self):
         adapter = await self.leased()
         self.phone.answers["scrollTo"] = False

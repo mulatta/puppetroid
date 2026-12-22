@@ -14,4 +14,8 @@
   <item type="id" name="picked" />
   <add-resource type="id" name="toast" />
   <item type="id" name="toast" />
+  <add-resource type="id" name="strip" />
+  <item type="id" name="strip" />
+  <add-resource type="id" name="pager" />
+  <item type="id" name="pager" />
 </resources>
