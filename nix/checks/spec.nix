@@ -48,11 +48,12 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
     quint test stream_test.qnt --main $m
   done
   quint verify stream.qnt --main stream_code --backend tlc --invariants nothingSkipped --temporal everythingTold
-  for m in no_holder_check two_ends as_coded; do
+  for m in no_holder_check no_check_on_reload holder_after_a_refusal lost_answer_counts list_cuts_off_an_answer answer_dies_with_its_adapter silent_list silence_at_the_start_only one_end_ever grace_skips_an_end two_ends as_coded; do
     quint test call_test.qnt --main $m
   done
   reached call.qnt call_as_coded
   quint verify call.qnt --main call_as_coded --backend tlc \
-    --invariants onlyTheHolderHears oneEnd noConnectionWithoutAudio --temporal noCallWithoutALink,noCallWithoutAnAdapter
+    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone anAnswerHasItsHolder oneEndAtATime noConnectionWithoutAudio \
+    --temporal noCallWithoutALink,noCallWithoutAnAdapter
   touch $out
 ''

@@ -1,84 +1,343 @@
 module no_holder_check {
   import call(
     ADAPTERS = Set("agent", "reader"),
-    HOLDER_ONLY = false,
-    ONE_END = true,
-    MAX_CUTS = 1,
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("holder_only"),
   ).* from "./call"
 
   run anotherAdapterHearsTheCallTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
+      .then(reload("reader"))
       .then(open("reader"))
       .then(chunk)
       .expect(not(onlyTheHolderHears))
 }
 
+module no_check_on_reload {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("reload_drops_the_audio"),
+  ).* from "./call"
+
+  run queuedAudioOutlivesTheClaimTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(speak)
+      .then(reload("reader"))
+      .then(chunk)
+      .expect(not(onlyTheClaimantSpeaks))
+}
+
+module holder_after_a_refusal {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("refusal_leaves_no_holder"),
+  ).* from "./call"
+
+  run adapterHearsTheCallOfAPersonTest =
+    init
+      .then(linkUp)
+      .then(linkSounds)
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(open("agent"))
+      .then(chunk)
+      .expect(not(aPersonsCallIsLeftAlone))
+
+  run ownerEndsTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module lost_answer_counts {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("lost_answer_waits_for_the_list"),
+  ).* from "./call"
+
+  run ownerEndsTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(usbDrops)
+      .then(waitIsOver)
+      .then(usbUp)
+      .then(ownerEnds)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module list_cuts_off_an_answer {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("list_is_older_than_an_answer"),
+  ).* from "./call"
+
+  run answerLosesItsHolderTest =
+    init
+      .then(usbDrops)
+      .then(usbUp)
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(listArrives)
+      .expect(not(anAnswerHasItsHolder))
+}
+
+module answer_dies_with_its_adapter {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("answer_outlives_its_adapter"),
+  ).* from "./call"
+
+  run nobodyEndsTheCallTest =
+    init
+      .then(answer("agent"))
+      .then(adapterDies)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .expect(answered and s.connected == NOBODY)
+      .then(unattendedIsOver)
+      .fail()
+}
+
+module silent_list {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("list_says_who_answered"),
+  ).* from "./call"
+
+  run nobodyEndsTheCallOfTheLastOwnerTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(ownerRestarts)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(answered and s.connected == NOBODY)
+      .then(unattendedIsOver)
+      .fail()
+}
+
+module silence_at_the_start_only {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("silence_is_a_loss"),
+  ).* from "./call"
+
+  run nobodyEndsACallThatFellSilentTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(linkGoesSilent)
+      .expect(answered)
+      .then(waitIsOver)
+      .fail()
+}
+
+module one_end_ever {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("asks_again"),
+  ).* from "./call"
+
+  run nobodyAsksAgainTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(waitIsOver)
+      .then(ownerEnds)
+      .then(endFails)
+      .expect(answered and s.audio == "ended")
+      .then(ownerEnds)
+      .fail()
+}
+
+module grace_skips_an_end {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("grace_ends_what_an_end_left"),
+  ).* from "./call"
+
+  run nobodyEndsACallWhoseEndHadNoEffectTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(waitIsOver)
+      .then(ownerEnds)
+      .then(endHasNoEffect)
+      .then(usbDrops)
+      .expect(answered)
+      .then(graceIsOver)
+      .fail()
+}
+
 module two_ends {
   import call(
-    ADAPTERS = Set("agent"),
-    HOLDER_ONLY = true,
-    ONE_END = false,
-    MAX_CUTS = 1,
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("ends_are_shared"),
   ).* from "./call"
 
   run linkDropsAfterTheAdapterEndedTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
       .then(chunk)
       .then(adapterEnds)
       .then(linkDrops)
       .then(ownerEnds)
-      .expect(not(oneEnd))
+      .expect(not(oneEndAtATime))
 }
 
 module as_coded {
   import call(
     ADAPTERS = Set("agent", "reader"),
-    HOLDER_ONLY = true,
-    ONE_END = true,
-    MAX_CUTS = 1,
+    MAX_CUTS = 2,
+    LEFT_OUT = Set(),
   ).* from "./call"
 
   run anotherAdapterGetsNoAudioTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
+      .then(reload("reader"))
       .then(open("reader"))
       .fail()
+
+  run adapterThatLostTheClaimLosesItsAudioTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(speak)
+      .then(reload("reader"))
+      .then(chunk)
+      .expect(and { s.connected == NOBODY, onlyTheClaimantSpeaks })
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
 
   run linkThatDropsEndsTheCallTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
       .then(linkDrops)
       .expect(and { s.connected == NOBODY, s.phase == "active" })
       .then(ownerEnds)
-      .then(phoneEnds)
-      .expect(and { s.phase == "ended", oneEnd })
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
+
+  run linkThatFallsSilentEndsTheCallTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(linkGoesSilent)
+      .then(waitIsOver)
+      .expect(s.connected == NOBODY)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
 
   run linkDropsAfterTheAdapterEndedTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
       .then(chunk)
       .then(adapterEnds)
       .then(linkDrops)
       .then(ownerEnds)
       .fail()
 
+  run endThatFailedIsAskedAgainTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(waitIsOver)
+      .then(ownerEnds)
+      .then(endFails)
+      .then(ownerEnds)
+      .then(endHasNoEffect)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
+
   run callThatAPersonAnsweredOutlivesTheLinkTest =
     init
-      .then(becomeActive)
+      .then(becomesActive)
       .then(linkUp)
       .then(linkDrops)
       .expect(s.audio == "no audio yet")
@@ -88,41 +347,108 @@ module as_coded {
   run callThatNobodyAttendsEndsTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
       .then(close)
       .then(unattendedIsOver)
       .then(ownerEnds)
-      .then(phoneEnds)
-      .expect(and { s.phase == "ended", oneEnd })
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
 
   run callWithAnAudioConnectionIsAttendedTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(linkUp)
+      .then(linkSounds)
       .then(open("agent"))
       .then(unattendedIsOver)
       .fail()
 
   run callThatAPersonAnsweredNeedsNoAdapterTest =
     init
-      .then(becomeActive)
+      .then(becomesActive)
       .then(linkUp)
       .then(unattendedIsOver)
       .fail()
 
+  run personWhoWasFasterKeepsTheCallTest =
+    init
+      .then(linkUp)
+      .then(linkSounds)
+      .then(answer("agent"))
+      .then(open("agent"))
+      .then(becomesActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .expect(and { s.holder == NOBODY, s.connected == NOBODY })
+      .then(unattendedIsOver)
+      .fail()
+
+  run lostAnswerWaitsForTheListTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(becomesActive)
+      .then(usbDrops)
+      .expect(not(held(s)))
+      .then(usbUp)
+      .then(listArrives)
+      .expect(held(s) and s.holder == "agent")
+
+  run lostAnswerOfAPersonsCallIsForgottenTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(usbDrops)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(and { not(held(s)), s.holder == NOBODY })
+
+  run answerOutlivesItsAdapterTest =
+    init
+      .then(answer("agent"))
+      .then(adapterDies)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
+
+  run callOfTheLastOwnerEndsTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(ownerRestarts)
+      .then(usbUp)
+      .then(listArrives)
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", oneEndAtATime })
+
   run endThatWasLostGoesOverTheNextLinkTest =
     init
       .then(answer("agent"))
-      .then(becomeActive)
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
       .then(waitIsOver)
       .then(ownerEnds)
       .then(usbDrops)
       .then(usbUp)
       .then(ownerEnds)
-      .then(phoneEnds)
+      .then(endWorks)
       .expect(s.phase == "ended")
 }
