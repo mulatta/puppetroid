@@ -189,6 +189,8 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import datetime as dt
+
     ${builtins.readFile ./helpers/audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
@@ -518,6 +520,21 @@ testers.runNixOSTest {
             return Counter(json.loads(line) for line in lines)
 
         check_audit(machine, "adapter:test", called, {"op", "link", "run", "adb"}, ["답장 확인"])
+
+    with subtest("two replies through a notification that the test app cancelled reach the test app"):
+        def chats(event):
+            return [e for line in machine.succeed(f"cat {events}").splitlines() if (e := json.loads(line)).get("event") == event and e["key"] == chat["key"]]
+
+        for receiver, event in ((".Chat", "posted"), (".Cancel", "removed")):
+            before = len(chats(event))
+            machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/{receiver}")
+            with machine.nested(f"waiting for {event}"):
+                retry(lambda _: len(chats(event)) > before, timeout=dt.timedelta(seconds=60))
+        cancelled = chats("removed")[-1]
+        for text in ("지운-뒤-첫째", "지운-뒤-둘째"):
+            outcome = json.loads(machine.succeed(f"runuser -u test-adapter -- reply {cancelled['session']} '{cancelled['key']}' {text}"))
+            assert outcome == {"outcome": "executed"}, outcome
+            machine.wait_until_succeeds(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep -qx 'reply: {text}'", timeout=30)
 
     with subtest("a reply to an acknowledged notification runs after only the owner restarted"):
         def companion():

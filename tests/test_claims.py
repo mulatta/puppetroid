@@ -161,21 +161,74 @@ class Notifications(Claims):
             await self.reply(agent, at), {"ok": False, "error": refused("agent", CLAIM)}
         )
 
-    async def test_a_key_that_the_companion_did_not_post_or_removed_is_unknown(self):
+    async def removed(self, phone: Phone, reader: Adapter) -> str:
+        at = await self.posted(phone, reader)
+        phone.remove(MSG, phone.seq)
+        self.assertEqual((await reader.event())["event"], "removed")
+        return at
+
+    async def test_a_key_that_the_companion_did_not_post_is_unknown(self):
+        await self.up()
+        agent = await self.adapter("agent")
+        self.assertEqual(
+            await self.reply(agent, key(MSG, 9)), {"ok": True, "result": UNPOSTED}
+        )
+
+    async def test_a_removed_notification_takes_replies_of_the_claimant_alone(self):
         phone = await self.up()
         agent = await self.subscribed("agent")
-        at = await self.posted(phone, agent)
-        unposted = {"ok": True, "result": UNPOSTED}
-        self.assertEqual(await self.reply(agent, key(MSG, 9)), unposted)
-        phone.remove(MSG, 1)
-        self.assertEqual((await agent.event())["event"], "removed")
-        for adapter in (agent, await self.adapter("reader")):
-            with self.subTest(adapter=adapter):
-                self.assertEqual(await self.reply(adapter, at), unposted)
+        at = await self.removed(phone, agent)
+        for _ in range(2):
+            replying = asyncio.create_task(self.reply(agent, at))
+            await self.executed(phone, replying, "reply")
+        self.assertEqual(
+            await self.reply(await self.adapter("reader"), at),
+            {"ok": False, "error": refused("reader", CLAIM)},
+        )
+
+    async def test_a_removed_notification_takes_no_action_without_a_text(self):
+        phone = await self.up()
+        agent = await self.subscribed("agent")
+        at = await self.removed(phone, agent)
         self.assertEqual(
             await agent.request("notifications.act", session="s1", key=at, action=0),
-            unposted,
+            {"ok": True, "result": UNPOSTED},
         )
+
+    async def test_a_reply_that_an_app_no_longer_takes_is_unknown_once_removed(self):
+        phone = await self.up()
+        agent = await self.subscribed("agent")
+        shown = await self.posted(phone, agent)
+        gone = await self.removed(phone, agent)
+        detail = "action canceled"
+        for at, result in (
+            (shown, {"outcome": "failed", "reason": "rejected", "detail": detail}),
+            (gone, UNPOSTED),
+        ):
+            with self.subTest(at=at):
+                replying = asyncio.create_task(self.reply(agent, at))
+                sent = await phone.receive()
+                assert sent is not None
+                phone.send(
+                    type="result", id=sent["id"], outcome="failed", reason=detail
+                )
+                self.assertEqual(await replying, {"ok": True, "result": result})
+
+    async def test_the_owner_keeps_as_many_keys_as_the_companion(self):
+        phone = await self.up()
+        agent = await self.subscribed("agent")
+        first = await self.removed(phone, agent)
+        second = await self.removed(phone, agent)
+        for _ in range(499):
+            await self.posted(phone, agent)
+        await agent.call("notifications.ack", session="s1", seq=phone.seq)
+        while await phone.receive() != {"type": "ack", "seq": phone.seq}:
+            pass
+        self.assertEqual(
+            await self.reply(agent, first), {"ok": True, "result": UNPOSTED}
+        )
+        replying = asyncio.create_task(self.reply(agent, second))
+        await self.executed(phone, replying, "reply")
 
     async def test_a_stale_session_and_a_link_that_is_down_answer_as_before(self):
         agent, reader = await self.adapter("agent"), await self.adapter("reader")
