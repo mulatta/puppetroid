@@ -78,6 +78,11 @@ CONFIG = {
         },
         "reader": {"device": "phone", "user": "reader", "requires": READS},
         "driver": {"device": "phone", "user": "driver", "requires": {"screen": True}},
+        "macros": {
+            "device": "phone",
+            "user": "macros",
+            "grants": {"watch": {"app": PACKAGE}},
+        },
     },
     "operators": ["alice"],
 }
@@ -99,6 +104,7 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
     ),
     "screen": ("driver", "driver", frozenset({"adapter", "screen"})),
 }
+GRANTED = {"grants": ("macros", "macros", frozenset({"adapter", "screen"}))}
 CLAIMED: dict[str, str] = {
     "notifications": "notifications",
     "sms": "sms",
@@ -127,6 +133,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "lease.open": [
         {"timeout": 5, "wait": 5},
         {"device": "phone", "script": "d.press('home')\n"},
+        {"grant": "watch"},
     ],
     "lease.close": [{}],
     "app.start": [
@@ -225,6 +232,8 @@ def claim_of(op: str) -> str:
 def permitted(op: str, example: dict[str, Any]) -> str:
     if "seen" in example:
         return "screen"
+    if "grant" in example:
+        return "grants"
     return next(peer for peer in PEERS if allowed(op, peer))
 
 
@@ -260,7 +269,14 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         config = root / "config.json"
         config.write_text(json.dumps(CONFIG))
         self.users = Users(
-            "plain", "messenger", "texts", "agent", "reader", "driver", "alice"
+            "plain",
+            "messenger",
+            "texts",
+            "agent",
+            "reader",
+            "driver",
+            "macros",
+            "alice",
         )
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
@@ -355,7 +371,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
 
     async def connect(self, peer: str) -> Adapter:
-        user, name, _ = PEERS[peer]
+        user, name, _ = (PEERS | GRANTED)[peer]
         self.users.connect_as(user)
         connection = await Adapter.connect(self.socket, name)
         self.addAsyncCleanup(connection.close)

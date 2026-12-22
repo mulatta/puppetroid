@@ -288,10 +288,10 @@ command. A unit test checks that file against the CLI's parser.
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
 | `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` or `screenMcp.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
 | `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
-| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter leases the phone only when it sets `screen = true` here, see [The socket](#the-socket) |
+| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter gets the whole screen only when it sets `screen = true` here, see [The socket](#the-socket) |
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
 | `rights` | The adapter's `puppetroid.toml`, a path. `null` is the default. See [The adapter's file](#the-adapters-file) |
-| `grants.<macro>` | What one macro of the adapter may do on the screen: `app`, the package that it works in, and `tap` and `text`, lists of the resource IDs that it may tap and fill, without the `<app>:id/` in front. Empty by default. `rights` sets it from the adapter's file, and an adapter without the file sets it here. Grants beside `screen = true` in `requires`, which `screenMcp.enable` sets too, fail Nix evaluation and parsing. The owner enforces no grant yet, so an adapter with grants gets no op on the screen, see [The socket](#the-socket) |
+| `grants.<macro>` | What one macro of the adapter may do on the screen: `app`, the package that it works in, and `tap` and `text`, lists of the resource IDs that it may tap and fill, without the `<app>:id/` in front. Empty by default. `rights` sets it from the adapter's file, and an adapter without the file sets it here. Grants beside `screen = true` in `requires`, which `screenMcp.enable` sets too, fail Nix evaluation and parsing. The owner holds each lease of the adapter to one grant, see [The screen of a macro](#the-screen-of-a-macro) |
 
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
@@ -459,7 +459,7 @@ a `state` is `{}` under `apps`. The check `module-eval` holds this
 lowering. An adapter with grants has `grants.<macro>`, with `app`, `tap` and
 `text` as the option names them, and an adapter without grants has no such
 key. The owner puts `<app>:id/` in front of each ID when it parses the
-config, and nothing else does. The file starts with `"version": 1`, and
+config, and Nix leaves the IDs as they are. The file starts with `"version": 1`, and
 puppetroid refuses a version it does not know.
 
 ### Access point
@@ -964,20 +964,21 @@ connection before its `hello`, an adapter, an adapter with `notifications`,
 with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
 is the whole rule, and an op that the file does not list is refused to every
-peer. An adapter is `screen` when its `requires` sets `screen`, whether or not
-its device has a companion. An adapter with [`grants`](#adapter-options) is
-not `screen`: the owner parses its right to the screen as nothing, the whole
-screen, or grants, and only the whole screen passes the gate. The lease and
-the [phone ops](#phone-ops) list `screen` and the CLI, so an adapter without
-it gets
-`adapter '<name>' requires no screen`, and nothing reaches the phone.
+peer. An adapter is `screen` when its `requires` sets `screen` or when it has
+[`grants`](#adapter-options), whether or not its device has a companion. The
+lease and the [phone ops](#phone-ops) list `screen` and the CLI, so an adapter
+with neither gets `adapter '<name>' requires no screen`, and nothing reaches
+the phone. For an adapter with grants the gate then checks the op and its
+arguments against the grant of the lease, see
+[The screen of a macro](#the-screen-of-a-macro).
 
 The gate is the function `decide` in
 [`access.py`](../src/puppetroid/adapter/access.py) of the adapter package. It
-takes the rules of the file, the peer, the op with its arguments, and a lookup
-of the posted notifications, and returns an allowance or a refusal with its
-error. It does no I/O. The package cannot read the owner's file, so the owner
-passes the rules in, and no second list of them exists.
+takes the rules of the file, the peer, the op with its arguments, a lookup of
+the posted notifications, and the macro of the connection's lease, and returns
+an allowance or a refusal with its error. It does no I/O. The package cannot
+read the owner's file, so the owner passes the rules in, and no second list of
+them exists.
 
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](#adapter-options), may act on it. The ops that act
@@ -1032,11 +1033,11 @@ joins.
 | `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter whose `requires` sets `screen` or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants`. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
-| `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for an adapter whose `requires` sets `screen` or the CLI. Such an adapter may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops) and [A phone op outside a lease](#a-phone-op-outside-a-lease) |
+| `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops), [A phone op outside a lease](#a-phone-op-outside-a-lease), and [The screen of a macro](#the-screen-of-a-macro) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
@@ -1074,7 +1075,7 @@ repeats the write.
 | `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](#the-companion), and `detail` when the companion gave a text |
 | `notifications.act` | `session`, `key`, `action`: the `index` of an action whose `inputs` is empty | The same result as `notifications.reply` |
 | `notifications.media` | `session` and `seq` of the event. `media`: the `id` in the entry's `media`. `offset`: the byte to start at, from 0 to the file's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the file. An error when the owner holds no such file for the adapter |
-| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli) | `timeout`: the seconds until the lease ends, counted from this response. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
+| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli). From an adapter with grants only, and always, `grant`: the name of the macro | `timeout`: the seconds until the lease ends, counted from this response. `app`, when the request brought a `grant`: the grant's package. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
 | `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
 
 An event line has `event` and no `id`, so a client tells it from a response.
@@ -1298,7 +1299,9 @@ holds the write turn, because
 [the uiautomator server](#the-uiautomator-server) runs only then. The CLI
 needs a lease. An adapter whose `requires` sets `screen` either opens a lease
 or takes the turn for one op, see
-[A phone op outside a lease](#a-phone-op-outside-a-lease). The
+[A phone op outside a lease](#a-phone-op-outside-a-lease). An adapter with
+grants needs a lease, and its grant limits each op, see
+[The screen of a macro](#the-screen-of-a-macro). The
 owner turns each op into calls to that server, except `app.start`, which goes
 over adb. An adapter never sees those calls, so the server can change without
 a new protocol version.
@@ -1443,6 +1446,7 @@ A write has one of three outcomes, the same three as a reply:
 | `stale` | A write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
+| `outside_grant` | In a lease with a grant, another app than the grant's is in front, and the op needs that app there. Nothing was pressed, swiped, or scrolled. `screen.info` and `screen.toast` answer it too, with the outcome `failed` |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
 | `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
 
@@ -1666,6 +1670,89 @@ for a lease or a `screen` adapter. The server's watchers, which click on the
 phone when a lookup of its own fails, stay unused: the owner's writes never
 fail a lookup on the server, and the watchers' clicks would happen outside
 the turn, the audit and the count.
+
+### The screen of a macro
+
+An adapter with [`grants`](#adapter-options) drives the screen in macros, and
+each lease that it opens belongs to one. `lease.open` names the macro in
+`grant`, and the lease keeps that grant until it ends. The owner refuses a
+lease without `grant` to such an adapter, and a `grant` to the CLI and to an
+adapter with the whole screen. An adapter with grants runs no phone op outside
+a lease and sends no `seen`.
+
+| Op | What the grant allows |
+| --- | --- |
+| `app.start` | `package` with the grant's app, and no `url`, because a link can open any app |
+| `input.tap` | A selector whose innermost step has a `res_id` in `tap`. No point and no long press |
+| `input.text` | A selector whose innermost step has a `res_id` in `text` |
+| `input.key` | `home`, and `back` while the app is in front. No `enter`, because an app can send on it |
+| `input.swipe`, `screen.scroll` | By selector only, while the app is in front |
+| `screen.read`, `screen.wait` | The nodes of the app, whichever app is in front. A wait until `idle` hears every window and names none |
+| `screen.info`, `screen.toast` | While the app is in front |
+| `lease.close` | Always |
+
+Each write may carry `then` and `rest`, and the `screen` that it returns holds
+the nodes of the app only.
+
+The owner checks a macro in two places, and only the second one asks the
+phone.
+
+**The gate** decides from the request alone. `GRANTED` in
+[`access.py`](../src/puppetroid/adapter/access.py) lists the arguments of each
+op that a grant allows, with a rule for each. An op that it does not list, an
+argument that it does not list, and a value that breaks its rule are refused
+with `adapter '<name>' has no grant for <op>`, and nothing reaches the phone.
+An op or an argument that is new in the contract is therefore refused until
+somebody writes its rule, and a unit test fails until then.
+
+The gate parses a selector with the parser of the phone ops and compares the
+`res_id` of its innermost step, the one that names the node. The IDs of the
+steps in `within` name nodes around it and grant nothing. The comparison is
+equality of the whole `<app>:id/<name>`, so a pattern, a short ID, and an ID
+of another package match nothing. A step that names another `package` is
+refused.
+
+**`Confined`** in [`phone.py`](../src/puppetroid/phone.py) carries every call
+of such a lease to the uiautomator server, and checks what only the live
+screen shows:
+
+- It adds the app's package to each step of each selector that it sends. A
+  node of another app that has the same ID is no match, and a wait cannot ask
+  whether another app shows a text.
+- It drops the nodes of other packages from each dump. The candidates of
+  `ambiguous`, the node of `disabled`, and the `screen` after a write come
+  from the same dump, so they show the app's nodes only. `parent` counts in
+  the list that is left.
+- For an op that needs the app in front, it asks the server for the package
+  of the window in front before each call of the op, so the last such question
+  comes right before the touch or the key. `screen.info` checks the package in
+  its own answer. When another app is there, the op ends with
+  `outside_grant`.
+- It replaces the text of a server error, and a failed write has no `detail`,
+  because the owner cannot tell whether such a text names another app.
+
+The owner still taps the [known popups](#known-popups) of the device before a
+write of a macro. The operator declared them. The adapter does not learn of
+the popup, because only a `stale` names one, and a macro sends no `seen`.
+
+These gaps remain between the check and the phone:
+
+- The question for the window in front and the act after it are two calls. An
+  app that comes to the front between them gets the key or the swipe.
+- `scrollTo` runs on the phone for up to 60 swipes after one question. Before
+  each swipe it looks for the container again, with the app's package, in the
+  window in front.
+- A tap goes to a point. A keyboard, a floating window, or another view of
+  the app that covers the node takes the touch.
+- The server keeps the text of the last toast and not its app. A toast that
+  another app showed during the lease is read like one of the grant's app.
+
+[The plan](access-plan.md#what-a-grant-does-not-stop) lists what a grant does
+not stop at all.
+
+The gate compares the grant that the lease holds with the one in the config at
+each request. After a reload that changed or removed the grant, each op of the
+open lease is refused except `lease.close`, and the adapter opens a new one.
 
 ### Media of a message
 
@@ -2664,7 +2751,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | --- | --- | --- |
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim` |
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
-| `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, `why` when it ended |
+| `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
@@ -2689,7 +2776,7 @@ The fields of an `op` record:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
-  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed |
+  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
@@ -3712,7 +3799,7 @@ place that says where commands go.
 | Decision | Recommendation |
 | --- | --- |
 | One turn per kind of work | A device has one write turn, which orders reconcile, leases, `device.shell`, and `notifications.act`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
-| What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
+| What an adapter may touch | An adapter with [`grants`](#the-screen-of-a-macro) acts in one app, on the IDs that its file lists. Every adapter whose `requires` sets `screen`, such as the MCP adapter, and the CLI can act on the whole screen of its device. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
 | Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |

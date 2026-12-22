@@ -21,14 +21,16 @@ class Attribute(NamedTuple):
     mask: int
 
 
+PACKAGE = Attribute("package", "packageName", 0x080000)
 ATTRIBUTES = (
     Attribute("text", "text", 0x01),
     Attribute("desc", "description", 0x40),
     Attribute("res_id", "resourceId", 0x200000),
     Attribute("class_name", "className", 0x10),
-    Attribute("package", "packageName", 0x080000),
+    PACKAGE,
 )
 INSTANCE = 0x01000000
+NOT_FOUND = "UiObjectNotFoundException"
 
 MAX_DEPTH = 1000
 TAP_MS = 100
@@ -110,6 +112,7 @@ class Failure(StrEnum):
     NO_LAUNCHER = "no_launcher"
     NO_HANDLER = "no_handler"
     REJECTED = "rejected"
+    OUTSIDE_GRANT = "outside_grant"
     ERROR = "error"
 
 
@@ -154,6 +157,56 @@ class Waited:
     nodes: list[Node] | None
 
 
+class OutsideGrant(Exception):
+    pass
+
+
+class Confined:
+    def __init__(self, call: Call, app: str, front: bool):
+        self.app = app
+        self._call = call
+        self._front = front
+
+    def __call__(self, method: str, params: list[Any], timeout: float) -> Any:
+        if method == "deviceInfo":
+            return self._look()
+        if self._front:
+            try:
+                self._look()
+            except Unanswered as e:
+                raise CommandFailed(str(e)) from e
+        return self._ask(
+            method,
+            [
+                self._own(param) if isinstance(param, dict) else param
+                for param in params
+            ],
+            timeout,
+        )
+
+    def _look(self) -> Any:
+        match info := self._ask("deviceInfo", [], CALL_TIMEOUT):
+            case {"currentPackageName": front} if front == self.app:
+                return info
+        raise OutsideGrant
+
+    def _ask(self, method: str, params: list[Any], timeout: float) -> Any:
+        try:
+            return self._call(method, params, timeout)
+        except MethodFailed as e:
+            shown = NOT_FOUND if NOT_FOUND in str(e) else "it failed on the phone"
+            raise MethodFailed(f"{method}: {shown}") from e
+
+    def _own(self, selector: dict[str, Any]) -> dict[str, Any]:
+        inner = [self._own(step) for step in selector["childOrSiblingSelector"]]
+        return {
+            **selector,
+            "mask": selector["mask"] | PACKAGE.mask,
+            PACKAGE.server: self.app,
+            "childOrSiblingSelector": inner,
+        }
+
+
 def _node(element: ET.Element, parent: int | None) -> Node:
     left, top, right, bottom = map(int, re.findall(r"-?\d+", element.attrib["bounds"]))
     return Node(
@@ -190,9 +243,12 @@ def parse_screen(dump: object) -> list[Node]:
 
 
 def read_screen(call: Call) -> list[Node]:
-    return parse_screen(
+    screen = parse_screen(
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
+    if isinstance(call, Confined):
+        return _forest(screen, [node for node in screen if node.package == call.app])
+    return screen
 
 
 def _wanted(step: Step) -> list[tuple[Attribute, str]]:
@@ -316,7 +372,7 @@ def _write(
     try:
         ran = call(method, list(params), timeout)
     except MethodFailed as e:
-        if "UiObjectNotFoundException" in str(e):
+        if NOT_FOUND in str(e):
             return Failed(Failure.NO_MATCH)
         return Failed(Failure.ERROR, detail=str(e))
     except Unanswered:

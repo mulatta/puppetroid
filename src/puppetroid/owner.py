@@ -430,7 +430,13 @@ class Owner:
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {_who(party)} for {party.timeout} s")
             party.opened = self.audit.record(
-                LeaseRecord(label(party.holder), name, "opened", timeout=party.timeout)
+                LeaseRecord(
+                    label(party.holder),
+                    name,
+                    "opened",
+                    timeout=party.timeout,
+                    grant=None if party.macro is None else party.macro.name,
+                )
             )
             party.expires = time.monotonic() + party.timeout
             party.timer = asyncio.get_running_loop().call_later(

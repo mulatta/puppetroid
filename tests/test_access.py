@@ -76,9 +76,9 @@ GROUPS = {
     "act on sms": ("sms.send",),
     "calls": ("call.subscribe",),
     "act on calls": ("call.answer", "call.end"),
+    "open": ("lease.open",),
+    "close": ("lease.close",),
     "screen": (
-        "lease.open",
-        "lease.close",
         "app.start",
         "screen.read",
         "screen.wait",
@@ -133,6 +133,10 @@ def held(claim: str) -> Answer:
     return Answer(None, claim)
 
 
+def on_screen(answer: Answer) -> Row:
+    return dict.fromkeys(("open", "close", "screen"), answer)
+
+
 def registered(name: str) -> Row:
     return {
         "hello": Answer("hello was already said"),
@@ -143,14 +147,14 @@ def registered(name: str) -> Row:
         "act on sms": lacks(name, "sms"),
         "calls": lacks(name, "calls"),
         "act on calls": lacks(name, "calls"),
-        "screen": lacks(name, "screen"),
+        **on_screen(lacks(name, "screen")),
         "cli": Answer("{op} is for the CLI only"),
     }
 
 
 TABLE: dict[str, Row] = {
-    "cli": every(NO_HELLO) | {"hello": NOT_REGISTERED, "screen": OK, "cli": OK},
-    "cli that said hello before": every(gone("promoted")) | {"screen": OK, "cli": OK},
+    "cli": every(NO_HELLO) | {"hello": NOT_REGISTERED, "cli": OK} | on_screen(OK),
+    "cli that said hello before": every(gone("promoted")) | {"cli": OK} | on_screen(OK),
     "before hello": every(NO_HELLO) | {"hello": OK},
     "gone before hello": every(NO_HELLO) | {"hello": NOT_REGISTERED},
     "gone after hello": every(gone("leaver")),
@@ -171,8 +175,13 @@ TABLE: dict[str, Row] = {
         "calls": OK,
         "act on calls": unclaimed("reader", "calls"),
     },
-    "driver": registered("driver") | {"screen": OK},
-    "macros": registered("macros"),
+    "driver": registered("driver") | on_screen(OK),
+    "macros": registered("macros")
+    | {
+        "open": Answer("adapter 'macros' has to name a grant"),
+        "close": OK,
+        "screen": Answer("this op needs lease.open first"),
+    },
     "unlinked": registered("unlinked"),
 }
 NO_SESSION, NO_KEY = Answer("session is not a str"), Answer("key is not a str")

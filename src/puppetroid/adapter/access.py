@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from .selector import SelectorError, Step, parse_selector
+
 
 class Role(StrEnum):
     HELLO = "hello"
@@ -73,8 +75,15 @@ type Who = Cli | Unnamed | Unregistered | Adapter
 
 
 @dataclass(frozen=True)
+class Macro:
+    name: str
+    grant: Grant
+
+
+@dataclass(frozen=True)
 class State:
     posted: Callable[[str], Mapping[str, str] | None]
+    macro: Macro | None = None
 
 
 @dataclass(frozen=True)
@@ -92,12 +101,76 @@ def resource_id(app: str, name: str) -> str:
     return f"{app}:id/{name}"
 
 
+type Rule = Callable[[Grant, str, Any], bool]
+
+
+def _any(grant: Grant, name: str, value: Any) -> bool:
+    return True
+
+
+def _app(grant: Grant, name: str, value: Any) -> bool:
+    return value == grant.app
+
+
+def _named(grant: Grant, name: str, value: Any) -> Step | None:
+    selector = parse_selector(value, name)
+    if any(step.package not in (None, grant.app) for step in selector):
+        return None
+    return selector[-1]
+
+
+def _node(grant: Grant, name: str, value: Any) -> bool:
+    return _named(grant, name, value) is not None
+
+
+def _node_or_none(grant: Grant, name: str, value: Any) -> bool:
+    return value is None or _node(grant, name, value)
+
+
+def _tapped(grant: Grant, name: str, value: Any) -> bool:
+    step = _named(grant, name, value)
+    return step is not None and step.res_id in grant.tap
+
+
+def _filled(grant: Grant, name: str, value: Any) -> bool:
+    step = _named(grant, name, value)
+    return step is not None and step.res_id in grant.text
+
+
+def _short(grant: Grant, name: str, value: Any) -> bool:
+    return value is None or value is False
+
+
+def _home_or_back(grant: Grant, name: str, value: Any) -> bool:
+    return value in ("home", "back")
+
+
+THEN: dict[str, Rule] = {"then": _any, "rest": _any}
+GRANTED: dict[str, dict[str, Rule]] = {
+    "app.start": {"package": _app, **THEN},
+    "screen.read": {"within": _node_or_none, "all": _any},
+    "screen.wait": {"selector": _node_or_none, "until": _any, "timeout": _any},
+    "screen.info": {},
+    "screen.toast": {},
+    "screen.scroll": {"container": _node, "target": _node, "direction": _any, **THEN},
+    "input.tap": {"selector": _tapped, "long": _short, **THEN},
+    "input.text": {"selector": _filled, "text": _any, **THEN},
+    "input.key": {"key": _home_or_back, **THEN},
+    "input.swipe": {"selector": _node, "direction": _any, **THEN},
+}
+
+
 def decide(
     rules: Rules, who: Who, op: str, args: Mapping[str, Any], state: State
 ) -> Allowed | Refused:
     peers = rules.peers.get(op, frozenset())
     if not _roles(who) & peers:
         return Refused(_error(who, op, peers))
+    if isinstance(who, Adapter) and isinstance(who.screen, Grants):
+        if Role.SCREEN in peers:
+            return _granted(who.name, who.screen, op, args, state.macro)
+    elif op == "lease.open" and args.get("grant") is not None:
+        return Refused("grant is for an adapter with grants")
     channel = rules.claims.get(op)
     if channel is None or not isinstance(who, Adapter):
         return Allowed()
@@ -124,7 +197,7 @@ def _roles(who: Who) -> frozenset[Role]:
             return frozenset()
         case Adapter(channels=channels, screen=screen):
             roles = frozenset({Role.ADAPTER, *(Role(channel) for channel in channels)})
-            return roles | {Role.SCREEN} if isinstance(screen, Whole) else roles
+            return roles if screen is None else roles | {Role.SCREEN}
 
 
 def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
@@ -147,3 +220,36 @@ def _claimed(who: Adapter, claim: str) -> Allowed | Refused:
     if claim in who.claims:
         return Allowed(claim)
     return Refused(f"adapter {who.name!r} holds no claim {claim}", claim)
+
+
+def _granted(
+    name: str, screen: Grants, op: str, args: Mapping[str, Any], macro: Macro | None
+) -> Allowed | Refused:
+    if op == "lease.open":
+        asked = args.get("grant")
+        if asked is None:
+            return Refused(f"adapter {name!r} has to name a grant")
+        if not isinstance(asked, str) or asked not in screen.macros:
+            return Refused(f"adapter {name!r} has no grant {asked!r}")
+        return Allowed()
+    if op == "lease.close":
+        return Allowed()
+    if macro is None:
+        return Refused("this op needs lease.open first")
+    if screen.macros.get(macro.name) != macro.grant:
+        return Refused(
+            f"the grant {macro.name!r} changed after lease.open, so open a new lease"
+        )
+    ungranted = Refused(f"adapter {name!r} has no grant for {op}")
+    rules = GRANTED.get(op)
+    if rules is None or any(
+        value is not None and arg not in rules for arg, value in args.items()
+    ):
+        return ungranted
+    try:
+        allowed = all(
+            rule(macro.grant, arg, args.get(arg)) for arg, rule in rules.items()
+        )
+    except SelectorError as e:
+        return Refused(str(e))
+    return Allowed() if allowed else ungranted

@@ -790,8 +790,8 @@ in
                   file, and an adapter without a file sets them here. An
                   adapter has grants or the whole screen, so grants beside
                   `screen = true` in {option}`requires` fail evaluation. The
-                  owner enforces no grant yet, and refuses every op on the
-                  screen to an adapter with grants.
+                  owner holds each lease of such an adapter to one grant, and
+                  refuses a tap or a text on any other ID.
                 '';
               };
               requires = mkOption {

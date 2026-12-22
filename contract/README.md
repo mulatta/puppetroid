@@ -110,7 +110,10 @@ in the results of the reads, and the reason `stale` keep it too: an
 optional argument and fields that an old caller does not read. `then` and
 `rest` on the writes, and `screen` in their results, keep it for the same
 reason. `checkable` and `parent` in a node keep it too, and so does `reason`
-beside the `error` of a refusal.
+beside the `error` of a refusal. `grant` on `lease.open`, `app` in its
+result, and the reason `outside_grant` keep it too. Only an adapter with
+`grants` in the host's config sends or reads them, and the owner refused each
+op on the screen to such an adapter before.
 
 `ops` holds one entry per op. `peers` lists who may call it:
 
@@ -121,13 +124,22 @@ beside the `error` of a refusal.
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
-| `screen` | an adapter whose `requires` sets `screen` |
+| `screen` | an adapter whose `requires` sets `screen`, or one with `grants` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 
 An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
 too. The owner works out which of these a connection is at each request, and
 answers the op when its `peers` names one of them. No handler checks the peer
 again, so who may call an op changes here and nowhere else.
+
+For an adapter with `grants`, `screen` opens the ops only as far as
+[the grant of its lease](../docs/design.md#the-screen-of-a-macro) goes. That
+limit is not in this file. `GRANTED` in `src/puppetroid/adapter/access.py`
+lists the arguments of each op that a grant allows, and
+`tests/test_grants.py` walks this file and fails when an op with the peer
+`screen` or one of its arguments has no rule there. The rows below that name an
+adapter with `screen` and no lease, or with `seen`, hold for the whole screen
+only.
 
 `claim` marks an op that acts on a channel, and names the kind of claim it
 needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.

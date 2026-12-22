@@ -17,6 +17,7 @@ class FakeServer(Uiautomator):
         self.plugged = True
         self.fails: set[str] = set()
         self.answers_error: set[str] = set()
+        self.errors: dict[str, str] = {}
         self.answers: dict[str, Any] = {}
         self.calls: list[tuple[str, list[Any]]] = []
         self.launches: Outcome = Done()
@@ -59,6 +60,8 @@ class FakeServer(Uiautomator):
             raise Unanswered(f"{method} timed out")
         if method in self.answers_error:
             raise MethodFailed("not found")
+        if method in self.errors:
+            raise MethodFailed(self.errors[method])
         if method in (INFOS, EXIST) and method not in self.answers:
             return Screen(self.answers[DUMP]).call(method, params, timeout)
         return self.answers.get(method, params)

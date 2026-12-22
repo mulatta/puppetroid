@@ -149,6 +149,15 @@ In a lease with a grant:
   file, a person looks at where the app uses it.
 - **A window that appears between the lookup and the tap.** The owner finds the
   node and then taps its centre, as it does today.
+- **A view over the button.** The tap goes to the centre of the node. A button
+  inside the node, another view of the app, a keyboard, or a floating window at
+  that point takes it.
+- **What a swipe does.** A swipe may start on any node of the app. An app can
+  answer, archive or confirm on a swipe.
+- **A line break in a text.** An app may send when its field gets one, as it does
+  on `enter`.
+- **A toast of another app.** The server on the phone keeps the text of the last
+  toast and not its app.
 - **What the app shows.** Within its app, the adapter reads every screen that
   it can reach.
 

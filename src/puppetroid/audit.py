@@ -106,6 +106,7 @@ class LeaseRecord:
     event: Literal["opened", "ended"]
     timeout: int | None = None
     why: str | None = None
+    grant: str | None = None
 
 
 @dataclass(frozen=True)

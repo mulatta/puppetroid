@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
+from .adapter.access import Macro
 from .peer import Peer
 
 
@@ -34,6 +35,7 @@ class Lease:
     device: str
     holder: Peer
     timeout: int
+    macro: Macro | None = None
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     ops: asyncio.Lock = field(default_factory=asyncio.Lock)
     ended: str | None = None
