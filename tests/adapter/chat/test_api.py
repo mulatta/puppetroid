@@ -7,10 +7,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
+from puppetroid.adapter.chat import api as api_module
 from puppetroid.adapter.chat.api import Api, Server, read_token_hash
 from puppetroid.adapter.chat.channel import Executed, Failed
 from puppetroid.adapter.chat.feed import Feed
@@ -23,7 +25,7 @@ from puppetroid.adapter.chat.model import (
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
-from puppetroid.adapter.chat.outbox import Sender
+from puppetroid.adapter.chat.outbox import Sender, enqueue
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
@@ -262,6 +264,31 @@ class Allowed(ApiCase):
         status, answer = self.request("GET", "/v1/chats/2003")
         self.assertEqual((status, answer), (404, {"error": "not_found"}))
 
+    def test_reply_to_a_chat_that_is_denied_during_the_request_never_leaves(self):
+        self.notify()
+        serves = Store.serves
+
+        def deny():
+            store = Store(self.database, SCHEMA)
+            store.deny("2002")
+            store.close()
+
+        denying = threading.Thread(target=deny)
+
+        def serves_and_is_denied(store, client, chat_id):
+            served = serves(store, client, chat_id)
+            denying.start()
+            denying.join(0.1)
+            return served
+
+        with mock.patch.object(Store, "serves", serves_and_is_denied):
+            self.send()
+        denying.join()
+        self.store.allow("2002")
+        owner = Owner()
+        Sender(self.store, owner).send_next(lambda: self.now_ms)
+        self.assertEqual(owner.texts, [])
+
     def test_item_of_a_chat_that_was_denied_fails_for_its_client(self):
         self.notify()
         _, queued = self.send()
@@ -390,7 +417,7 @@ class Clients(ApiCase):
         _, waiting = self.send()
         self.store.assign("2002", OTHER)
         owner = Owner()
-        self.assertIsNone(Sender(self.store, owner).send_next(self.now_ms))
+        self.assertIsNone(Sender(self.store, owner).send_next(lambda: self.now_ms))
         self.assertEqual(owner.texts, [])
         self.assertEqual(
             self.request("GET", f"/v1/outbox/{waiting['id']}"),
@@ -401,7 +428,7 @@ class Clients(ApiCase):
             (404, {"error": "not_found"}),
         )
         _, new = self.send(text="invented new", token=OTHER_TOKEN)
-        Sender(self.store, owner).send_next(self.now_ms)
+        Sender(self.store, owner).send_next(lambda: self.now_ms)
         self.assertEqual(owner.texts, ["invented new"])
         _, sent = self.request("GET", f"/v1/outbox/{new['id']}", token=OTHER_TOKEN)
         self.assertEqual(sent["state"], "executed")
@@ -481,7 +508,7 @@ class Messages(ApiCase):
         self.assertEqual((status, queued["state"]), (202, "queued"))
         self.assertTrue(self.wake.is_set())
         owner = Owner()
-        Sender(self.store, owner).send_next(0)
+        Sender(self.store, owner).send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
         status, sent = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual(
@@ -506,8 +533,8 @@ class Messages(ApiCase):
         self.assertEqual(self.outbox(), 1)
         owner = Owner()
         sender = Sender(self.store, owner)
-        sender.send_next(0)
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
+        sender.send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
@@ -530,7 +557,7 @@ class Messages(ApiCase):
         items = [self.send(client_key=f"key-{n}")[1] for n in range(11)]
         owner = Owner()
         sender = Sender(self.store, owner)
-        while sender.send_next(0) is not None:
+        while sender.send_next(lambda: 0) is not None:
             pass
         states = [
             self.request("GET", f"/v1/outbox/{queued['id']}")[1]["state"]
@@ -737,7 +764,7 @@ class Aliases(ApiCase):
             self.store.db.execute("SELECT chat_id FROM outbox").fetchone()[0], "2003"
         )
         owner = Owner()
-        Sender(self.store, owner).send_next(0)
+        Sender(self.store, owner).send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
 
     def test_message_to_an_alias_that_no_chat_has_is_refused(self):
@@ -876,7 +903,7 @@ class Health(ApiCase):
         self.notify()
         self.notify()
         self.send(client_key="key-1")
-        Sender(self.store, Owner()).send_next(self.now_ms)
+        Sender(self.store, Owner()).send_next(lambda: self.now_ms)
         self.send(client_key="key-2")
         self.now_ms += 1_500
         self.send(client_key="key-3")
@@ -1232,7 +1259,7 @@ class Filters(ApiCase):
 
 class ItemEvents(ApiCase):
     def sent(self, owner=None):
-        found = Sender(self.store, owner or Owner()).send_next(self.now_ms)
+        found = Sender(self.store, owner or Owner()).send_next(lambda: self.now_ms)
         assert found is not None
         self.feed.publish(self.feed.latest() + 1)
         return found
@@ -1280,6 +1307,43 @@ class ItemEvents(ApiCase):
         )
         resumed = self.stream(told[0]["seq"])
         self.assertEqual(read_item(resumed), told[1])
+
+    def test_stream_skips_nothing_that_is_stored_between_its_reads(self):
+        self.notify()
+        stored = []
+        done = threading.Event()
+
+        def change():
+            number = len(stored)
+            if number == 40:
+                done.set()
+                return
+            store = Store(self.database, SCHEMA)
+            event = posted(100 + number, 4000 + number)
+            stored.append(ingest(store, event).new[0].seq)
+            key = f"key-{number}"
+            queued = enqueue(
+                store, CLIENT, "2002", "an answer", key, NOW_MS, LIFETIME_MS
+            )
+            stored.append(queued.seq)
+            store.close()
+
+        class Interrupted(Store):
+            def __init__(self, path, schema):
+                super().__init__(path, schema)
+                self.db.set_trace_callback(
+                    lambda statement: (
+                        change() if statement.lstrip().startswith("SELECT") else None
+                    )
+                )
+
+        with mock.patch.object(api_module, "Store", Interrupted):
+            response = self.stream(1)
+        self.assertTrue(done.wait(WAIT))
+        told = []
+        while not told or told[-1] < stored[-1]:
+            told.append(read_kind(response)[1])
+        self.assertEqual(told, stored)
 
     def test_failed_reply_says_why(self):
         self.notify()

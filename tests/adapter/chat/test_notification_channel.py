@@ -268,7 +268,7 @@ class Send(ChannelCase):
         self.notify("2002", session="invented-newer-session")
         sender = self.sender()
         self.answer("2002", "invented answer", "key-1")
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
         target = ReplyTarget("invented-newer-session", "invented-key-2002", 1)
         self.assertEqual(self.source.calls, [(target, "invented answer")])
 
@@ -279,17 +279,17 @@ class Send(ChannelCase):
         first = self.answer("2002", "invented first", "key-1")
         same_chat = self.answer("2002", "invented second", "key-2")
         same_session = self.answer("2003", "invented other", "key-3")
-        sender.send_next(0)
-        self.assertIsNone(sender.send_next(0))
+        sender.send_next(lambda: 0)
+        self.assertIsNone(sender.send_next(lambda: 0))
         self.assertEqual(self.source.texts(), ["invented first"])
         self.assertEqual(
             [self.shown(queued) for queued in (first, same_chat, same_session)],
             [(State.QUEUED, "no_reply_target")] * 3,
         )
         self.notify("2002", session="invented-newer-session")
-        sender.send_next(0)
-        sender.send_next(0)
-        self.assertIsNone(sender.send_next(0))
+        sender.send_next(lambda: 0)
+        sender.send_next(lambda: 0)
+        self.assertIsNone(sender.send_next(lambda: 0))
         self.assertEqual(
             self.source.texts(),
             ["invented first", "invented first", "invented second"],
@@ -305,8 +305,8 @@ class Send(ChannelCase):
         sender = self.sender(SESSION_ENDED)
         self.answer("2002", "invented first", "key-1")
         self.answer("2003", "invented other", "key-2")
-        sender.send_next(0)
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
+        sender.send_next(lambda: 0)
         target = ReplyTarget("invented-newer-session", "invented-key-2003", 1)
         self.assertEqual(self.source.calls[1], (target, "invented other"))
 
@@ -314,7 +314,7 @@ class Send(ChannelCase):
         self.notify("2002")
         sender = self.sender(NotSent("invented"))
         queued = self.answer("2002", "invented answer", "key-1")
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
         self.assertEqual(self.shown(queued), (State.QUEUED, "not_connected"))
         self.assertTrue(self.lost.is_set())
 
@@ -322,7 +322,7 @@ class Send(ChannelCase):
         self.notify("2002")
         sender = self.sender(ConnectionError("invented"))
         queued = self.answer("2002", "invented answer", "key-1")
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
         self.assertEqual(self.shown(queued), (State.UNKNOWN, None))
         self.assertTrue(self.lost.is_set())
 
@@ -334,7 +334,7 @@ class Send(ChannelCase):
                 self.notify("2002")
                 sender = self.sender(answer)
                 queued = self.answer("2002", "invented answer", f"key-{number}")
-                sender.send_next(0)
+                sender.send_next(lambda: 0)
                 self.assertEqual(self.shown(queued), (State.FAILED, reason))
                 self.assertFalse(self.lost.is_set())
 

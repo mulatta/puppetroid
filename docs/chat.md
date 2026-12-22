@@ -114,6 +114,9 @@ notifications, and sends through the owner's `notifications.reply`.
   that the owner dropped are counted and reported with `health.report`
   without their text or IDs.
 - The channel acknowledges a notification only after the core committed it.
+  When the owner link breaks while a file of one is read, that notification
+  and the later ones that had already arrived are left, and the owner sends
+  them again on the next link.
 - A `removed` event for the notification that a chat's replies go through
   takes that reply target away, so replies to the chat wait with
   `no_reply_target` until its next notification instead of going to a
@@ -146,7 +149,7 @@ class Channel(Protocol):
 | `Connected` | Marks the owner link up |
 | `Ready` | Marks the device ready and reports its findings with `report`, before the channel subscribes |
 | `Open(lost)` | Starts the thread that sends, until the channel sets `lost` |
-| `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither |
+| `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither. When `read` raises `ConnectionError`, the core stores neither this batch nor a later one until the next `Connected` |
 | `Changed(write)` | Runs the channel's `write` in a transaction, with no message |
 | `Lost(count)` | Counts messages that the channel's source lost |
 | `Disconnected` | Stops the thread that sends and marks the owner link down |
@@ -488,10 +491,14 @@ item's state at that time. An item whose state changed twice before the
 stream read it comes once, with the later state, so a client that resumes
 gets the current state of every item that changed after its `seq` and no
 history. An item that passes its lifetime is failed as `expired` by the
-next stream that wakes, which an open stream does at least every 15
-seconds. `message` is
+next request that reads the outbox, the next send, or the next stream that
+wakes, which an open stream does at least every 15 seconds. `message` is
 the default event of server-sent events, so a browser's `onmessage` still
 gets only messages.
+
+A stream reads the messages and the items after its `seq` from one snapshot
+of the store. It never passes a message or a change that is committed while
+it reads.
 
 A stream starts after the `seq` in the `Last-Event-ID` header when the request
 carries one, and after `after` otherwise. The header wins over `after`
@@ -530,7 +537,10 @@ alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the
 old item for its new text. An item that waits longer than
 `--reply-lifetime` fails as `expired`, and one for a chat without a reply
-target says `no_reply_target`. At most 10 replies leave per minute.
+target says `no_reply_target`. The store holds the failure before any client
+is told of it, so an item that was told as `expired` never leaves, and a
+client may send its text again under a new key. At most 10 replies leave
+per minute.
 
 An item stays its client's after the client loses its chat. When a chat is
 denied, loses its last allowed sender, or goes to another client or to none,

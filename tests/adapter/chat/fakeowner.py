@@ -67,6 +67,10 @@ class FakeOwner:
         self._texters: set[asyncio.StreamWriter] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def connections(self) -> int:
+        return len(self._writers)
+
     async def start(self) -> None:
         self._server = await asyncio.start_unix_server(
             self._serve, self.path, limit=MAX_LINE

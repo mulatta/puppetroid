@@ -91,6 +91,7 @@ class Service:
         self, store: Store, channel: Channel, received: AsyncGenerator[News]
     ) -> None:
         sending = None
+        gap = False
         reported: list[Finding] = []
         try:
             while True:
@@ -98,14 +99,17 @@ class Service:
                 try:
                     news = await asyncio.shield(step)
                 except asyncio.CancelledError:
-                    await self._stop(sending)
-                    sending = None
-                    step.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await step
+                    try:
+                        await self._stop(sending)
+                    finally:
+                        sending = None
+                        step.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await step
                     raise
                 match news:
                     case Connected():
+                        gap = False
                         self._post(owner=Up(clock_ms()))
                     case Ready():
                         owner = self.board.read().owner
@@ -119,10 +123,13 @@ class Service:
                         await self._stop(sending)
                         sending = None
                         self._post(owner=Down(clock_ms()))
+                    case Batch() if gap:
+                        pass
                     case Batch() | Changed() | Lost():
                         try:
                             status = await self._take(store, news)
                         except ConnectionError:
+                            gap = True
                             continue
                         self.board.post(status)
                         await channel.committed(store)
@@ -277,7 +284,7 @@ def send_until_lost(
         sender = Sender(store, channel)
         while not lost.is_set():
             wake.clear()
-            sent = sender.send_next(clock_ms())
+            sent = sender.send_next(clock_ms)
             if sent is None:
                 wake.wait(IDLE_S)
                 continue

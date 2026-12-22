@@ -1,5 +1,6 @@
 import sqlite3
 import time
+from collections.abc import Callable
 
 from puppetroid.adapter.chat.channel import (
     Executed,
@@ -14,6 +15,7 @@ from puppetroid.adapter.chat.model import (
     OPERATOR,
     TRANSITIONS,
     Item,
+    NotServed,
     ReusedKey,
     State,
 )
@@ -31,10 +33,8 @@ LIFETIME_S = 600
 PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
 
 ITEM = f"""
-SELECT o.id, o.client, o.chat_id, o.text, o.client_key, o.seq,
-    CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END AS state,
-    CASE WHEN {PAST_ITS_LIFETIME} THEN '{EXPIRED}'
-        WHEN o.state = '{State.QUEUED.value}'
+SELECT o.id, o.client, o.chat_id, o.text, o.client_key, o.seq, o.state,
+    CASE WHEN o.state = '{State.QUEUED.value}'
             AND o.chat_id NOT IN (SELECT chat_id FROM sendable)
         THEN :waiting ELSE o.reason END AS reason
 FROM outbox o
@@ -65,13 +65,11 @@ ORDER BY o.id
 LIMIT 1
 """
 
-COUNTS = f"""
-SELECT CASE WHEN {PAST_ITS_LIFETIME} THEN '{State.FAILED.value}' ELSE o.state END
-        AS shown,
-    count(*) AS count, min(o.expires_at_ms) AS first_expiry_ms
-FROM outbox o
-WHERE o.client = :client
-GROUP BY shown
+COUNTS = """
+SELECT state, count(*) AS count, min(expires_at_ms) AS first_expiry_ms
+FROM outbox
+WHERE client = :client
+GROUP BY state
 """
 
 
@@ -87,20 +85,23 @@ class IllegalTransition(Exception):
 def enqueue(
     store: Store,
     client: str,
-    chat_id: str,
+    chat: str,
     text: str,
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> Item | ReusedKey:
+) -> Item | ReusedKey | NotServed:
     keyed = {
         "client": client,
         "client_key": client_key,
-        "now": now_ms,
         "waiting": store.schema.waiting,
     }
     found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
     with store.transaction() as db:
+        chat_id = store.resolve(chat)
+        if client != OPERATOR and not store.serves(client, chat_id):
+            return NotServed()
+        _expire(db, now_ms)
         row = db.execute(found, keyed).fetchone()
         if row is None:
             db.execute(
@@ -124,35 +125,29 @@ def enqueue(
 
 
 def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
+    expire(store, now_ms)
     row = store.db.execute(
         f"{ITEM} WHERE o.id = :id AND o.client = :client",
-        {
-            "id": item_id,
-            "client": client,
-            "now": now_ms,
-            "waiting": store.schema.waiting,
-        },
+        {"id": item_id, "client": client, "waiting": store.schema.waiting},
     ).fetchone()
     return None if row is None else _item(row)
 
 
 def held(store: Store, item_id: int, now_ms: int) -> tuple[str, Item] | None:
+    expire(store, now_ms)
     row = store.db.execute(
         f"{ITEM} WHERE o.id = :id",
-        {"id": item_id, "now": now_ms, "waiting": store.schema.waiting},
+        {"id": item_id, "waiting": store.schema.waiting},
     ).fetchone()
     return None if row is None else (row["client"], _item(row))
 
 
-def changed_after(
-    store: Store, client: str, seq: int, now_ms: int, limit: int
-) -> list[Item]:
+def changed_after(store: Store, client: str, seq: int, limit: int) -> list[Item]:
     rows = store.db.execute(
         f"{ITEM} WHERE o.client = :client AND o.seq > :seq ORDER BY o.seq LIMIT :limit",
         {
             "client": client,
             "seq": seq,
-            "now": now_ms,
             "limit": limit,
             "waiting": store.schema.waiting,
         },
@@ -172,10 +167,11 @@ def expire(store: Store, now_ms: int) -> None:
 def counts(
     store: Store, client: str, now_ms: int
 ) -> tuple[dict[State, int], int | None]:
+    expire(store, now_ms)
     found = dict.fromkeys(State, 0)
     first_queued_expiry_ms = None
-    for row in store.db.execute(COUNTS, {"client": client, "now": now_ms}):
-        state = State(row["shown"])
+    for row in store.db.execute(COUNTS, {"client": client}):
+        state = State(row["state"])
         found[state] = row["count"]
         if state is State.QUEUED:
             first_queued_expiry_ms = row["first_expiry_ms"]
@@ -193,8 +189,9 @@ class Sender:
             for row in interrupted:
                 _move(db, row["id"], State.SENDING, State.UNKNOWN)
 
-    def send_next(self, now_ms: int) -> Item | None:
+    def send_next(self, clock: Callable[[], int]) -> Item | None:
         with self._store.transaction() as db:
+            now_ms = clock()
             _expire(db, now_ms)
             row = db.execute(
                 NEXT,

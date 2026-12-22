@@ -1,3 +1,4 @@
+import itertools
 import sqlite3
 import tempfile
 import unittest
@@ -492,7 +493,7 @@ class OldLayout(StoreCase):
                 calls.append((chat_id, text))
                 return Executed()
 
-        sent = Sender(self.store, Channel()).send_next(1000)
+        sent = Sender(self.store, Channel()).send_next(lambda: 1000)
         assert sent is not None
         self.assertEqual((sent.id, sent.state), (2, State.EXECUTED))
         self.assertEqual(calls, [("2002", "invented waiting")])
@@ -725,6 +726,16 @@ class Served(StoreCase):
         self.assertEqual(self.served(), ["3003"])
 
 
+def before_the_second_read(store, change):
+    reads = itertools.count(1)
+
+    def trace(statement):
+        if statement.lstrip().startswith("SELECT") and next(reads) == 2:
+            change()
+
+    store.db.set_trace_callback(trace)
+
+
 def kept(name, size=10, mime="image/jpeg"):
     return Kept(name * 64, mime, size)
 
@@ -813,6 +824,13 @@ class Files(FilesCase):
         )
         self.store.deny("2002")
         self.assertEqual(self.store.file_counts(CLIENT), FileCounts(0, 0, {}))
+
+    def test_file_evicted_during_the_count_is_counted_once(self):
+        self.store.allow("2002")
+        self.record(1, {"3001": kept("a", 60)})
+        other = self.open()
+        before_the_second_read(self.store, lambda: other.evict(0))
+        self.assertEqual(self.store.file_counts(CLIENT), FileCounts(1, 60, {}))
 
     def test_files_survive_a_restart(self):
         self.record(1, {"3001": kept("a")})
@@ -1309,6 +1327,21 @@ class ServedToClients(SendersCase):
         self.assertEqual(self.store.latest(OTHER), (0, None))
         third = self.say(6, "4003", "key-a", chat_id="2003", time_ms=6000)
         self.assertEqual(self.store.latest(OTHER), (third, 6000))
+
+    def test_position_passes_no_item_that_changed_while_it_was_read(self):
+        self.store.assign("2002", CLIENT)
+        self.store.allow("2002")
+        self.say(1, "3001", "key-a")
+        other = self.open()
+        changed = []
+
+        def change():
+            changed.append(enqueue(other, CLIENT, "2002", "an answer", "key-1", 0, 1))
+            other.record(event(message("3002")))
+
+        before_the_second_read(self.store, change)
+        position = self.store.position(Client(CLIENT))
+        self.assertLess(position, changed[0].seq)
 
     def test_chat_without_a_client_is_served_to_nobody(self):
         self.store.allow("2002")

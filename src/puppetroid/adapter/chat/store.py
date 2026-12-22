@@ -327,6 +327,14 @@ class Store:
             raise
         self.db.execute("COMMIT")
 
+    @contextmanager
+    def snapshot(self) -> Generator[None]:
+        self.db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self.db.execute("ROLLBACK")
+
     def generation(self) -> str:
         return self.db.execute("SELECT generation FROM store").fetchone()[0]
 
@@ -404,10 +412,12 @@ class Store:
             case Operator():
                 return self.db.execute(POSITION).fetchone()[0]
             case Client(name=name):
-                changed = self.db.execute(
-                    "SELECT coalesce(max(seq), 0) FROM outbox WHERE client = ?", (name,)
-                ).fetchone()[0]
-                return max(self.latest(name)[0], changed)
+                with self.snapshot():
+                    changed = self.db.execute(
+                        "SELECT coalesce(max(seq), 0) FROM outbox WHERE client = ?",
+                        (name,),
+                    ).fetchone()[0]
+                    return max(self.latest(name)[0], changed)
 
     def known(self, chat_id: str, message_ids: Collection[str]) -> set[str]:
         rows = self.db.execute(
@@ -450,17 +460,18 @@ class Store:
         return evicted
 
     def file_counts(self, client: str) -> FileCounts:
-        kept = self.db.execute(
-            "SELECT count(*), coalesce(sum(size), 0) FROM"
-            f" (SELECT DISTINCT f.sha256, f.size {SERVED_FILES}"
-            " AND f.sha256 IS NOT NULL)",
-            {"client": client},
-        ).fetchone()
-        failed = self.db.execute(
-            f"SELECT f.reason, count(*) AS count {SERVED_FILES}"
-            " AND f.reason IS NOT NULL GROUP BY f.reason",
-            {"client": client},
-        )
+        with self.snapshot():
+            kept = self.db.execute(
+                "SELECT count(*), coalesce(sum(size), 0) FROM"
+                f" (SELECT DISTINCT f.sha256, f.size {SERVED_FILES}"
+                " AND f.sha256 IS NOT NULL)",
+                {"client": client},
+            ).fetchone()
+            failed = self.db.execute(
+                f"SELECT f.reason, count(*) AS count {SERVED_FILES}"
+                " AND f.reason IS NOT NULL GROUP BY f.reason",
+                {"client": client},
+            ).fetchall()
         return FileCounts(
             kept[0], kept[1], {Missing(row["reason"]): row["count"] for row in failed}
         )

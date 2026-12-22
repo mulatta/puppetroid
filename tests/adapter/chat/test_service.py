@@ -4,11 +4,13 @@ import hashlib
 import http.client
 import json
 import logging
+import sqlite3
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from types import MappingProxyType
+from unittest import mock
 
 from fakeowner import (
     APP,
@@ -38,7 +40,7 @@ from puppetroid.adapter.chat.model import (
     State,
 )
 from puppetroid.adapter.chat.notification import SCHEMA
-from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
+from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, item
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
@@ -69,9 +71,9 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         logging.getLogger("puppetroid.adapter").addHandler(quiet)
         self.addCleanup(logging.getLogger("puppetroid.adapter").removeHandler, quiet)
 
-    def serve(self, adapter="invented", limits=None):
+    def service(self, adapter="invented", limits=None):
         link = Link(self.owner.path, adapter, retry_s=0.01)
-        service = Service(
+        return Service(
             self.database,
             APP,
             link,
@@ -81,7 +83,9 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
             self.files,
             limits or Limits(),
         )
-        task = asyncio.create_task(service.run())
+
+    def serve(self, adapter="invented", limits=None):
+        task = asyncio.create_task(self.service(adapter, limits).run())
 
         async def stop():
             task.cancel()
@@ -409,6 +413,29 @@ class Pictures(ServiceCase):
         self.assertEqual(self.on_disk(), {kept.sha256: large})
         self.assertEqual([s.seq for s in self.store.messages("2002")], [1])
 
+    async def test_event_after_a_lost_read_waits_for_the_next_link_too(self):
+        self.serve()
+        await self.live()
+        data = picture()
+        first = posted(2, 3002, media=ready("invented-media", data))
+        second = posted(3, 3003)
+        lost = {"event": "dropped", "session": SESSION, "seq": 2, "count": 1}
+        self.owner.hold(first, {"invented-media": data})
+        self.owner.unacknowledged += [lost, first, second]
+
+        def cut(media, offset):
+            self.owner.on_read = lambda media, offset: None
+            self.owner.hang_up()
+
+        self.owner.on_read = cut
+        self.owner.tell(first)
+        self.owner.tell(second)
+        await self.eventually(lambda: (SESSION, 3) in self.owner.acks)
+        await self.eventually(lambda: len(self.message_ids()) == 3)
+        self.assertEqual(self.stored()["3002"], self.kept(data))
+        acked = list(dict.fromkeys(seq for _, seq in self.owner.acks))
+        self.assertEqual(acked, [1, 2, 3])
+
     async def test_read_without_an_answer_ends_and_the_message_is_stored(self):
         self.owner.answers_reads = False
         self.serve(limits=Limits(read_s=0.05))
@@ -640,6 +667,17 @@ class Send(ServiceCase):
 
 
 class Stop(ServiceCase):
+    async def test_service_ends_with_the_error_that_ended_the_sender(self):
+        error = sqlite3.OperationalError("invented failure of the store")
+        with (
+            mock.patch.object(Sender, "send_next", side_effect=error),
+            self.assertRaises(sqlite3.OperationalError) as raised,
+        ):
+            async with asyncio.timeout(WAIT):
+                await self.service().run()
+        self.assertIs(raised.exception, error)
+        await self.eventually(lambda: self.owner.connections == 0)
+
     async def test_service_that_stops_waits_for_the_reply_on_its_way(self):
         serving = self.serve()
         await self.live()

@@ -29,6 +29,7 @@ from puppetroid.adapter.chat.model import (
     Kept,
     Newest,
     NotKept,
+    NotServed,
     Query,
     ReusedKey,
     StoredMessage,
@@ -242,10 +243,11 @@ def _events_after(
     handler: Handler, followed: Query, seq: int
 ) -> list[tuple[int, bytes]]:
     api = handler.api
-    messages = handler.store.find(
-        Client(handler.client), replace(followed, order=Arrived(seq))
-    ).messages
-    items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
+    with handler.store.snapshot():
+        messages = handler.store.find(
+            Client(handler.client), replace(followed, order=Arrived(seq))
+        ).messages
+        items = changed_after(handler.store, handler.client, seq, BATCH)
     complete_to = min(
         (batch[-1].seq for batch in (messages, items) if len(batch) == BATCH),
         default=None,
@@ -298,29 +300,28 @@ def queue_item(handler: Handler) -> None:
         raise INVALID from None
     if not isinstance(body, dict):
         raise INVALID
-    chat_id, text, client_key = (
+    chat, text, client_key = (
         body.get(name) for name in ("chat_id", "text", "client_key")
     )
     if (
-        not isinstance(chat_id, str)
+        not isinstance(chat, str)
         or not isinstance(text, str)
         or not isinstance(client_key, str)
-        or not (chat_id and text and client_key)
+        or not (chat and text and client_key)
     ):
         raise INVALID
-    chat_id = handler.store.resolve(chat_id)
-    if not handler.store.serves(handler.client, chat_id):
-        raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
     api = handler.api
     queued = enqueue(
         handler.store,
         handler.client,
-        chat_id,
+        chat,
         text,
         client_key,
         api.now_ms(),
         api.lifetime_ms,
     )
+    if isinstance(queued, NotServed):
+        raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
     if isinstance(queued, ReusedKey):
         raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
     api.feed.publish(queued.seq)
