@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import Any
@@ -201,6 +202,21 @@ class Asleep(FakeDevice):
         self.started = args
 
 
+class Late(FakeDevice):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked, self.made = threading.Event(), threading.Event()
+
+    def reverse(self, remote: str, local: str) -> None:
+        self.asked.set()
+        self.made.wait()
+        super().reverse(remote, local)
+
+    def unreverse(self, remote: str) -> None:
+        if self.reversed is not None:
+            super().unreverse(remote)
+
+
 class Start(unittest.IsolatedAsyncioTestCase):
     def on(self, device: FakeDevice) -> None:
         self.addCleanup(device.client.close)
@@ -261,6 +277,29 @@ class Start(unittest.IsolatedAsyncioTestCase):
         self.on(device)
         accepted = await companion.open_companion("phone", "t0ken", companion.BROADCAST)
         accepted.close()
+
+    async def test_a_name_reversed_after_the_time_was_up_is_gone_too(self):
+        for times in (1, 2):
+            with self.subTest(cancelled=times):
+                device = Late()
+                self.addCleanup(device.made.set)
+                self.on(device)
+                opening = asyncio.create_task(
+                    companion.open_companion("phone", "t0ken", companion.BROADCAST)
+                )
+                await asyncio.to_thread(device.asked.wait)
+                for _ in range(times):
+                    opening.cancel()
+                    await asyncio.sleep(0.01)
+                device.made.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await opening
+                async with asyncio.timeout(2):
+                    while not device.unreversed:
+                        await asyncio.sleep(0.01)
+                assert device.reversed is not None
+                self.assertEqual(device.unreversed, [device.reversed[0]])
+                self.assertEqual(device.started, ())
 
     async def test_the_name_is_gone_when_the_companion_never_connects(self):
         device = Asleep()

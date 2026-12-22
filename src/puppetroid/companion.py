@@ -11,7 +11,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
 
-from .adb import connect
+from .adb import Adb, connect
 from .audit import Audit, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
@@ -749,6 +749,13 @@ async def _ask(
     return message if message is not None and message["type"] == answer else None
 
 
+async def _unreverse(phone: Adb, address: str, reversing: asyncio.Task[None]) -> None:
+    with contextlib.suppress(CommandFailed):
+        await reversing
+    with contextlib.suppress(CommandFailed):
+        await asyncio.to_thread(phone.unreverse, address)
+
+
 async def open_companion(name: str, token: str, start: Start) -> socket.socket:
     phone = await asyncio.to_thread(connect, name)
     if isinstance(phone, Finding):
@@ -763,8 +770,11 @@ async def open_companion(name: str, token: str, start: Start) -> socket.socket:
         listener.bind(str(path))
         listener.listen(1)
         listener.setblocking(False)
-        await asyncio.to_thread(phone.reverse, address, f"localfilesystem:{path}")
+        reversing = asyncio.create_task(
+            asyncio.to_thread(phone.reverse, address, f"localfilesystem:{path}")
+        )
         try:
+            await asyncio.shield(reversing)
             await asyncio.to_thread(
                 phone.shell_stdin,
                 "am",
@@ -781,8 +791,7 @@ async def open_companion(name: str, token: str, start: Start) -> socket.socket:
             connection, _ = await asyncio.get_running_loop().sock_accept(listener)
             return connection
         finally:
-            with contextlib.suppress(CommandFailed):
-                await asyncio.to_thread(phone.unreverse, address)
+            await asyncio.shield(_unreverse(phone, address, reversing))
     finally:
         listener.close()
         path.unlink(missing_ok=True)

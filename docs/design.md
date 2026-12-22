@@ -2085,7 +2085,9 @@ the device's apps declares `notifications`, or the device declares `sms` or
 2. It starts the companion with a new random token and the name, through the
    shell's standard input, so neither is in the host's process list.
 3. It accepts one connection and removes the reverse with
-   `adb reverse --remove`, also when no connection came. The connection that
+   `adb reverse --remove`, also when no connection came. When the 15 seconds
+   of the next step end while adb still makes the reverse, the owner waits for
+   adb and removes the reverse then. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
 4. The first line must be `hello` with that token and `version` 7 within 15
