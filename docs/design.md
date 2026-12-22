@@ -2481,6 +2481,17 @@ states that no step reaches.
 parties in 1238 states, and holds the last property. The order of five
 waiting parties would multiply the states of the write turn by up to 326.
 
+`spec/shown_screen.qnt` models what lies between an agent and that count:
+two conversations on one client of [the MCP adapter](#the-mcp-adapter), its
+table of named screens, calls that overlap, answers that never arrive,
+another writer, and a restart of the adapter. `writesOnAGottenScreen` says
+that a write runs only when its conversation got a screen of the current
+version, so no other write followed that screen. TLC checks it in 784566
+distinct states, with three writes and four screens.
+`spec/shown_screen_test.qnt` shows the traces that break it when the adapter
+keeps one last read per client, as it did, and when the names are a counter
+that starts again with the adapter.
+
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
 `device.shell` or `notifications.act` is left out, and when a read does not

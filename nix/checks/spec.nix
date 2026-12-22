@@ -30,6 +30,12 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   reached wait_queue.qnt wait_queue_as_coded
   quint verify wait_queue.qnt --main wait_queue_as_coded --backend tlc \
     --invariants inOrder --temporal everyWaiterGetsTheTurn
+  for m in one_read_per_client counted_names as_named; do
+    quint test shown_screen_test.qnt --main $m
+  done
+  reached shown_screen.qnt shown_screen_as_coded
+  quint verify shown_screen.qnt --main shown_screen_as_coded --backend tlc \
+    --invariants writesOnAGottenScreen
   for m in as_coded check_before_insert clock_before_claim clock_before_claim_expiry_stored expiry_told_unstored; do
     quint test outbox_test.qnt --main $m
   done

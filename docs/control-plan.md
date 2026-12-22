@@ -879,8 +879,8 @@ its session owns the device; puppetroid has split those layers.
       tool requires that name as `screen`. A screen's name costs 14
       characters in `nodes` and 2 in a write's answer, and the argument about
       17 in each write. See [the MCP adapter](design.md#the-mcp-adapter).
-      `tests/test_mcp.py`, and the check `mcp`, whose client gives up on a
-      tap and sends it again.
+      `tests/test_mcp.py`, `spec/shown_screen.qnt`, and the check `mcp`,
+      whose client gives up on a tap and sends it again.
 - [ ] Measure: an MCP step on the real phone with `serverIdle` set, against
       the 4 s above.
 
