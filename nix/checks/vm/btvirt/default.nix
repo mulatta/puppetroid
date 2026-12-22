@@ -2,8 +2,12 @@
 bluez.overrideAttrs (old: {
   pname = "btvirt";
   outputs = [ "out" ];
-  # Unpatched, btvirt shows the passkey 0 in every pairing.
-  patches = (old.patches or [ ]) ++ [ ./passkey.patch ];
+  # Unpatched, btvirt shows the passkey 0 in every pairing and mixes up a second phone with one that left.
+  patches = (old.patches or [ ]) ++ [ ./pairing.patch ];
+  # Linux turns SCO flow control on for virtual controllers alone, and loses its only credit when a call ends.
+  postPatch = (old.postPatch or "") + ''
+    substituteInPlace emulator/btdev.c --replace-fail 'btdev->commands[10] |= BIT(4);' ""
+  '';
   configureFlags = [
     "--enable-testing"
     "--disable-udev"

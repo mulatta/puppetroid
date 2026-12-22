@@ -73,6 +73,7 @@ class Phone:
         self.device, self.screen = device, screen
         self.connection: Connection | None = None
         self.gateway: Gateway | None = None
+        self.codec: hfp.AudioCodec | None = None
         self.sco: ScoLink | None = None
         self.speaking: asyncio.Task[None] | None = None
         self.deaf = False
@@ -106,6 +107,7 @@ class Phone:
 
     def on_channel(self, channel: rfcomm.DLC) -> None:
         gateway = self.gateway = Gateway(channel, CONFIG)
+        self.codec = None
         read = gateway._read_at
 
         def hear(data: bytes) -> None:
@@ -117,10 +119,15 @@ class Phone:
         gateway.on("codec_connection_request", lambda: self.start(self.offer(gateway)))
         self.note("profile")
 
+    async def choose(self, gateway: Gateway, codec: hfp.AudioCodec) -> None:
+        if gateway.supported_audio_codecs and self.codec != codec:
+            await gateway.negotiate_codec(codec)
+            self.codec = codec
+            self.note("codec", codec=codec.name)
+
     async def offer(self, gateway: Gateway) -> None:
         wide = MSBC in gateway.supported_audio_codecs
-        await gateway.negotiate_codec(MSBC if wide else CVSD)
-        self.note("codec", codec=gateway.active_codec.name)
+        await self.choose(gateway, MSBC if wide else CVSD)
 
     def on_sco(self, link: ScoLink) -> None:
         assert self.gateway is not None
@@ -172,6 +179,31 @@ class Phone:
         except BaseBumbleError:
             self.note("not paired")
 
+    async def connect(self, host: str) -> None:
+        connection = await self.reach(host)
+        await connection.authenticate()
+        await connection.encrypt()
+        found = await hfp.find_hf_sdp_record(connection)
+        assert found is not None
+        multiplexer = await rfcomm.Client(connection).start()
+        self.on_channel(await multiplexer.open_dlc(found[0]))
+
+    async def barge_in(self, host: str) -> None:
+        connection = await self.reach(host)
+        found = await hfp.find_hf_sdp_record(connection)
+        assert found is not None
+        self.start(self.open_channel(connection, found[0]))
+
+    async def open_channel(self, connection: Connection, channel: int) -> None:
+        try:
+            await connection.authenticate()
+            await connection.encrypt()
+            multiplexer = await rfcomm.Client(connection).start()
+            await multiplexer.open_dlc(channel)
+            self.note("barged in")
+        except BaseBumbleError:
+            self.note("not let in")
+
     async def screen_shows(self) -> str | None:
         return self.screen.shown
 
@@ -184,8 +216,7 @@ class Phone:
         codec = hfp.AudioCodec[name]
         self.gateway.send_ring()
         self.gateway.update_ag_indicator(hfp.AgIndicator.CALL, 1)
-        if self.gateway.active_codec != codec:
-            await self.gateway.negotiate_codec(codec)
+        await self.choose(self.gateway, codec)
         setting = (
             hfp.DefaultCodecParameters.ESCO_MSBC_T2
             if codec == MSBC
@@ -256,6 +287,8 @@ async def main() -> None:
         phone = Phone(device, screen)
         ops = {
             "pair": phone.pair,
+            "connect": phone.connect,
+            "barge_in": phone.barge_in,
             "screen": phone.screen_shows,
             "tap": phone.tap,
             "call": phone.call,

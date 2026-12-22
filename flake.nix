@@ -147,6 +147,16 @@
           };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
+          audio-link = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid puppetroid-adapter;
+            part = "calls";
+          };
+          audio-link-faults = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid puppetroid-adapter;
+            part = "faults";
+          };
           serve = (androidPkgsFor system).callPackage ./nix/checks/vm/serve.nix {
             module = self.nixosModules.default;
           };
@@ -193,9 +203,6 @@
           mcp = (androidPkgsFor system).callPackage ./nix/checks/vm/mcp.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          audio-link = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
-            inherit (packages.${system}) bluealsa;
           };
           lease = (androidPkgsFor system).callPackage ./nix/checks/vm/lease.nix {
             module = self.nixosModules.default;

@@ -1,6 +1,15 @@
 --- a/emulator/btdev.c
 +++ b/emulator/btdev.c
-@@ -1719,9 +1719,11 @@ static void auth_complete(struct btdev_conn *conn, uint8_t status)
+@@ -585,6 +585,8 @@
+ {
+ 	struct btdev_conn *conn = data;
+ 
++	conn->dev->io_cap = 0;
++
+ 	if (conn->link) {
+ 		struct btdev_conn *link = conn->link;
+ 
+@@ -1722,8 +1724,10 @@
  
  	conn->dev->ssp_status = 0;
  	conn->dev->ssp_auth_complete = false;
@@ -11,8 +20,7 @@
  }
  
  static int cmd_link_key_reply_complete(struct btdev *dev, const void *data,
- 						uint8_t len)
-@@ -3269,15 +3271,18 @@
+@@ -3269,14 +3273,17 @@
  
  	if (conn->link->dev->io_cap) {
  		struct bt_hci_evt_user_confirm_request cfm;
