@@ -190,6 +190,47 @@ class Leave(Service):
         phone.call("c7", "active", NUMBER)
         await self.quiet(phone)
 
+    async def test_an_end_of_a_refused_client_leaves_the_next_one_its_rules(self):
+        phone, _ = await self.refused('{"type": "end"}')
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        await self.quiet(phone)
+        await self.settle(phone, "end")
+
+    async def test_a_client_that_left_before_it_was_refused_changes_nothing(self):
+        await self.sounding()
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        ws = await self.first.talk()
+        await ws.close()
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        await asyncio.sleep(self.reopen_s + 0.1)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        self.assertEqual((await events.next())["state"], "ended")
+
+    async def test_a_websocket_that_waited_hears_no_call_of_another(self):
+        await self.sounding()
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        async with self.desk.attend("first", "c7") as (_, seat, _):
+            waiting = asyncio.ensure_future(
+                self.desk.attend("first", "c7").__aenter__()
+            )
+            await asyncio.wait_for(seat.replaced.wait(), WAIT)
+            phone.send(type="result", id=request["id"], outcome="failed")
+            self.assertEqual((await answering)[0], 502)
+            answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+            await self.settle(phone, "answer")
+            self.assertEqual((await answering)[0], 200)
+        with self.assertRaises(desk.Declined) as declined:
+            await waiting
+        self.assertEqual(declined.exception.error, "held_by_another")
+
     async def test_a_client_whose_answer_was_refused_ends_no_call_of_another(self):
         phone, ws = await self.refused()
         answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))

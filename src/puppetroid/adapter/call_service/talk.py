@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import socket
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,7 +19,6 @@ SLOW_S = 3
 OVER_S = 2
 CLOSE_S = 1
 MAX_MESSAGE = 1 << 20
-MAX_UNREAD = 1 << 16
 MAX_UNSENT_S = 50
 
 
@@ -51,9 +49,6 @@ async def carry(
         raise web.HTTPUpgradeRequired
     async with desk.attend(client, id) as (call, seat, audio):
         await ws.prepare(request)
-        sock = ws.get_extra_info("socket")
-        if sock is not None:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, MAX_UNREAD)
         close = await Talk(desk, client, call, audio, ws).run(seat)
     if close is not None:
         log.info("call %s: closing the websocket: %s", id, close.reason)

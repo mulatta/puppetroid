@@ -4,7 +4,7 @@ from typing import Any
 from unittest import mock
 
 from aiohttp import WSServerHandshakeError
-from bench import NUMBER, STRANGER, WAIT, Events, Phone, Service
+from bench import NUMBER, STRANGER, TOKENS, WAIT, Events, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import api, desk
@@ -35,7 +35,11 @@ def call(
 
 class Access(Service):
     async def test_a_request_without_a_known_token_is_refused(self):
-        for header in ({}, {"Authorization": "Bearer guessed"}):
+        for header in (
+            {},
+            {"Authorization": "Bearer guessed"},
+            {"Authorization": f"Basic {TOKENS['first']}"},
+        ):
             for path in ("/v1/calls", "/v1/events", "/v1/calls/c7/audio", "/other"):
                 async with self.first.session.get(
                     self.url + path, headers={"Authorization": ""} | header
@@ -125,6 +129,18 @@ class Rings(Service):
     async def test_a_stream_begins_with_the_calls_that_are_on(self):
         await self.ringing()
         self.assertEqual(await (await self.follow(self.second)).next(), call("ringing"))
+
+    async def test_a_stream_that_nobody_reads_ends(self):
+        phone, events = await self.started()
+        with (
+            mock.patch.object(desk, "MAX_NEWS", 3),
+            self.desk.watch() as unread,
+        ):
+            for n in range(5):
+                phone.call(f"c{n}", "ringing", NUMBER)
+                await events.until("ringing")
+        told = [unread.get_nowait() for _ in range(unread.qsize())]
+        self.assertEqual([one and one.id for one in told], ["c0", "c1", "c2", None])
 
     async def test_another_number_and_a_withheld_one_reach_no_client(self):
         phone, events = await self.started()

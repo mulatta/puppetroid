@@ -162,7 +162,6 @@ class Call:
     answered: bool | None = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
-    hung_up_over: Up | None = None
 
     @property
     def taken(self) -> bool:
@@ -648,11 +647,8 @@ class Companion:
 
     def _hang_up(self, id: str, cause: Cause, why: str) -> None:
         link, call = self.link, self.calls[id]
-        if call.hung_up_over is link:
-            return
         self.log(f"{self.name}: ending call {id}: {why}")
         if isinstance(link, Up):
-            call.hung_up_over = link
             self._spawn(self._end_until_gone(link, id, call, cause))
 
     async def _end_until_gone(self, link: Up, id: str, call: Call, by: Cause) -> None:
