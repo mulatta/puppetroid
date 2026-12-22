@@ -48,10 +48,11 @@ in
               );
               default = { };
               description = ''
-                The clients of the endpoint, by name. Each client is one agent:
-                the adapter keeps the version of the screen that the client
-                read last. A name starts with a lower-case letter and has up
-                to 32 lower-case letters, digits and hyphens.
+                The clients of the endpoint, by name. The adapter keeps the refs
+                and the screens it showed for each client. Several conversations
+                may share a client: each write names a screen that its own
+                conversation got. A name starts with a lower-case letter and has
+                up to 32 lower-case letters, digits and hyphens.
               '';
             };
           };

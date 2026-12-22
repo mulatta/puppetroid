@@ -127,6 +127,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import re
     import shlex
     import statistics
 
@@ -145,6 +146,9 @@ testers.runNixOSTest {
 
     def said(answer):
         return answer["text"].split(". ", 1)[0]
+
+    def unnamed(answer):
+        return re.sub(r"\b([Ss])creen [b-z]{5}\b", r"\1creen NAME", answer["text"])
 
     def show(lines):
         for line in lines:
@@ -219,9 +223,9 @@ testers.runNixOSTest {
         assert unread["isError"] and "nodes" in unread["text"], unread
         assert not any(answer["isError"] for answer in (home, started, opened, typed, read, tapped, waited))
         assert [said(a) for a in (started, opened, typed, tapped, waited)] == ["done", "present", "done", "done", "present"], (started, opened, typed, tapped, waited)
-        assert typed["text"].startswith("done. The screen after it, at rest"), typed["text"]
+        assert unnamed(typed).startswith("done. Screen NAME after it, at rest"), typed["text"]
         assert f'textbox "{korean}" [' in typed["text"], typed["text"]
-        assert tapped["text"].startswith("done. The screen after it, at rest, as changes since your last screen ("), tapped["text"]
+        assert unnamed(tapped).startswith("done. Screen NAME after it, at rest, as changes since screen NAME ("), tapped["text"]
         assert tapped["text"].endswith(f'\n+ text "{korean}"'), tapped["text"]
         assert f'textbox "{korean}" [' in read["text"], read["text"]
         assert 'button "보내기" [' in read["text"] and 'button "닫힘" [' in read["text"], read["text"]
@@ -243,13 +247,13 @@ testers.runNixOSTest {
             ["click", {"text": "고르기", "instance": 1, "full": True}],
             ["wait", {"resourceId": f"{ids}/picked", "text": "second", "timeout": 20}],
         )
-        head, *rest = refused["text"].splitlines()
+        head, *rest = unnamed(refused).splitlines()
         candidates = [c for c in rest if c.startswith("instance=")]
         assert refused["isError"] and "ambiguous" in head, refused
-        assert len(candidates) == 2 and rest[2] == "The screen after it, at rest:", refused
+        assert len(candidates) == 2 and rest[2] == "Screen NAME after it, at rest:", refused
         assert candidates == [f'instance={n}: button "고르기"' for n in range(2)], refused
         assert (second["isError"], said(second), picked_second["text"]) == (False, "done", "present"), (second, picked_second)
-        assert second["text"].startswith("done. The screen after it, at rest:\n"), second["text"]
+        assert unnamed(second).startswith("done. Screen NAME after it, at rest:\n"), second["text"]
         made = calls("adapter:agent")[before:]
         assert [(r["op"], r["result"]) for r in made if r["op"] == "input.tap"] == [("input.tap", "failed: ambiguous"), ("input.tap", "done")], made
         picks = [line for line in second["text"].splitlines() if line.startswith('button "고르기" [')]
@@ -298,6 +302,21 @@ testers.runNixOSTest {
         assert (tapped["isError"], said(tapped), waited["text"]) == (False, "done", "present"), (tapped, waited)
         taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
         assert [r["result"] for r in taps[-2:]] == ["failed: stale", "done"], taps
+
+    with subtest("an agent that gives up on a tap and sends it again taps once"):
+        _, _, _, lost, retried, _, tapped = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["give up", [0.5, ["click", send]]],
+            ["click", send],
+            ["nodes", {}],
+            ["click", send],
+        )
+        assert lost["text"] == "no answer", lost
+        assert retried["isError"] and retried["text"].startswith("Nothing was done: the screen changed"), retried
+        assert (tapped["isError"], said(tapped)) == (False, "done"), tapped
+        taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
+        assert [r["result"] for r in taps[-3:]] == ["done", "failed: stale", "done"], taps
 
     with subtest("an agent scrolls the test app to a line below the fold and reads it"):
         page = {"className": "android.widget.ScrollView"}
@@ -383,12 +402,12 @@ testers.runNixOSTest {
             ["nodes", {}],
             ["click", {"text": "닫기"}],
         )
-        def unnumbered(text):
-            return [line.split(" [", 1)[0] for line in text.splitlines()]
+        def unnumbered(answer):
+            return [line.split(" [", 1)[0] for line in unnamed(answer).splitlines()]
 
         dialog = [notice, 'button "닫기"']
-        assert (started["isError"], unnumbered(started["text"])) == (False, ["done. The screen after it, at rest:", *dialog]), started
-        assert (read["isError"], unnumbered(read["text"])) == (False, dialog), read
+        assert (started["isError"], unnumbered(started)) == (False, ["done. Screen NAME after it, at rest:", *dialog]), started
+        assert (read["isError"], unnumbered(read)) == (False, ["Screen NAME:", *dialog]), read
         assert not closed["isError"] and 'button "보내기" [' in closed["text"] and notice not in closed["text"], closed
 
     with subtest("an agent opens a link alone and in the test app, and a link nothing opens or of a local scheme opens nothing"):
@@ -426,11 +445,11 @@ testers.runNixOSTest {
             ["click", {"text": "칸 1"}],
             ["app_start", {"package_name": "${testPackage}", "url": f"{draw}30"}],
         )
-        assert started["text"].startswith("done. The screen after it, at rest"), started["text"]
+        assert unnamed(started).startswith("done. Screen NAME after it, at rest"), started["text"]
         assert all(f'text "칸 {n}"' in started["text"] for n in range(1, 8)), started["text"]
         assert [(a["isError"], said(a)) for a in (tapped, rested, again)] == [(False, "done"), (False, "at rest"), (False, "done")], (tapped, rested, again)
-        assert again["text"] == "done. The screen after it, at rest, shows the same lines as your last screen.", again["text"]
-        assert busy["text"].startswith("done. The screen after it, still changing"), busy["text"]
+        assert unnamed(again) == "done. Screen NAME after it, at rest, shows the same lines as screen NAME.", again["text"]
+        assert unnamed(busy).startswith("done. Screen NAME after it, still changing"), busy["text"]
         assert 4 <= busy["took"] < 8, busy
         made = calls("adapter:agent")[before:]
         assert [r["op"] for r in made] == ["screen.read", "app.start", "input.tap", "screen.wait", "input.tap", "app.start"], made
@@ -473,7 +492,7 @@ testers.runNixOSTest {
 
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
-            return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Read the screen with nodes first")
+            return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Nothing was done: the argument screen")
 
         def ran():
             return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})

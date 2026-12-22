@@ -446,7 +446,7 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       TLC finds the trace when one kind of write does not move the count.
 - [x] Builds: an adapter, with its own user and `requires`, that serves R2's
       functions as MCP tools under the same names. It holds no lease. A tool
-      that writes passes the version of the agent's last read; a `stale`
+      that writes passes the version of the screen the agent names; a `stale`
       answer tells the agent to read the screen again.
       `puppetroid adapter-mcp`, run by `puppetroid.adapters.<name>.mcp`.
       It serves `nodes`, `click`, `long_click`, `set_text`, `wait`,
@@ -764,7 +764,7 @@ whole screen, because the prototype numbered refs anew on each read.
 The layers stay as they are. The owner keeps what belongs to the device: the
 turn, the `version`, and how long the server runs. The MCP adapter, which
 authenticates each agent by its token, keeps what belongs to an agent: its
-refs, the last screen it showed, and its `seen`. The owner has no session
+refs and the screens it showed, by their names. The owner has no session
 and no op to open one; an agent never says it is done, and the adapter, not
 the owner, knows who the agent is. Appium keeps sessions in its server
 because its server is both the layer that takes clients and the driver, and
@@ -848,15 +848,14 @@ its session owns the device; puppetroid has split those layers.
 - [x] Builds: deltas. After a write with `then: "read"`, the adapter shows
       the lines added and removed since the screen this agent last saw, and
       the whole screen when the app changed or the delta is over half of it.
-      The adapter keeps, per agent, the lines of the last screen it showed,
-      with the package and the scope of its read, and compares lines by their
-      text, refs included. A write that changed nothing says so in one line.
+      The adapter keeps, per agent, the lines of the screens it showed with
+      the package of their reads, and compares lines by their text, refs
+      included. The base is the screen that the write names, see below. A write that changed nothing says so in one line.
       `screen.read` and the screen of a write now carry `package` from the
       dump, which costs nothing, where `screen.info` is another op. The whole
-      screen also comes before the first read, after `nodes within`, after a
-      write that failed, ended `unknown` or showed no screen, and with `full`
-      true; `wait` keeps the last screen. A screen that the budget cut is no
-      last screen, since the agent never saw its middle. The head of the
+      screen also comes after `nodes within`, after a write that failed, and
+      with `full` true. A screen that the budget cut is no base, since the
+      agent never saw its middle. The head of the
       changes takes about 100 characters and counts toward the half, or three
       new lines on the notes screen of the unit tests would answer more than
       its 182 characters. Measured on the fixtures of the unit tests: a tap on the
@@ -871,6 +870,17 @@ its session owns the device; puppetroid has split those layers.
       changed 17 of 18 lines and answered the whole screen. Changes pay on a
       screen of 20 lines or more where a step changes a few; a swipe or a new
       screen gets the whole screen.
+- [x] Builds: a write names the screen it acts on. The adapter kept one last
+      read per client and moved it when the owner answered. So an agent that
+      gave up on a slow tap and sent it again tapped twice, a second
+      conversation on the same token wrote without a read, and a `wait`,
+      which shows nothing, opened the way to a write. Now each answer that
+      shows a screen gives it a name of five random letters, and each write
+      tool requires that name as `screen`. A screen's name costs 14
+      characters in `nodes` and 2 in a write's answer, and the argument about
+      17 in each write. See [the MCP adapter](design.md#the-mcp-adapter).
+      `tests/test_mcp.py`, and the check `mcp`, whose client gives up on a
+      tap and sends it again.
 - [ ] Measure: an MCP step on the real phone with `serverIdle` set, against
       the 4 s above.
 

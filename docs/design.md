@@ -294,7 +294,7 @@ command. A unit test checks that file against the CLI's parser.
 | `chat.replyLifetime` | The seconds that a queued reply may wait, 600 by default |
 | `mcp.enable` | Runs `puppetroid adapter-mcp <name>` from the puppetroid package as the service `puppetroid-<name>`, and sets `screen = true` in `requires`. It and `chat.enable` both name that service, so one adapter that sets both fails evaluation |
 | `mcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |
-| `mcp.clients.<client>.tokenHash` | As `chat.clients`. Each client is one agent: the adapter keeps the version of the client's last read |
+| `mcp.clients.<client>.tokenHash` | As `chat.clients`. The adapter keeps the refs and the screens it showed for each client, and several conversations may share one |
 | `chat.maxFileBytes`, `chat.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
 
 The options were called `conversation` before. A host that still sets
@@ -2918,7 +2918,7 @@ node around it.
 | `scroll` | `screen.scroll`. `container` is the selector of the list, `direction` is `vertical` or `horizontal`, and the other keys name the target. The answer is `in view` or `not in view` |
 | `swipe` | `input.swipe` with `direction`, by `ref` or by selector. The owner picks the points inside the node |
 | `press` | `input.key` |
-| `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
+| `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It shows no screen |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
 
 No tool taps or swipes by point, and no answer shows a bound. A popup that
@@ -2932,62 +2932,98 @@ that has seen none, see [Phone ops](#phone-ops).
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
 and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
 `not in view` for `scroll`, then the screen after it. The whole screen is
-`The screen after it, at rest:` or `The screen after it, still changing:`
-and the lines of `nodes`. A write that failed shows its reason and then the
+`Screen <name> after it, at rest:` or `Screen <name> after it, still
+changing:` and the lines of `nodes`. A write that failed shows its reason and then the
 whole screen. The tools have no way to turn the read off. An agent reads
 after each write anyway, and the read inside the write saves it a tool
 call, a model turn and a start of the server. Its price is the quiet second
 at the end of each write, on a screen at rest too; see R4 of
 [the control plan](control-plan.md) for the time of an agent's step.
 
-A write that succeeded shows only the lines that changed since the last
-screen that the agent saw, as Playwright's MCP server and agent-browser do
-for a page. The adapter keeps, for each client, the lines of the last screen
-it showed to that client, from `nodes` or from a write, with the `package`
-of the read and the `within` of `nodes`. It compares them with the lines of
-the screen after the write by their text. The text of a line holds its ref,
-and a node keeps its ref from read to read, so a line that did not change
-reads the same. The answer is one of these:
+Every answer that shows a screen names it with five letters: `nodes` opens
+with `Screen gvkqt:`, and a write answers `done. Screen mzhwp after it, at
+rest:`. Each write tool requires the argument `screen`, the name of the
+screen that the agent acts on. The adapter keeps, for each client, the last
+64 screens it showed by their names: the owner's `version`, the `package`,
+and the lines when the agent saw them all. A write sends the version of the
+screen it names as [`seen`](#a-phone-op-outside-a-lease), and the owner
+decides whether it still holds. An agent works so:
 
-- `The screen after it, at rest, shows the same lines as your last screen.`
+```text
+nodes {}
+  Screen gvkqt:
+  text "장바구니"
+  button "주문" [1]
+click {"screen": "gvkqt", "ref": 1}
+  done. Screen mzhwp after it, at rest:
+  text "주문이 끝났습니다"
+  button "확인" [2]
+click {"screen": "mzhwp", "ref": 2}
+```
+
+The name goes through the agent because only the agent knows which answers
+reached its conversation. The adapter kept the version of each client's last
+read before, and passed it by itself. It moved that version when the owner
+answered, not when the agent had the answer. An agent that gave up on a slow
+tap and sent it again tapped twice, the second time on a screen it had never
+seen, and a second conversation on the same token could write without a read.
+MCP 2026-07-28 asks for the same: state that spans requests is named by an
+identifier that the client passes on each request, and a server is ready for
+requests of several conversations.
+
+- A tap whose answer was lost leaves the agent with the old name. The same
+  tap with that name is `stale` once the first one ran, so it is safe to
+  repeat: two writes never run on one screen. The retry waits for the turn
+  while the first one still runs.
+- Conversations that share a client share its table, and none learns a name
+  of another. A write of one makes the screens of the others `stale`.
+- A name that is missing, mistyped, dropped from the table, of another
+  client or from before a restart of the adapter fails in the adapter with a
+  text that says to read with `nodes`. No op runs. The letters are random,
+  from 19 consonants, about 2.5 million names. A counter would give an old
+  name to a new screen after a restart, and an agent could guess the name in
+  an answer it did not get.
+- `wait`, `wait_idle` and `info` show no screen, so they give no name. The
+  name the agent has stays good after them, because they write nothing.
+- A `stale` answer, a write of `unknown` outcome and a write whose screen was
+  not read give no name, and their text says to call `nodes`. A write that
+  failed shows the screen and its new name.
+
+A write that succeeded shows only the lines that changed since the screen it
+names, as Playwright's MCP server and agent-browser do for a page. The
+adapter compares the lines of the two screens by their text. The text of a
+line holds its ref, and a node keeps its ref from read to read, so a line
+that did not change reads the same. The answer is one of these:
+
+- `Screen mzhwp after it, at rest, shows the same lines as screen gvkqt.`
   when no line changed.
-- `The screen after it, at rest, as changes since your last screen (- gone,
+- `Screen mzhwp after it, at rest, as changes since screen gvkqt (- gone,
   + new; 14 other lines unchanged):` and a line `- ` or `+ ` for
   each line gone or new, in the order of the screens, when that answer takes
   at most half the characters of the whole screen's answer.
 - The whole screen in every other case.
 
-The whole screen also comes back when the agent has no last screen to
-compare with: before its first read, after `nodes` `within` a node, which
-showed only a part, after a screen that the budget cut, whose middle lines
-the agent never saw, and after a write that failed, ended `unknown`, was
-refused with `stale` or showed no screen. Because the last screen fits the
+The whole screen also comes back when the agent did not see all lines of the
+screen it names: after `nodes` `within` a node, which showed only a part, and
+after a screen that the budget cut, whose middle lines the agent never saw.
+It comes back after a write that failed. Because the named screen fits the
 budget and the changes take at most half of the answer, the changes are
 shorter than the lines the two screens share, and they always fit the
 budget too. It comes back when the app in
 front changed, by the `package` of the read. The package costs nothing,
 because the dump names it, where `screen.info` would be another op and
 could see another window than the read. A write with `full` `true` shows the
-whole screen too. `wait` and `wait_idle` show no screen and keep the last
-one. On the shop screen of the unit tests, a tap on its switch answers 150
-characters in place of 378, and a tap that opens the notes screen changes 23
-lines and answers the whole screen, 147 characters.
+whole screen too. On the shop screen of the unit tests, a tap on its switch
+answers 148 characters in place of 380, and a tap that opens the notes screen
+changes 23 lines and answers the whole screen, 149 characters.
 
-The adapter keeps the version of each client's last `nodes` or `wait`, or of
-the screen that a write showed, and sends it as `seen` with the client's next
-write. A write forgets the read before it, because the owner counts it, and
-the screen it shows is the new read. A write of `unknown` outcome, one that
-the owner refused with `stale`, and one whose screen was not read show no
-screen, so the next write needs `nodes`. A screen too large for the answer
-is not read either, and the text says to read a part with `nodes` `within`. `wait_idle` shows no node, so it is
-no read and leaves the kept version as it was. A write without a read since
-the last write fails in the adapter, and one that the owner answers with
-`stale` fails with a text that tells the agent to read again. A `stale` with
-`popup` says instead that the owner closed that known popup and the write
-did not run, and shows the screen after the popup closed, which counts as a
-read. A failed op is
-a tool result with `isError`, so the model reads it. The version stays
-inside the adapter, so an agent never passes one.
+A screen too large for the answer is not read, and the text says to read a
+part with `nodes` `within`. A `stale` without `popup` fails with a text that
+says that another write ran, maybe the agent's own whose answer it did not
+get. A `stale` with `popup` says instead that the owner closed that known
+popup and the write did not run, and shows the screen after the popup closed
+under a new name. A failed op is a tool result with `isError`, so the model
+reads it. The version stays inside the adapter.
 
 `nodes` shows the screen the way browser agents show a page: Playwright's
 AI snapshot, agent-browser and browser-use. Each line is a role, a name in
@@ -3064,8 +3100,11 @@ same identity, and a number never goes to another identity. Numbers start at
 selector. The owner finds the node as it finds any selector and acts only on
 one match, so a ref whose node left the screen fails with `no_match` and taps
 nothing, and one whose identity now names two nodes fails with `ambiguous`.
-"The screen changed" needs no definition of its own. A write still needs a
-read after the last write, whatever ref it names.
+A ref is a name for an identity and not for a place on one screen, so it is
+kept per client and holds across the screens. The screen that a write names
+decides whether the write runs, and the ref only which node it reaches: with
+an old screen the write is `stale` and taps nothing, and with the newest one
+the ref still names the identity that its line showed.
 
 A node that acts and whose identity names more than one node of the screen
 read takes its ref from a text inside it. This is the clickable row of a list
@@ -3126,7 +3165,7 @@ names it. The screen after the write follows, as after every write tool:
 input.tap failed: ambiguous: the selector names 2 nodes. Add instance, or within a node that holds only one.
 instance=0: button "지우기"
 instance=1: button "지우기"
-The screen after it, at rest:
+Screen mzhwp after it, at rest:
 text "장보기"
 ```
 
@@ -3147,10 +3186,9 @@ handshake, is of 2026-07-28. Its headers `MCP-Protocol-Version`,
 `Mcp-Method` and, for `tools/call`, `Mcp-Name` must repeat its body, or it
 is refused with 400 and runs nothing. `server/discover` gives such a client
 the versions, the capabilities and the instructions that `initialize`
-gives the others, and an `Mcp-Session-Id` header is ignored. The state of
-an agent, its last read, its refs and its last screen, is kept under its
-token and not under a session, so both kinds of client keep it across
-requests. Each client sends
+gives the others, and an `Mcp-Session-Id` header is ignored. The refs and
+the screens of a client are kept under its token and not under a session, so
+both kinds of client keep them across requests. Each client sends
 a bearer token, and the adapter keeps only its SHA-256, as the chat API does.
 A request with an `Origin` header is refused, so a web page cannot reach the
 endpoint. It runs on Python's standard library, in the puppetroid package.

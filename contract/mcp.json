@@ -10,11 +10,11 @@
       "2025-11-25"
     ]
   },
-  "instructions": "Drive one Android phone. Read the screen with nodes before the first write: a write acts only on a screen that you read after the last write. Each write shows the screen after it comes to rest, which counts as a read: only the lines that changed since the last screen you saw when they are few, or the whole screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector.",
+  "instructions": "Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector.",
   "tools": [
     {
       "name": "nodes",
-      "description": "Read the window in front, in document order: a line for each node that can be tapped, edited or checked, with its role (button, textbox, checkbox or switch), its name, a number in brackets and its states, and a line for each text or image outside such a node. A button without a name of its own is named by the texts inside it. hint names a node that has no name by its resource ID. The number is the node's ref, which click, long_click and set_text take, and the node keeps it in later reads. A node that acts has no number when no selector names it or a text inside it alone: name it by a selector instead. Each write needs a read after the last write, and each write shows the screen after it in these lines: only the lines that changed since the last screen you saw, marked - and +, when they are fewer than half of it and the app in front is the same, or else the whole screen.",
+      "description": "Read the window in front, in document order: a line for each node that can be tapped, edited or checked, with its role (button, textbox, checkbox or switch), its name, a number in brackets and its states, and a line for each text or image outside such a node. A button without a name of its own is named by the texts inside it. hint names a node that has no name by its resource ID. The number is the node's ref, which click, long_click, set_text and swipe take, and the node keeps it in later reads. A node that acts has no number when no selector names it or a text inside it alone: name it by a selector instead. The first line names the screen, and a write takes that name as screen. Each write shows the screen after it in these lines under a new name: only the lines that changed since the screen you named, marked - and +, when they are fewer than half of it and the app in front is the same, or else the whole screen. A name lasts until the next write.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -32,6 +32,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "ref": {
             "type": "integer",
             "minimum": 1,
@@ -71,7 +75,10 @@
             "description": "show the whole screen after the write, not only the lines that changed"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "screen"
+        ]
       }
     },
     {
@@ -80,6 +87,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "ref": {
             "type": "integer",
             "minimum": 1,
@@ -119,7 +130,10 @@
             "description": "show the whole screen after the write, not only the lines that changed"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "screen"
+        ]
       }
     },
     {
@@ -128,6 +142,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "ref": {
             "type": "integer",
             "minimum": 1,
@@ -169,13 +187,14 @@
         },
         "additionalProperties": false,
         "required": [
+          "screen",
           "text"
         ]
       }
     },
     {
       "name": "wait",
-      "description": "Wait until the node that the selector names is present, or absent with exists false, and say which it is at the end.",
+      "description": "Wait until the node that the selector names is present, or absent with exists false, and say which it is at the end. It shows no screen: the next write takes the name of the last one you got.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -222,7 +241,7 @@
     },
     {
       "name": "wait_idle",
-      "description": "Wait until the screen comes to rest, when no window has changed for a second, and say whether it did before the timeout. A list or a web page may draw for seconds after its screen opens. This is no read: read with nodes after it to see the screen.",
+      "description": "Wait until the screen comes to rest, when no window has changed for a second, and say whether it did before the timeout. A list or a web page may draw for seconds after its screen opens. It shows no screen: read with nodes after it to see one.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -241,6 +260,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "text": {
             "type": "string",
             "description": "the node's text"
@@ -289,6 +312,7 @@
         },
         "additionalProperties": false,
         "required": [
+          "screen",
           "container"
         ]
       }
@@ -299,6 +323,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "ref": {
             "type": "integer",
             "minimum": 1,
@@ -349,13 +377,14 @@
         },
         "additionalProperties": false,
         "required": [
+          "screen",
           "direction"
         ]
       }
     },
     {
       "name": "info",
-      "description": "Say the window's size in pixels, its rotation in quarter turns, and the package of the app in front. It is no read: a write still needs nodes first.",
+      "description": "Say the window's size in pixels, its rotation in quarter turns, and the package of the app in front. It shows no screen: a write still needs the name of one.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -368,6 +397,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "key": {
             "type": "string",
             "enum": [
@@ -384,6 +417,7 @@
         },
         "additionalProperties": false,
         "required": [
+          "screen",
           "key"
         ]
       }
@@ -394,6 +428,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "screen": {
+            "type": "string",
+            "description": "the newest screen you got: the five letters after Screen in the answer that showed it"
+          },
           "package_name": {
             "type": "string"
           },
@@ -407,7 +445,10 @@
             "description": "show the whole screen after the write, not only the lines that changed"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": [
+          "screen"
+        ]
       }
     }
   ]

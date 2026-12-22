@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import math
+import secrets
 import socket
 import threading
 from collections import OrderedDict, defaultdict
@@ -31,36 +32,34 @@ SERVER = {"name": "puppetroid", "version": "0.1.0"}
 CAPABILITIES = {"tools": {"listChanged": False}}
 CACHE = {"ttlMs": 0, "cacheScope": "private"}
 PATH = "/mcp"
-WRITES = frozenset(
-    {
-        "app.start",
-        "screen.scroll",
-        "input.tap",
-        "input.text",
-        "input.key",
-        "input.swipe",
-    }
-)
-READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
 NAME = 80
 BUDGET = 3000
 REFS = 4096
+SCREENS = 64
+LETTERS = "bcdfghjkmnpqrstvwxz"
 INSTRUCTIONS = (
-    "Drive one Android phone. Read the screen with nodes before the first"
-    " write: a write acts only on a screen that you read after the last"
-    " write. Each write shows the screen after it comes to rest, which counts"
-    " as a read: only the lines that changed since the last screen you saw"
-    " when they are few, or the whole screen. Name the node of a write by its"
-    " ref, the number in brackets on a screen you read, or by a selector."
+    "Drive one Android phone. Read the screen with nodes first. An answer that"
+    " shows a screen names it with five letters after the word Screen. Each"
+    " write has the argument screen: give it the name of the newest screen you"
+    " got. The write runs only when no other write ran on the phone after that"
+    " screen. Its answer shows the screen after it comes to rest under a new"
+    " name, for your next write: only the lines that changed since the screen"
+    " you named when they are few, or the whole screen. When the answer to a"
+    " write never came, repeat it with the same screen: two writes never run"
+    " on one screen. Name the node of a write by its ref, the number in"
+    " brackets on a screen you read, or by a selector."
 )
-UNREAD = (
-    "Read the screen with nodes first. A write acts only on a screen that you"
-    " read after the last write."
+NO_SCREEN = (
+    "Nothing was done: the argument screen is missing, mistyped or too old. It"
+    " takes the five letters after Screen in the newest answer that shows one."
+    " Read the screen with nodes and give the name in its first line."
 )
 STALE = (
-    "The screen changed since your last read: another writer acted on the"
-    " phone. Read it again with nodes, then act on what it shows."
+    "Nothing was done: the screen changed after the one you named. Another"
+    " write ran on the phone, maybe an earlier one of yours whose answer you"
+    " did not get, or the phone was unplugged. Read the screen with nodes,"
+    " then act on what it shows."
 )
 UNKNOWN = (
     "unknown: the phone may still have done it. Read the screen with nodes"
@@ -74,10 +73,11 @@ NO_REF = (
     "No screen you read lately has a ref {}. Read the screen with nodes, and"
     " name a node by a ref that it shows."
 )
-SAME = "The screen after {}, {}, shows the same lines as your last screen."
+SHOWN = "Screen {} after {}, {}:"
+SAME = "Screen {} after {}, {}, shows the same lines as screen {}."
 CHANGED = (
-    "The screen after {}, {}, as changes since your last screen (- gone, + new;"
-    " {} other lines unchanged):"
+    "Screen {} after {}, {}, as changes since screen {} (- gone, + new; {}"
+    " other lines unchanged):"
 )
 LEFT_OUT = "{} lines left out here. Read them with nodes within a node that holds them."
 TOO_LARGE = (
@@ -95,10 +95,6 @@ def read_token_hash(value: str) -> bytes:
     if not value.startswith(HASH_PREFIX) or len(digest) != 64:
         raise ValueError("the token hash is not sha256: and 64 hex digits")
     return bytes.fromhex(digest)
-
-
-class Unread(Exception):
-    pass
 
 
 class Invalid(Exception):
@@ -180,21 +176,46 @@ class Refs:
 
 
 @dataclass(frozen=True)
-class Shown:
+class Screen:
+    name: str
+    version: int
     package: str
-    within: Selector | None
-    lines: list[str]
+    whole: list[str] | None
 
 
-def _whole(package: str, within: Selector | None, lines: list[str]) -> Shown | None:
-    return Shown(package, within, lines) if len("\n".join(lines)) <= BUDGET else None
+class Screens:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.shown: OrderedDict[str, Screen] = OrderedDict()
+
+    def add(self, read: Message, within: Selector | None) -> str:
+        lines = _lines(read["nodes"])
+        whole = lines if within is None and _fits(lines) else None
+        with self.lock:
+            name = _letters()
+            while name in self.shown:
+                name = _letters()
+            self.shown[name] = Screen(name, read["version"], read["package"], whole)
+            while len(self.shown) > SCREENS:
+                self.shown.popitem(last=False)
+        return name
+
+    def named(self, name: object) -> Screen:
+        with self.lock:
+            found = self.shown.get(name) if isinstance(name, str) else None
+        if found is None:
+            raise Invalid(NO_SCREEN)
+        return found
 
 
-@dataclass
+def _letters() -> str:
+    return "".join(secrets.choice(LETTERS) for _ in range(5))
+
+
+@dataclass(frozen=True)
 class Agent:
-    seen: int | None = None
     refs: Refs = field(default_factory=Refs)
-    shown: Shown | None = None
+    screens: Screens = field(default_factory=Screens)
 
 
 @dataclass(frozen=True)
@@ -202,39 +223,32 @@ class Caller:
     link: Link
     agent: Agent
     record: str
+    acts_on: Screen | None = None
     full: bool = False
 
     def __call__(self, op: str, **args: Any) -> Any:
-        agent = self.agent
-        before = agent.shown
-        if op in WRITES:
-            seen, agent.seen = agent.seen, None
-            if seen is None:
-                raise Unread(UNREAD)
-            args |= {"seen": seen, "then": "read"}
+        given = self.acts_on
+        if given is not None:
+            args |= {"seen": given.version, "then": "read"}
         result = self.link.call(op, self.record, **args)
-        if op in READS and args.get("until") != "idle":
-            agent.seen = result["version"]
         if op == "screen.read":
-            within = args.get("within")
-            result["nodes"] = agent.refs.number(result["nodes"], within)
-            agent.shown = _whole(result["package"], within, _lines(result["nodes"]))
-        if op in WRITES:
-            agent.shown = None
+            self._show(result, args.get("within"))
         if "screen" in result:
             screen = result["screen"]
-            agent.seen = screen["version"]
-            screen["nodes"] = agent.refs.number(screen["nodes"], None)
-            agent.shown = _whole(screen["package"], None, _lines(screen["nodes"]))
+            self._show(screen, None)
             if (
                 not self.full
                 and result["outcome"] == "done"
-                and before is not None
-                and before.within is None
-                and before.package == screen["package"]
+                and given is not None
+                and given.whole is not None
+                and given.package == screen["package"]
             ):
-                screen["before"] = before.lines
+                screen["before"] = given
         return result
+
+    def _show(self, read: Message, within: Selector | None) -> None:
+        read["nodes"] = self.agent.refs.number(read["nodes"], within)
+        read["name"] = self.agent.screens.add(read, within)
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:
         if "ref" not in arguments:
@@ -244,8 +258,6 @@ class Caller:
         ref = arguments["ref"]
         if not isinstance(ref, int) or isinstance(ref, bool):
             raise Invalid("ref is not a whole number")
-        if self.agent.seen is None:
-            raise Unread(UNREAD)
         return self.agent.refs.selector(ref)
 
 
@@ -418,8 +430,12 @@ def _take(lines: list[str], room: int) -> list[str]:
     return taken
 
 
+def _fits(lines: list[str]) -> bool:
+    return len("\n".join(lines)) <= BUDGET
+
+
 def _fit(lines: list[str]) -> list[str]:
-    if len("\n".join(lines)) <= BUDGET:
+    if _fits(lines):
         return lines
     head = _take(lines, BUDGET * 4 // 5)
     tail = _take(lines[::-1], BUDGET // 5)[::-1]
@@ -494,15 +510,16 @@ def after(result: Message, event: str = "it") -> str:
         unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
         return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
+    name = screen["name"]
     now = _lines(screen["nodes"])
-    whole = f"The screen after {event}, {state}:"
+    whole = SHOWN.format(name, event, state)
     before = screen.get("before")
     if before is not None:
-        changed = _changes(before, now)
+        changed = _changes(before.whole, now)
         if not changed:
-            return SAME.format(event, state)
+            return SAME.format(name, event, state, before.name)
         added = sum(line.startswith("+") for line in changed)
-        head = CHANGED.format(event, state, len(now) - added)
+        head = CHANGED.format(name, event, state, before.name, len(now) - added)
         if 2 * len("\n".join((head, *changed))) <= len("\n".join((whole, *now))):
             return "\n".join((head, *changed))
     return f"{whole}\n{show(screen['nodes'])}"
@@ -512,11 +529,9 @@ def nodes(call: Call, arguments: Message) -> str:
     within = arguments.get("within")
     if within is not None and not isinstance(within, dict):
         raise Invalid("within is not a selector")
-    if within is None:
-        found = Device(call).nodes(all=True)
-    else:
-        found = Element(call, selector(within, frozenset())).nodes(all=True)
-    return show(found)
+    under = {} if within is None else {"within": selector(within, frozenset())}
+    read = call("screen.read", all=True, **under)
+    return f"Screen {read['name']}:\n{show(read['nodes'])}"
 
 
 def click(call: Caller, arguments: Message) -> str:
@@ -625,6 +640,13 @@ SELECTOR: Message = {
 }
 
 
+SCREEN: Message = {
+    "type": "string",
+    "description": "the newest screen you got: the five letters after Screen in"
+    " the answer that showed it",
+}
+
+
 FULL: Message = {
     "type": "boolean",
     "default": False,
@@ -651,13 +673,17 @@ class Tool:
     writes: bool = False
 
     def listed(self) -> Message:
+        properties, required = self.properties, self.required
+        if self.writes:
+            properties = {"screen": SCREEN, **properties, "full": FULL}
+            required = ("screen", *required)
         schema: Message = {
             "type": "object",
-            "properties": self.properties | ({"full": FULL} if self.writes else {}),
+            "properties": properties,
             "additionalProperties": False,
         }
-        if self.required:
-            schema["required"] = list(self.required)
+        if required:
+            schema["required"] = list(required)
         return {
             "name": self.name,
             "description": self.description,
@@ -676,14 +702,16 @@ TOOLS = {
             " its states, and a line for each text or image outside such a"
             " node. A button without a name of its own is named by the texts"
             " inside it. hint names a node that has no name by its resource ID."
-            " The number is the node's ref, which click, long_click and"
-            " set_text take, and the node keeps it in later reads. A node that"
+            " The number is the node's ref, which click, long_click,"
+            " set_text and swipe take, and the node keeps it in later reads. A node that"
             " acts has no number when no selector names it or a text inside it"
-            " alone: name it by a selector instead. Each write needs a"
-            " read after the last write, and each write shows the screen after"
-            " it in these lines: only the lines that changed since the last"
-            " screen you saw, marked - and +, when they are fewer than half of"
-            " it and the app in front is the same, or else the whole screen.",
+            " alone: name it by a selector instead. The first line names the"
+            " screen, and a write takes that name as screen. Each write shows"
+            " the screen after it in these lines under a new name: only the"
+            " lines that changed since the screen you named, marked - and +,"
+            " when they are fewer than half of it and the app in front is the"
+            " same, or else the whole screen. A name lasts until the next"
+            " write.",
             {"within": SELECTOR["within"]},
             (),
             nodes,
@@ -723,7 +751,8 @@ TOOLS = {
         Tool(
             "wait",
             "Wait until the node that the selector names is present, or absent"
-            " with exists false, and say which it is at the end.",
+            " with exists false, and say which it is at the end. It shows no"
+            " screen: the next write takes the name of the last one you got.",
             {
                 **SELECTOR,
                 "exists": {"type": "boolean", "default": True},
@@ -736,8 +765,8 @@ TOOLS = {
             "wait_idle",
             "Wait until the screen comes to rest, when no window has changed"
             " for a second, and say whether it did before the timeout. A list"
-            " or a web page may draw for seconds after its screen opens. This"
-            " is no read: read with nodes after it to see the screen.",
+            " or a web page may draw for seconds after its screen opens. It"
+            " shows no screen: read with nodes after it to see one.",
             {"timeout": {"type": "number", "minimum": 0, "default": WAIT}},
             (),
             wait_idle,
@@ -791,8 +820,8 @@ TOOLS = {
         Tool(
             "info",
             "Say the window's size in pixels, its rotation in quarter turns, and"
-            " the package of the app in front. It is no read: a write still"
-            " needs nodes first.",
+            " the package of the app in front. It shows no screen: a write still"
+            " needs the name of one.",
             {},
             (),
             info,
@@ -925,12 +954,18 @@ class Mcp:
     def call(self, tool: Tool, call: Caller, arguments: Message) -> Message:
         try:
             if tool.writes:
-                call = replace(call, full=_flag(arguments, "full", False))
-                arguments = {k: v for k, v in arguments.items() if k != "full"}
+                given = call.agent.screens.named(arguments.get("screen"))
+                full = _flag(arguments, "full", False)
+                call = replace(call, acts_on=given, full=full)
+                arguments = {
+                    key: value
+                    for key, value in arguments.items()
+                    if key not in ("screen", "full")
+                }
             text, error = tool.run(call, arguments), False
         except Failed as e:
             text, error = _failure(e), True
-        except (Unread, Invalid, Refused, ValueError) as e:
+        except (Invalid, Refused, ValueError) as e:
             text, error = str(e), True
         except ConnectionError as e:
             text, error = f"the owner is not reachable: {e}", True
