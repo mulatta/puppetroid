@@ -214,7 +214,7 @@ let
         {
           devices.phone1 = {
             calls = true;
-            audioLink = "puppetroid-audio";
+            audioLink.enable = true;
           };
         }
         settings
@@ -413,7 +413,7 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
   ];
 assert expect "an audio link without calls"
   (failed (machine {
-    devices.phone1.audioLink = "puppetroid-audio";
+    devices.phone1.audioLink.enable = true;
   }))
   [
     "puppetroid.devices.phone1.audioLink: the audio link carries the audio of calls, so it needs calls = true."
@@ -430,19 +430,65 @@ assert expect "a helper that is someone else"
     {
       devices.phone2 = {
         calls = true;
-        audioLink = "puppetroid-audio";
+        audioLink.enable = true;
       };
     }
+    { adapters.audio.device = "phone1"; }
   ])
   [
     1
     1
-    2
+    1
+    1
+  ];
+assert expect "the parts of the audio link, which run only with it"
+  (map
+    (config: {
+      units = lib.intersectLists [
+        "bluetooth"
+        "puppetroid-audio"
+        "puppetroid-bluealsa"
+      ] (lib.attrNames config.systemd.services);
+      inherit (config.hardware.bluetooth) powerOnBoot;
+      codecs = lib.filter (lib.hasPrefix "--codec") (
+        lib.splitString " " (config.systemd.services.puppetroid-bluealsa.serviceConfig.ExecStart or "")
+      );
+    })
+    [
+      agent
+      (sounding { })
+      (sounding { devices.phone1.audioLink.wideband = false; })
+    ]
+  )
+  [
+    {
+      units = [ ];
+      powerOnBoot = true;
+      codecs = [ ];
+    }
+    {
+      units = [
+        "bluetooth"
+        "puppetroid-audio"
+        "puppetroid-bluealsa"
+      ];
+      powerOnBoot = false;
+      codecs = [ ];
+    }
+    {
+      units = [
+        "bluetooth"
+        "puppetroid-audio"
+        "puppetroid-bluealsa"
+      ];
+      powerOnBoot = false;
+      codecs = [ "--codec=-mSBC" ];
+    }
   ];
 assert lib.assertMsg (fails (machine {
   adapters.agent = {
     device = "phone1";
-    requires.audioLink = "puppetroid-audio";
+    requires.audioLink.enable = true;
   };
 })) "an adapter that requires an audio link passes evaluation";
 assert expect "screen, off by default, and shared by two adapters of one device"

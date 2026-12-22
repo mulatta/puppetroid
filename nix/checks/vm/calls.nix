@@ -44,8 +44,9 @@ let
 
   service = {
     imports = [ callsModule ];
+    systemd.services.puppetroid-audio.wantedBy = lib.mkForce [ ];
     puppetroid = {
-      devices.phone.audioLink = "audio-helper";
+      devices.phone.audioLink.enable = true;
       adapters.agent.claims = lib.mkForce [ ];
       adapters.calls = {
         device = "phone";
@@ -141,11 +142,6 @@ testers.runNixOSTest {
         group = "test-adapter";
       };
       users.groups.test-adapter = { };
-      users.users.audio-helper = {
-        isSystemUser = true;
-        group = "audio-helper";
-      };
-      users.groups.audio-helper = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -473,7 +469,7 @@ testers.runNixOSTest {
     def helper(until):
         machine.execute("systemctl stop helper")
         links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
-        machine.succeed(f"systemd-run --collect --unit=helper -p User=audio-helper audio-helper {until}")
+        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until}")
         machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
 
     def client(name):

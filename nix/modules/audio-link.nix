@@ -1,0 +1,215 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.puppetroid;
+  helper = "puppetroid-audio";
+  stack = "puppetroid-bluealsa";
+
+  linked = lib.filterAttrs (_: d: d.audioLink.enable) cfg.devices;
+  inherit (lib.head (lib.attrValues linked)) audioLink;
+
+  bluealsa = pkgs.callPackage ../packages/bluealsa.nix { };
+  sandbox = import ./sandbox.nix // {
+    IPAddressDeny = "any";
+    RestrictAddressFamilies = [ "AF_UNIX" ];
+    TimeoutStopSec = 5;
+    UMask = "0077";
+  };
+
+  allow =
+    service: interfaces:
+    lib.concatMapStrings (interface: ''
+      <allow send_destination="${service}" send_interface="${interface}"/>
+    '') interfaces;
+
+  policy = pkgs.writeTextDir "share/dbus-1/system.d/puppetroid-audio-link.conf" ''
+    <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+     "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+    <busconfig>
+      <policy context="default">
+        <deny send_destination="org.bluez"/>
+        <deny send_destination="org.bluealsa"/>
+      </policy>
+      <policy user="root">
+        <allow send_destination="org.bluez"/>
+        <deny send_destination="org.bluealsa"/>
+        ${allow "org.bluealsa" [ "org.bluez.Profile1" ]}
+      </policy>
+      <policy user="${stack}">
+        <allow own="org.bluealsa"/>
+        <allow send_destination="org.bluez"/>
+      </policy>
+      <policy user="${helper}">
+        ${allow "org.bluez" [
+          "org.bluez.Adapter1"
+          "org.bluez.AgentManager1"
+          "org.bluez.Device1"
+          "org.freedesktop.DBus.ObjectManager"
+          "org.freedesktop.DBus.Properties"
+        ]}
+        ${allow "org.bluealsa" [
+          "org.bluealsa.PCM1"
+          "org.freedesktop.DBus.ObjectManager"
+          "org.freedesktop.DBus.Properties"
+        ]}
+      </policy>
+    </busconfig>
+  '';
+
+  others = [
+    "root"
+    "puppetroid"
+  ]
+  ++ cfg.operators
+  ++ lib.mapAttrsToList (_: a: a.user) cfg.adapters;
+in
+{
+  options.puppetroid.audioHelper.package = lib.mkOption {
+    type = lib.types.package;
+    defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.puppetroid-audio";
+    description = ''
+      The helper that carries the audio of a phone's calls between Bluetooth
+      and the owner. A device with `audioLink.enable` runs it.
+    '';
+  };
+
+  config = lib.mkIf (cfg.enable && linked != { }) {
+    assertions = [
+      {
+        assertion = lib.length (lib.attrNames linked) == 1;
+        message = "puppetroid.devices: ${lib.concatStringsSep " and " (lib.attrNames linked)} set audioLink.enable, and the one Bluetooth controller of a host serves one phone.";
+      }
+    ]
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.calls;
+      message = "puppetroid.devices.${name}.audioLink: the audio link carries the audio of calls, so it needs calls = true.";
+    }) linked
+    ++
+      map
+        (user: {
+          assertion = !lib.elem user others;
+          message = "puppetroid.devices.${lib.head (lib.attrNames linked)}.audioLink: ${user} runs a part of the audio link, so no operator and no adapter may be this user.";
+        })
+        [
+          helper
+          stack
+        ];
+
+    users.users = lib.genAttrs [ helper stack ] (name: {
+      isSystemUser = true;
+      group = name;
+    });
+    users.groups = lib.genAttrs [ helper stack ] (_: { });
+
+    hardware.bluetooth = {
+      enable = true;
+      powerOnBoot = false;
+      # bluetoothd takes each entry as a glob, so this one excludes every built-in plugin.
+      disabledPlugins = [ "*" ];
+      settings.General = {
+        Name = audioLink.name;
+        AlwaysPairable = false;
+        Experimental = false;
+      };
+    };
+
+    # The last matching rule wins on the bus, so this file is read after the one that BlueZ ships.
+    services.dbus.packages = lib.mkAfter [ policy ];
+
+    systemd.services = {
+      bluetooth.serviceConfig = {
+        Restart = "on-failure";
+        TimeoutStopSec = 5;
+        WatchdogSec = 10;
+      };
+
+      puppetroid.serviceConfig.ExecStartPost = [
+        "${lib.getExe' pkgs.acl "setfacl"} -m u:${helper}:rw /run/puppetroid/audio.sock"
+      ];
+
+      puppetroid-audio = {
+        description = "puppetroid audio helper";
+        wantedBy = [ "multi-user.target" ];
+        wants = [
+          "bluetooth.service"
+          "puppetroid-bluealsa.service"
+        ];
+        after = [
+          "bluetooth.service"
+          "puppetroid.service"
+        ];
+        startLimitIntervalSec = 0;
+        # A helper that is left running through a deployment starts both again before systemd has read their new units.
+        restartTriggers = [
+          config.hardware.bluetooth.package
+          config.systemd.units."bluetooth.service".unit
+          config.systemd.units."puppetroid-bluealsa.service".unit
+        ];
+        serviceConfig = sandbox // {
+          Type = "notify";
+          ExecStart = "${lib.getExe cfg.audioHelper.package} /run/puppetroid/audio.sock";
+          User = helper;
+          Restart = "always";
+          RestartSec = 1;
+          WatchdogSec = 10;
+        };
+      };
+
+      # systemd starts nothing again that BindsTo= stopped, so the helper pulls BlueALSA in and is bound to nothing.
+      puppetroid-bluealsa = {
+        description = "BlueALSA in the hands-free role for puppetroid";
+        bindsTo = [ "puppetroid-audio.service" ];
+        after = [
+          "bluetooth.service"
+          "puppetroid-audio.service"
+        ];
+        serviceConfig = sandbox // {
+          Type = "dbus";
+          BusName = "org.bluealsa";
+          ExecStart = lib.concatStringsSep " " (
+            [
+              (lib.getExe bluealsa)
+              "--loglevel=warning"
+              "--profile=hfp-hf"
+              "--initial-volume=100"
+            ]
+            ++ lib.optional (!audioLink.wideband) "--codec=-mSBC"
+          );
+          User = stack;
+          Restart = "on-failure";
+          StateDirectory = "bluealsa";
+          RestrictAddressFamilies = [
+            "AF_BLUETOOTH"
+            "AF_UNIX"
+          ];
+        };
+      };
+    };
+
+    system.checks = [
+      (pkgs.runCommand "puppetroid-audio-link-policy"
+        {
+          nativeBuildInputs = [ pkgs.libxml2.bin ];
+        }
+        ''
+          xmllint --noout ${policy}/share/dbus-1/system.d/*.conf
+          for directory in $(xmllint --xpath '/busconfig/includedir/text()' ${
+            config.environment.etc."dbus-1".source
+          }/system.conf); do
+            grep -lrsE '"org\.(bluez|bluealsa)"' "$directory" || true
+          done | sed 's|.*/||' | uniq > found
+          printf '%s\n' bluetooth.conf puppetroid-audio-link.conf > expected
+          diff expected found || {
+            echo "Only BlueZ's bus policy and then puppetroid's may name org.bluez or org.bluealsa."
+            exit 1
+          }
+          touch "$out"
+        ''
+      )
+    ];
+  };
+}

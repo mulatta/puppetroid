@@ -104,6 +104,7 @@ The flake packages the contract:
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
+| `packages.puppetroid-audio`, `packages.bluealsa` | The [helper](#the-audio-of-a-call) of the audio link, which depends on `dbus-fast`, and BlueALSA with the wideband codec. Both are for Linux |
 | `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
@@ -256,7 +257,9 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `cliLeaseTimeout` | The longest time in seconds that the CLI may ask for with one lease, as [`puppetroid run --lease`](#run) does. The default is 600, and the most is 86400. A value below `leaseTimeout` counts as `leaseTimeout`. A lease of the CLI that asks for no time still gets `leaseTimeout`. An operator is trusted with the turn, as with `device.shell`, so the CLI may hold it longer than an adapter. An adapter that sets it in `requires` fails evaluation and parsing |
-| `audioLink` | The user of the helper that carries the audio of the phone's calls, or `null`, the default, for calls without audio. The host defines the user, which is not root, the owner's, an operator's, an adapter's, or another device's helper. It needs `calls`, and Nix evaluation fails without it. An adapter's `requires` cannot set it. See [The audio of a call](#the-audio-of-a-call) |
+| `audioLink.enable` | `true` gives the calls of the phone audio, over Bluetooth to the host. The module then runs BlueZ, BlueALSA and the [helper](#the-audio-of-a-call), and takes over the host's bus policy for both. It needs `calls`, and one device of a host may set it, because one controller serves one phone. Nix evaluation fails otherwise. `false` is the default. An adapter's `requires` cannot set it |
+| `audioLink.name` | The radio name of the host that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
+| `audioLink.wideband` | `true`, the default, lets a call have 16000 samples a second when the phone can. `false` leaves 8000 |
 | `serverIdle` | The seconds that the [uiautomator server](#the-uiautomator-server) keeps running after a [phone op outside a lease](#a-phone-op-outside-a-lease), so that the next such op of any party skips the start. 0, the default, stops it after each op, as for a phone whose accessibility services must stay bound, because Android unbinds them while the server runs. The most is 86400. It belongs to the device, because one server serves every party, so an adapter that sets it in `requires` fails evaluation and parsing |
 | `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, which also bounds a part that [`sms.media`](#sms-ops) reads, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
@@ -2338,16 +2341,24 @@ The audio of a call is in one of three states, which
 | Ended | The call ended, or lost its audio for good | Never |
 
 The other end of the audio link is a helper, a process of its own that
-connects to `/run/puppetroid/audio.sock`. `audioLink` names its user. The
+connects to `/run/puppetroid/audio.sock`. In the owner's config file `audioLink`
+names its user, `puppetroid-audio`. The
 owner compares the peer's uid with that user when the helper connects, and
 closes a connection of any other user, and a second one of the helper. A
 helper that breaks the rules of the frames, or that leaves more than 160000
 bytes of frames unread, loses its connection, which drops the link. A reload
 that names another user or none drops it too.
 [`helper.py`](../src/puppetroid/helper.py) holds the socket and the check, and
-the rest of the owner sees a link that takes and gives frames. No helper is
-built yet. [audio-link.md](audio-link.md) designs it, with the Bluetooth stack
+the rest of the owner sees a link that takes and gives frames.
+[audio-link.md](audio-link.md) describes the helper, with the Bluetooth stack
 behind it and the bond.
+
+The owner and the helper have one more frame, which no adapter sends or gets:
+`tell`, byte 6, with a JSON object of at most 1024 bytes. The helper tells the
+state of the link with it, the two addresses, and the passkey of a pairing. The
+owner tells which link it wants, and answers a passkey.
+[`tell.py`](../src/puppetroid/tell.py) holds each object. The owner wants the link
+down until a later change gives it a reason, so today no call has audio yet.
 
 A link drops when it sends `stop` or closes. The owner then closes the audio
 connection and ends the call through the companion, as `call.end` does. It does
@@ -4221,7 +4232,9 @@ place that says where commands go.
 | `puppetroid-<name>.service` | Runs a chat adapter, an MCP adapter or the call service as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
-| `/run/puppetroid/audio.sock` | Owned by `puppetroid:puppetroid` with mode 0600. For each device with `audioLink`, an `ExecStartPost=` step of the unit adds an ACL entry that gives that user read and write. See [The audio of a call](#the-audio-of-a-call) |
+| `/run/puppetroid/audio.sock` | Owned by `puppetroid:puppetroid` with mode 0600. With `audioLink.enable`, an `ExecStartPost=` step of the unit adds an ACL entry that gives the helper's user read and write. See [The audio of a call](#the-audio-of-a-call) |
+| `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
+| `bluetooth.service` | With `audioLink.enable`, on and not powered at boot, with every plugin excluded, `Restart=on-failure` and a watchdog. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The build fails when another package of the host names either in a bus policy |
 | `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter or of the call service, and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |

@@ -20,7 +20,7 @@ say what the owner does.
 
 ```nix
 imports = [ puppetroid.nixosModules.default puppetroid.nixosModules.calls ];
-puppetroid.devices.phone1.audioLink = "puppetroid-audio";
+puppetroid.devices.phone1.audioLink.enable = true;
 puppetroid.adapters.calls = {
   device = "phone1";
   calls = {
