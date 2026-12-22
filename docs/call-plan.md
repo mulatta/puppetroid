@@ -30,7 +30,8 @@ The audit holds, for each call, its start and end, its duration, the other
 party's number as a keyed hash, the adapter that took it, and how many bytes
 of audio went each way. It never holds the audio.
 
-K0 and K1 are built. Nothing from K2 on is built, and nothing in this plan
+K0 and K1 are built, and K2 is built and deployed with three live checks
+left. Nothing from K3 on is built, and nothing in this plan
 is measured on the phone. The Bluetooth stack is not chosen. The unknowns of the hardware come first,
 so a prototype on an existing stack answers them and is thrown away, and the
 stack of the product is decided from its results in K4.
@@ -350,29 +351,36 @@ address of its own and SCO routed to the host. It does not prove that audio
 flows, which needs a peer. It does not prove how the chip and the access
 point share the radio under load. No phone takes part, and nothing pairs.
 
-- [ ] Depends on: K0.
-- [ ] Builds, in dots: BlueZ's service on the phone's host, with the
-      controller powered, not discoverable and not pairable.
-- [ ] Builds: a unique controller address that survives a reboot, read from
-      a file outside the repository. Whether a device tree property or a
-      management command at boot sets it on NixOS is found out here.
-- [ ] Builds: a device tree overlay that sets `brcm,bt-pcm-int-params` so
-      that SCO goes to the host. The kernel's binding document gives an
-      example value for that. An overlay is preferred to the vendor command,
-      which needs a raw HCI socket and `CAP_NET_ADMIN` at each boot.
-- [ ] Builds: a D-Bus policy that lets only root and one named user call
-      `org.bluez`. Whether an added policy file can close what BlueZ's own
-      file opens, or BlueZ's file has to be replaced, is found out here.
-- [ ] Live, after the operator deploys the host: the controller shows the
-      set address after two reboots.
+- [x] Depends on: K0.
+- [x] Builds, in dots: BlueZ's service on the phone's host, not
+      discoverable and not pairable, with every built-in plugin excluded.
+      The controller stays powered off at boot; whoever pairs in K3 powers
+      it on.
+- [x] Builds: the controller address. The chip comes up with its own
+      public address, which the firmware sets, so no file and no
+      management command at boot is needed. Whether it stays the same
+      across reboots is not yet read.
+- [x] Builds: a device tree overlay that sets `brcm,bt-pcm-int-params` to
+      `01 02 00 01 01`, so that SCO goes to the host, with a build check
+      that every device tree of the host carries it.
+- [x] Builds: a D-Bus policy that lets only root and the owner's user call
+      `org.bluez`. An added policy file read after BlueZ's own closes what
+      BlueZ's file opens, since in dbus-broker the last matching rule wins;
+      a build check holds that order.
+- [x] Live: the deployed host shows the controller, unblocked and powered
+      off, and the overlay's value in the running device tree.
+- [ ] Live: the controller shows the same address after two reboots.
 - [ ] Live: the SCO routing is read back from the chip, if the chip answers
-      such a read. If it does not, K2 says so, and P1 of K3 is the only
-      evidence.
-- [ ] Live: an adapter's user cannot call `org.bluez`, and a process in an
-      adapter's unit cannot create a Bluetooth socket.
-- [ ] Live: the phone still reaches the network through the access point,
-      and the owner still reaches the phone over USB.
-- [ ] Measure: none. K3 measures.
+      such a read. It needs a raw HCI socket, so root. If the chip does not
+      answer, K2 says so, and P1 of K3 is the only evidence.
+- [x] Live: a user that is neither root nor the owner's gets `Access denied`
+      for any call to `org.bluez`, and the adapters' units allow only
+      `AF_INET`, `AF_INET6` and `AF_UNIX`, so they cannot create a Bluetooth
+      socket.
+- [ ] Live: with the controller powered, the phone still reaches the
+      network through the access point, and the owner still reaches the
+      phone over USB.
+- [x] Measure: none. K3 measures.
 
 If the onboard chip takes no address or no routing, K2 is done again for a
 USB dongle, and the rest of the plan uses the dongle.
