@@ -78,6 +78,7 @@ class Linked(OwnerSocket):
 
     async def talking(self) -> tuple[Connection, Phone, FakeLink, CallAudio]:
         phone = await self.up()
+        phone.send(type="calls", calls=[])
         link = await self.sounding()
         agent = await self.agent()
         await self.active(agent, phone)
@@ -541,6 +542,109 @@ class Second(Linked):
         await self.picked_up(agent, phone)
         link.drop()
         await self.ended_once(phone)
+
+
+class Unseen(Linked):
+    def setUp(self):
+        self.enterContext(mock.patch.object(companion, "CALL_GRACE", 0.4))
+
+    async def cut(self, phone: Phone) -> None:
+        phone.close()
+        await self.logged("companion link closed")
+
+    async def silent(self, link: FakeLink) -> None:
+        self.assertEqual(await link.exchange(b"\x55\x55"), bytes(2))
+
+    async def test_no_audio_passes_until_a_new_link_said_whose_call_is_active(self):
+        agent, phone, link, audio = await self.talking()
+        await self.cut(phone)
+        await audio.play(b"\x22\x22")
+        await audio.mark("waits")
+        await asyncio.sleep(0.05)
+        await self.silent(link)
+        phone = await self.up()
+        await self.silent(link)
+        self.listed(phone, "active", answered=True)
+        phone.call("c8", "ringing", NUMBER)
+        await self.event(agent)
+        self.assertEqual(await link.exchange(b"\x02\x00"), b"\x22\x22")
+        self.assertEqual(
+            await self.frames(audio, 2), [Audio(b"\x02\x00"), Mark("waits")]
+        )
+        await asyncio.sleep(0.5)
+        await link.exchange(b"\x03\x00")
+        self.assertEqual(await self.frames(audio, 1), [Audio(b"\x03\x00")])
+        await self.quiet(phone)
+
+    async def second_call_in_a_break(self, **said: dict[str, bool]) -> None:
+        agent, phone, link, audio = await self.talking()
+        await self.cut(phone)
+        phone = await self.up()
+        call = {"state": "active", "number": NUMBER}
+        both = [{"call": id} | call | more for id, more in said.items()]
+        phone.send(type="calls", calls=both)
+        self.assertEqual(await self.event(agent), calls.Active("c8"))
+        await self.silent(link)
+        phone.call("c8", "ended", NUMBER, cause="remote", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c8", "remote"))
+        await link.exchange(b"\x02\x00")
+        self.assertEqual(await self.frames(audio, 1), [Audio(b"\x02\x00")])
+
+    async def test_a_person_picked_up_a_second_call_in_a_break(self):
+        await self.second_call_in_a_break(c7={"answered": True}, c8={"answered": False})
+
+    async def test_the_audio_link_has_its_time_again_after_a_break(self):
+        self.enterContext(mock.patch.object(audio_module, "WAIT", 0.2))
+        self.enterContext(mock.patch.object(companion, "CALL_GRACE", 9))
+        _, phone, _, _ = await self.talking()
+        await self.cut(phone)
+        await asyncio.sleep(0.4)
+        phone = await self.up()
+        self.listed(phone, "active", answered=True)
+        await self.quiet(phone)
+        await self.ended_once(phone)
+
+    async def away(self, agent: Connection, phone: Phone, audio: CallAudio) -> Phone:
+        await self.cut(phone)
+        await asyncio.sleep(0.2)
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("busy"))
+        await self.gone(audio)
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("no_audio_link"))
+        phone = await self.up()
+        await self.quiet(phone)
+        return phone
+
+    async def test_a_link_that_stays_away_closes_the_audio_and_ends_the_call(self):
+        agent, phone, _, audio = await self.talking()
+        phone = await self.away(agent, phone, audio)
+        self.listed(phone, "active", answered=True)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "link"))
+
+    async def lost_answer(self) -> tuple[Connection, Phone]:
+        phone = await self.up()
+        await self.sounding()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        phone.call("c7", "ringing", NUMBER)
+        await self.event(agent)
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        await self.asked(phone, "answer", "c7")
+        phone = await self.away(agent, phone, await self.opened(agent))
+        self.assertEqual(await answering, calls.Unknown())
+        return agent, phone
+
+    async def test_an_answer_that_a_lost_link_took_along_ends_with_its_audio(self):
+        _, phone = await self.lost_answer()
+        self.listed(phone, "active", answered=True)
+        await self.ended_once(phone)
+
+    async def test_a_link_that_stays_away_ends_no_call_of_a_person(self):
+        agent, phone = await self.lost_answer()
+        self.listed(phone, "active", answered=False)
+        self.assertEqual(await self.event(agent), calls.Active("c7"))
+        await self.quiet(phone)
 
 
 class Again(Linked):

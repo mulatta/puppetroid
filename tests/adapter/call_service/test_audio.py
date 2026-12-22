@@ -7,7 +7,7 @@ from unittest import mock
 from aiohttp import ClientWebSocketResponse, WSServerHandshakeError
 from bench import NUMBER, RATE, WAIT, Phone, Service
 
-from puppetroid import audio
+from puppetroid import audio, companion
 from puppetroid.adapter.call_service import desk, talk
 
 TONE = b"\x11\x22" * RATE
@@ -250,6 +250,38 @@ class Leave(Service):
         self.assertEqual(await self.told(ws), {"type": "ended", "why": "owner"})
         self.assertEqual(await self.told(ws), (1000, "ended"))
         await self.settle(phone, "end")
+
+
+class Unseen(Service):
+    reopen_s = 5
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(companion, "CALL_GRACE", 0.4))
+        self.enterContext(mock.patch.object(talk, "OVER_S", 0.1))
+
+    async def test_a_short_break_of_the_phones_link_leaves_the_websocket_open(self):
+        phone, events, link, ws = await self.conversing()
+        phone.close()
+        await ws.send_bytes(b"\x22\x22")
+        phone = await self.up()
+        self.listed(phone, "active", answered=True)
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\x02\x00") != b"\x22\x22":
+                await asyncio.sleep(0.005)
+        self.assertEqual(await self.told(ws), b"\x02\x00")
+        await asyncio.sleep(0.5)
+        await self.quiet(phone)
+        await ws.send_str('{"type": "end"}')
+        await self.ends(phone, events, "client")
+
+    async def test_a_client_learns_that_the_phones_link_stays_away(self):
+        phone, events, _, ws = await self.conversing()
+        phone.close()
+        self.assertEqual(await self.closing(ws), (4003, "audio_lost"))
+        phone = await self.up()
+        phone.call("c7", "ended", NUMBER, cause="link", ms=900)
+        phone.send(type="calls", calls=[])
+        self.assertEqual((await events.until("ended"))["why"], "link")
 
 
 class Limits(Service):

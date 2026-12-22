@@ -32,6 +32,7 @@ REPLY_TIMEOUT = 30
 SEND_TIMEOUT = 180
 RETRY = 5
 END_AGAIN = 5
+CALL_GRACE = 30
 LIMIT = 500
 OUTCOMES = ("executed", "failed")
 SEND_OUTCOMES = (*OUTCOMES, "unknown")
@@ -382,6 +383,7 @@ class Companion:
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
         self.line: Line | None = None
+        self.unlisted: asyncio.TimerHandle | None = None
         self.tasks: set[asyncio.Task[Any]] = set()
         self.keys: dict[str, dict[str, str]] = {}
         self.removed: set[str] = set()
@@ -451,6 +453,7 @@ class Companion:
             if self.link is mine:
                 self.link = Down()
             if isinstance(mine, Up):
+                self._lose_the_list()
                 for future in mine.replies.values():
                     if not future.done():
                         future.set_result(None)
@@ -577,6 +580,10 @@ class Companion:
                     lost = call.audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
+                if self.unlisted is not None:
+                    self.unlisted.cancel()
+                    self.unlisted = None
+                self._share_line()
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -610,8 +617,30 @@ class Companion:
 
     def _share_line(self) -> None:
         if self.line is not None:
-            live = self.calls.values()
-            self.line.pause(any(c.state == "active" and c.unanswered for c in live))
+            self.line.pause(
+                self.unlisted is not None
+                or any(
+                    c.state == "active" and c.unanswered for c in self.calls.values()
+                )
+            )
+
+    def _lose_the_list(self) -> None:
+        if self.unlisted is None:
+            loop = asyncio.get_running_loop()
+            self.unlisted = loop.call_later(CALL_GRACE, self._close_audio)
+            self._share_line()
+
+    def _close_audio(self) -> None:
+        if self.line is None:
+            return
+        for id, call in self.calls.items():
+            ours = call.holder is not None or call.answered
+            if ours and call.audio.lost is None:
+                self.log(
+                    f"{self.name}: closed the audio of call {id}: "
+                    f"no companion link for {CALL_GRACE} s"
+                )
+                self.line.lose(call.audio, "link")
 
     def _begin_audio(self, id: str, call: Call) -> None:
         if (

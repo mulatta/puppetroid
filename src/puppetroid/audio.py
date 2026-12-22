@@ -13,7 +13,7 @@ MAX_UNSENT = 60
 MAX_MARKS = 1000
 
 type Refusal = Literal["busy", "no_audio_link"]
-type Cause = Literal["audio_link", "unattended"]
+type Cause = Literal["audio_link", "unattended", "link"]
 type HangUp = Callable[[Cause, str], None]
 
 
@@ -265,6 +265,10 @@ class Line:
             self.live = None
         call.finish()
 
+    def lose(self, call: CallAudio, cause: Cause) -> None:
+        call.lost = cause
+        self.finished(call)
+
     def _left(self, call: CallAudio) -> None:
         live = self.live
         if live is not None and live.call is call:
@@ -278,8 +282,7 @@ class Line:
     def _lose(self, cause: Cause, why: str) -> None:
         live = self.live
         if live is not None:
-            live.call.lost = cause
-            self.finished(live.call)
+            self.lose(live.call, cause)
             live.hang_up(cause, why)
 
     def open(self, call: CallAudio, allowed: Callable[[], bool]) -> Talk | Refusal:

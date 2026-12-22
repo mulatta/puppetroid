@@ -158,6 +158,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
                 streams[name],
             )
 
+    async def test_the_owner_waits_as_long_as_the_companion_keeps_a_call(self):
+        self.assertEqual(companion.CALL_GRACE, CONTRACT["call_grace"])
+
     async def test_the_owner_keeps_the_heartbeat_of_the_contract(self):
         heartbeat = CONTRACT["heartbeat"]
         self.assertEqual(
