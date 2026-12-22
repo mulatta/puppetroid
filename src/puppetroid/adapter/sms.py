@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any, Literal, get_args
 
-from . import Connection
+from . import Connection, Refused
 
 type Table = Literal["sms", "mms"]
 type Kind = Literal["inbox", "sent"]
@@ -11,6 +11,7 @@ type Reason = Literal[
 ]
 
 MAX_ROWS = 1000
+NOT_CONNECTED = "not_connected"
 
 
 @dataclass(frozen=True)
@@ -107,15 +108,25 @@ async def new_row(connection: Connection) -> tuple[Table, int]:
             return _one_of(event["table"], Table, "table"), event["id"]
 
 
+async def next_rows(connection: Connection, after: Cursor) -> Batch:
+    while True:
+        try:
+            batch = await read(connection, after)
+        except Refused as e:
+            if e.reason != NOT_CONNECTED:
+                raise
+        else:
+            if batch.rows:
+                return batch
+        await new_row(connection)
+
+
 async def follow(connection: Connection, after: Cursor) -> AsyncIterator[Batch]:
     await subscribe(connection)
     while True:
-        batch = await read(connection, after)
-        if batch.rows:
-            yield batch
-            after = batch.cursor
-        else:
-            await new_row(connection)
+        batch = await next_rows(connection, after)
+        yield batch
+        after = batch.cursor
 
 
 async def send(

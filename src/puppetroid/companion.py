@@ -73,6 +73,10 @@ class Unanswered(Exception):
     pass
 
 
+class Unlinked(Unanswered):
+    pass
+
+
 @dataclass(frozen=True)
 class Down:
     pass
@@ -660,9 +664,11 @@ class Companion:
     async def read_sms(self, after: Mapping[str, int], limit: int) -> list[Message]:
         link = self.link
         if not isinstance(link, Up):
-            raise Unanswered("the companion link is down")
+            raise Unlinked("the companion link is down")
         request = {"type": "read", "after": dict(after), "limit": limit}
         answer = await _ask(link, request, "rows", REPLY_TIMEOUT)
+        if answer is None and self.link is not link:
+            raise Unlinked("the companion link closed before the answer")
         if answer is None:
             raise Unanswered(f"the companion did not answer within {REPLY_TIMEOUT} s")
         if "error" in answer:

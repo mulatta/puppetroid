@@ -72,7 +72,7 @@ class FakeOwner:
                 self.requests.append({"op": request["op"]} | request["args"])
                 result = self.answer(request)
             if "error" in result:
-                response = {"id": request["id"], "ok": False, "error": result["error"]}
+                response = {"id": request["id"], "ok": False} | result
             else:
                 response = {"id": request["id"], "ok": True, "result": result}
             writer.write(json.dumps(response).encode() + b"\n")
@@ -175,6 +175,15 @@ class Follow(Library):
                 ("sms.read", {"sms": 7, "mms": 0}),
             ],
         )
+
+    async def test_it_raises_a_refusal_that_a_new_link_does_not_lift(self):
+        _, connection = await self.connected(
+            lambda request: (
+                {} if request["op"] == "sms.subscribe" else {"error": "could not read"}
+            )
+        )
+        with self.assertRaises(Refused):
+            await asyncio.wait_for(anext(follow(connection, Cursor())), WAIT)
 
 
 class Send(Library):

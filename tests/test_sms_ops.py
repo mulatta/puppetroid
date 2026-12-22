@@ -9,12 +9,14 @@ from typing import Any
 from unittest import mock
 
 from credentials import credentials
-from fakecompanion import Adapter, FakeCompanion, Phone, Users
+from fakecompanion import WAIT, Adapter, FakeCompanion, Phone, Users
 from fakeserver import FakeServer
 from recorded import Recorded
 
 from puppetroid import companion
 from puppetroid import socket as socket_module
+from puppetroid.adapter import connect
+from puppetroid.adapter.sms import Cursor, follow
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -146,14 +148,16 @@ class Read(OwnerSocket):
         self.enterContext(mock.patch.object(companion, "REPLY_TIMEOUT", 0.1))
         texts = await self.adapter()
         phone = await self.up()
-        response = await texts.request("sms.read", after=EVERYTHING)
-        self.assertFalse(response["ok"])
+        self.assertEqual(
+            await texts.request("sms.read", after=EVERYTHING),
+            {"ok": False, "error": "the companion did not answer within 0.1 s"},
+        )
         await self.asked(phone, "read")
 
     async def test_a_read_while_the_link_is_down_is_refused(self):
         texts = await self.adapter()
         response = await texts.request("sms.read", after=EVERYTHING)
-        self.assertFalse(response["ok"])
+        self.assertEqual(response["reason"], "not_connected")
 
     async def test_a_link_that_breaks_during_a_read_refuses_it(self):
         texts = await self.adapter()
@@ -161,7 +165,32 @@ class Read(OwnerSocket):
         reading = asyncio.create_task(texts.request("sms.read", after=EVERYTHING))
         await self.asked(phone, "read")
         phone.close()
-        self.assertFalse((await reading)["ok"])
+        self.assertEqual(
+            await reading,
+            {
+                "ok": False,
+                "error": "the companion link closed before the answer",
+                "reason": "not_connected",
+            },
+        )
+
+    async def test_a_follower_goes_on_after_a_link_that_closed_during_its_read(self):
+        phone = await self.up()
+        self.users.connect_as("texts")
+        connection = await connect("texts", self.socket)
+        self.addAsyncCleanup(connection.close)
+        batches = follow(connection, Cursor(sms=6))
+        following = asyncio.ensure_future(anext(batches))
+        self.addCleanup(following.cancel)
+        await self.asked(phone, "read")
+        phone.close()
+        phone = await self.up()
+        phone.send(type="row", table="sms", id=7)
+        request = await self.asked(phone, "read")
+        self.assertEqual(request["after"], {"sms": 6, "mms": 0})
+        phone.send(type="rows", id=request["id"], rows=[ROW])
+        batch = await asyncio.wait_for(following, WAIT)
+        self.assertEqual([row.body for row in batch.rows], ["안녕"])
 
     async def test_ids_and_limits_out_of_range_are_refused(self):
         texts = await self.adapter()

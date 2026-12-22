@@ -893,7 +893,9 @@ and does these things:
 
 The socket takes one JSON object per line in each direction. A request is
 `{"id", "op", "args"}`, and a response is `{"id", "ok", "result"}` or
-`{"id", "ok": false, "error"}`. A request may also carry `ref`, a string of 1
+`{"id", "ok": false, "error"}`. An error that a caller handles by itself also
+has `reason`, a fixed code, and `puppetroid.adapter.Refused` carries it. The
+one such code is `not_connected`, of [`sms.read`](#sms-ops). A request may also carry `ref`, a string of 1
 to 128 characters that the owner does not read and copies into the request's
 [audit record](#the-audit). A caller puts there the ID of the item in its own
 store that the request concerns, such as `outbox:57`. Any other `ref` is an
@@ -1755,7 +1757,7 @@ nothing is sent.
 
 | Op | Arguments | Result |
 | --- | --- | --- |
-| `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down, when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
+| `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down or closes before the answer, with the `reason` `not_connected`. An error without a `reason` when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
 | `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row, and one for each table that has a row each time the link comes up |
 | `sms.send` | `address`, `text`. Neither is empty | `outcome`, see below |
 
@@ -1824,8 +1826,11 @@ the ops.
 returns a `Batch` of typed `Row`s with the `Cursor` past them, the pair of ids
 to store with the rows. `follow` subscribes, reads from a cursor, and reads
 again after each `row` event, so it yields every row once in the order of the
-reads. It takes the events of its connection, so it needs a connection that
-subscribes to nothing else. `send` returns `Executed`, `Failed`, or `Unknown`.
+reads. A read that is refused with `not_connected` waits for the `row` event
+of the next link and starts from the same cursor, and any other refusal is
+raised. `next_rows` is one such step, for an adapter that keeps the cursor in
+its own store. Both take the events of the connection, so it subscribes to
+nothing else. `send` returns `Executed`, `Failed`, or `Unknown`.
 The module imports nothing of a chat, so an adapter that only reads a
 verification code uses it alone.
 

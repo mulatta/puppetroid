@@ -59,6 +59,7 @@ class FakeOwner:
         self.answers_reads = True
         self.rows: list[Message] = []
         self.sms_reads: list[Message] = []
+        self.unlinked = False
         self.sends: list[Message] = []
         self.send_answers: list[Message | None] = []
         self._server: asyncio.Server | None = None
@@ -102,6 +103,13 @@ class FakeOwner:
         self.rows.append(row)
         for writer in self._texters:
             _send(writer, {"event": "row", "table": row["table"], "id": row["id"]})
+
+    def link(self) -> None:
+        self.unlinked = False
+        for table in {row["table"] for row in self.rows}:
+            newest = max(row["id"] for row in self.rows if row["table"] == table)
+            for writer in self._texters:
+                _send(writer, {"event": "row", "table": table, "id": newest})
 
     def tell(self, event: Message) -> None:
         for writer in self._subscribers:
@@ -204,6 +212,9 @@ class FakeOwner:
             case "sms.read":
                 after = args["after"]
                 self.sms_reads.append(after)
+                if self.unlinked:
+                    _refuse(writer, request, "no link", "not_connected")
+                    return
                 rows = [row for row in self.rows if row["id"] > after[row["table"]]]
                 _answer(writer, request, {"rows": rows[: args["limit"]]})
             case "sms.send":
@@ -228,8 +239,14 @@ def _answer(writer: asyncio.StreamWriter, request: Message, result: Message) -> 
     _send(writer, {"id": request["id"], "ok": True, "result": result})
 
 
-def _refuse(writer: asyncio.StreamWriter, request: Message, error: str) -> None:
-    _send(writer, {"id": request["id"], "ok": False, "error": error})
+def _refuse(
+    writer: asyncio.StreamWriter,
+    request: Message,
+    error: str,
+    reason: str | None = None,
+) -> None:
+    named = {} if reason is None else {"reason": reason}
+    _send(writer, {"id": request["id"], "ok": False, "error": error} | named)
 
 
 def parse(event: Mapping[str, object]) -> Parsed | ParseFailure:

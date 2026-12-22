@@ -267,6 +267,21 @@ class Arrival(SmsCase):
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual((said["message_id"], said["text"]), ("sms:2", "invented new"))
 
+    async def test_a_read_that_meets_a_closed_link_goes_on_with_the_next_link(self):
+        self.owner.rows.append(row("sms", 1, "010-0000-0001"))
+        self.allow(FIRST)
+        await self.start()
+        await self.events(1)
+        self.owner.sms_reads.clear()
+        self.owner.unlinked = True
+        self.owner.add_row(row("sms", 2, "010-0000-0001"))
+        async with asyncio.timeout(WAIT):
+            while not self.owner.sms_reads:
+                await asyncio.sleep(0.01)
+        self.owner.link()
+        self.assertEqual([e["message_id"] for e in await self.events(1)], ["sms:2"])
+        self.assertEqual(self.owner.ops.count("hello"), 1)
+
     async def test_a_restart_resumes_after_the_last_stored_row(self):
         self.owner.rows += [row("sms", 1, "010-0000-0001"), row("mms", 1, FIRST)]
         self.allow(FIRST)

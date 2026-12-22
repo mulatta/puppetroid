@@ -225,7 +225,8 @@ class Adapter:
         try:
             return {"ok": True, "result": await self.connection.call(op, **args)}
         except Refused as e:
-            return {"ok": False, "error": str(e)}
+            named = {} if e.reason is None else {"reason": e.reason}
+            return {"ok": False, "error": str(e)} | named
 
     async def call(self, op: str, **args: Any) -> Any:
         response = await asyncio.wait_for(self.request(op, **args), WAIT)

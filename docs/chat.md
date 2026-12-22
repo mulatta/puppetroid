@@ -228,7 +228,8 @@ its own table and committed with the messages. On the first start the
 channel reads the store from the beginning, so the store keeps everything
 the phone kept; after that it reads from the cursor whenever the owner
 tells it of a new row, and after a restart it neither loses nor repeats a
-row. A row without an address is counted as `no_chat_id`.
+row. A read that the phone's link does not answer because it closed waits for
+the event that the next link brings, on the same owner connection. A row without an address is counted as `no_chat_id`.
 
 A chat of one number can take a client's reply as soon as it is allowed and
 has a client, also before the number ever wrote:

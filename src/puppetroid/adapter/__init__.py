@@ -17,7 +17,9 @@ type Message = dict[str, Any]
 
 
 class Refused(Exception):
-    pass
+    def __init__(self, error: str, reason: str | None = None):
+        super().__init__(error)
+        self.reason = reason
 
 
 class UnknownProtocol(Exception):
@@ -105,7 +107,7 @@ class Connection:
         finally:
             del self._responses[id]
         if not response["ok"]:
-            raise Refused(response["error"])
+            raise Refused(response["error"], response.get("reason"))
         return response["result"]
 
     async def media(self, session: str, seq: int, media: Message) -> bytes:

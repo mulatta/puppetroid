@@ -24,7 +24,15 @@ from .audit import (
     Scope,
     summary,
 )
-from .companion import MAX_LINE, Companion, Message, Unanswered, encode
+from .companion import (
+    MAX_LINE,
+    NOT_CONNECTED,
+    Companion,
+    Message,
+    Unanswered,
+    Unlinked,
+    encode,
+)
 from .config import DAY, Claim, ConfigError, only_device
 from .contract import OWNER
 from .model import Finding, Reason
@@ -108,6 +116,10 @@ WRITES = frozenset(
 
 
 class RequestError(Exception):
+    pass
+
+
+class NotConnected(RequestError):
     pass
 
 
@@ -348,6 +360,9 @@ class Connection:
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
             result = await op(self, args)
+        except NotConnected as e:
+            refused = {"id": id, "ok": False, "error": str(e)}
+            return refused | {"reason": NOT_CONNECTED["reason"]}
         except (RequestError, LeaseError, CommandFailed, OSError) as e:
             return {"id": id, "ok": False, "error": str(e)}
         return {"id": id, "ok": True, "result": result}
@@ -673,6 +688,8 @@ async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
         raise RequestError(f"limit is not between 1 and {MAX_ROWS}")
     try:
         return {"rows": await companion.read_sms(ids, limit)}
+    except Unlinked as e:
+        raise NotConnected(str(e)) from None
     except Unanswered as e:
         raise RequestError(str(e)) from None
 

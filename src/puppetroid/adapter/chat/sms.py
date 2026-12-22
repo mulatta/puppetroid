@@ -139,9 +139,7 @@ class SmsChannel:
                     yield Open(self._lost)
                     while True:
                         after = cursor(store)
-                        read = await sms.read(connection, after)
-                        if not read.rows:
-                            await sms.new_row(connection)
+                        read = await sms.next_rows(connection, after)
                         for batch in self._batches(read.rows, after):
                             yield batch
                 except (ConnectionError, Refused) as e:
