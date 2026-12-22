@@ -7,6 +7,7 @@ import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
 import java.io.File;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -52,12 +53,19 @@ final class Store {
         }
     }
 
-    synchronized void connect(Context context, String token, String address) {
+    synchronized void connect(Context context, Intent intent, Runnable closed) {
+        String token = intent.getStringExtra("token");
+        String address = intent.getStringExtra("address");
+        if (token == null || address == null) {
+            Log.w(Link.TAG, "started without token or address");
+            closed.run();
+            return;
+        }
         this.context = context;
         if (link != null) {
             link.close();
         }
-        link = new Link(this, token, address);
+        link = new Link(this, token, address, closed);
         link.start();
     }
 

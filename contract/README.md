@@ -9,7 +9,7 @@ one side fails a test until the other side and the file agree again.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `companion.json` | the companion link: the broadcast that wakes the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
+| `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
@@ -17,9 +17,10 @@ one side fails a test until the other side and the file agree again.
 
 ## companion.json
 
-`broadcast` is the `am broadcast` the owner runs: the receiver and the string
-extras. The token and the name in the address are placeholders. The owner
-makes both anew for each link, and the address is always `localabstract`.
+`start` is how the owner starts the companion: `commands` holds the component
+of each `am` command, and `extras` the string extras that both take. The token
+and the name in the address are placeholders. The owner makes both anew for
+each link, and the address is always `localabstract`.
 
 `max_line` is the longest line in bytes, without its newline, that either side
 reads. A longer line closes the link.

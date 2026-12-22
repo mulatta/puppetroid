@@ -129,7 +129,7 @@ treats it. An item is added here when it is found.
   that connection, and it hides the socket. The socket's name is
   `puppetroid-` and 128 random bits, new for each link, and the owner removes
   the reverse as soon as the companion connected. The token and the name
-  reach the companion in a broadcast to a receiver that requires
+  reach the companion through a receiver or a service that requires
   `android.permission.DUMP`, which the adb shell holds and apps cannot get.
   An app cannot list the abstract sockets in `/proc/net/unix` or read the
   arguments of another process, which the `uiautomator` check shows on the

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 CONTRACT = json.loads(Path(sys.argv[1]).read_text())
-RECEIVER = CONTRACT["broadcast"]["receiver"]
+RECEIVER = CONTRACT["start"]["commands"]["broadcast"]
 TEST_APP = "puppetroid.testapp"
 TITLE = "퍼펫로이드 시험"
 TEXT = "안녕하세요, 답장해 주세요"
@@ -221,7 +221,7 @@ class Host:
         return Peer(conn)
 
     def broadcast(self, token: str) -> None:
-        extras = CONTRACT["broadcast"]["extras"] | {
+        extras = CONTRACT["start"]["extras"] | {
             "token": token,
             "address": self.address,
         }

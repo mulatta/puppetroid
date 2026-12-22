@@ -216,9 +216,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         panel=read_panel(phone) if desired.panel else None,
         dnd=read_dnd(phone) if desired.dnd else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
-        listeners=read_listeners(phone)
-        if desired.notifications or desired.lock_on_unplug
-        else frozenset(),
+        listeners=read_listeners(phone) if desired.listener else frozenset(),
         admin_active=read_admin(phone),
         dialers=read_dialers(phone)
         if desired.calls or COMPANION in apps

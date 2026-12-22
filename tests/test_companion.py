@@ -102,6 +102,34 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         return messenger, phone
 
 
+class Start(OwnerSocket):
+    async def started(self, **phone: object) -> companion.Start:
+        self.owner.on_devices({})
+        config = {"version": 1, "devices": {"phone": phone}, "adapters": {}}
+        self.config.write_text(json.dumps(config))
+        self.owner.load()
+        self.companion.starts.clear()
+        self.owner.on_devices({SERIAL: "device"})
+        await self.up()
+        return self.companion.starts[-1]
+
+    async def test_a_phone_without_the_listener_starts_the_service(self):
+        await self.up()
+        for phone in ({"sms": True}, {"calls": True}):
+            with self.subTest(phone):
+                self.assertEqual(await self.started(**phone), companion.SERVICE)
+
+    async def test_a_phone_with_the_listener_gets_the_broadcast(self):
+        await self.up()
+        for phone in (
+            {"notifications": [MSG]},
+            {"notifications": [MSG], "sms": True, "calls": True},
+            {"sms": True, "lockOnUnplug": True},
+        ):
+            with self.subTest(phone):
+                self.assertEqual(await self.started(**phone), companion.BROADCAST)
+
+
 class Link(OwnerSocket):
     async def test_a_wrong_token_closes_the_link(self):
         phone = await self.companion.phone()

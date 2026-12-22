@@ -34,14 +34,16 @@ final class Link {
     final String token;
     private final Store store;
     private final String address;
+    private final Runnable closed;
     private final LinkedBlockingQueue<Outgoing> outbox = new LinkedBlockingQueue<>();
     private volatile State state = State.CONNECTING;
     private LocalSocket socket;
 
-    Link(Store store, String token, String address) {
+    Link(Store store, String token, String address, Runnable closed) {
         this.store = store;
         this.token = token;
         this.address = address;
+        this.closed = closed;
     }
 
     void start() {
@@ -86,6 +88,7 @@ final class Link {
             quietly(current::shutdownOutput);
             quietly(current::close);
         }
+        closed.run();
     }
 
     private static void quietly(Step step) {

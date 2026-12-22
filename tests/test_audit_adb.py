@@ -197,6 +197,11 @@ class Wakes(FakeAdb):
 
 class Link(unittest.IsolatedAsyncioTestCase):
     async def test_the_token_and_the_address_of_a_link_reach_neither_sink(self):
+        for start in (companion.BROADCAST, companion.SERVICE):
+            with self.subTest(start.command):
+                await self.opened(start)
+
+    async def opened(self, start: companion.Start) -> None:
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"RUNTIME_DIRECTORY": runtime}))
         self.enterContext(
@@ -213,7 +218,7 @@ class Link(unittest.IsolatedAsyncioTestCase):
         recorded = Recorded()
         written = recorded.to_real_sinks(self)
         with recorded.under():
-            accepted = await companion.open_companion("phone", TOKEN)
+            accepted = await companion.open_companion("phone", TOKEN, start)
         accepted.close()
         commands = [r["argv"] for r in recorded.records("adb")]
         self.assertEqual(
@@ -225,7 +230,7 @@ class Link(unittest.IsolatedAsyncioTestCase):
         self.assertIn(hidden, commands[2])
         self.assertEqual(commands[3], ["reverse", "--remove", hidden])
         data = written()
-        self.assertIn(b"broadcast", data)
+        self.assertIn(start.command.encode(), data)
         for value in (TOKEN, SECRET, SECRET[:8], SERIAL):
             self.assertNotIn(value.encode(), data)
 

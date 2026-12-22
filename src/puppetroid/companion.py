@@ -19,7 +19,6 @@ from .peer import AdapterUser, label
 from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
-RECEIVER = f"{COMPANION}/.TokenReceiver"
 NAME = "puppetroid-"
 VERSION = 6
 MAX_LINE = 262144
@@ -48,7 +47,17 @@ IMAGES = (
     (b"GIF89a", "image/gif"),
 )
 
-type Opener = Callable[[str, str], Awaitable[socket.socket]]
+
+@dataclass(frozen=True)
+class Start:
+    command: str
+    component: str
+
+
+BROADCAST = Start("broadcast", f"{COMPANION}/.TokenReceiver")
+SERVICE = Start("start-foreground-service", f"{COMPANION}/.LinkService")
+
+type Opener = Callable[[str, str, Start], Awaitable[socket.socket]]
 type Message = dict[str, Any]
 type Outcome = dict[str, str]
 type Where = Literal["owner", "phone"]
@@ -320,6 +329,7 @@ class Companion:
         self.log = log
         self.audit = audit
         self.link: Link = Down()
+        self.listened = False
         self.feed = Feed(changed=changed)
         self.texters: AbstractSet[str] = frozenset()
         self.watchers: dict[str, set[asyncio.Queue[Message]]] = {}
@@ -350,9 +360,10 @@ class Companion:
     async def _connect(self, open: Opener) -> None:
         token = secrets.token_urlsafe(32)
         self.link = Starting(token)
+        start = BROADCAST if self.listened else SERVICE
         writer: asyncio.StreamWriter | None = None
         try:
-            sock = await asyncio.wait_for(open(self.name, token), START_TIMEOUT)
+            sock = await asyncio.wait_for(open(self.name, token, start), START_TIMEOUT)
             reader, writer = await asyncio.open_connection(sock=sock, limit=MAX_LINE)
             hello = await asyncio.wait_for(read_message(reader), START_TIMEOUT)
             if hello is None:
@@ -710,7 +721,7 @@ async def _ask(
     return message if message is not None and message["type"] == answer else None
 
 
-async def open_companion(name: str, token: str) -> socket.socket:
+async def open_companion(name: str, token: str, start: Start) -> socket.socket:
     phone = await asyncio.to_thread(connect, name)
     if isinstance(phone, Finding):
         raise LinkError(f"the phone is not ready: {phone.reason}")
@@ -729,9 +740,9 @@ async def open_companion(name: str, token: str) -> socket.socket:
             await asyncio.to_thread(
                 phone.shell_stdin,
                 "am",
-                "broadcast",
+                start.command,
                 "-n",
-                RECEIVER,
+                start.component,
                 "--es",
                 "token",
                 token,

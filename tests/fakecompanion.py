@@ -10,6 +10,7 @@ from typing import Any
 
 from puppetroid import adapter
 from puppetroid.adapter import Connection, Refused
+from puppetroid.companion import Start
 from puppetroid.stream import PIECE
 
 WAIT = 2
@@ -159,8 +160,10 @@ class FakeCompanion:
     def __init__(self) -> None:
         self.phones: asyncio.Queue[Phone] = asyncio.Queue()
         self.writers: list[asyncio.StreamWriter] = []
+        self.starts: list[Start] = []
 
-    async def open(self, device: str, token: str) -> socket.socket:
+    async def open(self, device: str, token: str, start: Start) -> socket.socket:
+        self.starts.append(start)
         ours, theirs = socket.socketpair()
         reader, writer = await asyncio.open_connection(sock=theirs)
         self.writers.append(writer)

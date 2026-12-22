@@ -99,6 +99,10 @@ class Desired:
     calls: bool = False
     screen: bool = False
 
+    @property
+    def listener(self) -> bool:
+        return bool(self.notifications) or self.lock_on_unplug
+
 
 @dataclass(frozen=True)
 class Observed:
@@ -462,9 +466,7 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
         elif current != mode:
             actions.append(SetAppOp(package, scope, op, mode, current))
     companion_actions: list[Action] = []
-    if (desired.notifications or desired.lock_on_unplug) and (
-        LISTENER not in observed.listeners
-    ):
+    if desired.listener and LISTENER not in observed.listeners:
         companion_actions.append(AllowListener(LISTENER))
     if desired.lock_on_unplug and not observed.admin_active:
         companion_actions.append(ActivateAdmin())

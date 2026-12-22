@@ -1896,12 +1896,17 @@ role for the [call ops](#call-ops).
 
 `adb reverse` connects the companion to the owner. For each link the owner
 creates a token and a name, runs `adb reverse localabstract:<name> ...`, and
-sends
-`am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
-Each broadcast drops the companion's current link and connects once. The
-companion never reconnects on its own, so the owner sends a new broadcast with
-a new token after a link breaks. The companion takes only a `localabstract`
-address.
+starts the companion with both. The command depends on what
+[keeps the companion running](#what-keeps-the-companion-running):
+
+| The device declares | The owner runs |
+| --- | --- |
+| `notifications` for an app, or `lockOnUnplug` | `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>` |
+| Only `sms`, `calls`, or both | `am start-foreground-service -n puppetroid.companion/.LinkService --es token <token> --es address localabstract:<name>` |
+
+Each start drops the companion's current link and connects once. The
+companion never reconnects on its own, so the owner starts it again with a new
+token after a link breaks. The companion takes only a `localabstract` address.
 
 Every app may connect to the `localabstract` socket that `adb reverse`
 creates, and may bind a name while no reverse holds it. The name is new for
@@ -1939,9 +1944,9 @@ newline. A peer closes the link on a longer line:
   string. An adapter can then follow a format change of its app without a new
   APK.
 - Other apps on the phone may reach the socket. The owner creates a token for
-  each connection and passes it to a receiver of the companion that requires
-  `android.permission.DUMP`. The adb shell holds that permission, and ordinary
-  apps cannot get it.
+  each connection and passes it to a receiver or a service of the companion
+  that requires `android.permission.DUMP`. The adb shell holds that
+  permission, and ordinary apps cannot get it.
 - The companion keeps up to 500 notifications in memory until the owner
   acknowledges them, and counts those that it drops. The owner keeps up to 500
   notifications per device that an adapter has not acknowledged, in memory only,
@@ -2009,9 +2014,8 @@ the device's apps declares `notifications`, or the device declares `sms` or
    host but Windows, by `socket_spec.cpp`. When the reverse fails, the owner
    sends no token, so the companion connects only to the socket that adbd
    holds.
-2. It sends a new random token and the name through the shell's standard
-   input, so neither is in the host's process list:
-   `am broadcast -n puppetroid.companion/.TokenReceiver --es token <token> --es address localabstract:<name>`.
+2. It starts the companion with a new random token and the name, through the
+   shell's standard input, so neither is in the host's process list.
 3. It accepts one connection and removes the reverse with
    `adb reverse --remove`, also when no connection came. The connection that
    adbd already passed on stays open, so while the link is up no socket of
@@ -2037,7 +2041,7 @@ Either side sees a dead link within seconds:
   record in the audit says `no line from the companion in 6 s`.
 - The companion closes a link that brings no line for 6 seconds, through the
   receive timeout of its socket.
-- When the companion drops a link, for a new broadcast or an error, it shuts
+- When the companion drops a link, for a new start or an error, it shuts
   the socket down before it closes it. Android's `LocalSocket.close` alone
   does not end a read that waits on the socket, and Linux keeps the socket
   open while that read waits, so the owner saw no end until it next wrote to
@@ -2062,6 +2066,45 @@ branches on the code:
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same message twice.
+
+#### What keeps the companion running
+
+Android 14 freezes a process that it holds only as a cache, about 10 seconds
+after the process last had work. A frozen companion answers no `ping`, so the
+owner closes the link. Something must keep the companion out of the cache
+while its link is up:
+
+- **The notification listener.** Android binds an allowed listener as a
+  foreground service, for as long as the listener is allowed. The owner allows
+  it on a device that declares `notifications` or `lockOnUnplug`. Such a
+  device needs nothing else.
+- **A foreground service.** On a device with only `sms` or `calls`, the
+  companion would get every app's notifications if the owner allowed the
+  listener. The owner starts `.LinkService` instead. The service starts the
+  link, and it stops when the link closes. A new link starts it again.
+
+Android 12 and later let an app start a foreground service from the background
+only in a few cases, and a broadcast from the shell is not one of them. A
+start by the shell itself is allowed: `ActiveServices` in Android 14, 15 and
+16 passes a caller with the shell's UID. The service requires
+`android.permission.DUMP`, like the receiver, so no app can start it.
+
+Its type is `specialUse`, which Android limits to no length of time.
+`dataSync` may run for 6 hours a day on Android 15, `shortService` for 3
+minutes, and `connectedDevice` asks for a permission over a radio or a USB
+device that the companion has no use for.
+
+A foreground service must carry a notification. The companion does not request
+`POST_NOTIFICATIONS`, so Android 13 and later do not show it, and no
+notification listener gets it. An older Android shows it. Android 13 and later
+still list the companion among the active apps in the quick settings. When a
+person stops it there, Android ends its process and the link closes. The owner
+opens a new link after its usual 5 seconds, which starts the service again.
+
+The `sms` and `calls` checks leave the phone idle for 60 seconds with the
+service and see the link stay up. Without the service, the owner closed the
+link three times in that time. A real phone is not checked yet, and a vendor's
+battery manager may treat the service in another way.
 
 The APK contains only Java code and the admin's policy file, so one build runs
 on every phone. nixpkgs has no
@@ -2525,13 +2568,13 @@ The fields of an `adb` record:
   | --- | --- |
   | `cmd wifi add-suggestion` | The network's name and passphrase |
   | `cmd wifi remove-suggestion` | The network's name |
-  | `am broadcast` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
+  | `am broadcast`, `am start-foreground-service` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
   | `am start`, `cmd package resolve-activity` | The word after `-d`: the `url` of `app.start` |
 
   `ADB` names each method of `Adb` that runs a command, `run_shell` of
   `device.shell` among them, and says whether its words are plain, looked up
   in `COMMANDS`, or private by position. `reverse` and `unreverse` record the
-  link's address as its keyed hash, the same hash as in the broadcast, so a
+  link's address as its keyed hash, the same hash as in the start, so a
   reverse can be tied to its link. A test fails when a method has no row.
   The owner never types text with `input text`, so no command carries a
   message.

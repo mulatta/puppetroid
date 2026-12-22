@@ -1,6 +1,9 @@
 {
-  "broadcast": {
-    "receiver": "puppetroid.companion/.TokenReceiver",
+  "start": {
+    "commands": {
+      "broadcast": "puppetroid.companion/.TokenReceiver",
+      "start-foreground-service": "puppetroid.companion/.LinkService"
+    },
     "extras": {
       "token": "token",
       "address": "localabstract:name"
