@@ -4,7 +4,7 @@ import json
 import os
 import secrets
 import socket
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from functools import partial
@@ -31,6 +31,7 @@ START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
 SEND_TIMEOUT = 180
 RETRY = 5
+END_AGAIN = 5
 LIMIT = 500
 OUTCOMES = ("executed", "failed")
 SEND_OUTCOMES = (*OUTCOMES, "unknown")
@@ -140,11 +141,15 @@ class Ending:
     link: Up
     by: Ender
     result: asyncio.Task[Outcome]
+    asked: float = field(default_factory=monotonic)
 
     def stands(self, link: Up) -> bool:
-        return self.link is link and (
-            not self.result.done() or self.result.result() == EXECUTED
-        )
+        if self.link is not link:
+            return False
+        if not self.result.done():
+            return True
+        recent = monotonic() < self.asked + END_AGAIN
+        return recent and self.result.result() == EXECUTED
 
 
 @dataclass
@@ -155,6 +160,7 @@ class Call:
     answered: bool = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
+    hung_up_over: Up | None = None
 
     @property
     def taken(self) -> bool:
@@ -364,7 +370,7 @@ class Companion:
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
         self.line: Line | None = None
-        self.hanging_up: set[asyncio.Task[Outcome]] = set()
+        self.tasks: set[asyncio.Task[Any]] = set()
         self.keys: dict[str, dict[str, str]] = {}
         self.removed: set[str] = set()
         self.failure = ""
@@ -595,11 +601,25 @@ class Companion:
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
 
+    def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+        task = asyncio.create_task(work)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return task
+
     def _hang_up(self, id: str, cause: Cause, why: str) -> None:
+        link, call = self.link, self.calls[id]
+        if call.hung_up_over is link:
+            return
         self.log(f"{self.name}: ending call {id}: {why}")
-        task = asyncio.create_task(self.end_call(id, cause))
-        self.hanging_up.add(task)
-        task.add_done_callback(self.hanging_up.discard)
+        if isinstance(link, Up):
+            call.hung_up_over = link
+            self._spawn(self._end_until_gone(link, id, call, cause))
+
+    async def _end_until_gone(self, link: Up, id: str, call: Call, by: Cause) -> None:
+        while self.link is link and self.calls.get(id) is call and call.audio.lost:
+            await self.end_call(id, by)
+            await asyncio.sleep(END_AGAIN)
 
     def carry_audio(self, declared: bool) -> None:
         if declared == (self.line is not None):
@@ -773,10 +793,8 @@ class Companion:
         if call is None:
             return UNKNOWN_CALL
         request = {"type": "end", "call": id}
-        if self.line is None:
-            return await _result(link, request)
         if call.ending is None or not call.ending.stands(link):
-            call.ending = Ending(link, by, asyncio.create_task(_result(link, request)))
+            call.ending = Ending(link, by, self._spawn(_result(link, request)))
         return await asyncio.shield(call.ending.result)
 
     def follow(self, adapter: str) -> asyncio.Queue[Message]:

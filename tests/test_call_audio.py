@@ -9,6 +9,7 @@ from fakelink import FakeLink
 from test_call_ops import CONFIG, NUMBER, OwnerSocket, failed
 
 from puppetroid import audio as audio_module
+from puppetroid import companion
 from puppetroid.adapter import Connection, Refused, calls, connect, frames
 from puppetroid.adapter.calls import CallAudio, Failed
 from puppetroid.adapter.frames import Audio, Mark, Start
@@ -97,10 +98,17 @@ class Linked(OwnerSocket):
             while text not in self.stderr.getvalue():
                 await asyncio.sleep(0.005)
 
-    async def ended_once(self, phone: Phone, call: str = "c7") -> None:
-        request = await self.asked(phone, "end", call)
-        phone.send(type="result", id=request["id"], outcome="executed")
+    async def settle(self, phone: Phone, op: str, outcome: str = "executed") -> None:
+        request = await self.asked(phone, op, "c7")
+        phone.send(type="result", id=request["id"], outcome=outcome)
+
+    async def ended_once(self, phone: Phone) -> None:
+        await self.settle(phone, "end")
         await self.quiet(phone)
+
+    def listed(self, phone: Phone, state: str, **said: bool) -> None:
+        call = {"call": "c7", "state": state, "number": NUMBER}
+        phone.send(type="calls", calls=[call | said])
 
 
 class Carry(Linked):
@@ -435,18 +443,74 @@ class End(Linked):
         link.stop()
         await self.logged("ending call c7")
         phone = await self.up()
-        phone.send(
-            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
-        )
+        self.listed(phone, "active", answered=True)
         await self.ended_once(phone)
 
     async def test_an_end_that_the_companion_refused_is_sent_again_when_asked(self):
         agent, phone, _, _ = await self.talking()
         for outcome in ("failed", "executed"):
             ending = asyncio.create_task(calls.end(agent, "c7"))
-            request = await self.asked(phone, "end", "c7")
-            phone.send(type="result", id=request["id"], outcome=outcome)
+            await self.settle(phone, "end", outcome)
             await ending
+
+
+class Again(Linked):
+    def setUp(self):
+        self.enterContext(mock.patch.object(companion, "END_AGAIN", 0.2))
+
+    async def test_an_end_is_asked_again_until_the_call_is_gone(self):
+        agent, phone, link, _ = await self.talking()
+        link.drop()
+        for outcome in ("failed", "executed", "failed"):
+            await self.settle(phone, "end", outcome)
+            await self.quiet(phone)
+        await self.settle(phone, "end")
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+        await asyncio.sleep(0.3)
+        await self.quiet(phone)
+
+    async def test_an_end_without_an_answer_is_asked_again(self):
+        self.enterContext(mock.patch.object(companion, "REPLY_TIMEOUT", 0.3))
+        _, phone, link, _ = await self.talking()
+        link.drop()
+        await self.asked(phone, "end", "c7")
+        await self.quiet(phone)
+        await self.asked(phone, "end", "c7")
+
+    async def test_the_owner_asks_after_an_end_of_the_adapter_that_failed(self):
+        agent, phone, link, _ = await self.talking()
+        ending = asyncio.create_task(calls.end(agent, "c7"))
+        request = await self.asked(phone, "end", "c7")
+        link.drop()
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed", reason="no")
+        self.assertEqual(await ending, Failed("rejected", "no"))
+        await self.settle(phone, "end")
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+
+    async def test_an_adapter_may_ask_again_when_an_end_had_no_effect(self):
+        agent, phone, _, _ = await self.talking()
+        for _ in range(2):
+            ending = asyncio.create_task(calls.end(agent, "c7"))
+            await self.settle(phone, "end")
+            self.assertEqual(await ending, calls.Executed())
+            self.assertEqual(await calls.end(agent, "c7"), calls.Executed())
+            await asyncio.sleep(0.2)
+        await self.quiet(phone)
+
+    async def test_one_party_asks_over_a_link_that_came_back(self):
+        _, phone, link, _ = await self.talking()
+        phone.close()
+        phone = await self.up()
+        link.drop()
+        request = await self.asked(phone, "end", "c7")
+        self.listed(phone, "active", answered=True)
+        phone.send(type="result", id=request["id"], outcome="failed", reason="no")
+        for _ in range(2):
+            await self.quiet(phone)
+            await self.settle(phone, "end", "failed")
 
 
 class Unattended(Linked):
@@ -508,15 +572,13 @@ class Unattended(Linked):
         phone.close()
         await self.logged("ending call c7")
         phone = await self.up()
-        phone.send(
-            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
-        )
+        self.listed(phone, "active", answered=True)
         await self.ended_once(phone)
         phone.call("c7", "ended", NUMBER, cause="host", ms=300)
         self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
 
 
-class PickedUp(Linked):
+class Answering(Linked):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.enterContext(mock.patch.object(audio_module, "WAIT", 0.2))
@@ -532,6 +594,8 @@ class PickedUp(Linked):
         request = await self.asked(phone, "answer", "c7")
         return agent, phone, answering, request["id"]
 
+
+class PickedUp(Answering):
     async def test_a_call_that_a_person_picked_up_first_is_theirs(self):
         link = await self.sounding()
         agent, phone, answering, id = await self.answering()
@@ -756,11 +820,9 @@ class Undeclared(Linked):
         agent = await self.agent()
         await self.active(agent, phone)
         await self.quiet(phone)
-        for _ in range(2):
-            ending = asyncio.create_task(calls.end(agent, "c7"))
-            request = await self.asked(phone, "end", "c7")
-            phone.send(type="result", id=request["id"], outcome="executed")
-            self.assertEqual(await ending, calls.Executed())
+        ending = asyncio.create_task(calls.end(agent, "c7"))
+        await self.settle(phone, "end")
+        self.assertEqual(await ending, calls.Executed())
         phone.call("c7", "ended", NUMBER, cause="host", ms=60)
         self.assertEqual(await self.event(agent), calls.Ended("c7", "adapter"))
         ended = self.calls()[-1]
