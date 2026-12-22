@@ -69,7 +69,10 @@ brings the number of a call to that form and compares it as a whole:
 | `00821000000001`, a word, or no number | Nothing. The call reaches no client |
 
 - `allow` and `deny` refuse a number with a leading `0`, because it does not say
-  its country. They take `+82 10-0000-0001` and `1588-0000`.
+  its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
+  `+82 010-0000-0001`, because no Korean number has that `0` after the country
+  code and no call would match. They know 102 calling codes with this rule, and
+  take a `0` after any other one, such as `+39 06 0000 0001`.
 - `country` drops the leading `0`. That is right for Korea, Japan, Germany, France
   and the United Kingdom, and wrong for Italy, where the `0` belongs to the number.
 - The network tells the phone the number, and a caller can forge it. The list

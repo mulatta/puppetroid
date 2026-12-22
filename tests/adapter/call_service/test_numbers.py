@@ -11,11 +11,20 @@ class Forms(unittest.TestCase):
             ("+82 10-0000-0001", "+821000000001"),
             ("+82 (10) 0000.0001", "+821000000001"),
             ("1588-0000", "15880000"),
+            ("+39 06 0000 0001", "+390600000001"),
         ):
             with self.subTest(given=given):
                 self.assertEqual(written(given), number)
         for given in ("010-0000-0001", "0082100000", "me", "+0123456789", "12", ""):
             with self.subTest(given=given), self.assertRaises(ValueError):
+                written(given)
+
+    def test_a_country_code_with_the_national_prefix_after_it(self):
+        for given in ("+82 010 0000 0001", "+82 (0)10-0000-0001", "+44 020 0000 0001"):
+            with (
+                self.subTest(given=given),
+                self.assertRaisesRegex(ValueError, "leave out the 0"),
+            ):
                 written(given)
 
     def test_the_forms_that_the_phone_shows(self):

@@ -5,12 +5,24 @@ from pathlib import Path
 COUNTRY = re.compile(r"\+[1-9][0-9]{0,3}")
 INTERNATIONAL = re.compile(r"\+[1-9][0-9]{6,14}")
 NATIONAL = re.compile(r"0[1-9][0-9]{5,13}")
+# From libphonenumber 9.0.37: national prefix 0, and no number starts with 01 to 09.
+PREFIX_0 = (
+    "20|27|3[1-3]|4[013469]|5[134578]|6[0-46]|8[1246]|9[0-58]|21[1-38]|23[1-4]|24[39]"
+    "|25[12456]|26[0-5]|291|35[3589]|37[0347]|38[0-35-79]|42[13]|508|59[013-68]|686"
+    "|85[056]|88[06]|96[1-467]|97[01267]|99[4-6]"
+)
+PREFIXED = re.compile(rf"\+(?:{PREFIX_0})0[1-9][0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
 SEPARATORS = str.maketrans("", "", " -.()")
 
 
 def written(number: str) -> str:
     plain = number.translate(SEPARATORS)
+    if PREFIXED.fullmatch(plain):
+        raise ValueError(
+            "leave out the 0 after the country code, such as +82 10 0000 0001"
+            " for +82 010 0000 0001"
+        )
     if INTERNATIONAL.fullmatch(plain) or LOCAL.fullmatch(plain):
         return plain
     if NATIONAL.fullmatch(plain):
