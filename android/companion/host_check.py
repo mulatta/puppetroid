@@ -981,7 +981,8 @@ def main() -> None:
     print("a new link lists the call that rings")
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
-    assert listed == [{"call": call, "state": "ringing", "number": CALLER}], listed
+    described = {"call": call, "state": "ringing", "number": CALLER, "answered": False}
+    assert listed == [described], listed
 
     print("an answer makes the call active, and a second answer fails")
     pick_up(peer, "k1", call)
@@ -1025,7 +1026,8 @@ def main() -> None:
     time.sleep(GRACE / 2)
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
-    assert listed == [{"call": call, "state": "active", "number": CALLER}], listed
+    described = {"call": call, "state": "active", "number": CALLER, "answered": True}
+    assert listed == [described], listed
     time.sleep(GRACE)
     assert call_state() == OFF_HOOK, call_state()
 

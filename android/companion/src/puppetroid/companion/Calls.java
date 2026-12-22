@@ -149,8 +149,9 @@ public final class Calls extends InCallService {
             UNSENT.clear();
             JSONArray calls = new JSONArray();
             for (Map.Entry<String, Entry> held : LIVE.entrySet()) {
-                if (held.getValue().state != null) {
-                    calls.put(held.getValue().described(held.getKey()));
+                Entry entry = held.getValue();
+                if (entry.state != null) {
+                    calls.put(entry.described(held.getKey()).put("answered", entry.answered));
                 }
             }
             link.send(new JSONObject().put("type", "calls").put("calls", calls));

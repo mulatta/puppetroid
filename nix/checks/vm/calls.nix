@@ -507,6 +507,25 @@ testers.runNixOSTest {
         ended = last_call()
         assert (ended["peer"], ended["why"]) == ("adapter:calls", "unattended"), ended
 
+    with subtest("an owner that starts anew ends the call that the last one answered"):
+        machine.wait_for_open_port(7443)
+        client("left")
+        ring()
+        machine.wait_until_succeeds("grep -q \"'type': 'start'\" /run/left.txt", timeout=60)
+        machine.succeed("systemctl stop puppetroid-calls")
+        machine.succeed("systemctl restart puppetroid")
+        restarted = now()
+        machine.wait_until_succeeds(f"{owned} get-state", timeout=30)
+        assert call_state() == off_hook
+        helper(100000)
+        wait_for_call_state(idle)
+        took = now() - restarted
+        print(f"the call ended {took:.1f} s after its owner started anew")
+        assert took <= 25, took
+        ended = last_call()
+        assert "peer" not in ended and ended["why"] in ("unattended", "audio_link"), ended
+        machine.succeed("systemctl start puppetroid-calls")
+
     with subtest("a call of a number that is not allowed rings on and reaches no client"):
         machine.wait_for_open_port(7443)
         machine.succeed("puppetroid-calls deny ${caller}")

@@ -32,6 +32,10 @@ reads. A longer line closes the link.
 `call_grace` is a number of seconds. The companion ends a call that an
 adapter answered once its link to the owner has been down that long.
 
+`answered` in an entry of `calls` came with versionCode 14 of the companion, and
+the link version stayed 9. An owner from before reads over it, and an owner of
+today takes an entry without it for one of an older companion.
+
 `owner` and `companion` hold example lines, one for each variant of each type
 that side sends: a `result` that failed has a `reason` and one that ran has
 none, the last `piece` of a stream has `last` and `sha256`. The `version` of

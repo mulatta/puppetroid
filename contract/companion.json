@@ -204,7 +204,14 @@
     { "type": "sent", "id": "t4", "outcome": "unknown" },
     {
       "type": "calls",
-      "calls": [{ "call": "c1", "state": "ringing", "number": "5550100" }]
+      "calls": [
+        {
+          "call": "c1",
+          "state": "ringing",
+          "number": "5550100",
+          "answered": false
+        }
+      ]
     },
     { "type": "call", "call": "c1", "state": "ringing", "number": "5550100" },
     { "type": "call", "call": "c1", "state": "active", "number": "5550100" },

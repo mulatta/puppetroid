@@ -691,6 +691,94 @@ class PickedUp(Answering):
         await self.quiet(phone)
 
 
+class Listed(Answering):
+    async def lost_answer(self) -> tuple[Connection, FakeLink, Phone, CallAudio]:
+        link = await self.sounding()
+        agent, phone, answering, _ = await self.answering()
+        early = await self.opened(agent)
+        phone.call("c7", "active", NUMBER)
+        await self.event(agent)
+        phone.close()
+        self.assertEqual(await answering, calls.Unknown())
+        await link.exchange(b"\x05\x05")
+        return agent, link, await self.up(), early
+
+    async def test_a_lost_answer_that_the_phone_took_counts(self):
+        agent, link, phone, early = await self.lost_answer()
+        self.listed(phone, "active", answered=True)
+        phone.call("c8", "ringing", NUMBER)
+        await self.event(agent)
+        await link.exchange(b"\x06\x06")
+        self.assertEqual(await self.frames(early, 2), [Start(RATE), Audio(b"\x06\x06")])
+
+    async def test_a_lost_answer_that_a_person_forestalled_leaves_no_holder(self):
+        agent, link, phone, early = await self.lost_answer()
+        self.listed(phone, "active", answered=False)
+        self.assertEqual(await self.frames(early, 1), [None])
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("not_holder"))
+        await asyncio.sleep(0.3)
+        link.drop()
+        await self.quiet(phone)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=900)
+        await self.event(agent)
+        self.assertNotIn("audio_in", self.calls()[-1])
+
+    async def test_a_companion_that_does_not_say_who_answered(self):
+        agent, link, phone, early = await self.lost_answer()
+        self.listed(phone, "active")
+        phone.call("c8", "ringing", NUMBER)
+        await self.event(agent)
+        link.drop()
+        await self.ended_once(phone)
+        self.assertEqual(await self.frames(early, 1), [None])
+
+    async def test_a_list_from_before_an_answer_leaves_the_answer_its_holder(self):
+        link = await self.sounding()
+        phone = await self.up()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        phone.call("c7", "ringing", NUMBER)
+        await self.event(agent)
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        request = await self.asked(phone, "answer", "c7")
+        self.listed(phone, "ringing", answered=False)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await answering, calls.Executed())
+        phone.call("c7", "active", NUMBER)
+        await self.event(agent)
+        audio = await self.opened(agent)
+        await link.exchange(b"\x05\x05")
+        self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x05\x05")])
+
+    async def test_an_owner_that_starts_during_a_call_ends_it(self):
+        self.enterContext(mock.patch.object(audio_module, "WAIT", 9))
+        phone = await self.up()
+        await self.sounding()
+        agent = await self.agent()
+        self.listed(phone, "active", answered=True)
+        await calls.subscribe(agent)
+        self.assertEqual(await self.event(agent), calls.Active("c7"))
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("not_holder"))
+        await self.quiet(phone)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
+
+    async def test_an_owner_that_starts_leaves_the_call_of_a_person_alone(self):
+        phone = await self.up()
+        link = await self.sounding()
+        self.listed(phone, "active", answered=False)
+        await asyncio.sleep(0.4)
+        link.drop()
+        await self.quiet(phone)
+
+    async def test_a_line_that_says_it_in_another_way_closes_the_link(self):
+        phone = await self.up()
+        call = {"call": "c7", "state": "active", "number": NUMBER, "answered": "yes"}
+        phone.send(type="calls", calls=[call])
+        self.assertTrue(await phone.closed())
+
+
 PHONE: dict[str, Any] = LINKED["devices"]["phone"]
 IDLE: dict[str, Any] = {"device": "tablet", "user": "agent"}
 

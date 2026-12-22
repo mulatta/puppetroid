@@ -157,6 +157,7 @@ class Call:
     number: str | None
     state: CallState | None = None
     holder: str | None = None
+    answering: asyncio.Task[Outcome] | None = None
     answered: bool = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
@@ -179,6 +180,13 @@ def _call_state(call: Message) -> CallState:
     if state == "ringing" or state == "active":
         return state
     raise LinkError(f"a call has the unknown state {state!r}")
+
+
+def _answered(call: Message) -> bool | None:
+    answered = call.get("answered")
+    if not isinstance(answered, bool | None):
+        raise LinkError("whether the owner answered a call is no boolean")
+    return answered
 
 
 def image_type(data: bytes) -> str | None:
@@ -549,16 +557,18 @@ class Companion:
                 self._ended(id, number, why, ms)
             case "calls":
                 listed = [
-                    (*_described(call), _call_state(call))
+                    (*_described(call), _call_state(call), _answered(call))
                     for call in _field(message, "calls", list)
                     if isinstance(call, dict)
                 ]
                 if len(listed) != len(message["calls"]):
                     raise LinkError("calls: a call is not an object")
-                for id in self.calls.keys() - {id for id, _, _ in listed}:
+                for id in self.calls.keys() - {id for id, *_ in listed}:
                     self._ended(id, self.calls[id].number, "other", None)
-                for id, number, state in listed:
+                for id, number, state, answered in listed:
+                    self._count(self.calls.setdefault(id, Call(number)), answered)
                     self._seen(id, state, number)
+                    self._begin_audio(id, self.calls[id])
                     lost = self.calls[id].audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
@@ -600,6 +610,21 @@ class Companion:
             and call.audio.state is State.WAITING
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
+
+    def _count(self, call: Call, answered: bool | None) -> None:
+        in_flight = call.answering is not None and not call.answering.done()
+        if answered is None:
+            answered = call.holder is not None and not in_flight
+        if answered:
+            call.answered = True
+        elif not in_flight:
+            self._disown(call)
+
+    def _disown(self, call: Call) -> None:
+        call.holder, call.answered = None, False
+        if self.line is not None:
+            self.line.finished(call.audio)
+        call.audio = CallAudio()
 
     def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(work)
@@ -777,16 +802,17 @@ class Companion:
         if call.state != "ringing":
             return NOT_RINGING
         call.holder = adapter
-        return await asyncio.shield(self._spawn(self._answer_call(link, id, call)))
+        call.answering = self._spawn(self._answer_call(link, id, call))
+        return await asyncio.shield(call.answering)
 
     async def _answer_call(self, link: Up, id: str, call: Call) -> Outcome:
         outcome = await _result(link, {"type": "answer", "call": id})
-        if outcome["outcome"] != "failed":
+        if outcome["outcome"] == "failed":
+            if not call.answered:
+                self._disown(call)
+        elif outcome == EXECUTED or self.link is link:
             call.answered = True
             self._begin_audio(id, call)
-        elif not call.answered:
-            call.holder = None
-            call.audio.release()
         return outcome
 
     async def end_call(self, id: str, by: Ender = "adapter") -> Outcome:
