@@ -2281,7 +2281,8 @@ one in time:
   seconds at 16 kHz, beside what the kernel holds.
 - It sends a frame before `start`, or one that is not `audio`, `mark` or
   `clear`.
-- A reload takes the claim `calls` from it or gives it another user. The owner asks [the gate](#the-socket) for each open audio
+- A reload takes the claim `calls` from it, moves it to another device, or gives
+  it another user. The owner asks [the gate](#the-socket) for each open audio
   connection when it takes a new config. The audio that has not left is dropped
   at once.
 

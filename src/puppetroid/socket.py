@@ -356,10 +356,10 @@ class Connection:
         _, companion = self.companion()
         return companion.posted(session)
 
-    def may_hear(self) -> bool:
+    def may_hear(self, companion: Companion) -> bool:
         state = access.State(self.posted)
         decision = access.decide(RULES, self.who(), "call.audio", {}, state)
-        return isinstance(decision, access.Allowed)
+        return isinstance(decision, access.Allowed) and self.companion()[1] is companion
 
     def bound(self) -> str:
         if self.adapter is None:
@@ -635,7 +635,9 @@ async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     if connection.lease is not None or len(connection.tasks) > 1:
         raise RequestError("call.audio needs a connection of its own")
-    opened = companion.open_audio(name, _named(args, "call"), connection.may_hear)
+    opened = companion.open_audio(
+        name, _named(args, "call"), partial(connection.may_hear, companion)
+    )
     if not isinstance(opened, Talk):
         return opened
     connection.talk = opened

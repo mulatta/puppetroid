@@ -272,6 +272,17 @@ class Refuse(Linked):
         self.reclaim()
         self.assertEqual(await link.exchange(tone(CHUNK)), bytes(CHUNK))
 
+    async def test_an_adapter_that_moved_to_another_device_hears_nothing_more(self):
+        _, _, link, audio = await self.talking()
+        devices = LINKED["devices"] | {"tablet": {"calls": True}}
+        adapters = {"agent": ADAPTERS["agent"] | {"device": "tablet"}}
+        self.path.write_text(
+            json.dumps(LINKED | {"devices": devices, "adapters": adapters})
+        )
+        self.assertTrue(self.owner.load())
+        await link.exchange(tone(CHUNK))
+        self.assertEqual(await self.frames(audio, 1), [None])
+
     async def test_a_user_that_is_no_longer_the_adapter_hears_nothing_more(self):
         _, _, link, audio = await self.talking()
         adapters = {"agent": ADAPTERS["agent"] | {"user": "radio"}}
