@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, NewType
 
 from . import credential
+from .adapter.access import Grant, Grants, Screen, Whole, resource_id
 from .apk import ApkError, read_apk
 from .model import (
     APP_OP_MODES,
@@ -39,9 +40,9 @@ from .phone import Popup, Selector, SelectorError, parse_selector
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\.\*)?")
-CLAIM = re.compile(
-    r"sms|calls|notifications/([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)"
-)
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*")
+CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
+RESOURCE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 LEASE_TIMEOUT = 60
 CLI_LEASE_TIMEOUT = 600
 DAY = 86400
@@ -61,6 +62,7 @@ class Adapter:
     user: str
     requires: Desired
     claims: frozenset[Claim] = frozenset()
+    screen: Screen = None
 
 
 @dataclass(frozen=True)
@@ -271,6 +273,44 @@ def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
     return frozenset(claims)
 
 
+def _resource_ids(value: Any, where: str, app: str) -> frozenset[str]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    for i, name in enumerate(value):
+        if not RESOURCE_NAME.fullmatch(_string(name, f"{where}[{i}]")):
+            raise ConfigError(
+                f"{where}[{i}]: {name!r} is not a resource ID without its <app>:id/"
+            )
+    return frozenset(resource_id(app, name) for name in value)
+
+
+def _grant(value: Any, where: str) -> Grant:
+    fields = _fields(value, where, {"app", "tap", "text"})
+    app = _string(fields.get("app"), f"{where}.app")
+    if not PACKAGE.fullmatch(app):
+        raise ConfigError(f"{where}.app: {app!r} is not a package name")
+    return Grant(
+        app,
+        _resource_ids(fields.get("tap", []), f"{where}.tap", app),
+        _resource_ids(fields.get("text", []), f"{where}.text", app),
+    )
+
+
+def _screen(value: Any, where: str, requires: Desired) -> Screen:
+    macros = {
+        macro: _grant(grant, f"{where}.{macro}")
+        for macro, grant in _object(value, where).items()
+    }
+    if macros and requires.screen:
+        raise ConfigError(
+            f"{where}: requires.screen gives the whole screen, "
+            "so the grants would limit nothing"
+        )
+    if requires.screen:
+        return Whole()
+    return Grants(macros) if macros else None
+
+
 def _boolean(value: Any, where: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{where}: expected a boolean")
@@ -416,7 +456,9 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     claimants: dict[tuple[str, Claim], str] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
-        fields = _fields(adapter, where, {"device", "user", "requires", "claims"})
+        fields = _fields(
+            adapter, where, {"device", "user", "requires", "claims", "grants"}
+        )
         device = _string(fields.get("device"), f"{where}.device")
         if device not in devices:
             raise ConfigError(f"{where}.device: {device!r} is not declared")
@@ -431,7 +473,8 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
                 raise ConfigError(
                     f"{where}.claims: {other} already claims {claim} on device {device}"
                 )
-        adapters[name] = Adapter(device, user, requires, claims)
+        screen = _screen(fields.get("grants", {}), f"{where}.grants", requires)
+        adapters[name] = Adapter(device, user, requires, claims, screen)
     operators = top.get("operators", [])
     if not isinstance(operators, list) or not all(
         isinstance(user, str) and user for user in operators

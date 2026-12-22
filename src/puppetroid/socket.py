@@ -433,7 +433,7 @@ class Connection:
                     name,
                     frozenset(c for c, read in channels.items() if linked and read),
                     spec.claims,
-                    Whole() if spec.requires.screen else None,
+                    spec.screen,
                 )
             case _:
                 return access.Unregistered(self.adapter)

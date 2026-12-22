@@ -32,6 +32,21 @@ class Whole:
 
 
 @dataclass(frozen=True)
+class Grant:
+    app: str
+    tap: frozenset[str] = frozenset()
+    text: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class Grants:
+    macros: Mapping[str, Grant]
+
+
+type Screen = Whole | Grants | None
+
+
+@dataclass(frozen=True)
 class Cli:
     hello: str | None = None
 
@@ -51,7 +66,7 @@ class Adapter:
     name: str
     channels: frozenset[Channel] = frozenset()
     claims: frozenset[str] = frozenset()
-    screen: Whole | None = None
+    screen: Screen = None
 
 
 type Who = Cli | Unnamed | Unregistered | Adapter
@@ -71,6 +86,10 @@ class Allowed:
 class Refused:
     error: str
     claim: str | None = None
+
+
+def resource_id(app: str, name: str) -> str:
+    return f"{app}:id/{name}"
 
 
 def decide(
@@ -105,7 +124,7 @@ def _roles(who: Who) -> frozenset[Role]:
             return frozenset()
         case Adapter(channels=channels, screen=screen):
             roles = frozenset({Role.ADAPTER, *(Role(channel) for channel in channels)})
-            return roles if screen is None else roles | {Role.SCREEN}
+            return roles | {Role.SCREEN} if isinstance(screen, Whole) else roles
 
 
 def _error(who: Who, op: str, peers: frozenset[Role]) -> str:

@@ -15,7 +15,7 @@ from recorded import Recorded
 from puppetroid import companion
 from puppetroid import socket as socket_module
 from puppetroid.adapter import access
-from puppetroid.adapter.access import Channel, State, Whole, decide
+from puppetroid.adapter.access import Channel, Grant, Grants, State, Whole, decide
 from puppetroid.contract import OWNER
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -47,6 +47,8 @@ STAYING = {
     "agent": adapter("agent", "calls", calls=True),
     "reader": adapter("reader", **READS),
     "driver": adapter("driver", screen=True),
+    "macros": adapter("macros")
+    | {"grants": {"fetch": {"app": MSG, "tap": ["progress"], "text": ["message"]}}},
     "unlinked": adapter("unlinked", **READS) | {"device": "tablet"},
 }
 BEFORE: dict[str, Any] = {
@@ -170,6 +172,7 @@ TABLE: dict[str, Row] = {
         "act on calls": unclaimed("reader", "calls"),
     },
     "driver": registered("driver") | {"screen": OK},
+    "macros": registered("macros"),
     "unlinked": registered("unlinked"),
 }
 NO_SESSION, NO_KEY = Answer("session is not a str"), Answer("key is not a str")
@@ -208,6 +211,7 @@ WHO: dict[str, access.Who] = {
     "agent": access.Adapter("agent", frozenset({Channel.CALLS}), frozenset({"calls"})),
     "reader": access.Adapter("reader", frozenset(Channel)),
     "driver": access.Adapter("driver", screen=Whole()),
+    "macros": access.Adapter("macros", screen=Grants({"fetch": Grant(MSG)})),
     "unlinked": access.Adapter("unlinked"),
 }
 UP = State({"s1": {KEY: MSG}}.get)
