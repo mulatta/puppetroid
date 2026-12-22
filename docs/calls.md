@@ -92,7 +92,7 @@ refusal is `{"error": <name>}`.
 | `GET /v1/calls` | Lists the calls that ring or are on, as `{"calls": [...]}` |
 | `GET /v1/calls/<id>` | Returns one call. The service remembers the last 100 that ended, until it starts again |
 | `POST /v1/calls/<id>/answer` | Answers a ringing call. The client then holds it. A repeated request of the holder answers 200 and does nothing |
-| `POST /v1/calls/<id>/end` | Hangs up a call that the client holds, or declines a ringing one that nobody holds. For a call that ended, it answers 200 and does nothing |
+| `POST /v1/calls/<id>/end` | Hangs up a call that the client holds, or declines a ringing one that nobody holds. When a person picks up before the decline arrives, it answers `not_held` and the call goes on. For a call that ended, it answers 200 and does nothing |
 | `GET /v1/calls/<id>/audio` | Upgrades to [the WebSocket](#the-websocket) |
 
 `answer` and `end` have no body and return the call as it is then. A 200 says that
@@ -223,8 +223,8 @@ The call stays the client's for 5 seconds:
 | 409 | `held_by_another`, `not_held` for a call that no client answered, `not_ringing` for a call that a person answered, `ended`, or `busy` while another call is on |
 | 426 | `upgrade_required`: the request for the audio was no WebSocket handshake |
 | 502 | `rejected`: the phone or the owner did not act |
-| 503 | `not_connected`: the owner has no link to the phone. `no_audio_link`: the phone's audio does not reach the owner |
-| 504 | `unknown`: no answer came from the phone, and it may have acted. After `answer`, the client holds the call and watches the events |
+| 503 | `not_connected`: the owner has no link to the phone, or does not know yet who answered the call. `no_audio_link`: the phone's audio does not reach the owner |
+| 504 | `unknown`: no answer came from the phone, and it may have acted. After `answer`, the client holds the call and watches the events. An event with `held_by` null then says that the call is not the client's |
 
 ## Who ends a call
 
