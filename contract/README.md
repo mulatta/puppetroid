@@ -156,7 +156,7 @@ whenever the owner named one.
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
 | `lease or alone` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone, and it then waits for the turn and holds it for this op |
 | `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
-| `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command |
+| `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
 `args` names each argument with its `kind` and its `audit` rule. A kind is

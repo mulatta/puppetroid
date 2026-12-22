@@ -978,7 +978,7 @@ joins.
 | `notifications.subscribe` | Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that no adapter acknowledged |
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
-| `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease |
+| `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](#the-write-turn), because an action may open an app. See [An action in the write turn](#an-action-in-the-write-turn) |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
 | `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
@@ -1514,7 +1514,7 @@ any party, uses it and skips the start. See
 
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
-each `device.shell`, each return to `idleScreen` after a lease, each
+each `device.shell`, each `notifications.act`, each return to `idleScreen` after a lease, each
 [known popup](#known-popups) that the owner closes, each write with
 `seen`, and each time the phone goes away. A read moves nothing. A phone that
 is unplugged may be touched or rebooted before it comes back, so a `seen`
@@ -1542,6 +1542,45 @@ and only outside a lease; the CLI gets
 lease gets `an op inside a lease takes no seen`. A write with neither a lease
 nor `seen` gets `this op needs lease.open first`, as before. The record of
 the op keeps `seen` as given.
+
+### An action in the write turn
+
+An action of a notification can open an app, so it writes the screen like a
+tap. `notifications.act` therefore waits for the write turn, holds it until
+the companion answers, for at most 30 seconds, and moves the count of writes
+before it sends the action. A write with `seen` that waited beside it is
+`stale`. Before the action the owner stops a server that may still run an
+abandoned call. A warm server runs no call, so it stays.
+
+- During another party's lease the action waits until that lease ends and the
+  parties that asked before it are done, which can take as long as the
+  longest lease of the device. An adapter that must handle events meanwhile
+  awaits the answer in a task of its own. The owner holds back nothing else:
+  the events, `notifications.ack` and `notifications.reply` go on, on the
+  same connection too.
+- An action of the adapter that holds the lease runs as one op of that lease,
+  whichever of its connections asks. Otherwise an adapter that awaits the
+  action before it closes its lease would wait for its own lease to time out.
+- When the link is down or up under another `session`, the op answers
+  `not_connected` or `session_ended` at once. The owner checks again when the
+  turn comes. When the phone leaves in between, it may answer an error, and
+  sent nothing.
+- An action that waits gives up its place when its connection closes, and
+  gets an error when the owner stops.
+
+An action whose outcome is `unknown` may still run after the turn went on.
+The owner cannot stop the companion as it stops the server. The companion
+runs an action as soon as it reads the request, so only a link that breaks at
+that moment leaves one behind.
+
+Until these rules the action took no turn, so a chat adapter's action would
+not wait behind an agent's lease. An agent's read could then return the nodes
+from before the action with the count from after it, and a write with `seen`
+passed while the action ran.
+
+`notifications.reply` still takes no turn, because a reply action is meant to
+work without the app's screen. An app whose reply action opens a screen
+anyway writes beside the turn, and the count does not move.
 
 ### Known popups
 
@@ -2312,13 +2351,13 @@ with [Handoff](#handoff). `spec/write_turn.qnt` already models them.
 
 | State | Who may write | Entered by | Left by |
 | --- | --- | --- | --- |
-| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, a phone op outside a lease, or the end of `serverIdle`. Planned: `handoff.request` or `handoff.take` |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, `notifications.act`, a phone op outside a lease, or the end of `serverIdle`. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | The holder of the lease, an adapter or a CLI peer, one op at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
+| `leased` | The holder of the lease, an adapter or a CLI peer, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
-| `single` | One `device.shell` command, one [phone op outside a lease](#a-phone-op-outside-a-lease), or the stop of a warm server | `device.shell` while `idle`, after the server is stopped, the op, which starts the server unless a warm one runs, or the end of `serverIdle` while `idle` | The command, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
+| `single` | One `device.shell` command, one `notifications.act`, one [phone op outside a lease](#a-phone-op-outside-a-lease), or the stop of a warm server | `device.shell` while `idle`, after the server is stopped, `notifications.act`, after an abandoned call is stopped, the op, which starts the server unless a warm one runs, or the end of `serverIdle` while `idle` | The command, the action, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
 
 A request that the state does not allow waits for `idle`, up to its own
 limit. The planned `handoff.take` is the exception, because it preempts a
@@ -2689,7 +2728,7 @@ inside a lease, or acts on a channel:
 
 | Kind | Ops |
 | --- | --- |
-| Takes the write turn | `lease.open`, `device.reconcile`, `device.shell` |
+| Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes inside a lease | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
 | Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end` |
 
@@ -3475,7 +3514,7 @@ place that says where commands go.
 
 | Decision | Recommendation |
 | --- | --- |
-| One turn per kind of work | A device has one write turn, which orders reconcile, leases, and `device.shell`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
+| One turn per kind of work | A device has one write turn, which orders reconcile, leases, `device.shell`, and `notifications.act`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
 | What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |

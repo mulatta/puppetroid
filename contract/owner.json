@@ -42,7 +42,7 @@
     "notifications.act": {
       "peers": ["notifications"],
       "claim": "notifications",
-      "turn": "none",
+      "turn": "takes",
       "args": {
         "session": { "kind": "string", "audit": "plain" },
         "key": { "kind": "string", "audit": "private" },

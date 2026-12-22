@@ -638,11 +638,14 @@ async def act(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     session, key = _arg(args, "session", str), _arg(args, "key", str)
     action = _arg(args, "action", int)
-    try:
-        return await companion.act(session, key, action)
-    finally:
-        owner = connection.owner
-        owner.turns[owner.adapters[name].device].version += 1
+    refused = companion.refusal(session)
+    if refused is not None:
+        return refused
+    return await connection.owner.act(
+        connection.owner.adapters[name].device,
+        connection.peer(),
+        partial(companion.act, session, key, action),
+    )
 
 
 async def media(connection: Connection, args: dict[str, Any]) -> Message:

@@ -624,6 +624,9 @@ items is built in puppetroid.
       The act adds one to the count once it answers, and takes no turn: the
       turn would make a chat adapter's action wait behind an agent's lease.
       A write with `seen` that starts while the action runs may still pass.
+      Later the act took the turn after all, because a read beside it could
+      also name the count from after the action. See
+      [An action in the write turn](design.md#an-action-in-the-write-turn).
 
 ## R5: a screen read in parts
 

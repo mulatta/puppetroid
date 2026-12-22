@@ -600,13 +600,21 @@ class Companion:
     async def act(self, session: str, key: str, action: int) -> Outcome:
         return await self._run(session, {"type": "act", "key": key, "action": action})
 
-    async def _run(self, session: str, request: Message) -> Outcome:
+    def _of(self, session: str) -> Up | Outcome:
         link = self.link
         if not isinstance(link, Up):
             return NOT_CONNECTED
         if link.session != session:
             return {"outcome": "failed", "reason": "session_ended"}
-        return await _result(link, request)
+        return link
+
+    def refusal(self, session: str) -> Outcome | None:
+        link = self._of(session)
+        return None if isinstance(link, Up) else link
+
+    async def _run(self, session: str, request: Message) -> Outcome:
+        link = self._of(session)
+        return await _result(link, request) if isinstance(link, Up) else link
 
     async def answer_call(self, adapter: str, id: str) -> Outcome:
         link, call = self.link, self.calls.get(id)

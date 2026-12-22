@@ -11,6 +11,7 @@ import subprocess
 import time
 from collections.abc import (
     AsyncIterator,
+    Awaitable,
     Callable,
     Coroutine,
     Generator,
@@ -482,7 +483,10 @@ class Owner:
     async def op[T](
         self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool = False
     ) -> tuple[T, int]:
-        op = asyncio.create_task(self._op(lease, work, writes))
+        return await self._to_its_end(self._op(lease, work, writes))
+
+    async def _to_its_end[T](self, work: Coroutine[Any, Any, T]) -> T:
+        op = asyncio.create_task(work)
         self.ops.add(op)
         op.add_done_callback(self.ops.discard)
         return await asyncio.shield(op)
@@ -649,6 +653,31 @@ class Owner:
 
         ran = await self._single(name, run)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+
+    async def act[T](
+        self, name: str, holder: Peer | None, send: Callable[[], Awaitable[T]]
+    ) -> T:
+        turn = self.turns[name]
+
+        async def run() -> T:
+            if not turn.serving:
+                await self._confirm_stop(name)
+            turn.version += 1
+            return await send()
+
+        async def run_in(lease: Lease) -> T:
+            try:
+                return await run()
+            finally:
+                lease.ops.release()
+
+        lease = turn.holder
+        if lease is not None and lease.holder == holder:
+            await lease.ops.acquire()
+            if lease.ended is None:
+                return await self._to_its_end(run_in(lease))
+            lease.ops.release()
+        return await self._single(name, run, partial(self._rest, name))
 
     async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:
         return await self._write(observe_device, name, packages)
