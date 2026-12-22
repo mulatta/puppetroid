@@ -235,7 +235,8 @@ No call goes on without someone who attends it:
 | The client never opens the WebSocket, or it closes | The service | 5 seconds |
 | The client's network vanishes | The service | At most 7.5 seconds until the missed ping, then 5 seconds |
 | The client talks on | The service | `longestCall`, counted from the answer |
-| The service dies or hangs | The owner, `unattended` in its audit | 10 seconds without an audio connection |
+| The service dies | The owner, `unattended` in its audit | 10 seconds without an audio connection |
+| The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin |
 | The owner dies | The companion on the phone | 30 seconds |
 | The service lost the owner and finds it again | The service | At once |
 | The service lost the owner and does not find it | The owner, `unattended` in its audit | At most 12 seconds, because the service closes the WebSocket and the audio of the call after 2 |
