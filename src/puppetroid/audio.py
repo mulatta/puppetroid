@@ -159,6 +159,7 @@ class Link:
 class Live:
     call: CallAudio
     hang_up: HangUp
+    heard: float
     silent: asyncio.TimerHandle
     unattended: asyncio.TimerHandle | None = None
 
@@ -215,9 +216,8 @@ class Line:
             end.send(Audio(bytes(size)))
             return
         call = live.call
-        if call.state is State.WAITING:
-            live.silent.cancel()
-            call.state = State.CARRYING
+        live.heard = asyncio.get_running_loop().time()
+        call.state = State.CARRYING
         call.carried = (call.carried or 0) + size
         talk = call.talk
         if talk is None or talk.end is None:
@@ -236,15 +236,22 @@ class Line:
         if self.live is not None and self.live.call is call:
             return
         call.carried = 0
-        silent = asyncio.get_running_loop().call_later(
-            WAIT,
-            self._lose,
-            "audio_link",
-            f"the audio link carried nothing for {WAIT} s",
-        )
-        self.live = Live(call, hang_up, silent)
+        loop = asyncio.get_running_loop()
+        silent = loop.call_later(WAIT, self._check_silence)
+        self.live = Live(call, hang_up, loop.time(), silent)
         if call.talk is None:
             self._left(call)
+
+    def _check_silence(self) -> None:
+        live = self.live
+        if live is None:
+            return
+        loop = asyncio.get_running_loop()
+        left = live.heard + WAIT - loop.time()
+        if left > 0:
+            live.silent = loop.call_later(left, self._check_silence)
+        else:
+            self._lose("audio_link", f"the audio link carried nothing for {WAIT} s")
 
     def finished(self, call: CallAudio) -> None:
         if self.live is not None and self.live.call is call:

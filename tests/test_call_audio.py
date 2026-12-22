@@ -453,6 +453,18 @@ class End(Linked):
             await self.settle(phone, "end", outcome)
             await ending
 
+    async def test_a_link_that_goes_silent_in_a_call_ends_it(self):
+        self.enterContext(mock.patch.object(audio_module, "WAIT", 0.3))
+        agent, phone, link, audio = await self.talking()
+        for _ in range(4):
+            await asyncio.sleep(0.1)
+            await link.exchange(b"\x01\x00")
+        await self.quiet(phone)
+        await self.ended_once(phone)
+        await self.gone(audio)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+
 
 class Again(Linked):
     def setUp(self):
