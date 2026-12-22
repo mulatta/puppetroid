@@ -158,9 +158,9 @@
           access-point = pkgsFor.${system}.callPackage ./nix/checks/vm/access-point.nix {
             module = self.nixosModules.default;
           };
-          chat = pkgsFor.${system}.callPackage ./nix/checks/vm/chat.nix {
+          chat = (androidPkgsFor system).callPackage ./nix/checks/vm/chat.nix {
             module = self.nixosModules.default;
-            inherit (packages.${system}) puppetroid-adapter;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
           };
           operators = (androidPkgsFor system).callPackage ./nix/checks/vm/operators.nix {
             module = self.nixosModules.default;
