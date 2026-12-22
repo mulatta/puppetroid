@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from socket import socket as Socket
 from unittest import mock
 
 from credentials import credentials
@@ -191,6 +192,37 @@ class Link(OwnerSocket):
         text = "x" * (companion.MAX_LINE - bare)
         phone.send(type="posted", seq=1, package=MSG, key="k", text=text)
         self.assertEqual((await messenger.event())["text"], text)
+
+
+class Replaced(unittest.IsolatedAsyncioTestCase):
+    async def test_an_old_link_that_ends_late_leaves_the_new_one_up(self):
+        peer = FakeCompanion()
+        self.addAsyncCleanup(peer.close)
+        opening, cleaned = asyncio.Event(), asyncio.Event()
+
+        async def slow(device: str, token: str, start: companion.Start) -> Socket:
+            opening.set()
+            try:
+                return await asyncio.Future()
+            finally:
+                await cleaned.wait()
+
+        linked = companion.Companion("phone", lambda line: None)
+        old = asyncio.create_task(linked.run(slow))
+        await opening.wait()
+        old.cancel()
+        new = asyncio.create_task(linked.run(peer.open))
+        self.addCleanup(new.cancel)
+        phone = await peer.phone()
+        phone.hello()
+        await phone.receive()
+        cleaned.set()
+        await asyncio.wait([old])
+        sending = asyncio.create_task(linked.send_sms("5550100", "안녕"))
+        request = await phone.receive()
+        assert request is not None
+        phone.send(type="sent", id=request["id"], outcome="executed")
+        self.assertEqual(await sending, {"outcome": "executed"})
 
 
 class Heartbeat(OwnerSocket):

@@ -360,7 +360,8 @@ class Companion:
 
     async def _connect(self, open: Opener) -> None:
         token = secrets.token_urlsafe(32)
-        self.link = Starting(token)
+        mine: Link = Starting(token)
+        self.link = mine
         start = BROADCAST if self.listened else SERVICE
         writer: asyncio.StreamWriter | None = None
         try:
@@ -379,7 +380,7 @@ class Companion:
             total = _field(hello, "dropped", int)
             keys = await asyncio.wait_for(_stated(reader), START_TIMEOUT)
             self.keys = {up.session: keys}
-            self.link = up
+            self.link = mine = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
             self._record(LinkRecord(self.name, "up", session=up.session))
@@ -395,13 +396,14 @@ class Companion:
                 beating.cancel()
             raise LinkError("the companion closed the link")
         except BaseException as e:
-            if isinstance(self.link, Up):
+            if isinstance(mine, Up):
                 self._record(LinkRecord(self.name, "closed", why=closed(e)))
             raise
         finally:
-            link, self.link = self.link, Down()
-            if isinstance(link, Up):
-                for future in link.replies.values():
+            if self.link is mine:
+                self.link = Down()
+            if isinstance(mine, Up):
+                for future in mine.replies.values():
                     if not future.done():
                         future.set_result(None)
             if writer is not None:
