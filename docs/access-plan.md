@@ -221,21 +221,23 @@ the same decision.
 
 ## G2: the owner enforces the grant
 
-- [ ] Builds: `lease.open` takes `grant`, the lease holds it, and `decide`
+- [x] Builds: `lease.open` takes `grant`, the lease holds it, and `decide`
       applies [the table](#what-the-owner-checks) before the phone is touched.
-- [ ] Builds: `phone.screen(<macro>)` in the adapter library, with the functions
+- [x] Builds: `phone.screen(<macro>)` in the adapter library, with the functions
       of `puppetroid run`. The two share one implementation of the selectors.
-- [ ] Unit: each row of the table, allowed and refused. A test walks the
+- [x] Unit: each row of the table, allowed and refused. A test walks the
       contract and fails when a screen op has no rule for a grant.
-- [ ] Unit: a selector that nests, with the allowed `res_id` on the outer step
+- [x] Unit: a selector that nests, with the allowed `res_id` on the outer step
       only, is refused.
-- [ ] Unit: an error inside the block closes the lease.
-- [ ] Live, in the VM: an adapter runs a macro of three ops on the test app. Its
+- [x] Unit: an error inside the block closes the lease.
+- [x] Live, in the VM: an adapter runs a macro of three ops on the test app. Its
       tap on another button, its tap at a point, its start of the settings app,
       and its read while the settings app is in front show nothing of the other
       app and change nothing. The audit holds each refusal.
-- [ ] Performance: the median of 20 taps in a lease with a grant. Measure a lease
-      without one first. Fail above 1.1 times that.
+- [x] Performance: the median of 20 taps in a lease with a grant. Measure a lease
+      without one first. Fail above 1.1 times that. Measured 1.01 times a lease
+      without one, between 0.96 and 1.05, over 12 rounds of 20 taps on each side
+      in one VM.
 
 ## G3: tests without a phone, and a view of the rights
 
@@ -270,4 +272,6 @@ the same decision.
 - Whether an app draws a button without a resource ID that a macro needs. Such a
   button cannot be granted. KakaoTalk's `더보기` in its share menu had no
   checked ID.
-- How long the package check of the app in front takes. G2 measures it.
+
+G2 settled how long the package check of the app in front takes. It adds 9 ms to
+`screen.toast` on the emulator, which makes one such check. A tap makes none.
