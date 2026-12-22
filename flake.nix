@@ -154,6 +154,7 @@
           };
           calls = (androidPkgsFor system).callPackage ./nix/checks/vm/calls.nix {
             module = self.nixosModules.default;
+            callsModule = self.nixosModules.calls;
             inherit (packages.${system}) companion-test puppetroid-adapter;
           };
           lock = (androidPkgsFor system).callPackage ./nix/checks/vm/lock.nix {

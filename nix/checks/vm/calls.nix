@@ -4,7 +4,9 @@
   android-tools,
   androidenv,
   writers,
+  python3,
   module,
+  callsModule,
   companion-test,
   puppetroid-adapter,
 }:
@@ -12,6 +14,7 @@ let
   caller = "5550111";
   testPackage = "puppetroid.testapp";
   rounds = 5;
+  token = "a test token";
 
   sdk =
     (androidenv.composeAndroidPackages {
@@ -34,6 +37,13 @@ let
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/lease-adapter.py
   );
+  audioHelper = writers.writePython3Bin "audio-helper" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/audio-helper.py
+  );
+
+  client = writers.writeBash "calls-client" ''
+    exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/calls-client.py}
+  '';
 in
 testers.runNixOSTest {
   name = "puppetroid-calls";
@@ -88,6 +98,21 @@ testers.runNixOSTest {
         };
       };
 
+      specialisation.service.configuration = {
+        imports = [ callsModule ];
+        puppetroid = {
+          devices.phone.audioLink = "audio-helper";
+          adapters.agent.claims = lib.mkForce [ ];
+          adapters.calls = {
+            device = "phone";
+            calls = {
+              enable = true;
+              clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+            };
+          };
+        };
+      };
+
       specialisation.off.configuration.puppetroid.adapters = lib.mkForce { };
 
       users.users.calls-adapter = {
@@ -105,6 +130,11 @@ testers.runNixOSTest {
         group = "test-adapter";
       };
       users.groups.test-adapter = { };
+      users.users.audio-helper = {
+        isSystemUser = true;
+        group = "audio-helper";
+      };
+      users.groups.audio-helper = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -118,6 +148,7 @@ testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.android-tools
         pkgs.jq
+        audioHelper
         callsAdapter
         leaseAdapter
       ];
@@ -428,8 +459,71 @@ testers.runNixOSTest {
         calls = [record for record in records() if record["kind"] == "call"]
         assert [json.loads(line) for line in found] == calls and len(calls) >= 3 * ${toString rounds}, (len(found), len(calls))
 
+    def helper(until):
+        machine.execute("systemctl stop helper")
+        links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio link up' || true")
+        machine.succeed(f"systemd-run --collect --unit=helper -p User=audio-helper audio-helper {until}")
+        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio link up') -gt {int(links)} ]", timeout=30)
+
+    def client(name):
+        machine.succeed(
+            f"systemd-run --collect --unit={name} -p DynamicUser=yes -p StandardOutput=file:/run/{name}.txt"
+            " -E CALLS_URL=http://127.0.0.1:7443 -E 'CALLS_TOKEN=${token}' ${client}"
+        )
+        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
+
+    def last_call():
+        return [r for r in records() if r["kind"] == "call"][-1]
+
+    with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
+        machine.succeed("/run/current-system/specialisation/service/bin/switch-to-configuration test")
+        machine.wait_for_unit("puppetroid-calls.service")
+        machine.wait_for_open_port(7443)
+        machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
+        machine.succeed("puppetroid-calls allow '555-0111'")
+        assert machine.succeed("puppetroid calls list").strip() == "${caller}"
+        helper(50)
+        client("talks")
+        ring()
+        machine.wait_until_succeeds("grep -q \"'why': 'client'\" /run/talks.txt", timeout=60)
+        printed = machine.succeed("cat /run/talks.txt")
+        print(printed)
+        assert printed.index("'type': 'start', 'rate': 8000") < printed.index("'type': 'mark', 'name': 'tone'"), printed
+        assert "silence after sound" in machine.succeed("journalctl -u helper -o cat")
+        wait_for_call_state(idle)
+        ended = last_call()
+        assert (ended["peer"], ended["why"]) == ("adapter:calls", "adapter") and ended["audio_in"] == ended["audio_out"] > 0, ended
+
+    with subtest("a call of the client whose service dies ends"):
+        helper(100000)
+        ring()
+        machine.wait_until_succeeds("journalctl -u helper -o cat | grep -c 'chunks with sound: 1$' | grep -qx 2", timeout=60)
+        machine.succeed("systemctl kill -s KILL puppetroid-calls")
+        killed = now()
+        wait_for_call_state(idle)
+        took = now() - killed
+        print(f"the call ended {took:.1f} s after its service was killed")
+        assert 9 <= took <= 20, took
+        ended = last_call()
+        assert (ended["peer"], ended["why"]) == ("adapter:calls", "unattended"), ended
+
+    with subtest("a call of a number that is not allowed rings on and reaches no client"):
+        machine.wait_for_open_port(7443)
+        machine.succeed("puppetroid-calls deny ${caller}")
+        client("denied")
+        ring()
+        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'no client is served'", timeout=30)
+        machine.sleep(3)
+        assert call_state() == ringing
+        assert machine.succeed("cat /run/denied.txt") == ""
+        give_up()
+        wait_for_call_state(idle)
+        for unit in ("puppetroid", "puppetroid-calls"):
+            assert "${caller}" not in machine.succeed(f"journalctl -u {unit} -o cat")
+        assert "${caller}" not in "".join(ledger(machine))
+
     with subtest("without calls the owner takes the dialer role away, and Android takes the SMS permissions"):
-        machine.succeed("/run/current-system/specialisation/off/bin/switch-to-configuration test")
+        machine.succeed("/run/booted-system/specialisation/off/bin/switch-to-configuration test")
         machine.wait_until_succeeds(f"{owned} shell {holders} | grep -qx com.android.dialer", timeout=180)
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=180)
         assert int(machine.succeed(f"{owned} shell \"{sms}\" || true")) == 0
