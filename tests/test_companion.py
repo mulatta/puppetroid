@@ -159,6 +159,17 @@ class Link(OwnerSocket):
         self.assertTrue(await phone.closed())
         self.assertIn("unsupported version 4", self.log.getvalue())
 
+    async def test_a_companion_that_states_no_keys_is_refused(self):
+        phone = await self.companion.phone()
+        phone.hello(version=6)
+        self.assertTrue(await phone.closed())
+        self.assertIn("unsupported version 6", self.log.getvalue())
+        phone = await self.companion.phone()
+        phone.send(type="hello", token=phone.token, session="s1", version=7, dropped=0)
+        phone.post(MSG)
+        self.assertTrue(await phone.closed())
+        self.assertIn("'posted' came before the keys", self.log.getvalue())
+
     async def test_an_unknown_message_closes_the_link(self):
         phone = await self.up()
         phone.send(type="edited", key="k")

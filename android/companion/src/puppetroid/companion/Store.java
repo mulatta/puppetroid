@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,19 +18,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Store {
     static final int LIMIT = 500;
+    private static final int MAX_KEYS = Link.MAX_LINE - 64;
     static final Store INSTANCE = new Store();
 
     final String session = UUID.randomUUID().toString();
     private final ArrayDeque<Held> held = new ArrayDeque<>();
-    private final Map<String, Notification.Action[]> actions =
-            new LinkedHashMap<String, Notification.Action[]>() {
+    private final Map<String, Target> targets =
+            new LinkedHashMap<String, Target>() {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Notification.Action[]> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, Target> eldest) {
                     return size() > LIMIT;
                 }
             };
@@ -50,6 +53,17 @@ final class Store {
         Held(JSONObject posted, List<Media> media) {
             this.posted = posted;
             this.media = media;
+        }
+    }
+
+    private static final class Target {
+        final String packageName;
+        final Notification.Action[] actions;
+        boolean removed;
+
+        Target(String packageName, Notification.Action[] actions) {
+            this.packageName = packageName;
+            this.actions = actions;
         }
     }
 
@@ -77,8 +91,9 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 6)
+                .put("version", 7)
                 .put("dropped", dropped));
+        sendKeys(opened);
         for (Held entry : held) {
             send(opened, entry);
         }
@@ -86,6 +101,27 @@ final class Store {
         Calls.linked(opened);
         Sms.watch(context);
         return true;
+    }
+
+    private void sendKeys(Link opened) throws JSONException {
+        JSONArray keys = new JSONArray();
+        int size = 0;
+        for (Map.Entry<String, Target> entry : targets.entrySet()) {
+            Target target = entry.getValue();
+            JSONObject key = new JSONObject().put("key", entry.getKey()).put("package", target.packageName);
+            int bytes = key.toString().getBytes(StandardCharsets.UTF_8).length + 1;
+            if (target.removed || bytes > MAX_KEYS) {
+                continue;
+            }
+            if (size + bytes > MAX_KEYS) {
+                opened.send(new JSONObject().put("type", "keys").put("keys", keys).put("last", false));
+                keys = new JSONArray();
+                size = 0;
+            }
+            keys.put(key);
+            size += bytes;
+        }
+        opened.send(new JSONObject().put("type", "keys").put("keys", keys).put("last", true));
     }
 
     synchronized boolean tell(JSONObject line) {
@@ -137,8 +173,9 @@ final class Store {
             dropped++;
         }
         fit();
-        actions.remove(key);
-        actions.put(key, list == null ? new Notification.Action[0] : list);
+        targets.remove(key);
+        targets.put(
+                key, new Target(posted.getString("package"), list == null ? new Notification.Action[0] : list));
         if (link != null && link.isUp()) {
             send(link, entry);
         }
@@ -200,13 +237,15 @@ final class Store {
     }
 
     synchronized void removed(String packageName, String key, String reason) throws JSONException {
-        if (link != null && link.isUp()) {
-            link.send(new JSONObject()
-                    .put("type", "removed")
-                    .put("package", packageName)
-                    .put("key", key)
-                    .put("reason", reason));
+        Target target = targets.get(key);
+        if (target != null) {
+            target.removed = true;
         }
+        tell(new JSONObject()
+                .put("type", "removed")
+                .put("package", packageName)
+                .put("key", key)
+                .put("reason", reason));
     }
 
     synchronized void ack(long upTo) {
@@ -262,18 +301,18 @@ final class Store {
     }
 
     private String failure(String key, int index, Attempt attempt) {
-        Notification.Action[] list;
+        Target target;
         synchronized (this) {
-            list = actions.get(key);
+            target = targets.get(key);
         }
-        if (list == null) {
+        if (target == null) {
             return "unknown key";
         }
-        if (index < 0 || index >= list.length) {
+        if (index < 0 || index >= target.actions.length) {
             return "no action " + index;
         }
         try {
-            return attempt.run(list[index]);
+            return attempt.run(target.actions[index]);
         } catch (PendingIntent.CanceledException e) {
             return "action canceled";
         }

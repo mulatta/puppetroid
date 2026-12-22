@@ -70,8 +70,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
     async def up(self) -> Phone:
         phone = await self.peer.phone()
         self.addCleanup(phone.close)
-        (hello,) = examples("hello")
+        (hello,), (keys,) = examples("hello"), examples("keys")
         phone.send(**hello | {"token": phone.token})
+        phone.send(**keys)
         return phone
 
     async def barrier(self, phone: Phone) -> None:
@@ -130,7 +131,7 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.owner.feed.readers = {"reader": {posted["package"]}}
         phone = await self.up()
         await phone.receive()
-        for message in CONTRACT["companion"][1:]:
+        for message in CONTRACT["companion"][2:]:
             phone.send(**message)
         await self.barrier(phone)
         streams: dict[str, bytes] = {}

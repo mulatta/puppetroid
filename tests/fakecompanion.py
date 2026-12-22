@@ -72,7 +72,8 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 6,
+        version: int = 7,
+        keys: dict[str, str] | None = None,
     ) -> None:
         self.send(
             type="hello",
@@ -81,6 +82,11 @@ class Phone:
             version=version,
             dropped=dropped,
         )
+        self.state_keys(keys or {})
+
+    def state_keys(self, keys: dict[str, str], last: bool = True) -> None:
+        stated = [{"key": key, "package": package} for key, package in keys.items()]
+        self.send(type="keys", keys=stated, last=last)
 
     def post(
         self,

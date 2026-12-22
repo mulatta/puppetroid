@@ -77,10 +77,12 @@ class Claims(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.owner.on_devices, {})
         self.owner.on_devices({SERIAL: "device"})
 
-    async def up(self, session: str = "s1") -> Phone:
+    async def up(
+        self, session: str = "s1", keys: dict[str, str] | None = None
+    ) -> Phone:
         phone = await self.companion.phone()
         self.addCleanup(phone.close)
-        phone.hello(session)
+        phone.hello(session, keys=keys)
         await phone.receive()
         return phone
 
@@ -201,7 +203,7 @@ class Notifications(Claims):
         at = await self.posted(phone, agent)
         await agent.call("notifications.ack", session="s1", seq=1)
         phone.close()
-        phone = await self.up("s1")
+        phone = await self.up("s1", {at: MSG})
         replying = asyncio.create_task(self.reply(agent, at))
         await self.executed(phone, replying, "reply")
         phone.close()
@@ -210,6 +212,49 @@ class Notifications(Claims):
             await self.reply(agent, at, session="s2"),
             {"ok": True, "result": UNPOSTED},
         )
+
+    async def test_a_new_owner_acts_on_the_keys_that_the_companion_states(self):
+        at = key(MSG, 1)
+        phone = await self.up(keys={at: MSG, key(OTHER, 2): OTHER})
+        agent, reader = await self.adapter("agent"), await self.adapter("reader")
+        replying = asyncio.create_task(self.reply(agent, at))
+        await self.executed(phone, replying, "reply")
+        for adapter, stated, claim in (
+            ("agent", key(OTHER, 2), f"notifications/{OTHER}"),
+            ("reader", at, CLAIM),
+        ):
+            with self.subTest(adapter=adapter):
+                self.assertEqual(
+                    await self.reply(agent if adapter == "agent" else reader, stated),
+                    {"ok": False, "error": refused(adapter, claim)},
+                )
+
+    async def test_a_key_removed_while_the_link_was_down_is_unknown(self):
+        phone = await self.up()
+        agent = await self.subscribed("agent")
+        at = await self.posted(phone, agent)
+        phone.close()
+        await self.up()
+        self.assertEqual(await self.reply(agent, at), {"ok": True, "result": UNPOSTED})
+
+    async def test_no_reply_is_judged_before_the_companion_stated_every_key(self):
+        agent = await self.adapter("agent")
+        at = key(MSG, 1)
+        phone = await self.companion.phone()
+        self.addCleanup(phone.close)
+        phone.send(type="hello", token=phone.token, session="s1", version=7, dropped=0)
+        phone.state_keys({key(MSG, 2): MSG}, last=False)
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(phone.reader.readline(), 0.1)
+        self.assertEqual(
+            await self.reply(agent, at),
+            {"ok": True, "result": {"outcome": "failed", "reason": "not_connected"}},
+        )
+        phone.state_keys({at: MSG})
+        await phone.receive()
+        for stated in (at, key(MSG, 2)):
+            replying = asyncio.create_task(self.reply(agent, stated))
+            await self.executed(phone, replying, "reply")
 
     async def test_the_record_names_the_claim_when_the_owner_could_name_it(self):
         phone = await self.up()

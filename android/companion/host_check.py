@@ -107,6 +107,8 @@ class Peer:
         self.buffer = b""
         self.arriving: dict[str, list[bytes]] = {}
         self.streams: dict[str, bytes] = {}
+        self.keys: dict[str, str] = {}
+        self.key_lines = 0
         self.pongs = 0
         self.silent = False
         self.lock = threading.Lock()
@@ -159,6 +161,17 @@ class Peer:
             assert hashlib.sha256(data).hexdigest() == message["sha256"], message
             self.streams[message["stream"]] = data
         return self.read(deadline - time.monotonic())
+
+    def read_keys(self) -> None:
+        last = False
+        while not last:
+            message = self.read()
+            assert message is not None and message["type"] == "keys", message
+            self.keys |= {
+                stated["key"]: stated["package"] for stated in message["keys"]
+            }
+            self.key_lines += 1
+            last = message["last"]
 
     def until(self, match, timeout: float = 30) -> dict:
         deadline = time.monotonic() + timeout
@@ -242,6 +255,7 @@ class Host:
         assert hello["version"] == example("companion", "hello")["version"], hello
         assert isinstance(hello["session"], str) and hello["session"], hello
         assert hello["dropped"] == 0, hello
+        peer.read_keys()
         return peer, hello
 
 
@@ -385,6 +399,9 @@ def main() -> None:
     resent = [m for m in peer.drain(5) if m["type"] == "posted"]
     assert all(m["seq"] > posted["seq"] for m in resent), resent
 
+    print("a new link states the key and the package of an acknowledged notification")
+    assert peer.keys[posted["key"]] == TEST_APP, peer.keys
+
     print("a broadcast from an app without DUMP does not reach the companion")
     shell(
         f"am broadcast --include-stopped-packages -n {TEST_APP}/.Intrude "
@@ -447,6 +464,12 @@ def main() -> None:
     result = peer.run("a4", type="reply", key=key, action=0, text=LATE_REPLY)
     assert result["outcome"] == "executed", result
     wait_for_log(f"reply: {LATE_REPLY}")
+
+    print("a new link does not state the key of a removed notification")
+    peer.write({"type": "ack", "seq": chat["seq"]})
+    peer.run("a5", type="act", key="0|none", action=0)
+    peer, _ = host.connect()
+    assert posted["key"] in peer.keys and key not in peer.keys, peer.keys
 
     print("messages that do not fit the line leave from the front and are counted")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat --ei pad 30")
@@ -713,6 +736,18 @@ def main() -> None:
     took = time.monotonic() - started
     print(f"the companion closed a silent link after {took:.1f} s")
     assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
+
+    print("keys that do not fit one line arrive on several")
+    peer, _ = host.connect()
+    tags = [f"wide-{n}-" for n in range(3)]
+    for tag in tags:
+        # org.json writes each slash as two characters.
+        shell(f"cmd notification post -t wide {tag}{'/' * 45000} wide")
+        peer.until(lambda m, tag=tag: m["type"] == "posted" and tag in m["key"])
+    peer, _ = host.connect()
+    assert peer.key_lines == 2, peer.key_lines
+    stated = [key for key in peer.keys if any(tag in key for tag in tags)]
+    assert len(stated) == len(tags), len(stated)
 
     print("the companion sends what the contract lists")
     sent, listed = shapes(SENT), shapes(CONTRACT["companion"])

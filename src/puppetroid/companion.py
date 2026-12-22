@@ -20,7 +20,7 @@ from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 NAME = "puppetroid-"
-VERSION = 6
+VERSION = 7
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -377,7 +377,8 @@ class Companion:
                 raise LinkError(f"unsupported version {hello.get('version')!r}")
             up = Up(_field(hello, "session", str), writer)
             total = _field(hello, "dropped", int)
-            self.keys = {up.session: self.keys.get(up.session, {})}
+            keys = await asyncio.wait_for(_stated(reader), START_TIMEOUT)
+            self.keys = {up.session: keys}
             self.link = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
@@ -702,6 +703,20 @@ async def _heard(reader: asyncio.StreamReader) -> Message | None:
         return await asyncio.wait_for(read_message(reader), SILENCE)
     except TimeoutError:
         raise LinkError(f"no line from the companion in {SILENCE} s") from None
+
+
+async def _stated(reader: asyncio.StreamReader) -> dict[str, str]:
+    keys: dict[str, str] = {}
+    while (message := await read_message(reader)) is not None:
+        if message.get("type") != "keys":
+            raise LinkError(f"{message.get('type')!r} came before the keys")
+        for entry in _field(message, "keys", list):
+            if not isinstance(entry, dict):
+                raise LinkError("keys: a key is not an object")
+            keys[_field(entry, "key", str)] = _field(entry, "package", str)
+        if message.get("last") is True:
+            return keys
+    raise LinkError("closed before the last of its keys")
 
 
 async def _result(link: Up, request: Message) -> Outcome:

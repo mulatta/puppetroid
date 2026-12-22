@@ -944,7 +944,9 @@ next op meets the new claims. The CLI is not subject to claims.
 For a notification the package is the one that the companion posted with
 the request's `key` in its `session`. The owner keeps that package for each
 key that the companion posted and has not removed, for the session of the
-link that is up, and a new session starts an empty map. It does not read the
+link that is up. The companion states these keys at the start of each link,
+and the owner starts its map from them, so a reply to a notification that was
+acknowledged long ago runs also after the owner restarted. It does not read the
 package from the request or from the key. When the key is outside the map, the
 link is down, or `session` is not the session of the link that is up, the
 owner names no package and sends nothing. The op answers `unknown_key`,
@@ -1979,6 +1981,7 @@ newline. A peer closes the link on a longer line:
 | Direction | Message | Fields |
 | --- | --- | --- |
 | Phone to host | `hello` | `token`, `session`, `version`, `dropped` |
+| Phone to host | `keys` | `keys`: each notification that the companion posted in this session and that was not removed since, as `key` and `package`. `last`: false when another `keys` line follows. Sent on each link right after `hello` |
 | Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `truncated`, `is_group`, `shortcut_id`, `shortcut_label`, `extras`, `actions` |
 | Phone to host | `piece` | `stream`, `data`, and on the last one `last` and `sha256`. See below |
 | Phone to host | `result` | `id`, `outcome` |
@@ -2019,6 +2022,9 @@ newline. A peer closes the link on a longer line:
   of each notification `key` in memory. `session` changes when the companion
   restarts, and every older `key` is then invalid. Notifications that are still
   shown are sent again under the new session.
+- The actions of the 500 keys that were posted last are kept. `keys` states
+  those of them whose notification was not removed, also when the owner
+  acknowledged it before, on as many lines as they need.
 
 Bytes cross the link as a stream of `piece` messages, because a line is too
 short for a file:
@@ -2079,11 +2085,16 @@ the device's apps declares `notifications`, or the device declares `sms` or
    `adb reverse --remove`, also when no connection came. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 6 within 15
+4. The first line must be `hello` with that token and `version` 7 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
-   matches.
+   matches. An owner that is older than the companion does not get that
+   match, because the versionCode of an APK is a floor and Android refuses a
+   lower one. Its link stays down until the owner is new again or the
+   companion is uninstalled.
+5. The `keys` lines must follow, up to the one with `last`, within another 15
+   seconds. Until then the link is not up, and a reply gets `not_connected`.
 
 A wrong token, a message of an unknown type, a line that is not a JSON object,
 and a line longer than 262144 bytes before its newline each close the link.
