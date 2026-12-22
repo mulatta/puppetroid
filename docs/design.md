@@ -2340,14 +2340,13 @@ The audio of a call is in one of three states, which
 | Carrying | Audio goes both ways | The link drops or brings no `audio` for 10 seconds, 10 seconds pass without an audio connection, the companion's link stays away for 30 seconds, or the call ends |
 | Ended | The call ended, or lost its audio for good | Never |
 
-The other end of the audio link is a helper, a process of its own that
-connects to `/run/puppetroid/audio.sock`. In the owner's config file `audioLink`
-names its user, `puppetroid-audio`. The
-owner compares the peer's uid with that user when the helper connects, and
-closes a connection of any other user, and a second one of the helper. A
-helper that breaks the rules of the frames, or that leaves more than 160000
-bytes of frames unread, loses its connection, which drops the link. A reload
-that names another user or none drops it too.
+The other end of the audio link is a helper, a process of its own that connects
+to `/run/puppetroid/audio.sock`. In the owner's config file `audioLink` names
+its user, `puppetroid-audio`. The owner compares the peer's uid with that user
+when the helper connects, and closes a connection of any other user, and a
+second one of the helper. A helper that breaks the rules of the frames, or that
+leaves more than 160000 bytes of frames unread, loses its connection, which
+drops the link. A reload that names another user or none drops it too.
 [`helper.py`](../src/puppetroid/helper.py) holds the socket and the check, and
 the rest of the owner sees a link that takes and gives frames.
 [audio-link.md](audio-link.md) describes the helper, with the Bluetooth stack

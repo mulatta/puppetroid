@@ -555,16 +555,16 @@ Each unit below is one change that ends in a check. U1 to U6 need no phone.
 
 U1 to U3 bring the link up.
 
-- [ ] U1, the VM check `audio-link`: the fake phone and `btvirt` as packages of
+- [x] U1, the VM check `audio-link`: the fake phone and `btvirt` as packages of
       the checks. The check pairs the fake phone with BlueZ by hand and hears a
       tone through BlueALSA, so the later units have something to run against.
-- [ ] U2, the module: `audioLink.enable`, BlueZ and BlueALSA with their sandbox
+- [x] U2, the module: `audioLink.enable`, BlueZ and BlueALSA with their sandbox
       and the D-Bus policy, moved from dots into puppetroid's module. The check
       shows that every user but the helper's is refused by BlueALSA, that
       `RFCOMM1` is closed to all, and that the helper opens no Bluetooth socket.
       `sandbox.nix` gets `~io_uring_setup:EPERM`, and the check shows that a unit
       with it opens no Bluetooth socket through `io_uring` either.
-- [ ] U3, the helper: the states of the link, the samples, the frame `tell` and
+- [x] U3, the helper: the states of the link, the samples, the frame `tell` and
       the watchdog. It sends no command, and a second instance does not start. It
       exits when BlueZ goes away, and systemd starts it again. The controller is
       off while the owner wants no link, 10 seconds after the owner last said that
