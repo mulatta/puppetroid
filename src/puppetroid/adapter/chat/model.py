@@ -221,5 +221,10 @@ class ReusedKey:
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class NotServed:
+    pass
+
+
 EXPIRED = "expired"
 CHAT_NOT_ALLOWED = "chat_not_allowed"

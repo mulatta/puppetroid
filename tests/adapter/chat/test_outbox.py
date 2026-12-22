@@ -9,6 +9,7 @@ from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
 from puppetroid.adapter.chat.model import (
     Message,
+    NotServed,
     Parsed,
     ReusedKey,
     State,
@@ -104,6 +105,7 @@ class OutboxCase(unittest.TestCase):
 
 class Queued(OutboxCase):
     def test_new_item_is_queued(self):
+        self.store.allow("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual(
             (queued.chat_id, queued.text, queued.client_key, queued.state),
@@ -352,16 +354,14 @@ class Gates(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual(self.shown(queued), (State.QUEUED, "no_reply_target"))
 
-    def test_nothing_leaves_for_a_chat_that_is_not_allowed(self):
+    def test_reply_to_a_chat_that_is_not_allowed_is_not_queued(self):
         self.notify("2002")
-        queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeChannel()
-        sender = Sender(self.store, owner)
-        self.assertIsNone(sender.send_next(lambda: 0))
-        self.assertEqual((owner.calls, self.state(queued)), ([], State.QUEUED))
+        refused = enqueue(self.store, "2002", "invented answer", "key-1")
+        self.assertEqual(refused, NotServed())
         self.store.allow("2002")
-        sender.send_next(lambda: 0)
-        self.assertEqual(self.state(queued), State.EXECUTED)
+        owner = FakeChannel()
+        self.assertIsNone(Sender(self.store, owner).send_next(lambda: 0))
+        self.assertEqual(owner.calls, [])
 
     def test_text_leaves_for_a_chat_that_serves_chosen_senders_only(self):
         self.notify("2002")

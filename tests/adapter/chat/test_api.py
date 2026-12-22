@@ -264,6 +264,31 @@ class Allowed(ApiCase):
         status, answer = self.request("GET", "/v1/chats/2003")
         self.assertEqual((status, answer), (404, {"error": "not_found"}))
 
+    def test_reply_to_a_chat_that_is_denied_during_the_request_never_leaves(self):
+        self.notify()
+        serves = Store.serves
+
+        def deny():
+            store = Store(self.database, SCHEMA)
+            store.deny("2002")
+            store.close()
+
+        denying = threading.Thread(target=deny)
+
+        def serves_and_is_denied(store, client, chat_id):
+            served = serves(store, client, chat_id)
+            denying.start()
+            denying.join(0.1)
+            return served
+
+        with mock.patch.object(Store, "serves", serves_and_is_denied):
+            self.send()
+        denying.join()
+        self.store.allow("2002")
+        owner = Owner()
+        Sender(self.store, owner).send_next(lambda: self.now_ms)
+        self.assertEqual(owner.texts, [])
+
     def test_item_of_a_chat_that_was_denied_fails_for_its_client(self):
         self.notify()
         _, queued = self.send()

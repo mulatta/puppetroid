@@ -15,6 +15,7 @@ from puppetroid.adapter.chat.model import (
     OPERATOR,
     TRANSITIONS,
     Item,
+    NotServed,
     ReusedKey,
     State,
 )
@@ -84,12 +85,12 @@ class IllegalTransition(Exception):
 def enqueue(
     store: Store,
     client: str,
-    chat_id: str,
+    chat: str,
     text: str,
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> Item | ReusedKey:
+) -> Item | ReusedKey | NotServed:
     keyed = {
         "client": client,
         "client_key": client_key,
@@ -97,6 +98,9 @@ def enqueue(
     }
     found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
     with store.transaction() as db:
+        chat_id = store.resolve(chat)
+        if client != OPERATOR and not store.serves(client, chat_id):
+            return NotServed()
         _expire(db, now_ms)
         row = db.execute(found, keyed).fetchone()
         if row is None:

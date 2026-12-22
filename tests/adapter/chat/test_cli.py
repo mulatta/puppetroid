@@ -392,6 +392,9 @@ class Outbox(ChatsCase):
     def test_an_item_is_shown_with_its_chat_client_state_and_text(self):
         store = Store(database(self.state), SCHEMA)
         self.addCleanup(store.close)
+        for chat_id, client in (("2002", "first"), ("2003", "second")):
+            store.allow(chat_id)
+            store.assign(chat_id, client)
         now = clock_ms()
         enqueue(store, "first", "2002", "invented answer", "key-1", now, 60_000)
         queued = enqueue(
@@ -486,6 +489,7 @@ class Reset(unittest.TestCase):
     def test_seq_and_item_ids_go_on_after_a_reset(self):
         self.reset()
         self.store.allow("2002")
+        self.store.assign("2002", "first")
         stored = ingest(self.store, posted(3, 3003, "2002"))
         assert isinstance(stored, Stored)
         self.assertEqual([new.seq for new in stored.new], [4])
