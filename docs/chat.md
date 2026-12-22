@@ -273,7 +273,8 @@ item. `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
 `generic_failure` or `null_pdu` are the outbox's outcome; `not_connected`
 queues the reply again. A reply to a chat whose ID is no single number,
 such as an address that is no number, waits as `read_only` until it
-expires.
+expires. A long reply leaves as one MMS where the carrier asks for one. Its
+outcome may take up to 180 seconds, and later replies wait for it.
 
 A host declares the adapter with puppetroid's module and the adapter's own:
 

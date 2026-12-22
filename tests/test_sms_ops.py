@@ -407,6 +407,16 @@ class Send(OwnerSocket):
         self.assertEqual(result, {"outcome": "unknown"})
         await self.asked(phone, "send")
 
+    async def test_a_send_whose_end_android_does_not_know_is_unknown(self):
+        texts = await self.adapter()
+        phone = await self.up()
+        self.assertEqual(
+            await self.send(texts, phone, outcome="unknown"), {"outcome": "unknown"}
+        )
+        self.assertEqual(
+            await self.send(texts, phone, outcome="executed"), {"outcome": "executed"}
+        )
+
     async def test_a_link_that_breaks_during_a_send_makes_it_unknown(self):
         texts = await self.adapter()
         phone = await self.up()
@@ -440,6 +450,24 @@ class Send(OwnerSocket):
         for args in ({"address": "", "text": "hi"}, {"address": "5550100"}):
             with self.subTest(args=args):
                 self.assertFalse((await texts.request("sms.send", **args))["ok"])
+
+    async def test_an_outcome_after_the_link_came_back_ends_no_send(self):
+        texts = await self.adapter()
+        phone = await self.up()
+        sending = asyncio.create_task(
+            texts.call("sms.send", address="5550100", text="hi")
+        )
+        lost = await self.asked(phone, "send")
+        phone.close()
+        self.assertEqual(await sending, {"outcome": "unknown"})
+        phone = await self.up()
+        phone.send(type="sent", id=lost["id"], outcome="executed")
+        self.assertEqual(
+            await self.send(
+                texts, phone, outcome="failed", reason="no_service", detail="result 8"
+            ),
+            {"outcome": "failed", "reason": "no_service", "detail": "result 8"},
+        )
 
     async def test_an_unknown_reason_closes_the_link(self):
         phone = await self.up()

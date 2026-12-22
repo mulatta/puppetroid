@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,9 @@ SMS_APP = "android.app.role.SMS"
 GRACE = CONTRACT["call_grace"]
 IDLE, RINGING, OFF_HOOK = range(3)
 SENT: list[dict] = []
+SEND_CONF = bytes.fromhex("8c8198743100 8d92")
+MMS_ACCEPTED = SEND_CONF + bytes.fromhex("92808b6d3100")
+MMS_REFUSED = SEND_CONF + bytes.fromhex("9304ea6e6f0092e1")
 
 
 def example(sender: str, type: str) -> dict:
@@ -203,9 +207,7 @@ class Peer:
 
     def ask(self, id: str, **request: object) -> dict:
         self.write({"id": id} | request)
-        return self.until(
-            lambda m: m["type"] in ("rows", "sent", "part") and m["id"] == id
-        )
+        return self.until(lambda m: is_answer(m) and m["id"] == id)
 
     def rows(self, id: str, after: dict, limit: int = 1000) -> list[dict]:
         answer = self.ask(id, type="read", after=after, limit=limit)
@@ -348,6 +350,51 @@ def insert_mms(row: int, box: int, pictures: list[bytes]) -> list[int]:
     insert_sender(row)
     insert_row(box)
     return ids
+
+
+class Mmsc:
+    def __init__(self) -> None:
+        self.got: list[bytes] = []
+        self.status = 200
+        self.answer = MMS_ACCEPTED
+        self.open = threading.Event()
+        self.open.set()
+        mmsc = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                mmsc.got.append(self.rfile.read(int(self.headers["Content-Length"])))
+                mmsc.open.wait()
+                self.send_response(mmsc.status)
+                self.send_header("Content-Length", str(len(mmsc.answer)))
+                self.end_headers()
+                self.wfile.write(mmsc.answer)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # `content` takes no value with a colon, so the MMSC is a proxy, not a URL.
+        shell(
+            "su 0 content update --uri content://telephony/carriers"
+            f" --bind mmsproxy:s:10.0.2.2 --bind mmsport:s:{server.server_address[1]}"
+            " --where \"numeric='310260'\""
+        )
+
+
+def carrier(**values: int | bool) -> None:
+    for key, value in values.items():
+        wanted = str(value).lower()
+        shell(f"su 0 cmd phone cc set-value {key} {wanted}")
+        deadline = time.monotonic() + 10
+        while shell(f"su 0 cmd phone cc get-value {key}").split()[-1] != wanted:
+            assert time.monotonic() < deadline, key
+            time.sleep(0.1)
+
+
+def is_answer(message: dict) -> bool:
+    return message["type"] in ("rows", "sent", "part")
 
 
 def is_test_post(message: dict) -> bool:
@@ -753,6 +800,124 @@ def main() -> None:
     ):
         assert time.monotonic() < deadline, "the sent SMS never reached the store"
         time.sleep(1)
+
+    print("the carrier's values say which text leaves as an MMS")
+    mmsc = Mmsc()
+    apart = {"enableMultipartSMS": False, "smsToMmsTextThreshold": -1}
+    for values, text, is_mms in (
+        ({"enabledMMS": True, "smsToMmsTextLengthThreshold": 80}, "a" * 80, False),
+        ({}, "a" * 81, True),
+        ({}, "가" * 40, False),
+        ({}, "가" * 41, True),
+        ({"enabledMMS": False}, "가" * 41, False),
+        (
+            {
+                "enabledMMS": True,
+                "smsToMmsTextLengthThreshold": -1,
+                "smsToMmsTextThreshold": 3,
+            },
+            "가" * 201,
+            False,
+        ),
+        ({}, "가" * 202, True),
+        (apart, "가" * 70, False),
+        ({}, "가" * 71, True),
+        ({"sendMultipartSmsAsSeparateMessages": True}, "가" * 71, False),
+    ):
+        carrier(**values)
+        before = len(mmsc.got)
+        sent = peer.ask("m1", type="send", address=SENDER, text=text)
+        assert sent == {"type": "sent", "id": "m1", "outcome": "executed"}, sent
+        assert len(mmsc.got) - before == is_mms, (values, len(text), is_mms)
+    carrier(
+        enableMultipartSMS=True,
+        sendMultipartSmsAsSeparateMessages=False,
+        smsToMmsTextLengthThreshold=80,
+    )
+
+    print("Android reads the MMS back as one sent message with the whole text")
+    time.sleep(1)
+    held = {"sms": 0, "mms": 0} | {
+        r["table"]: r["id"] for r in peer.rows("m2", EVERYTHING)
+    }
+    texts = ("첫 줄\n둘째 줄 👍 " + LONG_TEXT, "나" * 30000)
+    for text in texts:
+        before = len(mmsc.got)
+        sent = peer.ask("m3", type="send", address="+1 555-0100", text=text)
+        assert sent == {"type": "sent", "id": "m3", "outcome": "executed"}, sent
+        assert len(mmsc.got) == before + 1, len(mmsc.got)
+    rows = peer.rows("m4", held)
+    assert [
+        (r["table"], r["type"], r["address"], r["body"], r["media"]) for r in rows
+    ] == [("mms", "sent", "+15550100", text, []) for text in texts], rows
+    assert all(abs(r["date"] / 1000 - time.time()) < 60 for r in rows), rows
+    held["mms"] = rows[-1]["id"]
+
+    print("an MMS that the MMSC refuses fails and never reads as sent")
+    mmsc.answer = MMS_REFUSED
+    for attempt in range(20):
+        id = f"m5-{attempt}"
+        peer.write({"type": "send", "id": id, "address": SENDER, "text": LONG_TEXT})
+        ended = None
+        while ended is None:
+            peer.write(example("owner", "read") | {"id": f"{id}-read", "after": held})
+            message = peer.until(is_answer)
+            if message["type"] == "sent":
+                ended = message
+                message = peer.until(is_answer)
+            assert message["rows"] == [], message
+        assert ended == {
+            "type": "sent",
+            "id": id,
+            "outcome": "failed",
+            "reason": "generic_failure",
+            "detail": "response status 225",
+        }, ended
+    assert peer.rows("m6", held) == []
+
+    print("an MMS whose end Android cannot tell is unknown")
+    for status, answer, requests in ((200, b"", 1), (503, MMS_ACCEPTED, 3)):
+        mmsc.status, mmsc.answer, before = status, answer, len(mmsc.got)
+        sent = peer.ask("m7", type="send", address=SENDER, text=LONG_TEXT)
+        assert sent == {"type": "sent", "id": "m7", "outcome": "unknown"}, sent
+        assert len(mmsc.got) == before + requests, len(mmsc.got) - before
+        assert len(set(mmsc.got[before:])) == 1, "Android repeated another MMS"
+    mmsc.status, mmsc.answer = 200, MMS_ACCEPTED
+
+    print("an MMS without mobile data fails before it leaves")
+    before = len(mmsc.got)
+    shell("svc data disable")
+    time.sleep(5)
+    sent = peer.ask("m8", type="send", address=SENDER, text=LONG_TEXT)
+    shell("svc data enable")
+    assert sent == {
+        "type": "sent",
+        "id": "m8",
+        "outcome": "failed",
+        "reason": "no_service",
+        "detail": "result 8",
+    }, sent
+    assert len(mmsc.got) == before, len(mmsc.got) - before
+    time.sleep(5)
+
+    print("an MMS that is on its way when the link ends leaves once")
+    mmsc.open.clear()
+    peer.write({"type": "send", "id": "m9", "address": SENDER, "text": LONG_TEXT})
+    deadline = time.monotonic() + 30
+    while len(mmsc.got) == before:
+        assert time.monotonic() < deadline, "the MMS never left"
+        time.sleep(0.1)
+    peer.close()
+    peer, _ = host.connect()
+    assert peer.rows("m10", held) == []
+    mmsc.open.set()
+    peer.new_row("mms", held["mms"])
+    peer.drain(2)
+    (row,) = peer.rows("m11", held)
+    assert (row["type"], row["body"]) == ("sent", LONG_TEXT), row
+    assert len(mmsc.got) == before + 1, len(mmsc.got) - before
+    mms = row["id"]
+    shell("su 0 cmd phone cc clear-values")
 
     print("a send without service fails")
     for registration in ("voice", "data"):

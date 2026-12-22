@@ -41,7 +41,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 8,
+      "version": 9,
       "dropped": 0
     },
     {
@@ -201,6 +201,7 @@
       "reason": "generic_failure",
       "detail": "IllegalArgumentException"
     },
+    { "type": "sent", "id": "t4", "outcome": "unknown" },
     {
       "type": "calls",
       "calls": [{ "call": "c1", "state": "ringing", "number": "5550100" }]

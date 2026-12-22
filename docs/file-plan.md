@@ -24,7 +24,7 @@ The operator made these two.
 | A plain file in KakaoTalk | Only its name is in the notification | One failed entry with the name |
 
 A chat client cannot send a file without the screen. KakaoTalk's reply action
-takes no file, and `sms.send` sends no MMS. The API therefore gets no upload
+takes no file, and `sms.send` takes only text. The API therefore gets no upload
 and no `files` in the outbox in this plan.
 
 ## The message's files

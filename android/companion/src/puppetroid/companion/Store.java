@@ -1,6 +1,5 @@
 package puppetroid.companion;
 
-import android.app.Activity;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
@@ -13,10 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -91,7 +92,7 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 8)
+                .put("version", 9)
                 .put("dropped", dropped));
         sendKeys(opened);
         for (Held entry : held) {
@@ -136,22 +137,26 @@ final class Store {
         return context;
     }
 
+    synchronized Set<String> unanswered() {
+        return new HashSet<>(sending.keySet());
+    }
+
     synchronized void sending(String id, int parts) {
         sending.put(id, parts);
     }
 
-    synchronized void sent(String id, int code, String detail) throws JSONException {
+    synchronized void sent(String id, JSONObject answer) {
         Integer left = sending.get(id);
         if (left == null) {
             return;
         }
-        if (code == Activity.RESULT_OK && left > 1) {
+        if (left > 1 && answer.optString("outcome").equals("executed")) {
             sending.put(id, left - 1);
             return;
         }
         sending.remove(id);
         if (link != null && link.isUp()) {
-            link.send(Sms.outcome(id, code, detail));
+            link.send(answer);
         }
     }
 

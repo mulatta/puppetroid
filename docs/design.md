@@ -1993,13 +1993,67 @@ holds one SMS subscription, beside its notification subscription.
 
 | Outcome | Meaning |
 | --- | --- |
-| `executed` | The radio accepted every part. A text longer than one SMS leaves as a multipart SMS, and the outcome waits for the last part. It does not say that the message arrived |
-| `failed` | `reason` is `no_service`, `radio_off`, `null_pdu`, or `generic_failure` when the radio refused a part or Android refused the send, and the owner's `not_connected` when no link was up. A failure from the companion has `detail`: `result <code>` with the radio's result code, or the class of the exception that Android raised. Every code other than the three named ones, and every exception, is `generic_failure` |
-| `unknown` | The link broke, or 60 seconds passed, before the result of every part. The SMS may still leave |
+| `executed` | The radio accepted every part of the SMS, or the carrier's MMS server (MMSC) accepted the MMS. A text that leaves as a multipart SMS waits for its last part. It does not say that the message arrived |
+| `failed` | `reason` is `no_service`, `radio_off`, `null_pdu`, or `generic_failure` when the radio refused a part or Android refused the send, and the owner's `not_connected` when no link was up. A failure from the companion has `detail`: `result <code>` with the radio's result code, or the class of the exception that Android raised. Every code other than the three named ones, and every exception, is `generic_failure`. For the codes of an MMS, see below |
+| `unknown` | The link broke, or 180 seconds passed, before the result, or Android could not tell whether the MMSC took the MMS. The message may still leave |
 
 The owner never repeats a send. An adapter must not repeat one whose outcome is
-`unknown`, or a person may get the same text twice. Sending MMS is not part of
-the ops.
+`unknown`, or a person may get the same text twice.
+
+A long text leaves as a multipart SMS or as one MMS, as the phone's carrier
+asks. The companion reads `SmsManager.getCarrierConfigValues()` for each send
+and follows the rule of the AOSP app Messaging, in its `MessageTextStats`. With
+`enabledMMS`, a text leaves as an MMS when one of these is true:
+
+- It needs more segments than `smsToMmsTextThreshold`. If the value is not
+  above 0, the number of segments does not matter. A carrier that sets both
+  `enableMultipartSMS` and `sendMultipartSmsAsSeparateMessages` to false takes
+  one segment at most.
+- It is longer than `smsToMmsTextLengthThreshold`, if that value is above 0.
+  The length counts the code units of the whole text: septets when the GSM
+  alphabet holds the text, and otherwise UTF-16 units. For UTF-16 units half of
+  the value applies, so with 80 a Korean text of 41 characters is an MMS.
+  Messaging does not halve the value for a text of three segments or more, and
+  the companion follows it there too.
+
+The companion logs the values and the choice under the tag `puppetroid`. The
+MMS has one text part in UTF-8, no subject, and no SMIL. A send that fails as an
+MMS is not repeated as an SMS.
+
+An app that is not the default SMS app may send an MMS. `MmsServiceBroker` of
+Android 14 asks for the permission `SEND_SMS` and its app op, which the
+companion has for SMS. Android's `MmsService` then reads the message from a
+provider of the companion, brings up the carrier's MMS network, and posts the
+message. The outcome of an MMS follows its result:
+
+| Result | Outcome |
+| --- | --- |
+| `RESULT_OK` with the response status Ok from the MMSC | `executed` |
+| `RESULT_OK` with another response status | `failed`, `generic_failure`, and `response status <status>` as `detail` |
+| `RESULT_OK` without a response status | `unknown` |
+| `MMS_ERROR_NO_DATA_NETWORK`, `MMS_ERROR_DATA_DISABLED` | `failed`, `no_service`, and `result <code>` as `detail` |
+| `MMS_ERROR_INVALID_APN`, `MMS_ERROR_IO_ERROR`, `MMS_ERROR_CONFIGURATION_ERROR`, `MMS_ERROR_INVALID_SUBSCRIPTION_ID`, `MMS_ERROR_INACTIVE_SUBSCRIPTION`, `RESULT_NO_DEFAULT_SMS_APP` | `failed`, `generic_failure`, and `result <code>` as `detail` |
+| Any other code, such as `MMS_ERROR_HTTP_FAILURE` or `MMS_ERROR_UNABLE_CONNECT_MMS` | `unknown` |
+
+Those two codes are `unknown` because `MmsService` posts the same message up to
+three times when a request breaks. The MMSC may have taken the first one before
+its answer was lost, and a later try may then find no network. The three
+requests carry one transaction ID, by which the MMSC can tell that they are one
+message.
+
+`MmsService` gives the connection and the answer 60 seconds each by default,
+after the network is up, so the owner waits 180 seconds for a result. The
+service itself waits up to 30 minutes for the network. An MMS that was sent
+without coverage is therefore `unknown` after 180 seconds, and leaves when
+coverage returns within that time. In the emulator, an MMS sent in airplane mode
+left as soon as the mode ended. Android offers no call that takes it back. A
+send that waits for its result holds back the later sends of the same outbox.
+
+`MmsService` writes the MMS to the store after the result, because the companion
+is not the default SMS app. It files it as sent first and moves a refused one to
+the failed messages after that. So a read holds back the row of an MMS whose
+result the companion does not have yet, as it does with one that Android still
+writes, and a refused MMS never reads as sent.
 
 `puppetroid.adapter.sms` wraps the four ops for an adapter in Python. `read`
 returns a `Batch` of typed `Row`s with the `Cursor` past them, the pair of ids
@@ -2014,10 +2068,16 @@ nothing else. `send` returns `Executed`, `Failed`, or `Unknown`.
 The module imports nothing of a chat, so an adapter that only reads a
 verification code uses it alone.
 
-In the companion check on the Android 14 emulator, a text of 200 Korean
-characters left in parts and came back `executed`, and its row reached the
-store as sent. A send in airplane mode, and one while the emulator's modem
-reported no voice and data registration, both came back `generic_failure`
+In the companion check on the Android 14 emulator, whose carrier values turn MMS
+off, a text of 200 Korean characters left in parts and came back `executed`, and
+its row reached the store as sent. With invented carrier values and a test
+server as the MMSC, texts on both sides of each threshold left as the rule says,
+and Android's own parser read the MMS back as one sent message with the whole
+text. No MMS was sent to a real MMSC yet, and a vendor's `MmsService` may give
+other codes or keep no row.
+
+An SMS in airplane mode, and one while the emulator's modem reported no voice
+and data registration, both came back `generic_failure`
 with `SecurityException`: Android raised the exception before the radio
 could refuse, so the emulator never gave `no_service` or `radio_off`. On a
 real phone these codes are not checked yet. In the check `sms`, an SMS sent
@@ -2279,7 +2339,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    adb and removes the reverse then. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 8 within 15
+4. The first line must be `hello` with that token and `version` 9 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that

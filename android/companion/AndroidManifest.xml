@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="puppetroid.companion"
-    android:versionCode="12"
-    android:versionName="0.12.0">
+    android:versionCode="13"
+    android:versionName="0.13.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -28,6 +28,11 @@
       </intent-filter>
     </receiver>
     <receiver android:name=".SentReceiver" android:exported="false" />
+    <provider
+        android:name=".Mms"
+        android:authorities="puppetroid.companion.mms"
+        android:exported="false"
+        android:grantUriPermissions="true" />
     <receiver
         android:name=".Admin"
         android:exported="true"

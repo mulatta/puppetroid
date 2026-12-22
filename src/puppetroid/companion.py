@@ -20,17 +20,18 @@ from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 NAME = "puppetroid-"
-VERSION = 8
+VERSION = 9
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
 PING = {"type": "ping"}
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
-SEND_TIMEOUT = 60
+SEND_TIMEOUT = 180
 RETRY = 5
 LIMIT = 500
 OUTCOMES = ("executed", "failed")
+SEND_OUTCOMES = (*OUTCOMES, "unknown")
 REMOVAL_REASONS = ("app", "user", "other")
 SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
 TABLES = ("sms", "mms")
@@ -468,7 +469,7 @@ class Companion:
                 self._answer(up, message)
             case "sent":
                 outcome = _field(message, "outcome", str)
-                if outcome not in OUTCOMES:
+                if outcome not in SEND_OUTCOMES:
                     raise LinkError(f"sent: unknown outcome {outcome!r}")
                 if outcome == "failed":
                     reason = _field(message, "reason", str)

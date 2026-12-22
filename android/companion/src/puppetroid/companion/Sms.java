@@ -35,7 +35,7 @@ final class Sms {
     private static final int MAX_TEXT = 30000;
     private static final int MAX_ROWS = Link.MAX_LINE - 256;
     private static final String MMS_SHOWN = "msg_box IN (1, 2) AND m_type IN (128, 132)";
-    private static final String[] MMS_COLUMNS = {"_id", "thread_id", "date", "msg_box"};
+    private static final String[] MMS_COLUMNS = {"_id", "thread_id", "date", "msg_box", "tr_id"};
     private static final int MMS_FROM = 137;
     private static final int MMS_TO = 151;
     private static final long HINT_DELAY_MS = 1000;
@@ -146,22 +146,24 @@ final class Sms {
     }
 
     private static boolean written(ContentResolver resolver, long id) {
+        Set<String> unanswered = Store.INSTANCE.unanswered();
         try (Cursor mms = resolver.query(
                 Uri.parse("content://mms"),
                 MMS_COLUMNS,
                 "_id = ? AND " + MMS_SHOWN,
                 new String[] {Long.toString(id)},
                 null)) {
-            return mms == null || !mms.moveToFirst() || whole(mmsRow(resolver, mms));
+            return mms == null || !mms.moveToFirst() || whole(mms, mmsRow(resolver, mms), unanswered);
         } catch (JSONException | RuntimeException e) {
             Log.w(Link.TAG, "cannot read mms " + id + ": " + e);
             return false;
         }
     }
 
-    private static boolean whole(JSONObject mms) throws JSONException {
-        return !mms.isNull("address")
-                && (!mms.isNull("body") || mms.getJSONArray("media").length() > 0);
+    private static boolean whole(Cursor mms, JSONObject row, Set<String> unanswered) throws JSONException {
+        return !unanswered.contains(mms.getString(4))
+                && !row.isNull("address")
+                && (!row.isNull("body") || row.getJSONArray("media").length() > 0);
     }
 
     static JSONObject read(Context context, String id, long afterSms, long afterMms, int limit)
@@ -169,6 +171,7 @@ final class Sms {
         JSONObject answer = new JSONObject().put("type", "rows").put("id", id);
         JSONArray rows = new JSONArray();
         int size = 0;
+        Set<String> unanswered = Store.INSTANCE.unanswered();
         ContentResolver resolver = context.getContentResolver();
         try (Cursor sms = resolver.query(
                         Uri.parse("content://sms"),
@@ -187,7 +190,7 @@ final class Sms {
             while (rows.length() < limit && (moreSms || moreMms)) {
                 boolean fromSms = moreSms && (!moreMms || sms.getLong(3) <= mms.getLong(2) * 1000);
                 JSONObject row = fromSms ? smsRow(sms) : mmsRow(resolver, mms);
-                if (!fromSms && mms.getLong(0) > givenUp && !whole(row)) {
+                if (!fromSms && mms.getLong(0) > givenUp && !whole(mms, row, unanswered)) {
                     long unfinished = mms.getLong(0);
                     mms.moveToLast();
                     if (WRITING.add(unfinished)) {
@@ -330,6 +333,11 @@ final class Sms {
     static void send(Context context, String id, String address, String text) throws JSONException {
         try {
             SmsManager manager = SmsManager.getDefault();
+            if (Mms.isFor(manager.getCarrierConfigValues(), text)) {
+                Store.INSTANCE.sending(id, 1);
+                Mms.send(context, manager, id, address, text);
+                return;
+            }
             ArrayList<String> parts = manager.divideMessage(text);
             ArrayList<PendingIntent> sent = new ArrayList<>();
             for (int part = 0; part < parts.size(); part++) {
@@ -342,27 +350,38 @@ final class Sms {
             }
             Store.INSTANCE.sending(id, parts.size());
             manager.sendMultipartTextMessage(address, null, parts, sent, null);
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             Log.w(Link.TAG, "send " + id + " failed", e);
-            Store.INSTANCE.sent(id, SmsManager.RESULT_ERROR_GENERIC_FAILURE, e.getClass().getSimpleName());
+            Store.INSTANCE.sent(id, failed(id, "generic_failure", e.getClass().getSimpleName()));
         }
     }
 
-    static JSONObject outcome(String id, int code, String detail) throws JSONException {
-        JSONObject sent = new JSONObject().put("type", "sent").put("id", id);
-        if (code == Activity.RESULT_OK) {
-            return sent.put("outcome", "executed");
-        }
-        sent.put("outcome", "failed").put("detail", detail == null ? "result " + code : detail);
+    static JSONObject outcome(String id, int code) throws JSONException {
+        String detail = "result " + code;
         switch (code) {
+            case Activity.RESULT_OK:
+                return executed(id);
             case SmsManager.RESULT_ERROR_RADIO_OFF:
-                return sent.put("reason", "radio_off");
+                return failed(id, "radio_off", detail);
             case SmsManager.RESULT_ERROR_NULL_PDU:
-                return sent.put("reason", "null_pdu");
+                return failed(id, "null_pdu", detail);
             case SmsManager.RESULT_ERROR_NO_SERVICE:
-                return sent.put("reason", "no_service");
+                return failed(id, "no_service", detail);
             default:
-                return sent.put("reason", "generic_failure");
+                return failed(id, "generic_failure", detail);
         }
+    }
+
+    static JSONObject executed(String id) throws JSONException {
+        return new JSONObject().put("type", "sent").put("id", id).put("outcome", "executed");
+    }
+
+    static JSONObject failed(String id, String reason, String detail) throws JSONException {
+        return new JSONObject()
+                .put("type", "sent")
+                .put("id", id)
+                .put("outcome", "failed")
+                .put("reason", reason)
+                .put("detail", detail);
     }
 }
