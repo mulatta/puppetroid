@@ -40,6 +40,8 @@ STEP_MS = 5
 SETTLE_MS = 2000
 QUIET_MS = 1000
 POLL = 0.5
+CLOSE_TIMEOUT = 5
+CLOSE_POLL = 0.1
 
 
 @dataclass(frozen=True)
@@ -503,9 +505,23 @@ def shown(call: Call, popups: Sequence[Popup]) -> Popup | None:
 
 def close_popup(call: Call, popup: Popup) -> Outcome:
     outcome = tap(call, popup.tap, False)
-    if isinstance(outcome, Done):
+    if isinstance(outcome, Done) and _gone(call, popup):
         call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
     return outcome
+
+
+def _gone(call: Call, popup: Popup) -> bool:
+    deadline = time.monotonic() + CLOSE_TIMEOUT
+    absent = 0
+    while absent < 2:
+        if shown(call, [popup]) is None:
+            absent += 1
+            continue
+        if time.monotonic() >= deadline:
+            return False
+        absent = 0
+        time.sleep(CLOSE_POLL)
+    return True
 
 
 def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:

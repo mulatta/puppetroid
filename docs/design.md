@@ -1647,20 +1647,32 @@ Some apps show a dialog of their own on a screen that a script or an agent
 expects, such as a notice with a button that closes it. A device declares
 these under `apps.<pkg>.popups.<name>`, each with a `when` and a `tap`.
 
-Before each write of a lease, and each write with `seen`, the owner asks
-the server's `exist` for the `when` of each rule of the device, searched in
-the rule's package in the window in front. At the first match it taps the
-rule's `tap` the way `input.tap` taps a selector, waits for idle with the
-2 seconds of a tap, and asks again with the rules left, so each rule closes
-at most once before one write. Each tap moves the count and writes a
-`popup` record with the rule's name. Then the write runs and finds its node
-on the screen that the popup covered. A write with `seen` does not run: the
-count moved, so the owner answers `stale` with the rule's name in `popup`,
-and the caller reads the screen again. With `then` `read`, the owner rests
-and reads in the same turn after the popup closed, as after a write, and the
-`stale` holds that `screen` at its `version`, so the caller acts on it
-without another read. When that read gets no answer, the `stale` comes
-without `screen`.
+Before each write of a lease, and each write with `seen`, the owner asks the
+server's `exist` for the `when` of each rule of the device, searched in the
+rule's package in the window in front. At the first match it taps the rule's
+`tap` the way `input.tap` taps a selector, waits until the popup is gone,
+waits for idle with the 2 seconds of a tap, and asks again with the rules
+left, so each rule closes at most once before one write. Each tap moves the
+count and writes a `popup` record with the rule's name. Then the write runs
+and finds its node on the screen that the popup covered. A write with `seen`
+does not run: the count moved, so the owner answers `stale` with the rule's
+name in `popup`, and the caller reads the screen again. With `then` `read`,
+the owner rests and reads in the same turn after the popup closed, as after
+a write, and the `stale` holds that `screen` at its `version`, so the caller
+acts on it without another read. When that read gets no answer, the `stale`
+comes without `screen`.
+
+The popup is gone when `exist` answers false for its `when` twice in a row.
+The wait for idle cannot tell this. It returns once half a second has passed
+since the last accessibility event, and the tap goes out on a screen that
+was already at rest, so it returns at once when the app has not handled the
+touch yet. One false is not enough either. The server reads the window node
+by node, and a window that closes in the middle of that lacks the `when`
+while it is still the window in front. A later read of a closed window gets
+no root, and the server then waits for the next window. The owner asks for
+at most 5 seconds, every 0.1 seconds while the popup is there. A popup that
+stays costs a write those 5 seconds. The write then runs on the screen as it
+is and answers what it finds, such as `no_match`.
 
 A tap on the popup that gets no answer may still run on the phone, so the
 owner treats it like any write without an answer: it sends the server

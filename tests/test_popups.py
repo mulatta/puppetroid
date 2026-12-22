@@ -1,10 +1,12 @@
 import json
 import unittest
 from typing import Any
+from unittest import mock
 
 from fakescreen import DUMP, EXIST, INFOS, NOTES, PACKAGE, element, hierarchy
 from test_seen import DECLARED, ROW, TAP, Seen
 
+from puppetroid import phone
 from puppetroid.config import Config, ConfigError, parse_config
 from puppetroid.phone import Popup, Step
 from puppetroid.uiautomator import Unanswered
@@ -241,7 +243,8 @@ class Known(Seen):
     async def test_a_popup_that_does_not_close_is_tapped_once_per_write(self):
         del self.phone.call
         holder = await self.leased()
-        await holder.call("input.tap", **TAP)
+        with mock.patch.object(phone, "CLOSE_TIMEOUT", 0.3):
+            await holder.call("input.tap", **TAP)
         self.assertEqual(self.clicks().count(CLOSE), 1)
         self.assertEqual(self.closed(), [("phone", PACKAGE, "notice", "done")])
 
@@ -314,6 +317,17 @@ class Leaving(Seen):
         holder = await self.leased()
         self.assertEqual(await holder.call("input.tap", **TAP), {"outcome": "done"})
         self.assertEqual(self.clicks(), [CLOSE, DECLINE, WRITE])
+
+    async def test_a_popup_that_stays_ends_the_wait_and_the_write_tells_the_truth(self):
+        self.show()
+        holder = await self.leased()
+        with mock.patch.object(phone, "CLOSE_TIMEOUT", 0.3):
+            self.assertEqual(
+                await holder.call("input.text", **TEXT),
+                {"outcome": "failed", "reason": "no_match"},
+            )
+        self.assertEqual(self.clicks(), [CLOSE])
+        self.assertNotIn("setText", [method for method, _ in self.phone.calls])
 
     async def test_a_node_the_app_lacks_is_looked_up_once_after_the_popup(self):
         self.show(NOTICE, LEAVING, NOTES)

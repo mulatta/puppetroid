@@ -1,6 +1,7 @@
 import json
 import unittest
 from typing import Any
+from unittest import mock
 
 from fakecompanion import Adapter
 from fakescreen import (
@@ -16,6 +17,7 @@ from fakescreen import (
 )
 from test_lease import OnePhone
 
+from puppetroid import phone
 from puppetroid.adapter import access
 from puppetroid.adapter.access import (
     Allowed,
@@ -641,10 +643,11 @@ class Shown(Granted):
         self.assertTrue(self.owner.load(), self.owner.config_error)
         adapter = await self.macro()
         self.show(SETTINGS, OTHER)
-        self.assertEqual(
-            await adapter.call("input.tap", selector={"res_id": SEND}),
-            {"outcome": "failed", "reason": "no_match"},
-        )
+        with mock.patch.object(phone, "CLOSE_TIMEOUT", 0):
+            self.assertEqual(
+                await adapter.call("input.tap", selector={"res_id": SEND}),
+                {"outcome": "failed", "reason": "no_match"},
+            )
         self.assertEqual(self.written(), ["click"])
         [popup] = self.recorded.records("popup")
         self.assertEqual((popup["popup"], popup["result"]), ("notice", "done"))
