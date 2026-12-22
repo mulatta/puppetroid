@@ -1,37 +1,21 @@
 import asyncio
-import base64
-import email.message
-import hashlib
-import hmac
 import json
 import math
 import secrets
-import socket
 import threading
 from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from . import phone
-from .adapter import MAX_REQUEST, SOCKET, Connection, Refused, connect
+from .adapter import SOCKET, Connection, Refused, connect, mcp
 from .audit import MAX_REF
 from .script import WAIT, Device, Element, Failed, Selector, Unsupported, _write
 from .script import _selector as step
 
-MODERN = ("2026-07-28",)
-HANDSHAKE = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
-VERSION = "io.modelcontextprotocol/protocolVersion"
-CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
-SERVER_INFO = "io.modelcontextprotocol/serverInfo"
-SERVER = {"name": "puppetroid", "version": "0.1.0"}
-CAPABILITIES = {"tools": {"listChanged": False}}
-CACHE = {"ttlMs": 0, "cacheScope": "private"}
-PATH = "/mcp"
 HASH_PREFIX = "sha256:"
 NAME = 80
 BUDGET = 3000
@@ -86,7 +70,6 @@ TOO_LARGE = (
 )
 
 type Message = dict[str, Any]
-type Headers = email.message.Message
 type Call = Callable[..., Any]
 
 
@@ -672,24 +655,6 @@ class Tool:
     run: Callable[[Caller, Message], str]
     writes: bool = False
 
-    def listed(self) -> Message:
-        properties, required = self.properties, self.required
-        if self.writes:
-            properties = {"screen": SCREEN, **properties, "full": FULL}
-            required = ("screen", *required)
-        schema: Message = {
-            "type": "object",
-            "properties": properties,
-            "additionalProperties": False,
-        }
-        if required:
-            schema["required"] = list(required)
-        return {
-            "name": self.name,
-            "description": self.description,
-            "inputSchema": schema,
-        }
-
 
 TOOLS = {
     tool.name: tool
@@ -877,223 +842,50 @@ def _failure(e: Failed) -> str:
     return f"{said}\n{after(e.result)}"
 
 
-@dataclass(frozen=True)
-class Mcp:
-    link: Link
-    clients: Mapping[str, bytes]
-    agents: Mapping[str, Agent]
-
-    def client(self, header: str | None) -> str | None:
-        if header is None or not header.startswith("Bearer "):
-            return None
-        given = hashlib.sha256(header.removeprefix("Bearer ").encode()).digest()
-        found = None
-        for name, digest in self.clients.items():
-            if hmac.compare_digest(given, digest):
-                found = name
-        return found
-
-    def answer(
-        self, client: str, request: Message, headers: Headers
-    ) -> tuple[HTTPStatus, Message]:
-        id = request.get("id")
-        method = request.get("method")
-        params = request.get("params") or {}
-        if not isinstance(params, dict):
-            return HTTPStatus.OK, _error(id, -32602, "params is not an object")
-        modern = _modern(params, headers)
-        if modern and (refused := _refused(method, params, headers)) is not None:
-            return HTTPStatus.BAD_REQUEST, {
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": refused,
-            }
-        result: Message
-        match method, modern:
-            case "initialize", False:
-                asked = params.get("protocolVersion")
-                result = {
-                    "protocolVersion": asked if asked in HANDSHAKE else HANDSHAKE[-1],
-                    "capabilities": CAPABILITIES,
-                    "serverInfo": SERVER,
-                    "instructions": INSTRUCTIONS,
-                }
-            case "ping", False:
-                result = {}
-            case "server/discover", True:
-                result = {
-                    "supportedVersions": list(MODERN),
-                    "capabilities": CAPABILITIES,
-                    "instructions": INSTRUCTIONS,
-                    **CACHE,
-                }
-            case "tools/list", _:
-                result = {"tools": [t.listed() for t in TOOLS.values()]}
-                if modern:
-                    result |= CACHE
-            case "tools/call", _:
-                name = params.get("name")
-                tool = TOOLS.get(name) if isinstance(name, str) else None
-                if tool is None:
-                    return HTTPStatus.OK, _error(id, -32602, f"no tool {name!r}")
-                arguments = params.get("arguments") or {}
-                if not isinstance(arguments, dict):
-                    return HTTPStatus.OK, _error(
-                        id, -32602, "arguments is not an object"
-                    )
-                ref = f"{client}:{json.dumps(id)}"[:MAX_REF]
-                call = Caller(self.link, self.agents[client], ref)
-                result = self.call(tool, call, arguments)
-            case _:
-                status = HTTPStatus.NOT_FOUND if modern else HTTPStatus.OK
-                return status, _error(id, -32601, f"no method {method!r}")
-        if modern:
-            result |= {"resultType": "complete", "_meta": {SERVER_INFO: SERVER}}
-        return HTTPStatus.OK, _result(id, result)
-
-    def call(self, tool: Tool, call: Caller, arguments: Message) -> Message:
-        try:
-            if tool.writes:
-                given = call.agent.screens.named(arguments.get("screen"))
-                full = _flag(arguments, "full", False)
-                call = replace(call, acts_on=given, full=full)
-                arguments = {
-                    key: value
-                    for key, value in arguments.items()
-                    if key not in ("screen", "full")
-                }
-            text, error = tool.run(call, arguments), False
-        except Failed as e:
-            text, error = _failure(e), True
-        except (Invalid, Refused, ValueError) as e:
-            text, error = str(e), True
-        except ConnectionError as e:
-            text, error = f"the owner is not reachable: {e}", True
-        return {"content": [{"type": "text", "text": text}], "isError": error}
-
-
-def _modern(params: Message, headers: Headers) -> bool:
-    meta = params.get("_meta")
-    if isinstance(meta, dict) and VERSION in meta:
-        return True
-    return headers.get("MCP-Protocol-Version", HANDSHAKE[0]) not in HANDSHAKE
-
-
-def _decoded(value: str) -> str | None:
-    if not (value.startswith("=?base64?") and value.endswith("?=")):
-        return value
+def _run(tool: Tool, call: Caller, arguments: Message) -> Message:
     try:
-        return base64.b64decode(value[9:-2], validate=True).decode()
-    except ValueError:
-        return None
+        if tool.writes:
+            given = call.agent.screens.named(arguments.get("screen"))
+            full = _flag(arguments, "full", False)
+            call = replace(call, acts_on=given, full=full)
+            arguments = {
+                key: value
+                for key, value in arguments.items()
+                if key not in ("screen", "full")
+            }
+        return mcp.text(tool.run(call, arguments))
+    except Failed as e:
+        return mcp.text(_failure(e), error=True)
+    except (Invalid, Refused, ValueError) as e:
+        return mcp.text(str(e), error=True)
+    except ConnectionError as e:
+        return mcp.text(f"the owner is not reachable: {e}", error=True)
 
 
-def _refused(method: object, params: Message, headers: Headers) -> Message | None:
-    meta = params.get("_meta")
-    if not isinstance(meta, dict) or not {VERSION, CLIENT_CAPABILITIES} <= meta.keys():
-        return {
-            "code": -32602,
-            "message": f"params._meta needs {VERSION} and {CLIENT_CAPABILITIES}",
-        }
-    mirrored = {"MCP-Protocol-Version": meta[VERSION], "Mcp-Method": method}
-    if method == "tools/call":
-        mirrored["Mcp-Name"] = params.get("name")
-    for header, value in mirrored.items():
-        given = headers.get_all(header) or []
-        if len(given) != 1:
-            return {"code": -32020, "message": f"give the header {header} once"}
-        if (_decoded(given[0]) if header == "Mcp-Name" else given[0]) != value:
-            return {"code": -32020, "message": f"the header {header} is not the body's"}
-    if meta[VERSION] not in MODERN:
-        return {
-            "code": -32022,
-            "message": "Unsupported protocol version",
-            "data": {"supported": [*MODERN, *HANDSHAKE], "requested": meta[VERSION]},
-        }
-    return None
+def _served(tool: Tool, link: Link, agents: Mapping[str, Agent]) -> mcp.Tool:
+    properties, required = tool.properties, tool.required
+    if tool.writes:
+        properties = {"screen": SCREEN, **properties, "full": FULL}
+        required = ("screen", *required)
+
+    def run(call: mcp.Call) -> Message:
+        ref = f"{call.client}:{json.dumps(call.id)}"[:MAX_REF]
+        return _run(tool, Caller(link, agents[call.client], ref), call.arguments)
+
+    return mcp.Tool(tool.name, tool.description, properties, required, run)
 
 
-def _result(id: object, result: Message) -> Message:
-    return {"jsonrpc": "2.0", "id": id, "result": result}
-
-
-def _error(id: object, code: int, message: str) -> Message:
-    return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
-
-
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(self, address: tuple[str, int], mcp: Mcp) -> None:
-        if ":" in address[0]:
-            self.address_family = socket.AF_INET6
-        super().__init__(address, Handler)
-        self.mcp = mcp
+class Server(mcp.Server):
+    def __init__(
+        self, address: tuple[str, int], clients: Mapping[str, bytes], link: Link
+    ) -> None:
+        agents = {name: Agent() for name in clients}
+        tools = [_served(tool, link, agents) for tool in TOOLS.values()]
+        super().__init__(address, clients, INSTRUCTIONS, tools)
+        self.link = link
 
     def close(self) -> None:
-        self.mcp.link.close()
-
-
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    timeout = 60
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-    def do_GET(self) -> None:
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
-
-    def do_DELETE(self) -> None:
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
-
-    def do_POST(self) -> None:
-        assert isinstance(self.server, Server)
-        mcp = self.server.mcp
-        length = self.headers.get("Content-Length") or "0"
-        if not length.isascii() or not length.isdigit():
-            self.close_connection = True
-            self._send(HTTPStatus.BAD_REQUEST, None)
-            return
-        length = int(length)
-        if length > MAX_REQUEST:
-            self.close_connection = True
-            self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, None)
-            return
-        body = self.rfile.read(length)
-        if self.path != PATH:
-            self._send(HTTPStatus.NOT_FOUND, None)
-            return
-        if self.headers.get("Origin") is not None:
-            self._send(HTTPStatus.FORBIDDEN, None)
-            return
-        client = mcp.client(self.headers.get("Authorization"))
-        if client is None:
-            self._send(HTTPStatus.UNAUTHORIZED, None, **{"WWW-Authenticate": "Bearer"})
-            return
-        try:
-            request = json.loads(body)
-        except ValueError:
-            self._send(HTTPStatus.BAD_REQUEST, _error(None, -32700, "not JSON"))
-            return
-        if not isinstance(request, dict):
-            self._send(HTTPStatus.BAD_REQUEST, _error(None, -32600, "not one request"))
-            return
-        if "method" not in request or "id" not in request:
-            self._send(HTTPStatus.ACCEPTED, None)
-            return
-        self._send(*mcp.answer(client, request, self.headers))
-
-    def _send(self, status: HTTPStatus, body: Message | None, **headers: str) -> None:
-        data = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(status)
-        for name, value in headers.items():
-            self.send_header(name, value)
-        if body is not None:
-            self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self.link.close()
 
 
 def serve(
@@ -1105,8 +897,7 @@ def serve(
     link = Link(adapter, path)
     try:
         link.connected()
-        agents = {name: Agent() for name in clients}
-        server = Server(address, Mcp(link, clients, agents))
+        server = Server(address, clients, link)
     except BaseException:
         link.close()
         raise

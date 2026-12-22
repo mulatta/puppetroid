@@ -100,7 +100,7 @@ The flake packages the contract:
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with `requires.sms` |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -2910,7 +2910,7 @@ send operation.
 An adapter of an app lives in its own repository, which holds its own
 design and its parser for that app. The SMS adapter `puppetroid-sms` needs
 no parser, so it lives in this repository. `puppetroid-adapter` gives an
-adapter three libraries:
+adapter four libraries:
 
 - `puppetroid.adapter.notifications` subscribes to the notifications of the
   adapter's packages, connects again after a lost link, and acknowledges a
@@ -2919,6 +2919,8 @@ adapter three libraries:
   rows, and sends an SMS. See [SMS ops](#sms-ops).
 - `puppetroid.adapter.calls` follows the phone's calls, answers one, and
   ends one. See [Call ops](#call-ops).
+- `puppetroid.adapter.mcp` serves a list of tools over MCP. See
+  [the MCP adapter](#the-mcp-adapter).
 
 The libraries know nothing of chats, so an adapter that only records
 notifications uses one alone. An adapter that serves chats can take its
@@ -3223,7 +3225,17 @@ the screens of a client are kept under its token and not under a session, so
 both kinds of client keep them across requests. Each client sends
 a bearer token, and the adapter keeps only its SHA-256, as the chat API does.
 A request with an `Origin` header is refused, so a web page cannot reach the
-endpoint. It runs on Python's standard library, in the puppetroid package.
+endpoint. It runs on Python's standard library.
+
+The protocol is `puppetroid.adapter.mcp`, apart from the screen's tools, so
+any adapter can serve MCP. A tool there is a name, a description, the schema of
+its arguments, and a function that returns the result of a call. `answer`
+takes the client, the headers and the body of one request, the instructions
+and the tools, and returns the status and the JSON to send. It knows no HTTP
+server, so an adapter with a server of its own calls it from a route, and it
+may pass each client other tools. `Server` is the HTTP server for an adapter
+that has none. The screen's tools are in the puppetroid package and use
+`Server`.
 
 These were not chosen:
 

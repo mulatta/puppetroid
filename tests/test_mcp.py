@@ -334,7 +334,7 @@ class Transport(Served):
         await asyncio.to_thread(server.shutdown)
         await asyncio.to_thread(server.close)
         server.server_close()
-        self.assertTrue(server.mcp.link.loop.is_closed())
+        self.assertTrue(server.link.loop.is_closed())
 
 
 class Stateless(Served):
