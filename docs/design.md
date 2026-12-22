@@ -279,7 +279,8 @@ An adapter registers itself under `puppetroid.adapters.<name>`. For an
 adapter built on the [chat core](chat.md), the registration
 also runs it: with `chat.enable`, puppetroid's module makes the
 adapter's user and its service. With `screenMcp.enable`, the module runs
-[the MCP adapter](#the-mcp-adapter) as the adapter. Any other adapter's own NixOS module defines
+[the MCP adapter](#the-mcp-adapter) as the adapter. With `calls.enable`, it runs
+[the call service](calls.md). Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
 
@@ -291,8 +292,8 @@ command. A unit test checks that file against the CLI's parser.
 | Option | Rule |
 | --- | --- |
 | `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable` or `screenMcp.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
-| `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
+| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable`, `screenMcp.enable` or `calls.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
+| `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` and `calls` run it. Without one of them, the module does nothing with it yet |
 | `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter gets the whole screen only when it sets `screen = true` here, see [The socket](#the-socket) |
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
 | `rights` | The adapter's `puppetroid.toml`, a path. `null` is the default. See [The adapter's file](#the-adapters-file) |
@@ -306,6 +307,7 @@ command. A unit test checks that file against the CLI's parser.
 | `screenMcp.enable` | Runs `puppetroid adapter-mcp <name>` from the puppetroid package as the service `puppetroid-<name>`, and sets `screen = true` in `requires`. It and `chat.enable` both name that service, so one adapter that sets both fails evaluation |
 | `screenMcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |
 | `screenMcp.clients.<client>.tokenHash` | As `chat.clients`. The adapter keeps the refs and the screens it showed for each client, and several conversations may share one |
+| `calls.enable`, `calls.listen`, `calls.clients.<client>.tokenHash`, `calls.longestCall`, `calls.country` | Run `bin/puppetroid-<name> serve` from `package` as [the call service](calls.md#declaring-it), with the service, the user and the command that a chat adapter gets. It needs the claim `calls`, and an adapter sets one of `chat`, `screenMcp` and `calls`, or Nix evaluation fails |
 | `chat.maxFileBytes`, `chat.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
 
 The options were called `conversation` before. A host that still sets
@@ -444,7 +446,7 @@ runtime permission. An adapter whose app needs one sets
 | `adbKeyFile` | A file outside the store that holds the private key that the phones authorized, as `adb keygen` writes it. The owner's unit loads it as the credential `adb-key`, and the owner names it to the adb server alone. With `null`, the default, adb makes a key of its own in the owner's home. See [The adb key](#the-adb-key) |
 | `audit.hashKeyFile` | A file outside the store that holds the key with which the owner hashes a number or a text in an [audit record](#the-audit). The owner's unit loads it as the credential `audit-hash-key`. With `null`, the default, the owner picks a random key each time it starts |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
-| `operators` | Users who work on the phones without root. The module adds them to the group `puppetroid-operators`, writes them to `config.json`, and puts `puppetroid` on the PATH. The owner counts them as [the CLI](#the-socket), and each chat adapter opens [a CLI socket](#adapter-options) to them. An adapter's user is no operator, or Nix evaluation fails |
+| `operators` | Users who work on the phones without root. The module adds them to the group `puppetroid-operators`, writes them to `config.json`, and puts `puppetroid` on the PATH. The owner counts them as [the CLI](#the-socket), and each chat adapter and the call service open [a CLI socket](#adapter-options) to them. An adapter's user is no operator, or Nix evaluation fails |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
 | `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, also on a machine without adapters, because [the CLI](#a-lease-of-the-cli) opens leases too |
 | `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with an app with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
@@ -4108,11 +4110,11 @@ place that says where commands go.
 | Piece | What it does |
 | --- | --- |
 | `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
-| `puppetroid-<name>.service` | Runs a chat adapter as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
+| `puppetroid-<name>.service` | Runs a chat adapter, an MCP adapter or the call service as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
 | `/run/puppetroid/audio.sock` | Owned by `puppetroid:puppetroid` with mode 0600. For each device with `audioLink`, an `ExecStartPost=` step of the unit adds an ACL entry that gives that user read and write. See [The audio of a call](#the-audio-of-a-call) |
-| `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
+| `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter or of the call service, and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 

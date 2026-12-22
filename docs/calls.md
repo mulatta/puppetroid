@@ -1,0 +1,285 @@
+# The call service
+
+`puppetroid-calls` lets a program on the network answer the phone. The program
+is a client: it sees a call that rings, answers it, hears and speaks over a
+WebSocket, and hangs up. The service is an adapter that holds the claim `calls`
+and serves an HTTP API. Placing a call is not built, see
+[call-api-plan.md](call-api-plan.md#k7-dialing).
+
+```text
+client --HTTP, WebSocket--> call service --owner.sock--> owner --USB--> phone
+                                                           │
+                                                           └--audio.sock--> helper --Bluetooth--> phone
+```
+
+The commands go over USB and the voices over Bluetooth.
+[Call ops](design.md#call-ops) and [The audio of a call](design.md#the-audio-of-a-call)
+say what the owner does.
+
+## Declaring it
+
+```nix
+imports = [ puppetroid.nixosModules.default puppetroid.nixosModules.calls ];
+puppetroid.devices.phone1.audioLink = "puppetroid-audio";
+puppetroid.adapters.calls = {
+  device = "phone1";
+  calls = {
+    enable = true;
+    listen = "10.0.0.1:7443";
+    country = "+82";
+    clients.first.tokenHash = "sha256:<hex>";
+  };
+};
+```
+
+| Option of `calls` | Rule |
+| --- | --- |
+| `enable` | Runs `puppetroid-calls serve` as the service `puppetroid-calls`, with a user and a state directory of its own and the sandbox of a chat adapter |
+| `listen` | The address and port of the API, `127.0.0.1:7443` by default. The API has no TLS, and it carries tokens and voices, so the network has to encrypt. The module opens no firewall port |
+| `clients.<client>.tokenHash` | The SHA-256 of the client's token, as [the chat API](chat.md#api) has it |
+| `longestCall` | The seconds after its answer at which the service ends a call, 180 by default |
+| `country` | The calling code of the numbers that the phone shows with a single leading `0`, such as `+82`. `null` by default. See [Numbers](#numbers) |
+
+A device without `audioLink` has no audio. A client can answer a call there, but
+the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.
+
+## Numbers
+
+The operator allows each number whose calls a client may have. No request of the
+API changes or shows the list.
+
+| Command | Does |
+| --- | --- |
+| `puppetroid calls allow <number>` | Serves the calls of this number from the next one on |
+| `puppetroid calls deny <number>` | Takes the number off the list. A call that rings right now is served no more, and a call that a client holds goes on |
+| `puppetroid calls list` | Prints each allowed number |
+
+A call from any other number, or one that shows no number, reaches no client by
+any route. The service does nothing with it, so it rings on.
+
+The same number has several forms. The list holds one of them, and the service
+brings the number of a call to that form and compares it as a whole:
+
+| The phone shows | The service compares |
+| --- | --- |
+| `+821000000001`, with spaces, dots, hyphens or parentheses in it or not | `+821000000001` |
+| `010-0000-0001`, with `country = "+82"` | `+821000000001` |
+| `010-0000-0001`, without `country` | Nothing. The call reaches no client |
+| `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
+| `00821000000001`, a word, or no number | Nothing. The call reaches no client |
+
+- `allow` and `deny` refuse a number with a leading `0`, because it does not say
+  its country. They take `+82 10-0000-0001` and `1588-0000`.
+- `country` drops the leading `0`. That is right for Korea, Japan, Germany, France
+  and the United Kingdom, and wrong for Italy, where the `0` belongs to the number.
+- The network tells the phone the number, and a caller can forge it. The list
+  says whose calls ring for an agent. It does not prove who speaks.
+
+The list is the file `state.db` in `/var/lib/puppetroid-calls`. It holds the numbers
+in clear and nothing else. No log line holds a number or audio.
+
+## API
+
+Every request carries `Authorization: Bearer <token>`. An answer is JSON, and a
+refusal is `{"error": <name>}`.
+
+| Request | Does |
+| --- | --- |
+| `GET /v1/events` | Streams the calls as server-sent events and stays open |
+| `GET /v1/calls` | Lists the calls that ring or are on, as `{"calls": [...]}` |
+| `GET /v1/calls/<id>` | Returns one call. The service remembers the last 100 that ended, until it starts again |
+| `POST /v1/calls/<id>/answer` | Answers a ringing call. The client then holds it. A repeated request of the holder answers 200 and does nothing |
+| `POST /v1/calls/<id>/end` | Hangs up a call that the client holds, or declines a ringing one that nobody holds. For a call that ended, it answers 200 and does nothing |
+| `GET /v1/calls/<id>/audio` | Upgrades to [the WebSocket](#the-websocket) |
+
+`answer` and `end` have no body and return the call as it is then. A 200 says that
+the phone took the request. The change of the call comes as an event.
+
+### A call
+
+```json
+{"id": "c7", "number": "+821000000001", "state": "active", "held_by": "you", "why": null}
+```
+
+| Field | Content |
+| --- | --- |
+| `id` | The name of the call in every request. No later call has it again |
+| `number` | The number as [the list](#numbers) has it |
+| `state` | `ringing`, `active` once the two sides are connected, or `ended` |
+| `held_by` | `you`, `another` for another client, or null when no client answered. An `active` call with null was answered by a person at the phone |
+| `why` | Null until the call ended |
+
+| `why` | What ended the call |
+| --- | --- |
+| `client` | A client, with a request or over the WebSocket |
+| `remote` | The other party hung up, or gave up ringing |
+| `unattended` | The client that held it had no WebSocket in time |
+| `time_limit` | It reached `longestCall` |
+| `audio_link` | The Bluetooth link to the phone was lost, or brought no audio for 10 seconds |
+| `link` | The owner's link to the phone was lost |
+| `owner` | The service lost the owner. A call that still rings comes back with a new `ringing` event, and a call that a client held is ended |
+| `other` | Anything else, such as a person at the phone |
+
+Each client sees every call of an allowed number. One client holds a call: the one
+that answered it first. Another client gets `held_by_another` for `answer`,
+`end` and `audio`.
+
+### The events
+
+```text
+event: call
+data: {"id": "c7", "number": "+821000000001", "state": "ringing", "held_by": null, "why": null}
+```
+
+An event carries the whole call each time something in it changed. The stream
+begins with the calls that ring or are on, so a client that connects again learns
+what is on now. It does not repeat what the client missed. A client that lost
+its stream during a call reads how the call ended from `GET /v1/calls/<id>`. A
+comment line comes every 15 seconds when nothing else does.
+
+### The WebSocket
+
+A binary message is audio: 16-bit little-endian samples, one channel. A text
+message is JSON with a `type`.
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| Service to client | `{"type": "start", "rate": 16000}` | The first message. `rate` is the number of samples a second, 8000 or 16000. The call decides it, and the audio does not say it |
+| Service to client | `{"type": "mark", "name": "..."}` | The audio before this mark has left for the phone, or `clear` dropped it |
+| Service to client | `{"type": "ended", "why": "..."}` | The last message. The service then closes with code 1000 |
+| Client to service | `{"type": "mark", "name": "..."}` | Asks for the mark above. A name has up to 64 bytes of UTF-8 |
+| Client to service | `{"type": "clear"}` | Drops the audio that has not left yet |
+| Client to service | `{"type": "end"}` | Hangs up |
+
+- The client has 5 seconds after its answer to open the WebSocket, and 5 seconds
+  to open it again after it closed. The service then ends the call. `start` comes
+  again on each WebSocket.
+- The client may open the WebSocket as soon as `answer` returned. `start` comes
+  once the call carries audio. Before it, a client may send `end` and nothing
+  else.
+- A client may send audio faster than it is spoken, up to 50 seconds ahead. It
+  sends `mark` after a sentence to learn when the other party has heard it, and
+  `clear` when the other party interrupts.
+- Audio that has not left is lost when the WebSocket closes, so a client waits
+  for a `mark` before it closes or sends `end`.
+- A second WebSocket of the same client takes the place of the first one, so a
+  client whose network changed need not wait for the old connection to die.
+- The service pings every 5 seconds, and closes when no answer comes in 2.5. Most
+  libraries answer a ping by themselves while the program reads.
+
+The service closes the WebSocket with one of these codes when something is wrong.
+The call stays the client's for 5 seconds:
+
+| Code | Reason | What happened |
+| --- | --- | --- |
+| 1008 | What was wrong | The client sent a message that is not in the table, an odd number of bytes, or audio before `start` |
+| 1009 | | The client sent a message of more than 1 MiB. A client that still sends may see the connection reset instead |
+| 4001 | `replaced` | The client opened another WebSocket for the call |
+| 4002 | `too_much_audio` | The client sent more than 50 seconds of audio that has not left. The service drops no part of it silently |
+| 4003 | `audio_lost` | The owner closed the audio and the call goes on, for example after more than 1000 marks that have not come back |
+| 4004 | `too_slow` | The client did not take audio for 3 seconds. The code may not reach it, because the connection is full |
+
+### Errors
+
+| Status | Error |
+| --- | --- |
+| 400 | `invalid_request` |
+| 401 | `unauthorized` |
+| 404 | `not_found`: no such route, or no call that the client may see |
+| 405 | `method_not_allowed` |
+| 409 | `held_by_another`, `not_held` for a call that no client answered, `not_ringing` for a call that a person answered, `ended`, or `busy` while another call is on |
+| 426 | `upgrade_required`: the request for the audio was no WebSocket handshake |
+| 502 | `rejected`: the phone or the owner did not act |
+| 503 | `not_connected`: the owner has no link to the phone. `no_audio_link`: the phone's audio does not reach the owner |
+| 504 | `unknown`: no answer came from the phone, and it may have acted. After `answer`, the client holds the call and watches the events |
+
+## Who ends a call
+
+No call goes on without someone who attends it:
+
+| What fails | Who ends the call | After |
+| --- | --- | --- |
+| The client never opens the WebSocket, or it closes | The service | 5 seconds |
+| The client's network vanishes | The service | At most 7.5 seconds until the missed ping, then 5 seconds |
+| The client talks on | The service | `longestCall`, counted from the answer |
+| The service dies or hangs | The owner, `unattended` in its audit | 10 seconds without an audio connection |
+| The owner dies | The companion on the phone | 30 seconds |
+| The service lost the owner and finds it again | The service | At once |
+
+A service that starts during a call does not serve that call, because it does not
+know who answered it. The owner starts anew without knowing it either. It does not end
+a call that it finds, and the service ends the ones that it held.
+
+## An example client
+
+[`calls-client.py`](calls-client.py) answers each call of an allowed number, plays
+a tone of 10 seconds, stops it with `clear` when the other party speaks, and
+hangs up. It needs Python and `aiohttp`:
+
+```sh
+CALLS_URL=http://10.0.0.1:7443 CALLS_TOKEN=<token> python3 docs/calls-client.py
+```
+
+A test runs it against the service.
+
+## How it is built
+
+The code is in `puppetroid.adapter.call_service`:
+
+| Module | Holds |
+| --- | --- |
+| `numbers` | The list, and the one form of a number |
+| `desk` | The calls: their state, which client holds each, and the times after which one ends. It knows nothing of HTTP |
+| `talk` | One WebSocket and one `call.audio` connection, joined |
+| `api` | The routes, the tokens, and the errors |
+| `cli` | `serve`, `allow`, `deny` and `list` |
+
+A call moves only forward, from `ringing` to `active` to `ended`, and either of the
+first two may end. Beside its state it has a holder or none, and a held call has a
+WebSocket or a timer that ends it.
+
+The service holds no audio of its own. It passes each message on in both directions
+and counts how much of the client's audio has not left. It reads the client's next
+message once the owner took the last one, so a client that sends too fast is slowed
+down by its connection, and `clear` waits only for the bytes in front of it. The owner
+[drops what has not left](design.md#the-audio-of-a-call).
+
+### What it adds in time
+
+Measured on a Linux machine with a 24-core AMD Ryzen Threadripper PRO 5965WX that
+ran other work, over the loopback address, at 16 kHz with a chunk every 20
+milliseconds. Python processes stood in for the Bluetooth helper and the client.
+Without the service, an adapter process took the client's place. The numbers leave
+out Bluetooth, the network, and the phone's host, which is slower.
+
+| What | Without the service, median and 99th percentile | With it |
+| --- | --- | --- |
+| A chunk from the helper to the client, 2000 chunks | 0.29 and 0.59 ms | 0.62 and 1.17 ms |
+| A chunk from the client to the helper, 400 chunks | 20.25 and 20.66 ms | 19.73 and 21.21 ms |
+| `clear` to its mark at the client, 80 times | 0.32 and 0.64 ms | 0.86 and 1.34 ms |
+| `clear` to the first silent chunk at the helper, 80 times | 12.36 and 20.61 ms | 12.23 and 20.81 ms |
+
+The service adds about 0.3 milliseconds each way. In the other two rows the wait
+for the next chunk of the link takes the time, up to 20 milliseconds, because
+[the link is the clock](design.md#the-audio-of-a-call). The time from `clear` to
+silence in the ear of the other party also has what the helper, the Bluetooth link
+and the phone hold, and that is not measured yet.
+
+### The library
+
+The service serves HTTP, an event stream and WebSockets with `aiohttp`. It is the
+only part of puppetroid with a dependency. The owner, the chat core and
+`puppetroid-sms` get none, because the package `puppetroid-calls` alone has it, and
+neither of the other packages contains `call_service`.
+
+| Candidate, version in the flake | Packages it adds | Why or why not |
+| --- | --- | --- |
+| `aiohttp` 3.14 | 14, 13 MB | Serves all of it in the event loop that carries the audio |
+| `websockets` 17.0, its server | 1 | Accepts only `GET` without a body, so the two `POST` routes would need a second HTTP server |
+| `websockets` 17.0, the core without I/O | 1 | Leaves the HTTP server, the timers of the ping and the flow control to write and to defend against the network |
+| `wsproto` 1.3 | 2, with `h11` | The same, with a parser for HTTP |
+
+`http.server`, which the chat adapters use, gives each connection a thread. A
+WebSocket would need two, and each chunk of audio would cross from the loop of
+the owner connection to a thread and back. The token check is shared, in
+`puppetroid.adapter.clients`.

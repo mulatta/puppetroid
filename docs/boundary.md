@@ -203,6 +203,11 @@ users of BlueZ away from the link. The items below stay open after that.
   buttons, remove the SIM, power the phone off, or boot it into recovery.
 - **An operator's screen session.** While an operator views the screen the
   panel is on, and what the operator does is not declared.
+- **Who calls.** The operator allows the numbers whose calls reach a client of
+  [the call service](calls.md#numbers). The network tells the phone the number,
+  and a caller can forge it, so an allowed number does not prove who speaks.
+- **What a caller says.** The voice reaches the client that answered, on whatever
+  machine it runs. The client has to treat it as data, as it treats a message.
 - **Message content.** A message from someone else reaches the consumer as
   data. No boundary here stops that content from trying to instruct the
   consumer. The consumer has to treat it as data.

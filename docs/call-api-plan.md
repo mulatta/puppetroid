@@ -5,9 +5,11 @@ allowed, or answers one that comes in. It then talks over a WebSocket, or lets
 the service play a recording. See [the roadmap](roadmap.md) for the place of
 this plan among the others.
 
-Nothing in this plan is built. [call-plan.md](call-plan.md) brings the audio of
-a call to the host, and its first call on the phone carried the audio both ways. K5 and K7 to K9 are here, and
-the other tasks are there.
+K5 is built and waits for its calls on the phone. [calls.md](calls.md) describes
+what a client gets, and nothing else in this plan is built.
+[call-plan.md](call-plan.md) brings the audio of a call to the host, and its first
+call on the phone carried the audio both ways. K5 and K7 to K9 are here, and the
+other tasks are there.
 
 ## Two uses
 
@@ -209,26 +211,31 @@ the operator and follows K9.
 
 ## K5: the call service
 
-- [ ] Builds: an adapter with its own user, the claim `calls`, and a token for
+- [x] Builds: an adapter with its own user, the claim `calls`, and a token for
       each client. It follows `call.subscribe`, and answers and ends calls.
-- [ ] Builds: `calls allow <number>`, `calls deny` and `calls list` on the host. A
+- [x] Builds: `calls allow <number>`, `calls deny` and `calls list` on the host. A
       call from a number that is not allowed reaches no client.
-- [ ] Builds: the longest time of a call as a host option, 3 minutes by default.
-- [ ] Builds, in the owner: the end of a call that has no audio connection, as
+- [x] Builds: the longest time of a call as a host option, 3 minutes by default.
+- [x] Builds, in the owner: the end of a call that has no audio connection, as
       [the WebSocket](#the-websocket) says, with a `why` of its own, and in
       `spec/call.qnt`.
-- [ ] Builds: the WebSocket, with every message of [the table](#the-websocket).
-- [ ] Decides: which WebSocket library the service depends on. The owner and the
-      chat adapters stay without a dependency.
-- [ ] Unit: another client gets neither the audio nor the call. A WebSocket that
+- [x] Builds: the WebSocket, with every message of [the table](#the-websocket)
+      but `answered`, which K7 builds, because the client of an incoming call
+      answers it itself.
+- [x] Decides: which WebSocket library the service depends on. It is `aiohttp`,
+      for the reasons in [calls.md](calls.md#the-library). The owner and the chat
+      adapters stay without a dependency.
+- [x] Unit: another client gets neither the audio nor the call. A WebSocket that
       closes ends the call after the time to open it again, and one that opens in
       time keeps it. A full buffer closes the WebSocket.
-- [ ] Unit: a log and an audit record hold no audio and no number in clear.
+- [x] Unit: a log and an audit record hold no audio and no number in clear.
 - [ ] Live, on the phone with approval: the operator calls, a test client answers,
       and the operator hears its tone. `clear` stops a long tone.
 - [ ] Measure: the time that the service and the owner add to the audio in each
       direction, and the time from `clear` to silence. K3 gives the time of the
-      Bluetooth link alone, and the limit is set from it.
+      Bluetooth link alone, and the limit is set from it. With stand-ins for the
+      phone and the client, the service adds 0.3 milliseconds each way, see
+      [calls.md](calls.md#what-it-adds-in-time). The phone's host is not measured.
 
 ## K7: dialing
 
