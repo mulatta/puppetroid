@@ -1,9 +1,10 @@
 import asyncio
 import unittest
+from typing import Any
 from unittest import mock
 
 from aiohttp import WSServerHandshakeError
-from bench import NUMBER, STRANGER, WAIT, Service
+from bench import NUMBER, STRANGER, WAIT, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import desk
@@ -147,6 +148,16 @@ class Answers(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
 
+    async def test_clients_learn_that_a_person_was_faster(self):
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        phone.call("c7", "active", NUMBER)
+        self.assertEqual(await events.next(), call("active", "you"))
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        self.assertEqual(await events.next(), call("active"))
+
     async def test_a_call_that_a_person_answered_is_theirs(self):
         phone, events = await self.ringing()
         phone.call("c7", "active", NUMBER)
@@ -200,6 +211,27 @@ class Ends(Service):
         self.assertEqual(await ending, (502, {"error": "rejected"}))
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
         self.assertEqual(await events.next(), call("ended", "you", "remote"))
+
+    async def ending_early(self, outcome: str) -> tuple[Phone, asyncio.Task[Any]]:
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        phone.call("c7", "active", NUMBER)
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome=outcome)
+        await answering
+        return phone, ending
+
+    async def test_an_end_waits_for_the_answer(self):
+        phone, ending = await self.ending_early("executed")
+        await self.settle(phone, "end")
+        self.assertEqual((await ending)[0], 200)
+
+    async def test_an_end_spares_the_call_that_a_person_answered_first(self):
+        phone, ending = await self.ending_early("failed")
+        self.assertEqual(await ending, (409, {"error": "not_held"}))
+        await self.quiet(phone)
 
     async def test_a_call_that_got_no_websocket_ends(self):
         phone, events = await self.held()

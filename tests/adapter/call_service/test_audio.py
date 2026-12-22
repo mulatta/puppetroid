@@ -4,8 +4,8 @@ import json
 import unittest
 from unittest import mock
 
-from aiohttp import WSServerHandshakeError
-from bench import NUMBER, RATE, WAIT, Service
+from aiohttp import ClientWebSocketResponse, WSServerHandshakeError
+from bench import NUMBER, RATE, WAIT, Phone, Service
 
 from puppetroid.adapter.call_service import talk
 
@@ -169,6 +169,33 @@ class Leave(Service):
         self.enterContext(mock.patch.object(talk, "HEARTBEAT_S", 0.2))
         phone, events, _, _ = await self.conversing()
         await self.ends(phone, events, "unattended")
+
+    async def refused(self, *said: str) -> tuple[Phone, ClientWebSocketResponse]:
+        await self.sounding()
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        for message in said:
+            await ws.send_str(message)
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        return phone, ws
+
+    async def test_a_client_whose_answer_was_refused_ends_no_call(self):
+        phone, _ = await self.refused('{"type": "end"}')
+        phone.call("c7", "active", NUMBER)
+        await self.quiet(phone)
+
+    async def test_a_client_whose_answer_was_refused_ends_no_call_of_another(self):
+        phone, ws = await self.refused()
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        await ws.send_str('{"type": "end"}')
+        await self.quiet(phone)
 
 
 class Limits(Service):

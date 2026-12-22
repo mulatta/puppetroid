@@ -276,6 +276,8 @@ class Desk:
             error = e.error
         if error not in (None, "unknown"):
             call.holder = None
+            if call.state == "active":
+                self._publish(call)
             raise Declined(error)
         if call.state == "ended":
             raise Declined("ended")
@@ -295,6 +297,8 @@ class Desk:
 
     async def end(self, client: str, id: str) -> Seen:
         call = self._find(id)
+        if call.holder == client and call.answering is not None:
+            await asyncio.wait({call.answering})
         if call.state == "ended":
             return call.seen()
         if call.state != "ringing" or call.holder is not None:
@@ -306,13 +310,22 @@ class Desk:
             raise Declined(error)
         return call.seen()
 
-    def hang_up(self, call: Call) -> None:
-        self._hang_up(call, "client")
+    def hang_up(self, client: str, call: Call) -> None:
+        if call.holder == client:
+            self._hang_up(call, "client")
 
     def _hang_up(self, call: Call, cause: Cause) -> None:
         if not call.ending:
             call.ending, call.cause = True, cause
-            self._spawn(self._end_until(call.id, call.over))
+            self._spawn(self._end_held(call, call.holder))
+
+    async def _end_held(self, call: Call, holder: str | None) -> None:
+        if call.answering is not None:
+            await asyncio.wait({call.answering})
+        if call.holder == holder:
+            await self._end_until(call.id, call.over)
+        else:
+            call.ending, call.cause = False, None
 
     async def _end_until(self, id: str, over: asyncio.Event) -> None:
         while self._owner is not None and not over.is_set():

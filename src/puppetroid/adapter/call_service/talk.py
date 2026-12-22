@@ -54,7 +54,7 @@ async def carry(
         sock = ws.get_extra_info("socket")
         if sock is not None:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, MAX_UNREAD)
-        close = await Talk(desk, call, audio, ws).run(seat)
+        close = await Talk(desk, client, call, audio, ws).run(seat)
     if close is not None:
         log.info("call %s: closing the websocket: %s", id, close.reason)
         try:
@@ -69,6 +69,7 @@ async def carry(
 @dataclass(eq=False)
 class Talk:
     desk: Desk
+    client: str
     call: Call
     audio: CallAudio
     ws: web.WebSocketResponse
@@ -152,7 +153,7 @@ class Talk:
             message = None
         match message:
             case {"type": "end"}:
-                self.desk.hang_up(self.call)
+                self.desk.hang_up(self.client, self.call)
             case {"type": "clear"}:
                 self._started()
                 self.unsent = 0
