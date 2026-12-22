@@ -1,0 +1,234 @@
+import asyncio
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+from typing import Literal, Protocol
+
+from .adapter.frames import SAMPLE, Audio, Clear, Frame, Mark, Start, Stop
+
+WAIT = 10
+MAX_UNSENT = 60
+MAX_MARKS = 1000
+
+type Refusal = Literal["busy", "no_audio_link"]
+
+
+class Lost(Exception):
+    pass
+
+
+class End(Protocol):
+    def send(self, frame: Frame) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class Unsent:
+    def __init__(self, rate: int):
+        self.room = MAX_UNSENT * rate * SAMPLE
+        self.marks = 0
+        self.waiting: deque[bytes | Mark] = deque()
+
+    def add(self, samples: bytes) -> None:
+        if len(samples) > self.room:
+            raise Lost(f"it sent more than {MAX_UNSENT} s of audio that has not left")
+        self.room -= len(samples)
+        self.waiting.append(samples)
+
+    def mark(self, mark: Mark) -> list[Mark]:
+        if not self.waiting:
+            return [mark]
+        if self.marks == MAX_MARKS:
+            raise Lost(f"it sent more than {MAX_MARKS} marks that have not left")
+        self.marks += 1
+        self.waiting.append(mark)
+        return []
+
+    def clear(self) -> list[Mark]:
+        marks = [item for item in self.waiting if isinstance(item, Mark)]
+        self.room += sum(len(i) for i in self.waiting if isinstance(i, bytes))
+        self.marks = 0
+        self.waiting.clear()
+        return marks
+
+    def take(self, size: int) -> tuple[bytes, list[Mark]]:
+        taken = bytearray()
+        marks: list[Mark] = []
+        while self.waiting:
+            match self.waiting[0]:
+                case Mark() as mark:
+                    marks.append(mark)
+                    self.waiting.popleft()
+                case _ if len(taken) == size:
+                    break
+                case bytes() as samples:
+                    need = size - len(taken)
+                    taken += samples[:need]
+                    if len(samples) > need:
+                        self.waiting[0] = samples[need:]
+                    else:
+                        self.waiting.popleft()
+        self.room += len(taken)
+        self.marks -= len(marks)
+        return bytes(taken.ljust(size, b"\0")), marks
+
+
+class State(Enum):
+    WAITING = "no audio yet"
+    CARRYING = "carrying"
+    ENDED = "ended"
+
+
+@dataclass(eq=False)
+class CallAudio:
+    state: State = State.WAITING
+    talk: "Talk | None" = None
+    carried: int | None = None
+
+    def release(self) -> None:
+        talk, self.talk = self.talk, None
+        if talk is not None and talk.end is not None:
+            talk.end.close()
+
+    def finish(self) -> None:
+        self.state = State.ENDED
+        self.release()
+
+
+@dataclass(eq=False)
+class Talk:
+    call: CallAudio
+    end: End | None = None
+    unsent: Unsent | None = None
+
+    def begin(self, end: End) -> None:
+        if self.call.talk is self:
+            self.end = end
+        else:
+            end.close()
+
+    def close(self) -> None:
+        if self.call.talk is self:
+            self.call.talk = None
+
+    def told(self, frame: Frame) -> None:
+        if self.call.talk is not self or self.end is None:
+            return
+        if self.unsent is None:
+            raise Lost("it sent a frame before start")
+        marks: list[Mark] = []
+        match frame:
+            case Audio(samples):
+                self.unsent.add(samples)
+            case Mark():
+                marks = self.unsent.mark(frame)
+            case Clear():
+                marks = self.unsent.clear()
+            case _:
+                raise Lost(
+                    "it sent a frame that only the owner or the audio link sends"
+                )
+        for mark in marks:
+            self.end.send(mark)
+
+
+@dataclass(eq=False)
+class Link:
+    end: End
+    rate: int | None = None
+
+
+@dataclass(frozen=True)
+class Live:
+    call: CallAudio
+    hang_up: Callable[[str], None]
+    timer: asyncio.TimerHandle
+
+
+class Line:
+    def __init__(self) -> None:
+        self.link: Link | None = None
+        self.live: Live | None = None
+
+    def plug(self, end: End) -> Link | None:
+        if self.link is not None:
+            return None
+        self.link = Link(end)
+        return self.link
+
+    def unplug(self, link: Link | None) -> None:
+        if link is None or link is not self.link:
+            return
+        self.link = None
+        link.end.close()
+        self._lose("the audio link dropped")
+
+    def close(self) -> None:
+        self._lose("the config changed its audio link")
+        self.unplug(self.link)
+
+    def received(self, link: Link, frame: Frame) -> None:
+        if link is not self.link:
+            return
+        match frame:
+            case Start(rate) if link.rate is None:
+                link.rate = rate
+            case Audio(samples) if link.rate is not None:
+                self._exchange(link.end, link.rate, samples)
+            case Stop() if link.rate is not None:
+                link.rate = None
+                self._lose("the audio link dropped")
+            case _:
+                raise Lost("it sent a frame out of turn")
+
+    def _exchange(self, end: End, rate: int, samples: bytes) -> None:
+        size = len(samples)
+        live = self.live
+        if live is None:
+            end.send(Audio(bytes(size)))
+            return
+        call = live.call
+        if call.state is State.WAITING:
+            live.timer.cancel()
+            call.state = State.CARRYING
+        call.carried = (call.carried or 0) + size
+        talk = call.talk
+        if talk is None or talk.end is None:
+            end.send(Audio(bytes(size)))
+            return
+        if talk.unsent is None:
+            talk.unsent = Unsent(rate)
+            talk.end.send(Start(rate))
+        given, marks = talk.unsent.take(size)
+        end.send(Audio(given))
+        talk.end.send(Audio(samples))
+        for mark in marks:
+            talk.end.send(mark)
+
+    def began(self, call: CallAudio, hang_up: Callable[[str], None]) -> None:
+        call.carried = 0
+        timer = asyncio.get_running_loop().call_later(
+            WAIT, self._lose, f"the audio link carried nothing for {WAIT} s"
+        )
+        self.live = Live(call, hang_up, timer)
+
+    def finished(self, call: CallAudio) -> None:
+        if self.live is not None and self.live.call is call:
+            self.live.timer.cancel()
+            self.live = None
+        call.finish()
+
+    def _lose(self, why: str) -> None:
+        live = self.live
+        if live is not None:
+            self.finished(live.call)
+            live.hang_up(why)
+
+    def open(self, call: CallAudio) -> Talk | Refusal:
+        if call.talk is not None:
+            return "busy"
+        if self.link is None or call.state is State.ENDED:
+            return "no_audio_link"
+        call.talk = Talk(call)
+        return call.talk
