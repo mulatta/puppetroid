@@ -7,7 +7,7 @@
 let
   inherit (lib) mkOption types;
   cfg = config.puppetroid;
-  adapters = lib.filterAttrs (_: a: a.mcp.enable) cfg.adapters;
+  adapters = lib.filterAttrs (_: a: a.screenMcp.enable) cfg.adapters;
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -15,7 +15,7 @@ in
       types.submodule (
         { name, config, ... }:
         {
-          options.mcp = {
+          options.screenMcp = {
             enable = lib.mkEnableOption ''
               the adapter as an MCP server: the module runs
               `puppetroid adapter-mcp ${name}` as the service
@@ -56,7 +56,7 @@ in
               '';
             };
           };
-          config.requires = lib.mkIf config.mcp.enable { screen = true; };
+          config.requires = lib.mkIf config.screenMcp.enable { screen = true; };
         }
       )
     );
@@ -71,22 +71,22 @@ in
         in
         [
           {
-            assertion = a.mcp.clients != { };
-            message = "${at}.mcp.clients is empty, so the adapter would not start.";
+            assertion = a.screenMcp.clients != { };
+            message = "${at}.screenMcp.clients is empty, so the adapter would not start.";
           }
           {
             assertion = lib.all (client: builtins.match "[a-z][a-z0-9-]{0,31}" client != null) (
-              lib.attrNames a.mcp.clients
+              lib.attrNames a.screenMcp.clients
             );
-            message = "A name in ${at}.mcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens.";
+            message = "A name in ${at}.screenMcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens.";
           }
           {
-            assertion = lib.allUnique (lib.mapAttrsToList (_: c: c.tokenHash) a.mcp.clients);
-            message = "Two clients in ${at}.mcp.clients have the same tokenHash, so a token would not name one client.";
+            assertion = lib.allUnique (lib.mapAttrsToList (_: c: c.tokenHash) a.screenMcp.clients);
+            message = "Two clients in ${at}.screenMcp.clients have the same tokenHash, so a token would not name one client.";
           }
           {
             assertion = !a.chat.enable;
-            message = "${at}: mcp and chat each run the service puppetroid-${name}, so enable one of them.";
+            message = "${at}: screenMcp and chat each run the service puppetroid-${name}, so enable one of them.";
           }
         ]
       ) adapters
@@ -118,13 +118,13 @@ in
               "adapter-mcp"
               name
               "--listen"
-              a.mcp.listen
+              a.screenMcp.listen
             ]
             ++ lib.concatLists (
               lib.mapAttrsToList (client: c: [
                 "--client"
                 "${client}=${c.tokenHash}"
-              ]) a.mcp.clients
+              ]) a.screenMcp.clients
             )
           );
           User = a.user;

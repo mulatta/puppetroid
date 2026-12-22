@@ -64,7 +64,7 @@ testers.runNixOSTest {
             state = "installed";
             apk = companion-test;
           };
-          mcp = {
+          screenMcp = {
             enable = true;
             clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
           };

@@ -735,7 +735,7 @@ in
       default = { };
       description = ''
         Adapters by name. The module runs an adapter whose
-        {option}`chat.enable` or {option}`mcp.enable` is set. Any other
+        {option}`chat.enable` or {option}`screenMcp.enable` is set. Any other
         adapter's own module defines its service.
       '';
     };

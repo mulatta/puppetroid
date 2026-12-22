@@ -448,7 +448,7 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
       functions as MCP tools under the same names. It holds no lease. A tool
       that writes passes the version of the screen the agent names; a `stale`
       answer tells the agent to read the screen again.
-      `puppetroid adapter-mcp`, run by `puppetroid.adapters.<name>.mcp`.
+      `puppetroid adapter-mcp`, run by `puppetroid.adapters.<name>.screenMcp`.
       It serves `nodes`, `click`, `long_click`, `set_text`, `wait`,
       `press` and `app_start`, and no tool by point, see below.
 - [x] Builds: its records are `adapter:<name>`; the agent's request id rides in

@@ -90,7 +90,7 @@ let
     machine {
       adapters.agent = {
         device = "phone1";
-        mcp = lib.mkMerge [
+        screenMcp = lib.mkMerge [
           {
             enable = true;
             clients.first.tokenHash = hash "0";
@@ -557,7 +557,7 @@ assert expect "an MCP adapter with an empty, a bad, or a shared client, or besid
       adapters.agent = {
         device = "phone1";
         package = invented;
-        mcp = {
+        screenMcp = {
           enable = true;
           clients.first.tokenHash = hash "0";
         };
@@ -569,15 +569,15 @@ assert expect "an MCP adapter with an empty, a bad, or a shared client, or besid
     })
   ])
   [
-    [ "puppetroid.adapters.agent.mcp.clients is empty, so the adapter would not start." ]
+    [ "puppetroid.adapters.agent.screenMcp.clients is empty, so the adapter would not start." ]
     [
-      "A name in puppetroid.adapters.agent.mcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
+      "A name in puppetroid.adapters.agent.screenMcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
     ]
     [
-      "Two clients in puppetroid.adapters.agent.mcp.clients have the same tokenHash, so a token would not name one client."
+      "Two clients in puppetroid.adapters.agent.screenMcp.clients have the same tokenHash, so a token would not name one client."
     ]
     [
-      "puppetroid.adapters.agent: mcp and chat each run the service puppetroid-agent, so enable one of them."
+      "puppetroid.adapters.agent: screenMcp and chat each run the service puppetroid-agent, so enable one of them."
     ]
   ];
 assert expect "an adapter that still sets conversation"
