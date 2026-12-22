@@ -46,11 +46,13 @@ puppetroid.adapter.chat.notification.App(name, title, parse, kind, truncated)
 | `truncated` | Tells whether the app cut a message's text. The API sends it as `truncated` |
 
 `Parsed` holds the messages of one notification in the order in which they
-are stored, the entries that the parser left out by reason, and the files
-that the entries offer, by message ID. Each `Message` carries a chat ID, an
-account ID or none, a message ID, a sender, a sender key or none, the text,
-the time in milliseconds, whether the chat is a group, and the chat's name.
-IDs are strings.
+are stored, the entries that the parser left out by reason, and the files of
+each message, by message ID. The files of a message are a list in the order of
+the message. Each is an `Offered` file that the channel can read, or a
+`NotKept` one with the reason, and either may have a name. Each `Message`
+carries a chat ID, an account ID or none, a message ID, a sender, a sender
+key or none, the text, the time in milliseconds, whether the chat is a group,
+and the chat's name. IDs are strings.
 
 The parser decides which fields name the chat, the account, and the
 message. The parts of a `posted` event that puppetroid defines are read by
@@ -126,7 +128,7 @@ notifications, and sends through the owner's `notifications.reply`.
 - A file that an entry offers is read from the owner only for an allowed chat
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over
-  `--max-total-bytes` the oldest files go and their messages say `evicted`.
+  `--max-total-bytes` the oldest files go and their entries say `evicted`.
 
 ## Channels
 
@@ -374,7 +376,7 @@ and not by the token.
 | `GET /v1/events?after=<seq>&chat=&sender=` or with `Last-Event-ID: <seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
 | `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/outbox/<id>` | Returns an item of the client |
-| `GET /v1/files/<id>` | Returns the kept file of the message with that `seq` |
+| `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
 | `GET /v1/chats` | Lists the client's allowed chats |
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
@@ -473,11 +475,10 @@ carries a message:
 ```text
 event: message
 id: 12
-data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "chat_kind": "direct", "message_id": "3001", "sender": "…", "sender_key": null, "text": "…", "message_kind": "text", "truncated": false, "time_ms": 0, "file": null}
+data: {"seq": 12, "chat_id": "2002", "chat_alias": null, "chat_name": "…", "chat_kind": "direct", "message_id": "3001", "sender": "…", "sender_key": null, "text": "…", "message_kind": "text", "truncated": false, "time_ms": 0, "files": []}
 ```
 
-`file` is null, `{"state": "ready", "id", "mime", "size"}`, or
-`{"state": "failed", "reason", "mime", "size"}`.
+`files` lists [the files of the message](#the-files-of-a-message).
 
 An `item` event carries an outbox item of the client after its state
 changed. Like `GET /v1/outbox/<id>`, it reaches only the item's client:
@@ -518,6 +519,36 @@ and starts again at `after=0` when it changes.
 as they do in a lookup. An `item` event reaches its client whatever the
 filters are, because a client that resumes relies on the state of each of
 its items.
+
+### The files of a message
+
+`files` of a message is a list in the order of the message. It is empty for a
+message without a file, and it is never null.
+
+```json
+"files": [
+  {"state": "ready", "id": 41, "name": null, "mime": "image/jpeg", "size": 1024},
+  {"state": "failed", "id": 42, "name": "report.pdf", "mime": null, "size": null, "reason": "unreadable"}
+]
+```
+
+| Field | Content |
+| --- | --- |
+| `state` | `ready` or `failed`. A client treats a state that it does not know as not ready |
+| `id` | The file's own number, which no other file of the store ever has. `GET /v1/files/<id>` returns a ready one |
+| `name` | The name that the sender's app gave, or null. It is data from a stranger, never a path |
+| `mime`, `size` | The type and the bytes of the file. Both can be null in a failed entry |
+| `reason` | Why the file is not there. Only a failed entry has it |
+
+A file keeps its `id` for as long as the store keeps its message. A ready file
+that goes over `--max-total-bytes` later becomes a failed entry with the
+reason `evicted`, under the same `id` and name. The stream does not send the
+message again for it, and `GET /v1/files/<id>` answers `not_found` from then on.
+The same bytes in two messages are two files with an `id` each, and the store
+keeps the bytes once.
+
+A client finds a file by its `id` only when it is served the file's message. For
+every other `id` the answer is the same `not_found`.
 
 ### The outbox
 
@@ -567,13 +598,16 @@ a chat that does not exist. Errors are a status and `{"error": …}`:
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 12`.
-A store at version 0 is created at version 12. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 13`.
+A store at version 0 is created at version 13. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
-fills from the messages that the store holds. A store at any other
-version is refused. A lock file beside it keeps a second `serve` or a `reset` out.
+fills from the messages that the store holds. One at version 12 gives each
+file an `id` of its own. A file from before has the `seq` of its message as its
+`id`, because clients fetched it by that number, and a later file gets a higher
+one. A store at any other version is refused. A lock file beside it keeps a
+second `serve` or a `reset` out.
 
 | Table | Holds |
 | --- | --- |
@@ -582,7 +616,7 @@ version is refused. A lock file beside it keeps a second `serve` or a `reset` ou
 | `chats` | Each chat's name, kind, and alias |
 | `messages` | Each message by `seq` |
 | `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
-| `files` | Each message's file: a kept hash or the reason it is not kept |
+| `files` | Each file of a message by its `id`: its name, and a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
 | `clients`, `chat_clients` | The clients that `serve` declared, and each chat's client with its `seq` |
 | `outbox` | Each reply, its client or `@cli` for the operator, key, state, and expiry |

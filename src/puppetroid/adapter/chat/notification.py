@@ -3,7 +3,7 @@ import concurrent.futures
 import contextlib
 import sqlite3
 import threading
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
@@ -27,7 +27,7 @@ from puppetroid.adapter.chat.channel import (
 )
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
-    Kept,
+    File,
     Missing,
     NotKept,
     Offered,
@@ -232,7 +232,7 @@ def record(
     store: Store,
     posted: Posted,
     parsed: Parsed | ParseFailure,
-    files: Mapping[str, Kept | NotKept] = MappingProxyType({}),
+    files: Mapping[str, Sequence[File]] = MappingProxyType({}),
 ) -> Stored | AccountMismatch | ParseFailure:
     return store.record(parsed, files, _rows(posted, parsed))
 

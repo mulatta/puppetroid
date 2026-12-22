@@ -73,7 +73,7 @@ class EleventhLayout(unittest.TestCase):
         for name in ("old", "new"):
             Store(root / name, SCHEMA).close()
         self.assertEqual(layout(root / "new"), layout(root / "old"))
-        self.assertEqual(layout(root / "old")[0], (12,))
+        self.assertEqual(layout(root / "old")[0], (13,))
         old = Store(root / "old", SCHEMA)
         self.addCleanup(old.close)
         self.assertEqual(cursor(old), sms.Cursor(7, 3))
@@ -229,13 +229,17 @@ class Backfill(SmsCase):
             + [("direct", 1_800_000_000_001)],
         )
         self.assertEqual(
-            said[2]["file"],
-            {
-                "state": "failed",
-                "reason": "unreadable",
-                "mime": "image/jpeg",
-                "size": None,
-            },
+            said[2]["files"],
+            [
+                {
+                    "state": "failed",
+                    "id": 1,
+                    "name": None,
+                    "mime": "image/jpeg",
+                    "size": None,
+                    "reason": "unreadable",
+                }
+            ],
         )
 
     async def test_a_store_larger_than_one_read_is_read_whole(self):

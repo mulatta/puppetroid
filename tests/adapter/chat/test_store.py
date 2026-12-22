@@ -22,6 +22,7 @@ from puppetroid.adapter.chat.model import (
     Query,
     State,
     Stored,
+    StoredFile,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor
 from puppetroid.adapter.chat.outbox import Sender, enqueue, item
@@ -344,6 +345,45 @@ INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
 """
 
 
+TWELFTH_LAYOUT = (
+    ELEVENTH_LAYOUT
+    + """
+CREATE INDEX messages_time ON messages (time_ms, seq);
+CREATE INDEX messages_chat_time ON messages (chat_id, time_ms, seq);
+CREATE VIRTUAL TABLE messages_text USING fts5(
+    text, content = 'messages', content_rowid = 'seq', tokenize = 'trigram'
+);
+CREATE TRIGGER messages_text_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_text (rowid, text) VALUES (new.seq, new.text);
+END;
+CREATE TRIGGER messages_text_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_text (messages_text, rowid, text)
+        VALUES ('delete', old.seq, old.text);
+END;
+PRAGMA user_version = 12;
+"""
+)
+
+TWELFTH_ROWS = f"""
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, NULL),
+    ('2003', 'Invented Other', 0, NULL);
+INSERT INTO allowlist VALUES ('2002', 0), ('2003', 0);
+INSERT INTO chat_clients VALUES ('2002', 'first', 0), ('2003', 'second', 0);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000),
+        ('2002', '3002', 'Invented Sender', NULL, 'invented ready', 2000),
+        ('2002', '3003', 'Invented Sender', NULL, 'invented failed', 3000),
+        ('2002', '3004', 'Invented Sender', NULL, 'invented evicted', 4000),
+        ('2003', '3005', 'Invented Sender', NULL, 'invented other', 5000),
+        ('2002', '3006', 'Invented Sender', NULL, 'invented last', 6000);
+INSERT INTO files VALUES
+    (2, '{"a" * 64}', NULL, 'image/jpeg', 10),
+    (3, NULL, 'too_large', 'image/', 99),
+    (4, NULL, 'evicted', 'image/jpeg', 40),
+    (5, '{"b" * 64}', NULL, 'image/png', 20);
+"""
+
+
 def arrived(store, client, after=0, limit=100):
     found = store.find(Client(client), Query(Arrived(after), limit=limit))
     return list(found.messages)
@@ -463,10 +503,10 @@ class OldLayout(StoreCase):
         )
         served = arrived(self.store, CLIENT)
         self.assertEqual(
-            [(s.seq, s.message.message_id, s.file, s.chat_alias) for s in served],
+            [(s.seq, s.message.message_id, s.files, s.chat_alias) for s in served],
             [
-                (1, "3001", kept("a"), "invented-alias"),
-                (2, "3002", NotKept(Missing.LOST), None),
+                (1, "3001", (StoredFile(1, kept("a")),), "invented-alias"),
+                (2, "3002", (StoredFile(2, NotKept(Missing.LOST)),), None),
             ],
         )
         self.assertEqual(self.store.served_file(CLIENT, 1), kept("a"))
@@ -481,7 +521,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -523,7 +563,7 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
         self.assertEqual(
             targets(self.store),
             [
@@ -562,7 +602,7 @@ class EleventhLayout(StoreCase):
         self.store = self.open()
 
     def test_store_moves_to_this_version_and_keeps_its_rows(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
 
@@ -587,6 +627,54 @@ class EleventhLayout(StoreCase):
         self.assertEqual(self.found("later"), [])
         self.store.record(event(message("3003", text="invented again")))
         self.assertEqual(self.found("again"), ["3003"])
+
+
+class TwelfthLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(TWELFTH_LAYOUT + TWELFTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
+        new = self.path.with_name("new")
+        Store(new, SCHEMA).close()
+        self.assertEqual(layout(new), layout(self.path))
+
+    def test_each_file_stays_with_its_message_under_the_id_it_had(self):
+        self.assertEqual(
+            [(s.message.message_id, s.files) for s in arrived(self.store, CLIENT)],
+            [
+                ("3001", ()),
+                ("3002", (StoredFile(2, kept("a")),)),
+                ("3003", (StoredFile(3, NotKept(Missing.TOO_LARGE, "image/", 99)),)),
+                (
+                    "3004",
+                    (StoredFile(4, NotKept(Missing.EVICTED, "image/jpeg", 40)),),
+                ),
+                ("3006", ()),
+            ],
+        )
+        self.assertEqual(
+            [self.store.served_file(CLIENT, file_id) for file_id in range(1, 7)],
+            [None, kept("a"), None, None, None, None],
+        )
+        self.assertEqual(
+            self.store.served_file(OTHER, 5), kept("b", 20, mime="image/png")
+        )
+        self.assertEqual(self.store.kept_hashes(), {"a" * 64, "b" * 64})
+
+    def test_new_file_takes_no_id_that_an_old_file_had(self):
+        recorded = self.store.record(
+            event(message("3007")), {"3007": [kept("c"), kept("d")]}
+        )
+        assert isinstance(recorded, Stored)
+        self.assertEqual(
+            recorded.new[0].files, (StoredFile(6, kept("c")), StoredFile(7, kept("d")))
+        )
+        self.assertEqual(self.store.served_file(CLIENT, 2), kept("a"))
 
 
 class Generation(StoreCase):
@@ -736,76 +824,100 @@ def before_the_second_read(store, change):
     store.db.set_trace_callback(trace)
 
 
-def kept(name, size=10, mime="image/jpeg"):
-    return Kept(name * 64, mime, size)
+def kept(digit, size=10, mime="image/jpeg", name=None):
+    return Kept(digit * 64, mime, size, name)
 
 
 class FilesCase(StoreCase):
     def record(self, seq, files, chat_id="2002"):
         messages = [message(message_id, chat_id) for message_id in files]
-        recorded = self.store.record(
-            event(*messages), {k: v for k, v in files.items() if v}
-        )
+        recorded = self.store.record(event(*messages), files)
         assert isinstance(recorded, Stored)
         return recorded.new
 
     def files(self, chat_id="2002"):
-        return [stored.file for stored in self.store.messages(chat_id)]
+        return [
+            [file.file for file in stored.files]
+            for stored in self.store.messages(chat_id)
+        ]
 
 
 class Files(FilesCase):
-    def test_message_comes_back_with_the_file_it_was_stored_with(self):
-        gone = NotKept(Missing.TOO_LARGE, "image/", 99)
-        new = self.record(1, {"3001": kept("a"), "3002": None, "3003": gone})
-        self.assertEqual([stored.file for stored in new], [kept("a"), None, gone])
-        self.assertEqual(self.files(), [kept("a"), None, gone])
+    def test_message_comes_back_with_the_files_it_was_stored_with(self):
+        gone = NotKept(Missing.TOO_LARGE, "image/", 99, "invented.png")
+        same = [kept("b", name="one.jpg"), gone, kept("b", name='a\n/"\0.jpg')]
+        new = self.record(1, {"3001": [kept("a")], "3002": [], "3003": same})
+        self.assertEqual(self.files(), [[kept("a")], [], same])
+        self.assertEqual(self.store.messages("2002"), list(new))
+
+    def test_each_file_has_an_id_of_its_own_that_no_later_file_takes(self):
+        self.record(1, {"3001": [], "3002": [kept("a"), kept("a")]})
+        self.record(2, {"3003": [kept("b")]})
+        ids = [[f.id for f in s.files] for s in self.store.messages("2002")]
+        self.assertEqual(ids, [[], [1, 2], [3]])
+        self.store.reset()
+        new = self.record(3, {"3004": [kept("c")]})
+        self.assertEqual([file.id for file in new[0].files], [4])
+
+    def test_oldest_file_of_one_message_goes_first(self):
+        self.record(1, {"3001": [kept("b", 40), kept("a", 40, name="two.jpg")]})
+        self.assertEqual(self.store.evict(40), ["b" * 64])
+        self.assertEqual(
+            self.files(),
+            [
+                [
+                    NotKept(Missing.EVICTED, "image/jpeg", 40),
+                    kept("a", 40, name="two.jpg"),
+                ]
+            ],
+        )
 
     def test_repeated_message_keeps_its_first_file(self):
-        self.record(1, {"3001": NotKept(Missing.GONE)})
-        self.record(2, {"3001": kept("a"), "3002": kept("b")})
-        self.assertEqual(self.files(), [NotKept(Missing.GONE), kept("b")])
+        self.record(1, {"3001": [NotKept(Missing.GONE)]})
+        self.record(2, {"3001": [kept("a")], "3002": [kept("b")]})
+        self.assertEqual(self.files(), [[NotKept(Missing.GONE)], [kept("b")]])
 
     def test_store_tells_which_messages_of_a_chat_it_holds(self):
-        self.record(1, {"3001": None})
-        self.record(2, {"3002": None}, chat_id="2003")
+        self.record(1, {"3001": []})
+        self.record(2, {"3002": []}, chat_id="2003")
         self.assertEqual(self.store.known("2002", ["3001", "3002"]), {"3001"})
         self.assertEqual(self.store.known("2002", []), set())
 
     def test_file_that_a_message_has_is_found_by_its_hash(self):
-        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        self.record(1, {"3001": [kept("a")], "3002": [NotKept(Missing.LOST)]})
         self.assertEqual(self.store.kept("a" * 64), kept("a"))
         self.assertIsNone(self.store.kept("b" * 64))
         self.assertEqual(self.store.kept_hashes(), {"a" * 64})
 
     def test_oldest_files_go_first_over_the_total_and_their_messages_say_so(self):
-        self.record(1, {"3001": kept("a", 40)})
-        self.record(2, {"3002": kept("b", 40)})
+        self.record(1, {"3001": [kept("a", 40)]})
+        self.record(2, {"3002": [kept("b", 40)]})
         self.assertEqual(self.store.evict(100), [])
-        self.record(3, {"3003": kept("c", 40)})
+        self.record(3, {"3003": [kept("c", 40)]})
         self.assertEqual(self.store.evict(100), ["a" * 64])
         evicted = NotKept(Missing.EVICTED, "image/jpeg", 40)
-        self.assertEqual(self.files(), [evicted, kept("b", 40), kept("c", 40)])
+        self.assertEqual(self.files(), [[evicted], [kept("b", 40)], [kept("c", 40)]])
         self.assertEqual(self.store.evict(100), [])
         self.assertEqual(self.store.evict(0), ["b" * 64, "c" * 64])
 
     def test_picture_of_two_messages_counts_once_and_is_as_old_as_the_newer(self):
-        self.record(1, {"3001": kept("a", 60)})
-        self.record(2, {"3002": kept("b", 30)})
-        self.record(3, {"3003": kept("a", 60)})
+        self.record(1, {"3001": [kept("a", 60)]})
+        self.record(2, {"3002": [kept("b", 30)]})
+        self.record(3, {"3003": [kept("a", 60)]})
         self.assertEqual(self.store.evict(90), [])
-        self.record(4, {"3004": kept("c", 30)})
+        self.record(4, {"3004": [kept("c", 30)]})
         self.assertEqual(self.store.evict(90), ["b" * 64])
         self.assertEqual(self.store.evict(30), ["a" * 64])
         evicted = NotKept(Missing.EVICTED, "image/jpeg", 60)
-        self.assertEqual(self.files()[::2], [evicted, evicted])
+        self.assertEqual(self.files()[::2], [[evicted], [evicted]])
 
     def test_counts_hold_the_files_kept_and_the_reasons_of_the_others(self):
         self.store.allow("2002")
         self.store.allow("2003")
         self.assertEqual(self.store.file_counts(CLIENT), FileCounts(0, 0, {}))
-        self.record(1, {"3001": kept("a", 60), "3002": kept("a", 60)})
-        self.record(2, {"3003": kept("b", 30), "3004": NotKept(Missing.LOST)})
-        self.record(3, {"3005": NotKept(Missing.LOST), "3006": None}, chat_id="2003")
+        self.record(1, {"3001": [kept("a", 60)], "3002": [kept("a", 60)]})
+        self.record(2, {"3003": [kept("b", 30)], "3004": [NotKept(Missing.LOST)]})
+        self.record(3, {"3005": [NotKept(Missing.LOST)], "3006": []}, chat_id="2003")
         self.assertEqual(
             self.store.file_counts(CLIENT), FileCounts(2, 90, {Missing.LOST: 2})
         )
@@ -813,11 +925,13 @@ class Files(FilesCase):
     def test_counts_hold_the_files_that_the_client_is_served(self):
         self.store.allow("2002")
         self.store.allow("2003")
-        self.record(1, {"3001": kept("a", 60)})
+        self.record(1, {"3001": [kept("a", 60)]})
         self.store.assign("2003", OTHER)
-        self.record(2, {"4001": kept("a", 60), "4002": kept("b", 30)}, chat_id="2003")
-        self.record(3, {"4003": NotKept(Missing.LOST)}, chat_id="2003")
-        self.record(4, {"5001": kept("c", 10)}, chat_id="2005")
+        self.record(
+            2, {"4001": [kept("a", 60)], "4002": [kept("b", 30)]}, chat_id="2003"
+        )
+        self.record(3, {"4003": [NotKept(Missing.LOST)]}, chat_id="2003")
+        self.record(4, {"5001": [kept("c", 10)]}, chat_id="2005")
         self.assertEqual(self.store.file_counts(CLIENT), FileCounts(1, 60, {}))
         self.assertEqual(
             self.store.file_counts(OTHER), FileCounts(2, 90, {Missing.LOST: 1})
@@ -827,24 +941,24 @@ class Files(FilesCase):
 
     def test_file_evicted_during_the_count_is_counted_once(self):
         self.store.allow("2002")
-        self.record(1, {"3001": kept("a", 60)})
+        self.record(1, {"3001": [kept("a", 60)]})
         other = self.open()
         before_the_second_read(self.store, lambda: other.evict(0))
         self.assertEqual(self.store.file_counts(CLIENT), FileCounts(1, 60, {}))
 
     def test_files_survive_a_restart(self):
-        self.record(1, {"3001": kept("a")})
+        self.record(1, {"3001": [kept("a")]})
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.files(), [kept("a")])
+        self.assertEqual(self.files(), [[kept("a")]])
 
     def test_reset_forgets_every_file(self):
-        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        self.record(1, {"3001": [kept("a")], "3002": [NotKept(Missing.LOST)]})
         self.store.reset()
         self.assertEqual(self.store.kept_hashes(), set())
 
     def test_reset_of_an_adapter_from_before_the_files_still_works(self):
-        self.record(1, {"3001": kept("a"), "3002": NotKept(Missing.LOST)})
+        self.record(1, {"3001": [kept("a")], "3002": [NotKept(Missing.LOST)]})
         with self.store.transaction() as db:
             for table in ("outbox", "messages", "chats", "allowlist", "account"):
                 db.execute(f"DELETE FROM {table}")
@@ -852,43 +966,43 @@ class Files(FilesCase):
 
 
 class ServedFiles(FilesCase):
-    def seq(self, seq, files, chat_id="2002"):
-        return self.record(seq, files, chat_id)[0].seq
+    def file_id(self, seq, files, chat_id="2002"):
+        return self.record(seq, files, chat_id)[0].files[0].id
 
-    def test_file_of_an_allowed_chat_is_served_by_its_message(self):
+    def test_file_of_an_allowed_chat_is_served_by_its_id(self):
         self.store.allow("2002")
-        seq = self.seq(1, {"3001": kept("a")})
-        self.assertEqual(self.store.served_file(CLIENT, seq), kept("a"))
+        file_id = self.file_id(1, {"3001": [kept("a")]})
+        self.assertEqual(self.store.served_file(CLIENT, file_id), kept("a"))
 
     def test_message_without_a_kept_file_serves_none(self):
         self.store.allow("2002")
-        new = self.record(1, {"3001": None, "3002": NotKept(Missing.LOST)})
+        self.record(1, {"3001": [], "3002": [NotKept(Missing.LOST)]})
         self.assertEqual(
-            [self.store.served_file(CLIENT, s.seq) for s in new], [None, None]
+            [self.store.served_file(CLIENT, file_id) for file_id in (1, 2)],
+            [None, None],
         )
-        self.assertIsNone(self.store.served_file(CLIENT, new[-1].seq + 1))
 
     def test_file_of_a_chat_that_is_not_allowed_is_not_served(self):
-        seq = self.seq(1, {"3001": kept("a")})
-        self.assertIsNone(self.store.served_file(CLIENT, seq))
+        file_id = self.file_id(1, {"3001": [kept("a")]})
+        self.assertIsNone(self.store.served_file(CLIENT, file_id))
 
     def test_file_from_before_its_chat_was_allowed_is_not_served(self):
-        seq = self.seq(1, {"3001": kept("a")})
+        file_id = self.file_id(1, {"3001": [kept("a")]})
         self.store.allow("2002")
-        self.assertIsNone(self.store.served_file(CLIENT, seq))
+        self.assertIsNone(self.store.served_file(CLIENT, file_id))
 
     def test_picture_of_two_chats_is_served_for_the_allowed_one_only(self):
         self.store.allow("2002")
-        allowed = self.seq(1, {"3001": kept("a")})
-        denied = self.seq(2, {"4001": kept("a")}, chat_id="2003")
+        allowed = self.file_id(1, {"3001": [kept("a")]})
+        denied = self.file_id(2, {"4001": [kept("a")]}, chat_id="2003")
         self.assertEqual(self.store.served_file(CLIENT, allowed), kept("a"))
         self.assertIsNone(self.store.served_file(CLIENT, denied))
 
     def test_evicted_file_is_not_served(self):
         self.store.allow("2002")
-        seq = self.seq(1, {"3001": kept("a")})
+        file_id = self.file_id(1, {"3001": [kept("a")]})
         self.store.evict(0)
-        self.assertIsNone(self.store.served_file(CLIENT, seq))
+        self.assertIsNone(self.store.served_file(CLIENT, file_id))
 
 
 class SendersCase(StoreCase):
@@ -1035,13 +1149,13 @@ class Restricted(SendersCase):
     def test_file_of_a_sender_who_is_not_allowed_is_not_served(self):
         self.say(1, "3001", "key-a")
         self.store.allow_senders("2002", ["key-a"])
-        files = {"3002": kept("a"), "3003": kept("a"), "3004": kept("a")}
+        files = {"3002": [kept("a")], "3003": [kept("a")], "3004": [kept("a")]}
         senders = {"3002": "key-a", "3003": "key-b", "3004": None}
         said = [message(name, sender_key=key) for name, key in senders.items()]
         recorded = self.store.record(event(*said), files)
         assert isinstance(recorded, Stored)
         self.assertEqual(
-            [self.store.served_file(CLIENT, stored.seq) for stored in recorded.new],
+            [self.store.served_file(CLIENT, s.files[0].id) for s in recorded.new],
             [kept("a"), None, None],
         )
 
@@ -1438,12 +1552,12 @@ class ServedToClients(SendersCase):
         self.store.allow("2002")
         before = message("3001")
         after = message("3002")
-        files = {"3001": kept("a"), "3002": kept("a")}
+        files = {"3001": [kept("a")], "3002": [kept("a")]}
         first = self.store.record(event(before), files)
         self.store.assign("2002", OTHER)
         second = self.store.record(event(after), files)
         assert isinstance(first, Stored) and isinstance(second, Stored)
-        early, late = first.new[0].seq, second.new[0].seq
+        early, late = first.new[0].files[0].id, second.new[0].files[0].id
         self.assertIsNone(self.store.served_file(CLIENT, late))
         self.assertIsNone(self.store.served_file(OTHER, early))
         self.assertEqual(self.store.served_file(OTHER, late), kept("a"))

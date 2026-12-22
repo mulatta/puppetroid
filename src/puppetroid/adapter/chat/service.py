@@ -30,6 +30,7 @@ from puppetroid.adapter.chat.files import (
     picture_type,
 )
 from puppetroid.adapter.chat.model import (
+    File,
     Kept,
     Missing,
     NotKept,
@@ -157,7 +158,11 @@ class Service:
                             status,
                             skipped=Counter(status.skipped) + Counter(skipped),
                         )
-                        if any(isinstance(file, Kept) for file in files.values()):
+                        if any(
+                            isinstance(file, Kept)
+                            for kept in files.values()
+                            for file in kept
+                        ):
                             self.files.remove(store.evict(self.limits.max_total))
                         if new:
                             self.feed.publish(new[-1].seq)
@@ -177,7 +182,7 @@ class Service:
 
     async def _settle(
         self, store: Store, parsed: Parsed | ParseFailure, read: Read
-    ) -> dict[str, Kept | NotKept]:
+    ) -> dict[str, list[File]]:
         if isinstance(parsed, ParseFailure) or not parsed.files or store.halted():
             return {}
         chat = parsed.messages[0]
@@ -187,32 +192,34 @@ class Service:
         known = store.known(chat.chat_id, parsed.files)
         allowed = store.allowed(chat.chat_id) and chat.chat_id in store.assigned()
         senders = {said.message_id: said.sender_key for said in parsed.messages}
-        fetched: dict[str, Kept | NotKept] = {}
-        settled: dict[str, Kept | NotKept] = {}
-        for message_id, offer in parsed.files.items():
+        fetched: dict[str, File] = {}
+        settled: dict[str, list[File]] = {}
+        for message_id, offers in parsed.files.items():
             if message_id in known:
                 continue
-            if isinstance(offer, NotKept):
-                file = offer
-            elif reason := _declined(
-                offer,
-                allowed,
-                store.admits(chat.chat_id, senders[message_id]),
-                self.limits.max_file,
-            ):
-                file = NotKept(reason, offer.mime, offer.size)
-            else:
-                if offer.sha256 not in fetched:
-                    fetched[offer.sha256] = store.kept(
-                        offer.sha256
-                    ) or await self._read(read, offer)
-                file = fetched[offer.sha256]
-            if isinstance(file, NotKept) and file.reason in WORTH_A_LINE:
-                log.warning("a file of a message was not kept: %s", file.reason.value)
-            settled[message_id] = file
+            admitted = store.admits(chat.chat_id, senders[message_id])
+            settled[message_id] = []
+            for offer in offers:
+                if isinstance(offer, NotKept):
+                    file = offer
+                elif reason := _declined(
+                    offer, allowed, admitted, self.limits.max_file
+                ):
+                    file = NotKept(reason, offer.mime, offer.size, offer.name)
+                else:
+                    if offer.sha256 not in fetched:
+                        fetched[offer.sha256] = store.kept(
+                            offer.sha256
+                        ) or await self._read(read, offer)
+                    file = replace(fetched[offer.sha256], name=offer.name)
+                if isinstance(file, NotKept) and file.reason in WORTH_A_LINE:
+                    log.warning(
+                        "a file of a message was not kept: %s", file.reason.value
+                    )
+                settled[message_id].append(file)
         return settled
 
-    async def _read(self, read: Read, file: Offered) -> Kept | NotKept:
+    async def _read(self, read: Read, file: Offered) -> File:
         try:
             async with asyncio.timeout(self.limits.read_s):
                 data = await read(file)

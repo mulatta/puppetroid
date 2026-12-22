@@ -1,7 +1,15 @@
+import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+from collections.abc import (
+    Callable,
+    Collection,
+    Generator,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +26,7 @@ from puppetroid.adapter.chat.model import (
     Chat,
     ChatSender,
     Client,
+    File,
     Kept,
     Message,
     Missing,
@@ -31,17 +40,33 @@ from puppetroid.adapter.chat.model import (
     Scope,
     State,
     Stored,
+    StoredFile,
     StoredMessage,
 )
 
-type File = Kept | NotKept
 type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 12
+VERSION = 13
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
+
+FILES = """
+CREATE TABLE files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    name TEXT,
+    sha256 TEXT,
+    reason TEXT,
+    mime TEXT,
+    size INTEGER,
+    CHECK ((sha256 IS NULL) != (reason IS NULL)),
+    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+) STRICT;
+CREATE INDEX files_seq ON files (seq);
+CREATE INDEX files_sha256 ON files (sha256);
+"""
 
 SCHEMA = f"""
 CREATE TABLE account (
@@ -76,16 +101,7 @@ CREATE TABLE store (
     generation TEXT NOT NULL
 ) STRICT;
 INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
-CREATE TABLE files (
-    seq INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
-    sha256 TEXT,
-    reason TEXT,
-    mime TEXT,
-    size INTEGER,
-    CHECK ((sha256 IS NULL) != (reason IS NULL)),
-    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
-) STRICT;
-CREATE INDEX files_sha256 ON files (sha256);
+{FILES}
 CREATE TABLE allowed_senders (
     chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
     sender_key TEXT NOT NULL,
@@ -149,14 +165,28 @@ TO_12 = f"""
 INSERT INTO messages_text (messages_text) VALUES ('rebuild');
 """
 
-UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12}
+TO_13 = f"""
+ALTER TABLE files RENAME TO files_by_seq;
+DROP INDEX files_sha256;
+{FILES}
+INSERT INTO files (id, seq, sha256, reason, mime, size)
+    SELECT seq, seq, sha256, reason, mime, size FROM files_by_seq;
+DROP TABLE files_by_seq;
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13}
 
 
 FOUND = """
 SELECT m.seq, m.chat_id, m.message_id, m.sender, m.sender_key, m.text, m.time_ms,
     c.name, c.is_group, c.alias, (SELECT account_id FROM account) AS account_id,
-    f.seq AS file_seq, f.sha256, f.reason, f.mime, f.size
-FROM {source} CROSS JOIN chats c USING (chat_id) LEFT JOIN files f ON f.seq = m.seq
+    (
+        SELECT json_group_array(
+            json_array(id, name, sha256, reason, mime, size) ORDER BY id
+        )
+        FROM files WHERE seq = m.seq
+    ) AS files
+FROM {source} CROSS JOIN chats c USING (chat_id)
 """
 
 MESSAGES = FOUND.format(source="messages m")
@@ -345,7 +375,7 @@ class Store:
     def record(
         self,
         parsed: Parsed | ParseFailure,
-        files: Mapping[str, File] = MappingProxyType({}),
+        files: Mapping[str, Sequence[File]] = MappingProxyType({}),
         write: Write = lambda db: None,
     ) -> Stored | AccountMismatch | ParseFailure:
         read = parsed if isinstance(parsed, Parsed) else Parsed()
@@ -436,13 +466,14 @@ class Store:
     def kept_hashes(self) -> set[str]:
         return {row["sha256"] for row in self.db.execute(KEPT)}
 
-    def served_file(self, client: str, seq: int) -> Kept | None:
+    def served_file(self, client: str, file_id: int) -> Kept | None:
         row = self.db.execute(
-            "SELECT f.sha256, f.mime, f.size FROM files f JOIN messages m USING (seq)"
-            f" WHERE f.seq = :seq AND f.sha256 IS NOT NULL AND {SERVED_TO}",
-            {"client": client, "seq": seq},
+            "SELECT f.sha256, f.mime, f.size, f.name"
+            " FROM files f JOIN messages m USING (seq)"
+            f" WHERE f.id = :id AND f.sha256 IS NOT NULL AND {SERVED_TO}",
+            {"client": client, "id": file_id},
         ).fetchone()
-        return None if row is None else Kept(row["sha256"], row["mime"], row["size"])
+        return None if row is None else Kept(*row)
 
     def evict(self, max_total: int) -> list[str]:
         evicted = []
@@ -450,7 +481,7 @@ class Store:
             while _kept_bytes(db) > max_total:
                 oldest = db.execute(
                     "SELECT sha256 FROM files WHERE sha256 IS NOT NULL"
-                    " GROUP BY sha256 ORDER BY max(seq) LIMIT 1"
+                    " GROUP BY sha256 ORDER BY max(id) LIMIT 1"
                 ).fetchone()["sha256"]
                 db.execute(
                     "UPDATE files SET sha256 = NULL, reason = ? WHERE sha256 = ?",
@@ -722,17 +753,22 @@ def _stored(row: sqlite3.Row) -> StoredMessage:
             is_group=bool(row["is_group"]),
             chat_name=row["name"],
         ),
-        _file(row),
+        tuple(_file(*entry) for entry in json.loads(row["files"])),
         row["alias"],
     )
 
 
-def _file(row: sqlite3.Row) -> File | None:
-    if row["file_seq"] is None:
-        return None
-    if row["sha256"] is None:
-        return NotKept(Missing(row["reason"]), row["mime"], row["size"])
-    return Kept(row["sha256"], row["mime"], row["size"])
+def _file(
+    file_id: int,
+    name: str | None,
+    sha256: str | None,
+    reason: str,
+    mime: str,
+    size: int,
+) -> StoredFile:
+    if sha256 is None:
+        return StoredFile(file_id, NotKept(Missing(reason), mime, size, name))
+    return StoredFile(file_id, Kept(sha256, mime, size, name))
 
 
 def _kept_bytes(db: sqlite3.Connection) -> int:
@@ -766,7 +802,7 @@ def _admit_account(db: sqlite3.Connection, messages: tuple[Message, ...]) -> boo
 
 
 def _insert(
-    db: sqlite3.Connection, parsed: Parsed, files: Mapping[str, File]
+    db: sqlite3.Connection, parsed: Parsed, files: Mapping[str, Sequence[File]]
 ) -> tuple[StoredMessage, ...]:
     if not parsed.messages:
         return ()
@@ -795,19 +831,22 @@ def _insert(
                 message.time_ms,
             ),
         ).fetchall()
-        file = files.get(message.message_id)
         for row in inserted:
-            if file is not None:
+            stored = tuple(
                 _insert_file(db, row["seq"], file)
-            new.append(StoredMessage(row["seq"], message, file, alias))
+                for file in files.get(message.message_id, ())
+            )
+            new.append(StoredMessage(row["seq"], message, stored, alias))
     return tuple(new)
 
 
-def _insert_file(db: sqlite3.Connection, seq: int, file: File) -> None:
+def _insert_file(db: sqlite3.Connection, seq: int, file: File) -> StoredFile:
     sha256, reason = (
         (file.sha256, None) if isinstance(file, Kept) else (None, file.reason.value)
     )
-    db.execute(
-        "INSERT INTO files (seq, sha256, reason, mime, size) VALUES (?, ?, ?, ?, ?)",
-        (seq, sha256, reason, file.mime, file.size),
-    )
+    file_id = db.execute(
+        "INSERT INTO files (seq, name, sha256, reason, mime, size)"
+        " VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        (seq, file.name, sha256, reason, file.mime, file.size),
+    ).fetchone()["id"]
+    return StoredFile(file_id, file)

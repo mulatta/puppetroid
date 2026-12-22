@@ -271,7 +271,10 @@ class KillDuringPicture(LiveCase):
     def held(self):
         store = Store(database(self.state), SCHEMA)
         try:
-            stored = {s.message.message_id: s.file for s in store.messages("2002")}
+            stored = {
+                s.message.message_id: [file.file for file in s.files]
+                for s in store.messages("2002")
+            }
         finally:
             store.close()
         directory = self.state / "files"
@@ -324,7 +327,7 @@ class KillDuringPicture(LiveCase):
         self.assertEqual(
             self.held(),
             (
-                {"3001": kept[0], "3002": kept[1]},
+                {"3001": [kept[0]], "3002": [kept[1]]},
                 {kept[0].sha256: first, kept[1].sha256: second},
             ),
         )
@@ -333,11 +336,14 @@ class KillDuringPicture(LiveCase):
             ["invented-first", "invented-second"] * 2,
         )
         self.assertEqual(
-            [(event["message_id"], event["file"]["state"]) for event in client.events],
-            [("3001", "ready"), ("3002", "ready")],
+            [
+                (event["message_id"], [file["state"] for file in event["files"]])
+                for event in client.events
+            ],
+            [("3001", ["ready"]), ("3002", ["ready"])],
         )
         fetched = [
-            await asyncio.to_thread(self.fetch, event["file"]["id"])
+            await asyncio.to_thread(self.fetch, event["files"][0]["id"])
             for event in client.events
         ]
         self.assertEqual(
