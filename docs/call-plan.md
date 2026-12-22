@@ -31,10 +31,11 @@ party's number as a keyed hash, the adapter that took it, and how many bytes
 of audio went each way. It never holds the audio.
 
 K0, K1 and K4a are built, and K2 is built and deployed with three live checks
-left. K3, K4b and what follows are not built, and nothing in this plan
-is measured on the phone. The Bluetooth stack is not chosen. The unknowns of the hardware come first,
-so a prototype on an existing stack answers them and is thrown away, and the
-stack of the product is decided from its results in K4b.
+left. The first call of K3 is done, and Bluetooth carried the audio both ways.
+Its results are under [What the first call showed](#what-the-first-call-showed).
+K4b and what follows are not built. The Bluetooth stack is not chosen. The
+prototype of K3 is thrown away, and the stack of the product is decided from
+its results in K4b.
 
 This plan follows [audit-plan.md](audit-plan.md), so the first call an agent
 answers is already audited. The agent is an adapter of the kind that R4 of
@@ -450,6 +451,41 @@ P11, P2, P3, P1, P4 and P5 need one pairing and one short call. They say
 whether the onboard chip carries the audio at all, and at which rate. K4b
 starts after them. The hour of P6, the restarts of P8 and the carrier's
 forwarding wait until an agent has held a conversation.
+
+### What the first call showed
+
+One call of 30 seconds, on BlueALSA 4.3.1 and BlueZ 5.87 with K2's overlay in
+place. The other party counted aloud and then listened.
+
+| ID | Result |
+| --- | --- |
+| P11 | Passed. The passkey was read from the pairing dialog in a lease, and it matched the host's |
+| P2 | Passed. The phone shows the call profile only, and no contact or message access |
+| P3 | The handshake finished. The caller's number was not recorded, because BlueALSA does not ask for it |
+| P1 | Passed. The SCO counters rose both ways. A call without the overlay was not tried |
+| P4 | Passed. The other party's voice arrived, with silence while they only listened. They heard three spoken sentences clearly. Only levels were recorded, so the received voice was not listened to |
+| P5 | The phone offered codec negotiation and the call used mSBC at 16 kHz. CVSD alone was not tried |
+
+The host received 30 seconds of samples in the 30 seconds, and five gaps in
+the numbering of the mSBC packets were logged. Two rows are answered in part.
+For P7, SCO came up without a tap when a key event answered the call. For P8,
+the link was still down when it was looked at after a restart of the phone, and
+a connect from the host brought it back. The helper has to connect by itself.
+
+### Why not over adb
+
+A program in the phone's adb shell can open Android's tracks for call audio,
+but on this phone they do not work.
+
+- In the normal call mode the program's sound played to the telephony device
+  without an error, and the other party did not hear it. The recording mixes
+  the other party with the phone's microphone.
+- `MODE_CALL_REDIRECT` during a call broke the phone's voice device. The audio
+  layer logged that the device was busy, no voice left the phone, and the
+  carrier ended the call after about 10 seconds. Each later call failed the same
+  way until the phone was restarted.
+
+So nothing in puppetroid sets `MODE_CALL_REDIRECT`.
 
 ## The audio of a call in the owner
 
