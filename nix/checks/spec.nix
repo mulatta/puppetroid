@@ -24,6 +24,12 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
     --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle
   quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal returnsToIdle
+  for m in any_order first_come; do
+    quint test wait_queue_test.qnt --main $m
+  done
+  reached wait_queue.qnt wait_queue_as_coded
+  quint verify wait_queue.qnt --main wait_queue_as_coded --backend tlc \
+    --invariants inOrder --temporal everyWaiterGetsTheTurn
   quint test outbox_test.qnt --main as_coded
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
     --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo

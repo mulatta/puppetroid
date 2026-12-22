@@ -2448,6 +2448,8 @@ for every order of events:
   passes, each running adb command ends, the uiautomator server can be stopped,
   and an unplugged phone comes back and stays long enough for one return to
   `idleScreen`.
+- A party that waits gets the turn before every party that asked after it, or
+  gives up its place, provided that each party before it gives the turn back.
 
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
 scheduled ones and those `device.reconcile` asks for, adapters' leases and
@@ -2467,13 +2469,17 @@ or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
 Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
 that set with the ops whose `turn` is `takes` in `contract/owner.json`.
 
-The flake check `spec` checks every property but the last with TLC for two
-devices, two adapters, an operator and an agent per device, in 46189
+The flake check `spec` checks every property but the last two with TLC for
+two devices, two adapters, an operator and an agent per device, in 46189
 distinct states. It checks that every state reaches `idle` for one device,
 two adapters and an operator, because the check did not end within 10 minutes
 for two devices. It also fails when the simulator cannot reach a state that a
 `reached…` value of the model names, because an invariant holds for free over
 states that no step reaches.
+
+`spec/wait_queue.qnt` models the queue alone, with a run and four other
+parties in 1238 states, and holds the last property. The order of five
+waiting parties would multiply the states of the write turn by up to 326.
 
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
