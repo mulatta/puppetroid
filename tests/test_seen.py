@@ -121,6 +121,24 @@ class Count(Seen):
         self.assertEqual(await self.version(agent), before + 1)
 
 
+class Broken(Seen):
+    async def test_a_read_that_breaks_the_owner_gets_an_error_and_frees_the_turn(self):
+        agent = await self.agent()
+        self.phone.breaks = {DUMP}
+        error = await self.error(agent, "screen.read")
+        self.assertEqual(error, "the owner failed: RuntimeError")
+        [record] = [r for r in self.recorded.records() if r.get("op") == "screen.read"]
+        self.assertEqual(record["result"], f"error: {error}")
+        self.phone.breaks = set()
+        await self.version(agent)
+
+    async def test_an_answer_that_is_no_unicode_is_an_error(self):
+        agent = await self.agent()
+        self.phone.answers["getLastToast"] = "\ud83d"
+        error = await self.error(agent, "screen.toast")
+        self.assertEqual(error, "the owner failed: UnicodeEncodeError")
+
+
 class Write(Seen):
     async def test_a_write_with_a_current_seen_runs_and_moves_the_count(self):
         agent = await self.agent()

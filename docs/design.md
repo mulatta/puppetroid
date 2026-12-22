@@ -1009,6 +1009,12 @@ whose `screen` from `then` makes the line too long keeps its outcome: the
 owner leaves `screen` out and sets `unread` to `too_large`, because the write
 already ran and an error would hide that.
 
+A request that breaks the owner's own code, such as an answer of the phone
+that does not decode, gets the error `the owner failed:` and the name of the
+exception's class. The exception's text goes only to the owner's log. A write
+may have run before that error, so its caller reads the screen before it
+repeats the write.
+
 | Op | Arguments | Result |
 | --- | --- | --- |
 | `hello` | `adapter`: the registered name. `protocol`: the version that the adapter speaks | `device`: the adapter's device. `protocol`: the version that the owner speaks |

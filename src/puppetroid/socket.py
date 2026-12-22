@@ -296,12 +296,19 @@ class Connection:
         SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
             response = await self.answer(request, needed)
+            line = encode(response)
         except BaseException as e:
-            gone = "cancelled" if isinstance(e, asyncio.CancelledError) else None
-            failed = gone or f"error: {type(e).__name__}"
-            self.record(request, failed, None, started, ran, needed=needed)
-            raise
-        line = encode(response)
+            if not isinstance(e, Exception):
+                gone = isinstance(e, asyncio.CancelledError)
+                ended = "cancelled" if gone else f"error: {type(e).__name__}"
+                self.record(request, ended, None, started, ran, needed=needed)
+                raise
+            asyncio.get_running_loop().call_exception_handler(
+                {"message": "a request broke the owner", "exception": e}
+            )
+            error = f"the owner failed: {type(e).__name__}"
+            response = {"id": request.get("id"), "ok": False, "error": error}
+            line = encode(response)
         result = response.get("result")
         if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
             del result["screen"]

@@ -232,6 +232,23 @@ class Turn(Operated):
         self.assertEqual(server.log, ["stop"])
         self.assertEqual(self.ran, [("phone", SDK, None)])
 
+    async def test_a_shell_that_breaks_the_owner_gets_an_error_and_frees_the_turn(self):
+        def broken(
+            device: str, argv: Sequence[str], stdin: str | None
+        ) -> subprocess.CompletedProcess[str]:
+            raise ValueError("secret output")
+
+        self.owner.shell = broken
+        response = await asyncio.wait_for(self.shell_as("alice", argv=SDK), 5)
+        self.assertEqual(
+            response, {"ok": False, "error": "the owner failed: ValueError"}
+        )
+        self.assertEqual(
+            self.maintenance()[-1]["result"], "error: the owner failed: ValueError"
+        )
+        texts = await self.peer("texts", "texts")
+        await texts.call("lease.open", wait=5)
+
     async def test_a_shell_waiting_when_the_owner_stops_gets_an_error(self):
         await self.leased()
         shell = asyncio.create_task(self.shell_as("alice", argv=SDK))

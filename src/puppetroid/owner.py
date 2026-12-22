@@ -571,43 +571,48 @@ class Owner:
         seen: int | None,
         look: Callable[[Uiautomator], dict[str, Any]] | None = None,
     ) -> tuple[T, int]:
+        async def run() -> tuple[T, int]:
+            turn = self.turns[name]
+            if seen is not None and seen != turn.version:
+                raise Stale(turn.version)
+            writes = seen is not None
+            return await self._serve(name, work, writes, lambda: None, writes, look)
+
+        return await self._single(name, run, partial(self._rest, name))
+
+    async def _rest(self, name: str) -> None:
+        turn = self.turns[name]
+        idle = self.server_idle.get(name, 0)
+        if idle and turn.serving and not self.stopping:
+            loop = asyncio.get_running_loop()
+            turn.set_idle(loop.call_later(idle, self._cool, name))
+            return
+        try:
+            await self._confirm_stop(name)
+        except (LeaseError, CommandFailed, ValueError, OSError) as e:
+            log(f"{name}: the server was not stopped after an op: {e}")
+
+    async def _single[T](
+        self,
+        name: str,
+        work: Callable[[], Coroutine[Any, Any, T]],
+        after: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    ) -> T:
         async def run() -> None:
             SCOPE.set(scope)
-            turn = self.turns[name]
             try:
-                if seen is not None and seen != turn.version:
-                    raise Stale(turn.version)
-                single.answer.set_result(
-                    await self._serve(
-                        name,
-                        work,
-                        seen is not None,
-                        lambda: None,
-                        seen is not None,
-                        look,
-                    )
-                )
+                single.answer.set_result(await work())
             except BaseException as e:
                 single.answer.set_exception(e)
                 if not isinstance(e, Exception):
                     raise
-            idle = self.server_idle.get(name, 0)
-            if idle and turn.serving and not self.stopping:
-                loop = asyncio.get_running_loop()
-                turn.set_idle(loop.call_later(idle, self._cool, name))
-                return
-            try:
-                await self._confirm_stop(name)
-            except (LeaseError, CommandFailed, ValueError, OSError) as e:
-                log(f"{name}: the server was not stopped after an op: {e}")
+            if after is not None:
+                await after()
 
-        scope = SCOPE.get()
-        single = Single(run, asyncio.get_running_loop().create_future())
-        return await self._single(name, single)
-
-    async def _single(self, name: str, single: Single) -> Any:
         if self.stopping:
             raise Stopping("the owner is stopping")
+        scope = SCOPE.get()
+        single = Single(run, asyncio.get_running_loop().create_future())
         self.turns[name].ask(single)
         self._advance(name)
         try:
@@ -625,20 +630,12 @@ class Owner:
     async def run_shell(
         self, name: str, argv: Sequence[str], stdin: str | None
     ) -> dict[str, Any]:
-        async def run() -> None:
-            SCOPE.set(scope)
-            try:
-                await self._confirm_stop(name)
-                self.turns[name].version += 1
-                shell.answer.set_result(
-                    await self._write(self.shell, name, argv, stdin)
-                )
-            except (LeaseError, CommandFailed, OSError) as e:
-                shell.answer.set_exception(e)
+        async def run() -> subprocess.CompletedProcess[str]:
+            await self._confirm_stop(name)
+            self.turns[name].version += 1
+            return await self._write(self.shell, name, argv, stdin)
 
-        scope = SCOPE.get()
-        shell = Single(run, asyncio.get_running_loop().create_future())
-        ran: subprocess.CompletedProcess[str] = await self._single(name, shell)
+        ran = await self._single(name, run)
         return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
     async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:
