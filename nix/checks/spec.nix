@@ -38,5 +38,9 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify outbox.qnt --main outbox_tlc --step anyStep --backend tlc \
     --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession
   quint verify outbox.qnt --main outbox_settles --step anyStep --backend tlc --temporal itemsSettle
+  for m in two_reads one_snapshot; do
+    quint test stream_test.qnt --main $m
+  done
+  quint verify stream.qnt --main stream_code --backend tlc --invariants nothingSkipped --temporal everythingTold
   touch $out
 ''
