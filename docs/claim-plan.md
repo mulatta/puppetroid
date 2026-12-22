@@ -39,10 +39,10 @@ The operator made these. The plan does not reopen them.
   new channel adds a kind of claim and the ops that need it, not a new
   mechanism.
 - **Nix and the owner enforce it.** Nix evaluation fails when two adapters
-  of one device claim the same channel. The owner's gate,
-  `Connection.admit` in `src/puppetroid/socket.py`, which reads who may
-  call an op from `contract/owner.json` through `src/puppetroid/contract.py`,
-  refuses an op that acts from an adapter that does not hold its claim.
+  of one device claim the same channel. The owner's gate, the function
+  `decide` in `src/puppetroid/adapter/access.py`, refuses an op that acts
+  from an adapter that does not hold its claim. The owner passes it who may
+  call each op, from `contract/owner.json`.
 - **The operator's CLI is not subject to claims.** A person who sends by
   hand means to, even when an agent covers the same chat. Claims bind
   adapter peers only. See [The operator's send](#the-operators-send) for
@@ -80,7 +80,9 @@ The plan adds these from the code, and the operator has not confirmed them.
 
 ## What the code does today
 
-Read at `7d9eb1a`, the merge of K1.
+Read at `7d9eb1a`, the merge of K1. G0 of
+[access-plan.md](access-plan.md#g0-one-function-decides) has since moved
+`Connection.roles` and `Connection.admit` into the function `decide`.
 
 - `requires` is a NixOS module in the shape of a device. The module merges
   every adapter's `requires` into the declaration of its device, so two
@@ -215,24 +217,23 @@ so K4 needs no claim of its own. K4 may still add `claim: calls` to it.
 
 ### The gate
 
-`admit` takes the request's arguments as well as its op. After the role
-check of today, for an adapter peer and an op with `claim`, it works out
-the key and refuses the op unless the adapter's `claims` hold it.
+The gate is the function `decide` in `src/puppetroid/adapter/access.py`,
+which `Connection.answer` in `src/puppetroid/socket.py` calls for each
+request. It takes the request's arguments as well as its op. After the check
+of the roles, for an adapter peer and an op with `claim`, it works out the key
+and refuses the op unless the adapter's `claims` hold it. It does no I/O, and
+the owner passes in the lookup of the packages.
 
 - For `sms` and `calls` the key is the kind itself.
-- For `notifications`, `admit` reads `session` and `key` with the checks
-  of the handler, and asks the device's companion for the package of that
-  key.
-  - When the companion link is down, or `session` is not the session of
-    the link that is up, the owner cannot name a package. `admit` lets
-    the op through, and the handler answers `not_connected` or
-    `session_ended` as today. Neither sends anything to the phone, and an
-    adapter that holds the claim gets the same answer.
-  - When the session is current and the companion never posted the key in
-    it, or removed it, `admit` refuses the op. Today the companion answers
-    `rejected` with `unknown key` there. The owner now answers before it
-    forwards anything, because it cannot tell which claim an unknown key
-    needs.
+- For `notifications`, `decide` refuses a `session` or a `key` that is no
+  string, and looks up the package of that key in the map of the device's
+  companion.
+  - When the companion link is down, `session` is not the session of the
+    link that is up, or the map does not hold the key, the owner cannot name
+    a package. `decide` lets the op through and names no claim. The handler
+    answers `not_connected`, `session_ended`, or `unknown_key`, and sends
+    nothing to the phone. An adapter that holds the claim gets the same
+    answer.
 - A `cli` peer passes without a check of claims. No op that acts lists
   `cli` today.
 
@@ -241,9 +242,9 @@ session of the link that is up. A `removed` event deletes the key, and a
 link with a new session starts an empty map. The map holds at most the
 notifications that the phone shows.
 
-The gate reads the adapter's claims at each request, as `roles` reads its
-`requires`. After a reload that moves a claim, the next op meets the new
-claims. An op that already passed the gate runs to its end.
+The owner gives the gate the adapter's claims at each request. After a
+reload that moves a claim, the next op meets the new claims. An op that
+already passed the gate runs to its end.
 
 ### The refusal on the wire
 
@@ -254,7 +255,6 @@ line knows what is missing.
 ```json
 {"id": 12, "ok": false, "error": "adapter 'summary' holds no claim notifications/com.kakao.talk"}
 {"id": 13, "ok": false, "error": "adapter 'texts' holds no claim sms"}
-{"id": 14, "ok": false, "error": "no notification of session 's1' has this key"}
 ```
 
 The error does not name the adapter that holds the claim. The refused
@@ -409,7 +409,7 @@ prove anything on the real phone, and it does not cover the screen.
       the protocol version from [Decisions](#decisions).
 - [x] Builds: the package map of the companion object, filled by `posted`,
       emptied by `removed` and by a new session.
-- [x] Builds: the claim check in `admit`, as [The gate](#the-gate)
+- [x] Builds: the claim check in the gate, as [The gate](#the-gate)
       describes, with the errors of
       [The refusal on the wire](#the-refusal-on-the-wire).
 - [x] Builds: the field `claim` of `OpRecord`, and its rule in the audit
@@ -564,8 +564,9 @@ The protocol version stays, for the reason that
 changes, and the host's config decides who is refused.
 
 Limiting the screen to the packages that an adapter may touch is not part
-of L5. It stays "What an adapter may touch" in the
-[open decisions](design.md#open-decisions) of the design.
+of L5. The grants of [access-plan.md](access-plan.md) limit an adapter's
+macros since then, and "What an adapter may touch" in the
+[open decisions](design.md#open-decisions) of the design holds the rest.
 
 - [x] Depends on: L2.
 - [x] Builds: the option `screen` of a device and of `requires`, a
