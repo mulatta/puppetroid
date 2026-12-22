@@ -42,6 +42,7 @@ module end_overtakes_the_answer {
       .then(answer("first"))
       .then(becomesActive)
       .then(endByRequest("first"))
+      .then(requestEndsTheCall)
       .expect(not(onlyWhoAnsweredEnds))
 }
 
@@ -88,6 +89,40 @@ module lost_owner_keeps_the_audio {
       .fail()
 }
 
+module late_decline {
+  import call_service(
+    CLIENTS = Set("first", "second"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("decline_spares_an_answered_call"),
+  ).* from "./call_service"
+
+  run declineEndsTheCallOfAPersonTest =
+    init
+      .then(endByRequest("first"))
+      .then(becomesActive)
+      .then(requestEndsTheCall)
+      .expect(not(onlyWhoAnsweredEnds))
+}
+
+module owner_ends_any_call {
+  import call_service(
+    CLIENTS = Set("first", "second"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("owner_spares_a_persons_call"),
+  ).* from "./call_service"
+
+  run serviceEndsTheCallOfAPersonTest =
+    init
+      .then(answer("first"))
+      .then(becomesActive)
+      .then(phoneDecides)
+      .then(resultNeverComes)
+      .then(phoneSaysWhoAnswered)
+      .then(nobodyCame)
+      .then(endWorks)
+      .expect(not(onlyWhoAnsweredEnds))
+}
+
 module as_coded {
   import call_service(
     CLIENTS = Set("first", "second"),
@@ -112,6 +147,26 @@ module as_coded {
       .then(becomesActive)
       .then(endByRequest("second"))
       .fail()
+
+  run personWhoPicksUpDuringADeclineKeepsTheCallTest =
+    init
+      .then(endByRequest("first"))
+      .then(becomesActive)
+      .then(requestHasNoEffect)
+      .expect(and { s.phase == "active", s.asked == "nothing" })
+      .then(endByRequest("first"))
+      .fail()
+
+  run serviceLetsGoOfTheCallOfAPersonTest =
+    init
+      .then(answer("first"))
+      .then(becomesActive)
+      .then(phoneDecides)
+      .then(resultNeverComes)
+      .then(phoneSaysWhoAnswered)
+      .then(nobodyCame)
+      .then(ownerRefusesTheEnd)
+      .expect(and { s.phase == "active", s.holder == NOBODY, not(s.timed) })
 
   run secondWebsocketTakesThePlaceTest =
     init

@@ -25,11 +25,14 @@ module call {
     listing: str,
     cuts: int,
     ends: int,
+    declining: bool,
     asked: bool,
     marked: bool,
     leaked: bool,
     strayed: bool,
     intruded: bool,
+    second: str,
+    overheard: bool,
   }
 
   var s: World
@@ -46,12 +49,21 @@ module call {
   pure def lost(w: World): World = { ...w.closed(), audio: "ended" }
 
   pure def ended(w: World): World =
-    { ...w.lost(), phase: "ended", request: "none", ends: 0, asked: false }
+    { ...w.lost(), phase: "ended", request: "none", ends: 0, declining: false, asked: false }
 
-  pure def disowned(w: World): World =
-    { ...w.closed(), holder: NOBODY, counted: false, unsure: false, audio: "no audio yet" }
+  pure def disowned(w: World): World = {
+    ...w.closed(),
+    holder: NOBODY,
+    counted: false,
+    unsure: w.unsure and w.ends > 0,
+    audio: "no audio yet",
+  }
 
   pure def isAPersons(w: World): bool = not(w.taken) and not(w.unsure)
+
+  pure def unanswered(w: World): bool = w.holder == NOBODY and not(w.counted)
+
+  pure def spared(w: World): bool = w.declining and (w.phase == "active" or w.taken)
 
   action init = s' = {
     phase: "ringing",
@@ -70,11 +82,14 @@ module call {
     listing: "none",
     cuts: 0,
     ends: 0,
+    declining: false,
     asked: false,
     marked: false,
     leaked: false,
     strayed: false,
     intruded: false,
+    second: "none",
+    overheard: false,
   }
 
   action answer(a: Adapter): bool = all {
@@ -83,6 +98,7 @@ module call {
     a == s.claimant,
     s.usb,
     s.request == "none",
+    s.second != "on",
     s' = { ...s, holder: a, request: "sent", heard: true },
   }
 
@@ -165,8 +181,20 @@ module call {
     s' = if (s.held()) { ...s.lost(), link: "down" } else { ...s, link: "down" },
   }
 
+  action personPicksUpASecondCall: bool = all {
+    s.phase != "ended",
+    s.second == "none",
+    s' = { ...s, second: "on" },
+  }
+
+  action secondCallEnds: bool = all {
+    s.second == "on",
+    s' = { ...s, second: "over" },
+  }
+
   action chunk: bool = all {
     s.held(),
+    s.second != "on" or not(rule("second_call_pauses")),
     s.link == "sounding",
     s.audio != "ended",
     s' = {
@@ -176,12 +204,14 @@ module call {
       leaked: s.leaked or not(Set(NOBODY, s.holder).contains(s.connected)),
       strayed: s.strayed or (s.queued and s.connected != s.claimant),
       intruded: s.intruded or (s.connected != NOBODY and s.isAPersons()),
+      overheard: s.overheard or (s.connected != NOBODY and s.second == "on"),
     },
   }
 
   action waitIsOver: bool = all {
     s.held(),
     s.link != "sounding",
+    s.second != "on" or not(rule("second_call_stops_the_wait")),
     s.audio == "no audio yet" or (s.audio == "carrying" and rule("silence_is_a_loss")),
     s' = s.lost(),
   }
@@ -193,15 +223,15 @@ module call {
     s' = s.lost(),
   }
 
-  action sendEnd(byOwner: bool): bool = all {
+  action sendEnd(declines: bool): bool = all {
     s.phase != "ended",
     s.usb,
     s.ends == 0 or not(rule("ends_are_shared")),
     s' = {
       ...s,
       ends: s.ends + 1,
+      declining: declines and rule("decline_spares_an_answered_call"),
       asked: not(rule("asks_again")),
-      intruded: s.intruded or (byOwner and s.isAPersons()),
     },
   }
 
@@ -209,28 +239,41 @@ module call {
     s.held(),
     s.audio == "ended",
     not(s.asked),
-    sendEnd(true),
+    sendEnd(false),
   }
 
   action adapterEnds: bool = all {
     s.claimant != NOBODY,
     s.ends <= 1,
-    sendEnd(false),
+    s.holder == NOBODY or s.counted or not(rule("end_waits_for_who_answered")),
+    s.phase == "ringing" or not(s.unanswered()) or not(rule("adapter_spares_a_person")),
+    sendEnd(s.phase == "ringing" and s.unanswered()),
   }
 
   action endWorks: bool = all {
     s.ends > 0,
-    s' = s.ended(),
+    not(s.spared()),
+    s' = {
+      ...s.ended(),
+      intruded: s.intruded or (s.phase == "active" and s.isAPersons()),
+    },
+  }
+
+  action declineComesTooLate: bool = all {
+    s.ends > 0,
+    s.spared(),
+    s' = { ...s, ends: s.ends - 1, declining: false },
   }
 
   action endFails: bool = all {
     s.ends > 0,
-    s' = { ...s, ends: s.ends - 1 },
+    s' = { ...s, ends: s.ends - 1, declining: false },
   }
 
   action endHasNoEffect: bool = all {
     s.ends > 0,
-    s' = { ...s, ends: s.ends - 1, marked: not(rule("grace_ends_what_an_end_left")) },
+    not(s.spared()),
+    s' = { ...s, ends: s.ends - 1, declining: false, marked: not(rule("grace_ends_what_an_end_left")) },
   }
 
   action otherPartyEnds: bool = all {
@@ -250,6 +293,7 @@ module call {
       request: "none",
       counted: s.counted or not(waits),
       ends: 0,
+      declining: false,
       asked: false,
     },
   }
@@ -264,6 +308,7 @@ module call {
       request: "none",
       link: "down",
       ends: 0,
+      declining: false,
       asked: false,
     },
   }
@@ -307,12 +352,15 @@ module call {
       linkSounds,
       linkGoesSilent,
       linkDrops,
+      personPicksUpASecondCall,
+      secondCallEnds,
       chunk,
       waitIsOver,
       unattendedIsOver,
       ownerEnds,
       adapterEnds,
       endWorks,
+      declineComesTooLate,
       endFails,
       endHasNoEffect,
       otherPartyEnds,
@@ -327,6 +375,7 @@ module call {
   val onlyTheHolderHears: bool = not(s.leaked)
   val onlyTheClaimantSpeaks: bool = not(s.strayed)
   val aPersonsCallIsLeftAlone: bool = not(s.intruded)
+  val aSecondCallIsPrivate: bool = not(s.overheard)
   val oneEndAtATime: bool = s.ends <= 1
   val anAnswerHasItsHolder: bool = s.request != "none" implies s.holder != NOBODY
   val noConnectionWithoutAudio: bool = s.audio == "ended" implies s.connected == NOBODY
@@ -338,6 +387,8 @@ module call {
     weakFair(unattendedIsOver, s),
     weakFair(ownerEnds, s),
     strongFair(endWorks, s),
+    weakFair(declineComesTooLate, s),
+    weakFair(secondCallEnds, s),
     weakFair(listArrives, s),
     weakFair(graceIsOver, s),
   }
@@ -361,6 +412,8 @@ module call {
     s.ends > 0,
   }
   val reachedRestartInACall: bool = held(s) and s.holder == NOBODY
+  val reachedLateDecline: bool = s.phase == "active" and s.declining and s.isAPersons()
+  val reachedHeldCallBesideAPersons: bool = held(s) and s.second == "on"
   val reachedListDuringAnAnswer: bool = s.listing == "not taken" and s.request == "taken"
 }
 

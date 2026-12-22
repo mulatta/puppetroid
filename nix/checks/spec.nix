@@ -48,14 +48,14 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
     quint test stream_test.qnt --main $m
   done
   quint verify stream.qnt --main stream_code --backend tlc --invariants nothingSkipped --temporal everythingTold
-  for m in no_holder_check no_check_on_reload holder_after_a_refusal lost_answer_counts list_cuts_off_an_answer answer_dies_with_its_adapter silent_list silence_at_the_start_only one_end_ever grace_skips_an_end two_ends as_coded; do
+  for m in no_holder_check no_check_on_reload holder_after_a_refusal lost_answer_counts list_cuts_off_an_answer answer_dies_with_its_adapter silent_list silence_at_the_start_only one_end_ever grace_skips_an_end two_ends late_decline end_takes_any_call end_overtakes_the_answer second_call_is_carried second_call_counts_as_silence as_coded; do
     quint test call_test.qnt --main $m
   done
   reached call.qnt call_as_coded
   quint verify call.qnt --main call_as_coded --backend tlc \
-    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone anAnswerHasItsHolder oneEndAtATime noConnectionWithoutAudio \
+    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate anAnswerHasItsHolder oneEndAtATime noConnectionWithoutAudio \
     --temporal noCallWithoutALink,noCallWithoutAnAdapter
-  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio as_coded; do
+  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call as_coded; do
     quint test call_service_test.qnt --main $m
   done
   reached call_service.qnt call_service_as_coded

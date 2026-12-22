@@ -67,6 +67,7 @@ module holder_after_a_refusal {
       .then(resultArrives)
       .then(unattendedIsOver)
       .then(ownerEnds)
+      .then(endWorks)
       .expect(not(aPersonsCallIsLeftAlone))
 }
 
@@ -85,6 +86,7 @@ module lost_answer_counts {
       .then(waitIsOver)
       .then(usbUp)
       .then(ownerEnds)
+      .then(endWorks)
       .expect(not(aPersonsCallIsLeftAlone))
 }
 
@@ -232,6 +234,103 @@ module two_ends {
       .then(linkDrops)
       .then(ownerEnds)
       .expect(not(oneEndAtATime))
+}
+
+module late_decline {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("decline_spares_an_answered_call"),
+  ).* from "./call"
+
+  run declineEndsTheCallOfAPersonTest =
+    init
+      .then(adapterEnds)
+      .then(becomesActive)
+      .then(endWorks)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module end_takes_any_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("adapter_spares_a_person"),
+  ).* from "./call"
+
+  run adapterEndsTheCallOfAPersonTest =
+    init
+      .then(becomesActive)
+      .then(adapterEnds)
+      .then(endWorks)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module end_overtakes_the_answer {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("end_waits_for_who_answered"),
+  ).* from "./call"
+
+  run adapterEndsTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(adapterEnds)
+      .then(endWorks)
+      .expect(not(aPersonsCallIsLeftAlone))
+
+  run adapterEndsItBeforeTheListTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .then(usbDrops)
+      .then(usbUp)
+      .then(adapterEnds)
+      .then(endWorks)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module second_call_is_carried {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("second_call_pauses"),
+  ).* from "./call"
+
+  run holderHearsTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(chunk)
+      .expect(not(aSecondCallIsPrivate))
+}
+
+module second_call_counts_as_silence {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("second_call_stops_the_wait"),
+  ).* from "./call"
+
+  run heldCallEndsForTheSilenceOfAnotherTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(personPicksUpASecondCall)
+      .then(waitIsOver)
+      .expect(s.audio == "ended")
 }
 
 module as_coded {
@@ -451,4 +550,52 @@ module as_coded {
       .then(ownerEnds)
       .then(endWorks)
       .expect(s.phase == "ended")
+
+  run personWhoPicksUpDuringADeclineKeepsTheCallTest =
+    init
+      .then(adapterEnds)
+      .then(becomesActive)
+      .then(declineComesTooLate)
+      .expect(and { s.phase == "active", s.ends == 0 })
+      .then(adapterEnds)
+      .fail()
+
+  run endAfterALateDeclineHangsUpTest =
+    init
+      .then(adapterEnds)
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(declineComesTooLate)
+      .then(adapterEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run heldCallGoesOnAfterTheCallOfAPersonTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(linkGoesSilent)
+      .then(secondCallEnds)
+      .then(linkSounds)
+      .then(chunk)
+      .expect(and { s.audio == "carrying", aSecondCallIsPrivate })
+
+  run aSecondCallIsNoSilenceTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(personPicksUpASecondCall)
+      .then(waitIsOver)
+      .fail()
 }

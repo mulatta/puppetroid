@@ -28,6 +28,7 @@ module call_service {
     unsure: bool,
     rivals: bool,
     intruded: bool,
+    asked: str,
   }
 
   var s: World
@@ -51,7 +52,15 @@ module call_service {
   pure def over(w: World): World =
     { ...w, seen: "over", timed: false, vacant: false, ending: "no", request: "none" }
 
-  pure def ended(w: World): World = { ...w, phase: "ended", audio: NOBODY, orphan: false }
+  pure def ended(w: World): World =
+    { ...w, phase: "ended", audio: NOBODY, orphan: false, asked: "nothing" }
+
+  pure def isAPersons(w: World): bool = not(w.taken) and not(w.unsure)
+
+  pure def nobodyAnswered(w: World): bool = w.request == "none" and w.isAPersons()
+
+  pure def letGo(w: World): World =
+    { ...w, holder: NOBODY, timed: false, vacant: false, ending: "no", orphan: false }
 
   action init = s' = {
     phase: "ringing",
@@ -73,6 +82,7 @@ module call_service {
     unsure: false,
     rivals: false,
     intruded: false,
+    asked: "nothing",
   }
 
   action answer(c: Client): bool = all {
@@ -124,6 +134,7 @@ module call_service {
     s.holder == s.seat,
     s.audio == NOBODY,
     s.phase != "ended",
+    not(s.nobodyAnswered()),
     s' = { ...s, audio: s.seat, vacant: false },
   }
 
@@ -161,11 +172,36 @@ module call_service {
     s.owner,
     s.seen == "on",
     answerIsKnown,
+    s.asked == "nothing",
     s.holder == c or (s.holder == NOBODY and s.phase == "ringing" and s.allowed),
+    s' = { ...s, asked: if (s.holder == c) "an end" else "a decline" },
+  }
+
+  def requestIsRefused: bool = or {
+    s.asked == "a decline" and (s.phase == "active" or s.taken) and
+      rule("decline_spares_an_answered_call"),
+    s.asked == "an end" and s.nobodyAnswered() and rule("owner_spares_a_persons_call"),
+  }
+
+  action requestEndsTheCall: bool = all {
+    s.asked != "nothing",
+    s.phase != "ended",
+    not(requestIsRefused),
     s' = {
       ...s.ended(),
-      intruded: s.intruded or (s.phase == "active" and not(s.taken or s.unsure)),
+      intruded: s.intruded or (s.phase == "active" and s.isAPersons()),
     },
+  }
+
+  action requestHasNoEffect: bool = all {
+    s.asked != "nothing",
+    val w = { ...s, asked: "nothing" }
+    s' = if (requestIsRefused and s.asked == "an end") w.letGo() else w,
+  }
+
+  action phoneSaysWhoAnswered: bool = all {
+    s.unsure,
+    s' = { ...s, unsure: false, audio: if (s.taken) s.audio else NOBODY },
   }
 
   action nobodyCame: bool = all {
@@ -185,13 +221,23 @@ module call_service {
   def asks: bool =
     s.owner and s.phase != "ended" and answerIsKnown and (s.ending == "asking" or s.orphan)
 
+  def endIsRefused: bool = s.nobodyAnswered() and rule("owner_spares_a_persons_call")
+
   action endWorks: bool = all {
     asks,
-    s' = { ...s.ended(), intruded: s.intruded or not(s.taken or s.unsure) },
+    not(endIsRefused),
+    s' = { ...s.ended(), intruded: s.intruded or s.isAPersons() },
+  }
+
+  action ownerRefusesTheEnd: bool = all {
+    asks,
+    endIsRefused,
+    s' = s.letGo(),
   }
 
   action endHasNoEffect: bool = all {
     asks,
+    not(endIsRefused),
     s' = if (rule("asks_until_it_ends")) s else { ...s, ending: "gave up", orphan: false },
   }
 
@@ -274,9 +320,13 @@ module call_service {
       websocketCloses,
       endOverTheWebsocket,
       endByRequest(c),
+      requestEndsTheCall,
+      requestHasNoEffect,
+      phoneSaysWhoAnswered,
       nobodyCame,
       timeIsUp,
       endWorks,
+      ownerRefusesTheEnd,
       endHasNoEffect,
       otherPartyEnds,
       ownerEnds,
@@ -321,6 +371,10 @@ module call_service {
 
   val reachedReplacement: bool = s.seat != NOBODY and s.next != NOBODY
   val reachedOrphan: bool = s.orphan and s.owner and answered
+  val reachedLateDecline: bool =
+    s.asked == "a decline" and s.phase == "active" and s.isAPersons()
+  val reachedAPersonsCallHeld: bool =
+    s.timed and s.phase == "active" and s.nobodyAnswered()
   val reachedDeniedTalk: bool = not(s.allowed) and s.audio != NOBODY
 }
 

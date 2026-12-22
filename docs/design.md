@@ -3015,27 +3015,30 @@ that takes no turn, such as `notifications.reply` and the call ops.
 
 `spec/call.qnt` models [the audio of a call](#the-audio-of-a-call): a call
 that rings, is active, and ends, two adapters, a claim that a reload moves, an
-answer that travels while a person picks up, an end that the phone refuses or
-that has no effect, an audio link that drops or falls silent, a companion link
-that breaks, and an owner that starts anew. TLC checks in 11244 states, in 2
-seconds, that:
+answer and a decline that travel while a person picks up, an end that the phone
+refuses or that has no effect, an audio link that drops or falls silent, a second
+call that a person picks up, a companion link that breaks, and an owner that
+starts anew. TLC checks in 42372 states, in 6 seconds, that:
 
 - only the adapter that holds an active call hears it, and only while it has the
   claim does it speak;
-- the owner neither ends nor carries a call that a person answered;
+- neither the owner nor an adapter ends a call that a person answered, and the
+  owner does not carry it;
+- the holder of a call hears nothing of the second call;
 - an answer on its way has its holder;
 - at most one end is on its way;
 - a call that the phone took for an adapter ends when it has no audio link or no
   audio connection and gets none, also when the owner never comes back.
 
 `spec/call_test.qnt` leaves out one rule at a time and shows the trace that
-breaks a property without it. That each call ends assumes three things: the phone
+breaks a property without it. That each call ends assumes four things: the phone
 ends a call at some point when it is asked without end, it decides about each
-answer, and the companion ends the call after its grace time. That a person's
-call is left alone does not hold after a companion gave no result on a link that
-stayed up. At most two breaks
-of the companion link or starts of the owner happen in one call. The model leaves
-out the frames, the length of each wait, a second call, and a companion whose
+answer, the companion ends the call after its grace time, and the second call is
+over at some point. That a person's call is left alone does not hold after a
+companion gave no result on a link that stayed up, or with a companion of a
+versionCode below 14. At most two breaks of the companion link or starts of the
+owner happen in one call. The model leaves
+out the frames, the length of each wait, a third call, and a companion whose
 process Android kills during the call: it then forgets that it answered.
 
 `spec/call_service.qnt` models [the call service](calls.md#the-model) on top of

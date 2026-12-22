@@ -254,9 +254,11 @@ These rules leave two cases open:
 - Without `audioLink` the owner ends no call for want of an audio connection. A
   service that dies within the 5 seconds after an answer leaves that call to the
   other party.
-- After `unknown`, or when the service loses the owner while an answer is on its
-  way, nobody can tell the service who picked up. It takes the call for the
-  client's and ends it when the client does not come, also when a person has it.
+- After `unknown` the service takes the call for the client's. When the owner
+  learns from the phone that the client's answer did not take the call, it refuses
+  the service's end, and the call goes on without a holder. A companion that gives
+  no result for 30 seconds while its link stays up never says so. The service then
+  ends the call when the client does not come, also when a person has it.
 
 ## An example client
 
@@ -290,10 +292,10 @@ WebSocket or a timer that ends it.
 
 [`spec/call_service.qnt`](../spec/call_service.qnt) models two clients, one call,
 the owner and the phone. A client answers, opens a WebSocket, opens a second one
-that takes the place of the first, and hangs up. The answer travels while a
-person picks up, the owner connection breaks and comes back or stays away, the
-service dies and may start again, and the operator denies the number during the
-call. TLC checks in 4397 states, in a second, that:
+that takes the place of the first, declines, and hangs up. The answer and the
+decline travel while a person picks up, the phone says later who answered, the
+owner connection breaks and comes back or stays away, the service dies and may
+start again, and the operator denies the number during the call. TLC checks in 11350 states, in 2 seconds, that:
 
 - one client holds the call, and no other client hears or ends it;
 - the service ends no call that a person answered;
