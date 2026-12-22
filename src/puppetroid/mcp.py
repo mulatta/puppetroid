@@ -32,7 +32,14 @@ CAPABILITIES = {"tools": {"listChanged": False}}
 CACHE = {"ttlMs": 0, "cacheScope": "private"}
 PATH = "/mcp"
 WRITES = frozenset(
-    {"app.start", "screen.scroll", "input.tap", "input.text", "input.key"}
+    {
+        "app.start",
+        "screen.scroll",
+        "input.tap",
+        "input.text",
+        "input.key",
+        "input.swipe",
+    }
 )
 READS = frozenset({"screen.read", "screen.wait"})
 HASH_PREFIX = "sha256:"
@@ -563,6 +570,14 @@ def scroll(call: Call, arguments: Message) -> str:
     return f"{'in view' if scrolled['found'] else 'not in view'}. {after(scrolled)}"
 
 
+def swipe(call: Caller, arguments: Message) -> str:
+    found = call.node(arguments, frozenset({"direction"}))
+    swiped = _write(
+        call, "input.swipe", selector=found, direction=arguments.get("direction")
+    )
+    return f"done. {after(swiped)}"
+
+
 def info(call: Call, arguments: Message) -> str:
     window = call("screen.info")
     return (
@@ -749,6 +764,28 @@ TOOLS = {
             },
             ("container",),
             scroll,
+            writes=True,
+        ),
+        Tool(
+            "swipe",
+            "Swipe once across the node of ref, or the one node that the"
+            " selector names, such as a pager, a row of cards or a list."
+            " direction is the way the finger moves: left brings in what lies"
+            " to the right, such as the next page, and up brings in what lies"
+            " below. The swipe spans the node it names, so name the list by"
+            " resourceId or className for a full swipe; a text inside it gets"
+            " a swipe as short as the text. To bring a node you can name into"
+            " view, use scroll.",
+            {
+                "ref": REF,
+                **SELECTOR,
+                "direction": {
+                    "type": "string",
+                    "enum": ["left", "right", "up", "down"],
+                },
+            },
+            ("direction",),
+            swipe,
             writes=True,
         ),
         Tool(

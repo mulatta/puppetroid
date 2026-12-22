@@ -387,6 +387,54 @@ class Scrolls(Ops):
         self.assertEqual(self.phone.calls, [])
 
 
+class Swipes(Ops):
+    async def test_a_swipe_across_a_node_runs_inside_it_the_way_named(self):
+        adapter = await self.leased()
+        row = {"desc": "첫째 줄"}
+        for selector, direction, points in (
+            (LIST, "left", [256, 240, 64, 240]),
+            (LIST, "right", [64, 240, 256, 240]),
+            (LIST, "up", [160, 384, 160, 96]),
+            (LIST, "down", [160, 96, 160, 384]),
+            (row, "left", [256, 80, 64, 80]),
+            (row, "up", [160, 94, 160, 66]),
+        ):
+            with self.subTest(selector=selector, direction=direction):
+                self.phone.calls.clear()
+                result = await adapter.call(
+                    "input.swipe", selector=selector, direction=direction
+                )
+                self.assertEqual(result, {"outcome": "done"})
+                self.assertEqual(self.writes(), [("swipe", [*points, 60])])
+
+    async def test_a_node_that_is_missing_or_ambiguous_gets_no_swipe(self):
+        adapter = await self.leased()
+        missing = await adapter.call(
+            "input.swipe",
+            selector={"class": "android.widget.ListView"},
+            direction="left",
+        )
+        self.assertEqual(missing, {"outcome": "failed", "reason": "no_match"})
+        rows = await adapter.call(
+            "input.swipe", selector={"res_id": f"{PACKAGE}:id/row"}, direction="left"
+        )
+        self.assertEqual((rows["outcome"], rows["reason"]), ("failed", "ambiguous"))
+        self.assertEqual(self.writes(), [])
+
+    async def test_a_swipe_takes_a_node_and_a_direction_or_two_points(self):
+        adapter = await self.leased()
+        start, end = {"x": 1, "y": 2}, {"x": 3, "y": 4}
+        for args in (
+            {"selector": LIST, "direction": "left", "from": start, "to": end},
+            {"direction": "left"},
+            {"selector": LIST},
+            {"selector": LIST, "direction": "sideways"},
+        ):
+            with self.subTest(args=args):
+                await self.error(adapter, "input.swipe", **args)
+        self.assertEqual(self.writes(), [])
+
+
 class Window(Ops):
     async def asyncSetUp(self):
         await super().asyncSetUp()

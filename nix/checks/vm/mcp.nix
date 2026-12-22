@@ -141,7 +141,7 @@ testers.runNixOSTest {
     shown = {"resourceId": f"{ids}/shown"}
 
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "info": "screen.info"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "swipe": "input.swipe", "info": "screen.info"}
 
     def said(answer):
         return answer["text"].split(". ", 1)[0]
@@ -189,7 +189,7 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2026-07-28", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "info"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "swipe", "info"}, listed
         handshake, listed_again = agent(["list", {}], mode="legacy")
         assert handshake["version"] == "2025-11-25", handshake
         assert listed_again["tools"] == listed["tools"], listed_again
@@ -335,6 +335,34 @@ testers.runNixOSTest {
         assert 'text "칸 30"' in cell["text"] and 'text "쪽 3"' in page["text"], (cell, page)
         scrolls = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
         assert [(r["args"]["direction"], r["result"]) for r in scrolls] == [("vertical", "not found"), ("horizontal", "found"), ("horizontal", "found")], scrolls
+
+    with subtest("an agent swipes a pager to its next page and back, and a row of cells once, by their nodes"):
+        strip = {"resourceId": f"{ids}/strip"}
+        pager = {"resourceId": f"{ids}/pager"}
+
+        def cells(answer):
+            return [int(line.split("칸 ")[1].rstrip('"')) for line in answer["text"].splitlines() if line.startswith('text "칸 ')]
+
+        before = len(calls("adapter:agent"))
+        _, _, opened, left, turned, right, back, moved, read = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://cards"}],
+            ["swipe", {**pager, "direction": "left"}],
+            ["nodes", {}],
+            ["swipe", {**pager, "direction": "right"}],
+            ["nodes", {}],
+            ["swipe", {**strip, "direction": "left"}],
+            ["nodes", {}],
+        )
+        assert 'text "쪽 1"' in opened["text"] and 'text "쪽 2"' not in opened["text"], opened["text"]
+        assert [(a["isError"], said(a)) for a in (left, right, moved)] == [(False, "done")] * 3, (left, right, moved)
+        assert 'text "쪽 2"' in left["text"] and 'text "쪽 1"' in right["text"], (left, right)
+        assert 'text "쪽 2"' in turned["text"] and 'text "쪽 1"' not in turned["text"], turned["text"]
+        assert 'text "쪽 1"' in back["text"] and 'text "쪽 2"' not in back["text"], back["text"]
+        assert max(cells(read)) > max(cells(back)), (back["text"], read["text"])
+        swipes = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.swipe"]
+        assert [(r["args"]["direction"], r["result"]) for r in swipes] == [("left", "done"), ("right", "done"), ("left", "done")], swipes
+        assert all("seen" in r["args"] and "from" not in r["args"] for r in swipes), swipes
 
     with subtest("an agent names the window and the app in front"):
         before = len(calls("adapter:agent"))

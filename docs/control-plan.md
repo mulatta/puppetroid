@@ -482,6 +482,18 @@ again. This is the check an HTTP `If-Match` makes, on the device's writes.
   changed" means and for `screen.capture`. The owner still takes `seen` on
   `input.tap` by point and on `input.swipe`, so this is a choice of the
   adapter's tools, not of the contract.
+- [x] Builds: the MCP tool `swipe`, which swipes once across the node of
+      a ref or a selector, `left`, `right`, `up` or `down`, the way the
+      finger moves, for a pager or a list where no target can be named.
+      `input.swipe` takes `selector` and `direction` in place of `from` and
+      `to`, so the owner keeps the turn, `seen`, the read after and the
+      record, and the agent sees no point. The owner resolves the node as
+      a tap does and moves the finger through its middle from a fifth
+      inside one edge to a fifth inside the other in 300 ms: the start
+      stays inside the node and clear of the system's edge gestures, and
+      three fifths of a pager's width turns one page however slow the
+      finger. The check `mcp` swipes the test app's pager to its next page
+      and back and its row of cells once.
 - Known gap of the compact form, from a run on a real phone: a Jetpack
   Compose screen may leave out `clickable`. A map app's search field was a
   `ComposeView` whose clickable parent had no clickable flag, and only its

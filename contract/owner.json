@@ -189,6 +189,8 @@
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
+        "selector": { "kind": "selector", "audit": "selector" },
+        "direction": { "kind": "string", "audit": "plain" },
         "from": { "kind": "point", "audit": "plain" },
         "to": { "kind": "point", "audit": "plain" },
         "ms": { "kind": "integer", "audit": "plain" },

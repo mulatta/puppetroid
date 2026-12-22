@@ -178,6 +178,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
             "then": "read",
             "rest": 0,
         },
+        {"selector": ROW, "direction": "left"},
         {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50, "seen": 0},
     ],
     "device.observe": [{"device": "phone", "packages": [MSG]}],

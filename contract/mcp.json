@@ -294,6 +294,66 @@
       }
     },
     {
+      "name": "swipe",
+      "description": "Swipe once across the node of ref, or the one node that the selector names, such as a pager, a row of cards or a list. direction is the way the finger moves: left brings in what lies to the right, such as the next page, and up brings in what lies below. The swipe spans the node it names, so name the list by resourceId or className for a full swipe; a text inside it gets a swipe as short as the text. To bring a node you can name into view, use scroll.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "the number in brackets of a node on a screen you read, in place of a selector"
+          },
+          "text": {
+            "type": "string",
+            "description": "the node's text"
+          },
+          "description": {
+            "type": "string",
+            "description": "the node's content description"
+          },
+          "resourceId": {
+            "type": "string",
+            "description": "the node's resource ID"
+          },
+          "className": {
+            "type": "string",
+            "description": "the node's full class name"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "which of several matches, in the order of nodes, from 0"
+          },
+          "within": {
+            "type": "object",
+            "description": "a selector, with the same fields, of a node that holds this one"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "up",
+              "down"
+            ]
+          },
+          "full": {
+            "type": "boolean",
+            "default": false,
+            "description": "show the whole screen after the write, not only the lines that changed"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "direction"
+        ]
+      }
+    },
+    {
       "name": "info",
       "description": "Say the window's size in pixels, its rotation in quarter turns, and the package of the app in front. It is no read: a write still needs nodes first.",
       "inputSchema": {

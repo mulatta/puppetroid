@@ -31,6 +31,7 @@ from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
     Axis,
+    Direction,
     Done,
     Failed,
     Key,
@@ -844,6 +845,18 @@ async def input_key(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
+    by_selector = args.get("selector") is not None
+    by_points = args.get("from") is not None or args.get("to") is not None
+    if by_selector == by_points:
+        raise RequestError(
+            "a swipe takes either a selector and a direction or from and to"
+        )
+    if by_selector:
+        selector = _selector(args["selector"], "selector")
+        direction = _choice(args, "direction", {d.value: d for d in Direction})
+        return await connection.act(
+            args, lambda server: phone.swipe_across(server.call, selector, direction)
+        )
     start = _point(args.get("from"), "from")
     end = _point(args.get("to"), "to")
     ms = _whole(args, "ms", MAX_SWIPE_MS)

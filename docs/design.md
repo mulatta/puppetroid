@@ -1290,7 +1290,7 @@ Nothing is tapped or typed in any of these cases.
 | `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
 | `input.text` | `selector`, `text`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
 | `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
-| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`. `ms`: the duration, from 0 to 10000. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
+| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`, and `ms`: the duration, from 0 to 10000. Or `selector` and `direction`: `left`, `right`, `up` or `down`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms |
 
 Each write takes `then`, optional. With `then` `read`, the owner waits after
 the write until the screen comes to rest, as `screen.wait` until `idle` does,
@@ -2916,6 +2916,7 @@ node around it.
 | `wait` | `screen.wait`, present or with `exists` false absent, for `timeout` seconds, 10 by default |
 | `wait_idle` | `screen.wait` until `idle`, for `timeout` seconds, 10 by default. The answer is `at rest` or `still changing` |
 | `scroll` | `screen.scroll`. `container` is the selector of the list, `direction` is `vertical` or `horizontal`, and the other keys name the target. The answer is `in view` or `not in view` |
+| `swipe` | `input.swipe` with `direction`, by `ref` or by selector. The owner picks the points inside the node |
 | `press` | `input.key` |
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It is no read: the next write still needs `nodes` |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
@@ -2928,8 +2929,8 @@ No tool reaches `device.shell`, and the owner refuses that op to every
 adapter. No tool reads a toast, because each tool call starts a server
 that has seen none, see [Phone ops](#phone-ops).
 
-Each write tool, `click`, `long_click`, `set_text`, `scroll`, `press` and
-`app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
+Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
+and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
 `not in view` for `scroll`, then the screen after it. The whole screen is
 `The screen after it, at rest:` or `The screen after it, still changing:`
 and the lines of `nodes`. A write that failed shows its reason and then the
@@ -3051,8 +3052,8 @@ window of its own takes the focus the same way. One drawn inside the app's
 window shows with the screen around it, and a popup that takes no focus, such
 as a tooltip, does not show at all.
 
-`click`, `long_click` and `set_text` take `ref` in place of a selector, and a
-ref with any key of a selector fails. The adapter keeps, for each client, a
+`click`, `long_click`, `set_text` and `swipe` take `ref` in place of a
+selector, and a ref with any key of a selector fails. The adapter keeps, for each client, a
 table from the identity of a node to its ref. The identity is a selector: the
 node's `text`, `desc`, `res_id` and `class` that are set, `within` each node
 above it that has a text, a description or a resource ID, the nearest first.
