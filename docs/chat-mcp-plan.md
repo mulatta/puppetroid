@@ -118,19 +118,21 @@ Files each task may touch:
 
 ## M2: the protocol apart from the tools
 
-- [ ] Builds: the versions, the headers, the tokens, `tools/list` and the
+- [x] Builds: the versions, the headers, the tokens, `tools/list` and the
       dispatch of `tools/call` move to `puppetroid.adapter.mcp`. The screen's
       tools, refs and screens stay in `puppetroid.mcp`. The part takes the
       tools, the instructions and the clients, and it knows no screen and no
       chat. The answers on the wire do not change.
-- [ ] Builds: `puppetroid.adapters.<name>.mcp` becomes `screenMcp`, with no
+- [x] Builds: `puppetroid.adapters.<name>.mcp` becomes `screenMcp`, with no
       alias. No host that is known turns it on.
-- [ ] Unit: a server with one invented tool lists it, runs it, and refuses an
+- [x] Unit: a server with one invented tool lists it, runs it, and refuses an
       unknown token, without the screen's code.
-- [ ] Unit: the tests of `contract/mcp.json` pass unchanged.
-- [ ] Live, in the VM: the `mcp` check passes unchanged.
-- [ ] Performance: 100 calls of `info`. Measure trunk first. Fail above 1.1 times
-      trunk.
+- [x] Unit: the tests of `contract/mcp.json` pass unchanged.
+- [x] Live, in the VM: the `mcp` check passes unchanged.
+- [x] Performance: 100 calls of `info`. Measure trunk first. Fail above 1.1 times
+      trunk. Against a phone that the tests imitate, trunk took 195 ms and M2
+      195 ms, the median of 7 runs each. About 92 percent is the wait for the
+      owner.
 
 ## M3: the chat tools
 
