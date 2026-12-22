@@ -111,7 +111,7 @@ class Desk:
         self._owner: Connection | None = None
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
-        self._orphans: set[str] = set()
+        self._orphans: dict[str, asyncio.Event] = {}
         self._watchers: set[News] = set()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -142,17 +142,17 @@ class Desk:
         for call in list(self._calls.values()):
             if call.state != "ended":
                 if call.holder is not None:
-                    self._orphans.add(call.id)
+                    self._orphans[call.id] = asyncio.Event()
                 self._over(call, "owner")
 
     def _told(self, event: calls.Event) -> None:
         id = event.call
         if id in self._orphans:
             if isinstance(event, calls.Ended):
-                self._orphans.discard(id)
+                self._orphans.pop(id).set()
             else:
                 log.info("call %s outlived the last owner connection", id)
-                self._spawn(self._end_until(id, asyncio.Event()))
+                self._spawn(self._end_until(id, self._orphans[id]))
             return
         call = self._calls.get(id)
         if call is not None and call.state == "ended":
@@ -328,10 +328,10 @@ class Desk:
             call.ending, call.cause = False, None
 
     async def _end_until(self, id: str, over: asyncio.Event) -> None:
-        while self._owner is not None and not over.is_set():
+        owner = self._owner
+        while owner is not None and self._owner is owner and not over.is_set():
             with contextlib.suppress(Declined):
-                outcome = await self._ask(calls.end, id)
-                if outcome in (Executed(), Failed("unknown_call")):
+                if await self._ask(calls.end, id) == Failed("unknown_call"):
                     return
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(over.wait(), RETRY_S)

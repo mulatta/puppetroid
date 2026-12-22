@@ -245,6 +245,14 @@ class Ends(Service):
         await self.ends(phone, events, "unattended")
         await self.quiet(phone)
 
+    async def test_an_end_that_had_no_effect_is_sent_again(self):
+        self.enterContext(mock.patch.object(companion, "END_AGAIN", 0.05))
+        phone, events = await self.held()
+        for _ in range(3):
+            await self.settle(phone, "end")
+        await self.ends(phone, events, "unattended")
+        await self.quiet(phone)
+
 
 class Owner(Service):
     async def test_without_the_owner_there_is_no_call(self):
