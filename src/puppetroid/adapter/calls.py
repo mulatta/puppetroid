@@ -7,7 +7,7 @@ from typing import Any, Literal, get_args
 from . import Connection, frames
 from .frames import MAX_SAMPLES, Audio, Clear, Frame, Mark
 
-type Why = Literal["adapter", "remote", "link", "audio_link", "other"]
+type Why = Literal["adapter", "remote", "link", "audio_link", "unattended", "other"]
 type Reason = Literal[
     "not_connected",
     "unknown_call",

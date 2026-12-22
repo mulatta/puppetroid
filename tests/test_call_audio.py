@@ -419,6 +419,73 @@ class End(Linked):
             await ending
 
 
+class Unattended(Linked):
+    def setUp(self):
+        self.enterContext(mock.patch.object(audio_module, "UNATTENDED", 0.3))
+
+    async def held(self) -> tuple[Connection, Phone, FakeLink]:
+        phone = await self.up()
+        link = await self.sounding()
+        agent = await self.agent()
+        await self.active(agent, phone)
+        await link.exchange(b"\x01\x00")
+        return agent, phone, link
+
+    async def ended_unattended(self, agent: Connection, phone: Phone) -> None:
+        await self.quiet(phone)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=300)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
+        self.assertEqual(self.calls()[-1]["why"], "unattended")
+
+    async def test_a_call_that_nobody_opened_the_audio_of_ends(self):
+        agent, phone, _ = await self.held()
+        await self.ended_unattended(agent, phone)
+
+    async def test_a_call_whose_audio_connection_closed_ends(self):
+        agent, phone, link, audio = await self.talking()
+        await asyncio.sleep(0.4)
+        await link.exchange(b"\x01\x00")
+        await self.quiet(phone)
+        await audio.close()
+        await self.ended_unattended(agent, phone)
+
+    async def test_a_call_whose_audio_is_opened_again_goes_on(self):
+        agent, phone, _, audio = await self.talking()
+        await audio.close()
+        await asyncio.sleep(0.1)
+        await self.opened(agent)
+        await asyncio.sleep(0.4)
+        await self.quiet(phone)
+
+    async def test_an_adapter_that_died_leaves_no_call(self):
+        agent, phone, _, audio = await self.talking()
+        audio._writer.transport.abort()
+        await agent.close()
+        await self.quiet(phone)
+        await self.ended_once(phone)
+
+    async def test_a_call_that_a_person_answered_is_left_alone(self):
+        phone = await self.up()
+        await self.sounding()
+        phone.call("c7", "ringing", NUMBER)
+        phone.call("c7", "active", NUMBER)
+        await asyncio.sleep(0.4)
+        await self.quiet(phone)
+
+    async def test_an_end_that_was_lost_keeps_its_cause_over_the_next_link(self):
+        agent, phone, _ = await self.held()
+        phone.close()
+        await self.logged("ending call c7")
+        phone = await self.up()
+        phone.send(
+            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
+        )
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=300)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
+
+
 class Reload(Linked):
     async def reload(self, device: dict[str, Any]) -> None:
         self.path.write_text(json.dumps(LINKED | {"devices": {"phone": device}}))
@@ -539,6 +606,7 @@ class Undeclared(Linked):
 
     async def test_a_call_goes_on_and_ends_as_before(self):
         self.enterContext(mock.patch.object(audio_module, "WAIT", 0.05))
+        self.enterContext(mock.patch.object(audio_module, "UNATTENDED", 0.05))
         phone = await self.up()
         agent = await self.agent()
         await self.active(agent, phone)

@@ -53,6 +53,6 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   done
   reached call.qnt call_as_coded
   quint verify call.qnt --main call_as_coded --backend tlc \
-    --invariants onlyTheHolderHears oneEnd noConnectionWithoutAudio --temporal noCallWithoutALink
+    --invariants onlyTheHolderHears oneEnd noConnectionWithoutAudio --temporal noCallWithoutALink,noCallWithoutAnAdapter
   touch $out
 ''

@@ -98,6 +98,13 @@ module call {
     s' = lost(s),
   }
 
+  action unattendedIsOver: bool = all {
+    held,
+    s.connected == NOBODY,
+    s.audio != "ended",
+    s' = lost(s),
+  }
+
   action sendEnd: bool = all {
     s.phase != "ended",
     s.usb,
@@ -154,6 +161,7 @@ module call {
       linkDrops,
       chunk,
       waitIsOver,
+      unattendedIsOver,
       ownerEnds,
       adapterEnds,
       phoneEnds,
@@ -170,6 +178,7 @@ module call {
 
   temporal ownerAndPhoneGoOn = and {
     weakFair(waitIsOver, s),
+    weakFair(unattendedIsOver, s),
     weakFair(ownerEnds, s),
     weakFair(phoneEnds, s),
     weakFair(usbUp, s),
@@ -179,6 +188,10 @@ module call {
     always((held and s.audio == "ended") implies eventually(s.phase == "ended")),
     always((held and s.audio == "no audio yet") implies eventually(s.audio != "no audio yet")),
   }
+
+  temporal noCallWithoutAnAdapter = ownerAndPhoneGoOn implies
+    always((held and s.connected == NOBODY) implies
+      eventually(s.connected != NOBODY or s.phase == "ended"))
 
   val reachedAudio: bool = s.audio == "carrying" and s.connected == s.holder
   val reachedEndOverASecondLink: bool = and {

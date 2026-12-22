@@ -2170,7 +2170,7 @@ The events:
 | --- | --- |
 | `call` | An ID that the companion gives the call when Android hands it over. It holds no number, and a later call never has it again |
 | `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
-| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
+| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
 
 Every adapter of the device that requires `calls` gets the events. One
 connection holds one call subscription, beside its other subscriptions. An
@@ -2266,7 +2266,8 @@ owner keeps no timer for audio. The owner is the only place that holds audio
 that has not left.
 
 An adapter loses its audio connection when it does one of these things. The
-log names the reason, and the call goes on:
+log names the reason, and the call goes on as long as the adapter opens another
+one in time:
 
 - It sends more than 60 seconds of audio that has not left, or more than 1000
   marks. No audio is dropped in silence.
@@ -2280,13 +2281,22 @@ log names the reason, and the call goes on:
 An adapter that closes the connection drops its audio that has not left, so it
 waits for a `mark` first. It may open another connection to the call.
 
+The owner ends a call that an adapter holds once the call has had no audio
+connection for 10 seconds, so that no call goes on after its adapter died. The
+time counts from the moment the call became active, or from the moment its last
+audio connection closed. The `ended` event and the audit then say `unattended`.
+The rule needs an audio link: a device without `audioLink` keeps such a call.
+A call that a person answered on the phone has no holder and is left alone. So
+is a call that was on when the owner started, because the owner does not know
+who answered it.
+
 The audio of a call is in one of three states, which
 [`audio.py`](../src/puppetroid/audio.py) holds:
 
 | State | Meaning | Left when |
 | --- | --- | --- |
-| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, or 10 seconds after the call became active |
-| Carrying | Audio goes both ways | The link drops, or the call ends |
+| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, or 10 seconds without an audio connection |
+| Carrying | Audio goes both ways | The link drops, 10 seconds pass without an audio connection, or the call ends |
 | Ended | The call ended, or lost its audio for good | Never |
 
 The other end of the audio link is a helper, a process of its own that
@@ -2947,8 +2957,9 @@ that takes no turn, such as `notifications.reply` and the call ops.
 that rings, is active, and ends, two adapters, an audio link and a companion
 link that drop and come back, and an owner and an adapter that both ask for
 the end. TLC checks in 272 states that only the adapter that holds an active
-call hears it, that no companion link carries two ends of it, and that a call
-that lost its audio, or that got none, ends. `spec/call_test.qnt` shows the
+call hears it, that no companion link carries two ends of it, that a call
+that lost its audio, or that got none, ends, and that a held call without an
+audio connection gets one or ends. `spec/call_test.qnt` shows the
 traces that break the first two without the check of the holder and with an
 end for each party that asks. The model leaves out the frames, the queue, and
 the length of each wait.

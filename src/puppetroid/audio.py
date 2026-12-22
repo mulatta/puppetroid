@@ -8,10 +8,13 @@ from typing import Literal, Protocol
 from .adapter.frames import SAMPLE, Audio, Clear, Frame, Mark, Start, Stop
 
 WAIT = 10
+UNATTENDED = 10
 MAX_UNSENT = 60
 MAX_MARKS = 1000
 
 type Refusal = Literal["busy", "no_audio_link"]
+type Cause = Literal["audio_link", "unattended"]
+type HangUp = Callable[[Cause, str], None]
 
 
 class Lost(Exception):
@@ -85,6 +88,7 @@ class CallAudio:
     state: State = State.WAITING
     talk: "Talk | None" = None
     carried: int | None = None
+    lost: Cause | None = None
 
     def release(self) -> None:
         talk, self.talk = self.talk, None
@@ -99,6 +103,7 @@ class CallAudio:
 @dataclass(eq=False)
 class Talk:
     call: CallAudio
+    left: Callable[[CallAudio], None]
     end: End | None = None
     unsent: Unsent | None = None
 
@@ -111,6 +116,7 @@ class Talk:
     def close(self) -> None:
         if self.call.talk is self:
             self.call.talk = None
+            self.left(self.call)
 
     def told(self, frame: Frame) -> None:
         if self.call.talk is not self or self.end is None:
@@ -139,11 +145,21 @@ class Link:
     rate: int | None = None
 
 
-@dataclass(frozen=True)
+@dataclass
 class Live:
     call: CallAudio
-    hang_up: Callable[[str], None]
-    timer: asyncio.TimerHandle
+    hang_up: HangUp
+    silent: asyncio.TimerHandle
+    unattended: asyncio.TimerHandle | None = None
+
+    def attend(self) -> None:
+        if self.unattended is not None:
+            self.unattended.cancel()
+            self.unattended = None
+
+    def stop(self) -> None:
+        self.silent.cancel()
+        self.attend()
 
 
 class Line:
@@ -162,10 +178,10 @@ class Line:
             return
         self.link = None
         link.end.close()
-        self._lose("the audio link dropped")
+        self._lose("audio_link", "the audio link dropped")
 
     def close(self) -> None:
-        self._lose("the config changed its audio link")
+        self._lose("audio_link", "the config changed its audio link")
         self.unplug(self.link)
 
     def received(self, link: Link, frame: Frame) -> None:
@@ -178,7 +194,7 @@ class Line:
                 self._exchange(link.end, link.rate, samples)
             case Stop() if link.rate is not None:
                 link.rate = None
-                self._lose("the audio link dropped")
+                self._lose("audio_link", "the audio link dropped")
             case _:
                 raise Lost("it sent a frame out of turn")
 
@@ -190,7 +206,7 @@ class Line:
             return
         call = live.call
         if call.state is State.WAITING:
-            live.timer.cancel()
+            live.silent.cancel()
             call.state = State.CARRYING
         call.carried = (call.carried or 0) + size
         talk = call.talk
@@ -206,29 +222,47 @@ class Line:
         for mark in marks:
             talk.end.send(mark)
 
-    def began(self, call: CallAudio, hang_up: Callable[[str], None]) -> None:
+    def began(self, call: CallAudio, hang_up: HangUp) -> None:
         call.carried = 0
-        timer = asyncio.get_running_loop().call_later(
-            WAIT, self._lose, f"the audio link carried nothing for {WAIT} s"
+        silent = asyncio.get_running_loop().call_later(
+            WAIT,
+            self._lose,
+            "audio_link",
+            f"the audio link carried nothing for {WAIT} s",
         )
-        self.live = Live(call, hang_up, timer)
+        self.live = Live(call, hang_up, silent)
+        if call.talk is None:
+            self._left(call)
 
     def finished(self, call: CallAudio) -> None:
         if self.live is not None and self.live.call is call:
-            self.live.timer.cancel()
+            self.live.stop()
             self.live = None
         call.finish()
 
-    def _lose(self, why: str) -> None:
+    def _left(self, call: CallAudio) -> None:
+        live = self.live
+        if live is not None and live.call is call:
+            live.unattended = asyncio.get_running_loop().call_later(
+                UNATTENDED,
+                self._lose,
+                "unattended",
+                f"it had no audio connection for {UNATTENDED} s",
+            )
+
+    def _lose(self, cause: Cause, why: str) -> None:
         live = self.live
         if live is not None:
+            live.call.lost = cause
             self.finished(live.call)
-            live.hang_up(why)
+            live.hang_up(cause, why)
 
     def open(self, call: CallAudio) -> Talk | Refusal:
         if call.talk is not None:
             return "busy"
         if self.link is None or call.state is State.ENDED:
             return "no_audio_link"
-        call.talk = Talk(call)
+        if self.live is not None and self.live.call is call:
+            self.live.attend()
+        call.talk = Talk(call, self._left)
         return call.talk

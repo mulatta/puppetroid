@@ -85,6 +85,35 @@ module as_coded {
       .then(ownerEnds)
       .fail()
 
+  run callThatNobodyAttendsEndsTest =
+    init
+      .then(answer("agent"))
+      .then(becomeActive)
+      .then(linkUp)
+      .then(open("agent"))
+      .then(chunk)
+      .then(close)
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(phoneEnds)
+      .expect(and { s.phase == "ended", oneEnd })
+
+  run callWithAnAudioConnectionIsAttendedTest =
+    init
+      .then(answer("agent"))
+      .then(becomeActive)
+      .then(linkUp)
+      .then(open("agent"))
+      .then(unattendedIsOver)
+      .fail()
+
+  run callThatAPersonAnsweredNeedsNoAdapterTest =
+    init
+      .then(becomeActive)
+      .then(linkUp)
+      .then(unattendedIsOver)
+      .fail()
+
   run endThatWasLostGoesOverTheNextLinkTest =
     init
       .then(answer("agent"))

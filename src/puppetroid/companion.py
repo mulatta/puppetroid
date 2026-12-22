@@ -13,7 +13,7 @@ from time import monotonic
 from typing import Any, Literal
 
 from .adb import Adb, connect
-from .audio import CallAudio, Line, State, Talk
+from .audio import CallAudio, Cause, Line, State, Talk
 from .audit import Audit, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
@@ -71,7 +71,7 @@ type Message = dict[str, Any]
 type Outcome = dict[str, str]
 type Where = Literal["owner", "phone"]
 type CallState = Literal["ringing", "active"]
-type Ender = Literal["adapter", "audio_link"]
+type Ender = Literal["adapter"] | Cause
 
 
 class LinkError(Exception):
@@ -552,8 +552,9 @@ class Companion:
                     self._ended(id, self.calls[id].number, "other", None)
                 for id, number, state in listed:
                     self._seen(id, state, number)
-                    if self.calls[id].audio.state is State.ENDED:
-                        self._hang_up(id, "its audio ended before this link")
+                    lost = self.calls[id].audio.lost
+                    if lost is not None:
+                        self._hang_up(id, lost, "its audio ended before this link")
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -593,9 +594,9 @@ class Companion:
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
 
-    def _hang_up(self, id: str, why: str) -> None:
+    def _hang_up(self, id: str, cause: Cause, why: str) -> None:
         self.log(f"{self.name}: ending call {id}: {why}")
-        task = asyncio.create_task(self.end_call(id, "audio_link"))
+        task = asyncio.create_task(self.end_call(id, cause))
         self.hanging_up.add(task)
         task.add_done_callback(self.hanging_up.discard)
 

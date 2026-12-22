@@ -4,7 +4,7 @@ from unittest import mock
 
 from puppetroid import audio
 from puppetroid.adapter.frames import Audio, Clear, Frame, Mark, Start, Stop
-from puppetroid.audio import CallAudio, Line, Lost, Talk
+from puppetroid.audio import CallAudio, Cause, Line, Lost, Talk
 
 RATE = 8000
 SECOND = RATE * 2
@@ -33,7 +33,10 @@ class Lines(unittest.IsolatedAsyncioTestCase):
         self.phone = End()
         self.adapter = End()
         self.call = CallAudio()
-        self.ended: list[str] = []
+        self.ended: list[Cause] = []
+
+    def hang_up(self, cause: Cause, why: str) -> None:
+        self.ended.append(cause)
 
     def received(self, frame: Frame) -> None:
         assert self.line.link is not None
@@ -48,7 +51,7 @@ class Lines(unittest.IsolatedAsyncioTestCase):
     def carrying(self) -> Talk:
         self.line.plug(self.phone)
         self.received(Start(RATE))
-        self.line.began(self.call, self.ended.append)
+        self.line.began(self.call, self.hang_up)
         talk = self.talking()
         self.received(Audio(b"\x01\x00"))
         self.assertEqual(self.adapter.take(), [Start(RATE), Audio(b"\x01\x00")])
@@ -92,7 +95,7 @@ class Clock(Lines):
         self.talking()
         self.received(Audio(b"\x01\x02"))
         self.assertEqual(self.adapter.take(), [])
-        self.line.began(self.call, self.ended.append)
+        self.line.began(self.call, self.hang_up)
         self.received(Audio(b"\x03\x04"))
         self.assertEqual(self.adapter.take(), [Start(RATE), Audio(b"\x03\x04")])
 
@@ -204,7 +207,7 @@ class Ends(Lines):
         self.enterContext(mock.patch.object(audio, "WAIT", 0.02))
         self.line.plug(self.phone)
         self.received(Start(RATE))
-        self.line.began(self.call, self.ended.append)
+        self.line.began(self.call, self.hang_up)
         await asyncio.sleep(0.05)
         self.assertEqual(len(self.ended), 1)
 
@@ -263,7 +266,7 @@ class Connections(Lines):
         self.received(Start(RATE))
         self.received(Audio(bytes(6)))
         self.assertIsNone(self.call.carried)
-        self.line.began(self.call, self.ended.append)
+        self.line.began(self.call, self.hang_up)
         self.assertEqual(self.call.carried, 0)
         self.received(Audio(bytes(4)))
         self.assertEqual(self.call.carried, 4)

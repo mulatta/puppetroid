@@ -116,8 +116,8 @@ beside the `error` of a refusal. `grant` on `lease.open`, `app` in its
 result, and the reason `outside_grant` keep it too. Only an adapter with
 `grants` in the host's config sends or reads them, and the owner refused each
 op on the screen to such an adapter before. `why` of an `ended` event may be
-`audio_link` only on a device that declares an audio link, so that value keeps
-it as well.
+`audio_link` or `unattended` only on a device that declares an audio link, so
+these values keep it as well.
 
 `frames` gives the byte that names each kind of frame. A frame is that byte,
 two bytes of the payload's length in network order, and the payload.
