@@ -13,7 +13,7 @@ one side fails a test until the other side and the file agree again.
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
-| `mcp.json` | the MCP adapter's tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
+| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
 ## companion.json
 
@@ -249,8 +249,16 @@ fails the test. Change the file with the API, and tell the clients.
 
 ## mcp.json
 
-`tools` is the answer of `tools/list`: each tool's name, its description,
-and its input schema. An agent reads the descriptions to choose a tool, so
-they are part of the file. The adapter's test asks a running MCP adapter
-for the list and compares it with the file, so a tool, an argument, or a
-description that changes on one side alone fails it.
+`versions` lists the protocol versions the adapter speaks. A client of a
+`modern` version sends the version and its capabilities in the `_meta` of
+each request, with no `initialize` and no session, and `server/discover`
+names these versions. A client of a `handshake` version opens with
+`initialize`, which answers the version it asked for.
+
+`instructions` is the guide for the agent that `server/discover` and
+`initialize` both carry. `tools` is the answer of `tools/list` in either
+form: each tool's name, its description, and its input schema. An agent
+reads the instructions and the descriptions to choose a tool, so they are
+part of the file. The adapter's test asks a running MCP adapter for each
+and compares it with the file, so a version, a tool, an argument, or a
+text that changes on one side alone fails it.

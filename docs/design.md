@@ -3006,11 +3006,19 @@ three screens of a real phone 21, 25 and 11 percent, 17 percent together,
 with 0 of 99 visible names lost. The role and the ref of each node that
 acts now weigh as much as the names.
 
-The transport is MCP's Streamable HTTP, at the protocol versions of the
-`initialize` handshake, 2024-11-05 to 2025-11-25, with one JSON answer per
-POST to `/mcp` and no event stream and no session. A client of the 2026-07-28
-protocol probes with `server/discover`, gets "method not found", and falls
-back to the handshake; the official SDK's client does that. Each client sends
+The transport is MCP's Streamable HTTP, with one JSON answer per POST to
+`/mcp` and no event stream and no session. It speaks 2026-07-28, where each
+request stands alone, and the versions of the `initialize` handshake,
+2024-11-05 to 2025-11-25. A request whose `_meta` names its protocol
+version, or whose `MCP-Protocol-Version` header names no version of the
+handshake, is of 2026-07-28. Its headers `MCP-Protocol-Version`,
+`Mcp-Method` and, for `tools/call`, `Mcp-Name` must repeat its body, or it
+is refused with 400 and runs nothing. `server/discover` gives such a client
+the versions, the capabilities and the instructions that `initialize`
+gives the others, and an `Mcp-Session-Id` header is ignored. The state of
+an agent, its last read, its refs and its last screen, is kept under its
+token and not under a session, so both kinds of client keep it across
+requests. Each client sends
 a bearer token, and the adapter keeps only its SHA-256, as the chat API does.
 A request with an `Origin` header is refused, so a web page cannot reach the
 endpoint. It runs on Python's standard library, in the puppetroid package.

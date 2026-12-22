@@ -1,4 +1,16 @@
 {
+  "versions": {
+    "modern": [
+      "2026-07-28"
+    ],
+    "handshake": [
+      "2024-11-05",
+      "2025-03-26",
+      "2025-06-18",
+      "2025-11-25"
+    ]
+  },
+  "instructions": "Drive one Android phone. Read the screen with nodes before the first write: a write acts only on a screen that you read after the last write. Each write shows the screen after it comes to rest, which counts as a read: only the lines that changed since the last screen you saw when they are few, or the whole screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector.",
   "tools": [
     {
       "name": "nodes",
