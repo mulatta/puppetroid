@@ -629,6 +629,7 @@ in
   imports = [
     ./access-point.nix
     ./adapter-cli.nix
+    ./calls.nix
     ./chat.nix
     ./mcp.nix
   ];
@@ -720,14 +721,14 @@ in
       description = ''
         Users who work on the phones without root. The module adds them to
         the group `puppetroid-operators`, which may open the owner's socket
-        and each chat adapter's CLI socket. The owner counts them as the
+        and the CLI socket of each chat adapter and of the call service. The owner counts them as the
         CLI, and its audit records each of their requests:
         `puppetroid observe`, `plan`, and `apply` read the phone's state,
         show what a run would change, and run reconcile now;
         `puppetroid shell [<device>] -- <argv>` runs a command on the phone;
         `puppetroid audit verify` and `audit find` check and search the
-        audit. `puppetroid <name>`, or `puppetroid-<name>`, runs a chat
-        adapter's CLI as the adapter's user, and the adapter's relay logs
+        audit. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
+        of such an adapter as the adapter's user, and the adapter's relay logs
         each command. An adapter's user is no operator.
       '';
     };
@@ -767,8 +768,8 @@ in
                 default = null;
                 description = ''
                   The adapter's program, which has `bin/puppetroid-<name>`.
-                  {option}`chat` runs it. Without that, the module does
-                  nothing with it yet.
+                  {option}`chat` and {option}`calls` run it. Without one of
+                  them, the module does nothing with it yet.
                 '';
               };
               rights = mkOption {
@@ -879,7 +880,8 @@ in
       default = { };
       description = ''
         Adapters by name. The module runs an adapter whose
-        {option}`chat.enable` or {option}`screenMcp.enable` is set. Any other
+        {option}`chat.enable`, {option}`calls.enable`, or
+        {option}`screenMcp.enable` is set. Any other
         adapter's own module defines its service.
       '';
     };

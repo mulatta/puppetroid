@@ -113,6 +113,33 @@ let
 
   driver = driven.systemd.services.puppetroid-agent;
 
+  calls =
+    settings:
+    machine {
+      operators = [ "alice" ];
+      adapters.calls = {
+        device = "phone1";
+        package = invented;
+        claims = [ "calls" ];
+        calls = lib.mkMerge [
+          {
+            enable = true;
+            clients.first.tokenHash = hash "0";
+          }
+          settings
+        ];
+      };
+    };
+
+  answering = calls {
+    listen = "10.0.0.1:7443";
+    longestCall = 60;
+    country = "+82";
+    clients.second.tokenHash = hash "1";
+  };
+
+  answerer = answering.systemd.services.puppetroid-calls;
+
   renamed = machine {
     adapters.invented = {
       device = "phone1";
@@ -706,6 +733,100 @@ assert expect "an MCP adapter with an empty, a bad, or a shared client, or besid
     ]
     [
       "puppetroid.adapters.agent: screenMcp and chat each run the service puppetroid-agent, so enable one of them."
+    ]
+  ];
+assert expect "the call service's user, its command and its device"
+  {
+    inherit (answering.users.users.puppetroid-calls) isSystemUser group;
+    adapters = lib.elem "puppetroid-calls" answering.users.groups.puppetroid-adapters.members;
+    inherit ((json answering).adapters.calls) claims;
+    device = (json answering).devices.phone1.calls;
+    command = lib.any (p: p.name == "puppetroid-calls") answering.environment.systemPackages;
+    socket = answering.systemd.sockets.puppetroid-calls-cli.socketConfig.ListenStream;
+    failed = failed answering;
+  }
+  {
+    isSystemUser = true;
+    group = "puppetroid-calls";
+    adapters = true;
+    claims = [ "calls" ];
+    device = true;
+    command = true;
+    socket = "/run/puppetroid-calls/cli.sock";
+    failed = [ ];
+  };
+assert expect "the call service's unit"
+  {
+    inherit (answerer) requires;
+    after = lib.elem "puppetroid.service" answerer.after;
+    inherit (answerer.serviceConfig)
+      ExecStart
+      User
+      StateDirectory
+      StateDirectoryMode
+      ProtectSystem
+      CapabilityBoundingSet
+      ;
+  }
+  {
+    requires = [ "puppetroid.service" ];
+    after = true;
+    ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+      "${invented}/bin/puppetroid-calls"
+      "serve"
+      "--listen"
+      "10.0.0.1:7443"
+      "--longest-call"
+      "60"
+      "--country"
+      "+82"
+      "--client"
+      "first=${hash "0"}"
+      "--client"
+      "second=${hash "1"}"
+    ];
+    User = "puppetroid-calls";
+    StateDirectory = "puppetroid-calls";
+    StateDirectoryMode = "0700";
+    ProtectSystem = "strict";
+    CapabilityBoundingSet = "";
+  };
+assert expect "the longest call and the country, unless the host sets them"
+  { inherit ((calls { }).puppetroid.adapters.calls.calls) longestCall country; }
+  {
+    longestCall = 180;
+    country = null;
+  };
+assert expect "a call service without clients, without the claim, or beside chat"
+  (map failed [
+    (calls { clients = lib.mkForce { }; })
+    (calls { clients.second.tokenHash = hash "0"; })
+    (machine {
+      adapters.calls = {
+        device = "phone1";
+        package = invented;
+        calls = {
+          enable = true;
+          clients.first.tokenHash = hash "0";
+        };
+        chat = {
+          enable = true;
+          clients.first = {
+            tokenHash = hash "1";
+            send = false;
+          };
+        };
+      };
+    })
+  ])
+  [
+    [ "puppetroid.adapters.calls.calls.clients is empty, so the adapter would not start." ]
+    [
+      "Two clients in puppetroid.adapters.calls.calls.clients have the same tokenHash, so a token would not name one client."
+    ]
+    [
+      "puppetroid.adapters.calls.calls: the service answers and ends calls, so the adapter needs claims = [ \"calls\" ]."
+      "puppetroid.adapters.calls: calls runs the service puppetroid-calls, as chat and screenMcp do, so enable one of them."
     ]
   ];
 assert expect "an adapter that still sets conversation"

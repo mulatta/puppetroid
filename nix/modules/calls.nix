@@ -1,0 +1,149 @@
+{
+  config,
+  lib,
+  utils,
+  ...
+}:
+let
+  inherit (lib) mkOption types;
+  cfg = config.puppetroid;
+  adapters = lib.filterAttrs (_: a: a.calls.enable) cfg.adapters;
+
+  checkClients = import ./clients.nix { inherit lib; };
+in
+{
+  options.puppetroid.adapters = mkOption {
+    type = types.attrsOf (
+      types.submodule (
+        { name, ... }:
+        {
+          options.calls = {
+            enable = lib.mkEnableOption ''
+              the adapter as the call service: the module runs
+              `puppetroid-${name} serve` from {option}`package` as the service
+              `puppetroid-${name}`, makes its user, and puts a command of the
+              same name on the PATH that runs the program as that user. The
+              service answers no call of a number that
+              `puppetroid-${name} allow <number>` did not allow on this machine
+            '';
+            listen = mkOption {
+              type = types.strMatching ".+:[0-9]+";
+              default = "127.0.0.1:7443";
+              example = "10.0.0.1:7443";
+              description = ''
+                The address and port of the API, as `HOST:PORT`. The API has no
+                TLS, and it carries tokens and the voices of a call, so use an
+                address that only the clients reach over a network that
+                encrypts. The module opens no firewall port.
+              '';
+            };
+            longestCall = mkOption {
+              type = types.ints.positive;
+              default = 180;
+              description = ''
+                The seconds after its answer at which the service ends a call.
+              '';
+            };
+            country = mkOption {
+              type = types.nullOr (types.strMatching "\\+[1-9][0-9]{0,3}");
+              default = null;
+              example = "+82";
+              description = ''
+                The calling code of the country whose numbers the phone shows
+                in the national form, with a single leading `0`. The service
+                puts it in place of that `0` before it looks the number up.
+                With `null`, a call that shows such a number reaches no client.
+              '';
+            };
+            clients = mkOption {
+              type = types.attrsOf (
+                types.submodule {
+                  options.tokenHash = mkOption {
+                    type = types.strMatching "sha256:[0-9a-f]{64}";
+                    example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+                    description = ''
+                      The SHA-256 hash of the client's bearer token, made as for
+                      {option}`chat.clients`.
+                    '';
+                  };
+                }
+              );
+              default = { };
+              description = ''
+                The clients of the API, by name. Each one sees the calls of the
+                allowed numbers and may answer them. The one that answers a call
+                has it alone. A name starts with a lower-case letter and has up
+                to 32 lower-case letters, digits and hyphens.
+              '';
+            };
+          };
+        }
+      )
+    );
+  };
+
+  config = lib.mkIf (cfg.enable && adapters != { }) {
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (
+        name: a:
+        let
+          at = "puppetroid.adapters.${name}";
+        in
+        [
+          {
+            assertion = lib.elem "calls" a.claims;
+            message = "${at}.calls: the service answers and ends calls, so the adapter needs claims = [ \"calls\" ].";
+          }
+          {
+            assertion = !a.chat.enable && !a.screenMcp.enable;
+            message = "${at}: calls runs the service puppetroid-${name}, as chat and screenMcp do, so enable one of them.";
+          }
+        ]
+        ++ checkClients "${at}.calls" a.calls.clients
+      ) adapters
+    );
+
+    systemd.services = lib.mapAttrs' (
+      name: a:
+      lib.nameValuePair "puppetroid-${name}" {
+        description = "puppetroid ${name} call service";
+        wantedBy = [ "multi-user.target" ];
+        requires = [ "puppetroid.service" ];
+        after = [
+          "puppetroid.service"
+          "network.target"
+        ];
+        serviceConfig = {
+          ExecStart = utils.escapeSystemdExecArgs (
+            [
+              (lib.getExe' a.package "puppetroid-${name}")
+              "serve"
+              "--listen"
+              a.calls.listen
+              "--longest-call"
+              (toString a.calls.longestCall)
+            ]
+            ++ lib.optionals (a.calls.country != null) [
+              "--country"
+              a.calls.country
+            ]
+            ++ lib.concatLists (
+              lib.mapAttrsToList (client: c: [
+                "--client"
+                "${client}=${c.tokenHash}"
+              ]) a.calls.clients
+            )
+          );
+          User = a.user;
+          Group = a.user;
+          StateDirectory = "puppetroid-${name}";
+          StateDirectoryMode = "0700";
+          UMask = "0077";
+          Restart = "on-failure";
+          RestartSec = 5;
+        }
+        // import ./sandbox.nix;
+      }
+    ) adapters;
+  };
+}

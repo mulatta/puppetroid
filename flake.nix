@@ -91,6 +91,15 @@
           };
         };
 
+      nixosModules.calls =
+        { pkgs, ... }:
+        {
+          puppetroid.adapters.calls = {
+            package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-calls;
+            claims = [ "calls" ];
+          };
+        };
+
       checks = eachSystem (
         system:
         {

@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.puppetroid;
-  adapters = lib.filterAttrs (_: a: a.chat.enable) cfg.adapters;
+  adapters = lib.filterAttrs (_: a: a.chat.enable || a.calls.enable) cfg.adapters;
 
   program = name: a: lib.getExe' a.package "puppetroid-${name}";
 
