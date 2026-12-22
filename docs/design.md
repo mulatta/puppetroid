@@ -2172,7 +2172,7 @@ The events:
 | --- | --- |
 | `call` | An ID that the companion gives the call when Android hands it over. It holds no number, and a later call never has it again |
 | `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
-| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
+| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when an answered call ended because the link between the companion and the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
 
 Every adapter of the device that requires `calls` gets the events. One
 connection holds one call subscription, beside its other subscriptions. An
@@ -2334,7 +2334,7 @@ The audio of a call is in one of three states, which
 | State | Meaning | Left when |
 | --- | --- | --- |
 | No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, or 10 seconds without an audio connection |
-| Carrying | Audio goes both ways | The link drops or brings no `audio` for 10 seconds, 10 seconds pass without an audio connection, or the call ends |
+| Carrying | Audio goes both ways | The link drops or brings no `audio` for 10 seconds, 10 seconds pass without an audio connection, the companion's link stays away for 30 seconds, or the call ends |
 | Ended | The call ended, or lost its audio for good | Never |
 
 The other end of the audio link is a helper, a process of its own that
@@ -2367,6 +2367,27 @@ bring audio. A link that drops still ends the held call, also during the call of
 the person, and so does the lack of an audio connection. The owner asks Android
 for nothing here. Android puts the first call on hold when a person picks up the
 second, and it is not tried whether it takes the first one back by itself.
+
+While the companion's link is down, the owner cannot know whose call is active,
+and the audio link may bring the call of a person. So the owner carries no audio
+of any call, as during a second call, from the moment it loses the link until the
+next link has listed the calls. A short break leaves the held call up. After 30
+seconds without that list, when the companion ends the call by itself, the owner
+takes the audio of the call for lost and closes its audio connection. The adapter
+then gets `no_audio_link` when it opens another one. If the next link still lists
+the call as one that the phone took for an adapter, the owner ends it, with `why`
+set to `link`.
+
+The owner knows less than the phone in four cases:
+
+- A link that falls silent counts as down after 6 seconds. The owner carries audio
+  until then.
+- The companion does not report a call that a person dials until it is active. The
+  holder may hear its ringback tone.
+- A companion with a versionCode below 14 does not say who answered a call that a
+  new link lists. An active call without a holder then counts as one of a person.
+- A person's tap comes before Android says that the call is active. A `call.end`
+  that arrives in between still finds a ringing call and declines it.
 
 At most one `end` of a call is on its way. A `call.end` of the adapter and the
 owner's own end share it while it runs, and for 5 seconds after it was sent when
@@ -3017,14 +3038,16 @@ that takes no turn, such as `notifications.reply` and the call ops.
 that rings, is active, and ends, two adapters, a claim that a reload moves, an
 answer and a decline that travel while a person picks up, an end that the phone
 refuses or that has no effect, an audio link that drops or falls silent, a second
-call that a person picks up, a companion link that breaks, and an owner that
-starts anew. TLC checks in 42372 states, in 6 seconds, that:
+call that a person picks up, also while the companion link is down, a companion
+link that breaks, and an owner that starts anew. TLC checks in 64983 states, in 8
+seconds, that:
 
 - only the adapter that holds an active call hears it, and only while it has the
   claim does it speak;
 - neither the owner nor an adapter ends a call that a person answered, and the
   owner does not carry it;
 - the holder of a call hears nothing of the second call;
+- an audio connection does not stay open over a companion link that stays away;
 - an answer on its way has its holder;
 - at most one end is on its way;
 - a call that the phone took for an adapter ends when it has no audio link or no

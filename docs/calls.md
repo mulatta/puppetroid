@@ -98,10 +98,13 @@ refusal is `{"error": <name>}`.
 `answer` and `end` have no body and return the call as it is then. A 200 says that
 the phone took the request. The change of the call comes as an event.
 
-The service closes a connection that sent no whole request for 60 seconds, and one
-that sent an unknown token at once. It keeps at most 100 connections that have not
-sent a known token, and closes the oldest of them when another one comes, so
-strangers cannot keep a client out by holding connections open.
+The service closes a connection that sent no whole request for 60 seconds. It
+closes one that sent an unknown token at once, or after about 10 seconds when the
+request announced a body that did not arrive. It keeps at most 100 connections
+that have not sent a whole request with a known token, and closes the oldest of
+them when another one comes, so strangers cannot keep a client out by holding
+connections open. A client that has sent only a part of its first request counts
+among the 100. It may lose the connection and then has to send the request again.
 
 A client with a token is trusted not to flood the service. Nothing limits how many
 requests, connections and messages it sends, and one process serves all clients
@@ -200,6 +203,19 @@ on after the second call. `longestCall` counts on, and the call ends as
 after the second call. The client gets events of the second call only when its
 number is allowed.
 
+The same happens while the USB link to the phone is down, because the owner then
+cannot know whose call is active. The audio goes on once the link is back. When
+it stays away for 30 seconds, the WebSocket closes 2 seconds later with code
+4003, and another one is refused with `no_audio_link`. The phone ends the call
+by itself after 30 seconds without the link. The service learns that only over
+the next link, so until then it shows the call as `active` and answers `end`
+with `not_connected`.
+
+A part of a person's call may still reach the client, and the client's audio
+that call, in two cases. The owner takes a USB link that falls silent for lost
+after 6 seconds. And the phone reports a call that a person dials only once it
+is active, so the client may hear the ringback tone before that.
+
 The service closes the WebSocket with one of these codes when something is wrong.
 The call stays the client's for 5 seconds:
 
@@ -209,7 +225,7 @@ The call stays the client's for 5 seconds:
 | 1009 | | The client sent a message of more than 1 MiB. A client that still sends may see the connection reset instead |
 | 4001 | `replaced` | The client opened another WebSocket for the call |
 | 4002 | `too_much_audio` | The client sent more than 50 seconds of audio that has not left. The service drops no part of it silently |
-| 4003 | `audio_lost` | The owner closed the audio and the call goes on, for example after more than 1000 marks that have not come back |
+| 4003 | `audio_lost` | The owner closed the audio and the service knows of no end of the call. This happens after more than 1000 marks that have not come back, or when the USB link to the phone stayed away for 30 seconds |
 | 4004 | `too_slow` | The client did not take audio for 3 seconds. The code may not reach it, because the connection is full |
 
 ### Errors
@@ -238,6 +254,7 @@ No call goes on without someone who attends it:
 | The service dies | The owner, `unattended` in its audit | 10 seconds without an audio connection |
 | The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin |
 | The owner dies | The companion on the phone | 30 seconds |
+| The USB link to the phone breaks and stays away | The companion on the phone | 30 seconds. The WebSocket closes after 32 |
 | The service lost the owner and finds it again | The service | At once |
 | The service lost the owner and does not find it | The owner, `unattended` in its audit | At most 12 seconds, because the service closes the WebSocket and the audio of the call after 2 |
 | The owner starts anew | The service, or the owner itself when the service is gone too | At once, or after 10 seconds without an audio connection |
@@ -250,7 +267,7 @@ An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer because a person picked up first. The client then
 holds nothing, and the call of that person goes on.
 
-These rules leave two cases open:
+These rules leave three cases open:
 
 - Without `audioLink` the owner ends no call for want of an audio connection. A
   service that dies within the 5 seconds after an answer leaves that call to the
@@ -260,6 +277,9 @@ These rules leave two cases open:
   the service's end, and the call goes on without a holder. A companion that gives
   no result for 30 seconds while its link stays up never says so. The service then
   ends the call when the client does not come, also when a person has it.
+- Between a person's tap and the moment Android reports the call as active, the
+  phone still takes the call for a ringing one. An `end` of a client that arrives
+  then declines the call that the person just answered.
 
 ## An example client
 
@@ -310,7 +330,7 @@ that is left out. The model takes the rules of the owner from
 [its own model](design.md#the-write-turn): an answered call without an audio
 connection ends. It assumes that the phone hangs up at some point when it is asked
 without end, and that the device has an `audioLink`. It leaves out the audio, the
-length of each wait, a second call, and the two cases above.
+length of each wait, a second call, the USB link, and the three cases above.
 
 ### The audio
 
