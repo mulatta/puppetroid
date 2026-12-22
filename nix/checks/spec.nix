@@ -12,6 +12,15 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   done
   quint run write_turn.qnt --main write_turn_2x2 --max-samples 2000 --max-steps 40 \
     --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle
+  reached() {
+    local spec=$1 main=$2 names name
+    names=$(grep -oE 'val reached\w+' "$spec" | cut -d' ' -f2)
+    for name in $names; do
+      quint run "$spec" --main "$main" --max-samples 20000 --max-steps 40 \
+        --seed 1 --verbosity 1 --observation "$name"
+    done
+  }
+  reached write_turn.qnt write_turn_2x2
   quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
     --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle
   quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal returnsToIdle

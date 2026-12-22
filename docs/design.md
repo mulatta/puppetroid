@@ -2465,6 +2465,9 @@ with the ops whose `turn` is `takes` in `contract/owner.json`. The flake check
 adapters, an operator and an agent per device, in 33728 distinct states. It
 checks the fourth for one device, two adapters and an operator, because the
 check did not end within 10 minutes for two devices.
+It also fails when the simulator cannot reach a state that a `reached…` value
+of the model names, because an invariant holds for free over states that no
+step reaches.
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of
 `device.shell` is left out, and when a read does not wait for the stop of an
