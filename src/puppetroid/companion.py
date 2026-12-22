@@ -777,6 +777,9 @@ class Companion:
         if call.state != "ringing":
             return NOT_RINGING
         call.holder = adapter
+        return await asyncio.shield(self._spawn(self._answer_call(link, id, call)))
+
+    async def _answer_call(self, link: Up, id: str, call: Call) -> Outcome:
         outcome = await _result(link, {"type": "answer", "call": id})
         if outcome["outcome"] != "failed":
             call.answered = True

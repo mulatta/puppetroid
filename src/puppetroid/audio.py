@@ -233,6 +233,8 @@ class Line:
             talk.end.send(mark)
 
     def began(self, call: CallAudio, hang_up: HangUp) -> None:
+        if self.live is not None and self.live.call is call:
+            return
         call.carried = 0
         silent = asyncio.get_running_loop().call_later(
             WAIT,

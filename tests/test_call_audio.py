@@ -642,6 +642,31 @@ class PickedUp(Answering):
         await link.exchange(b"\x05\x05")
         self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x05\x05")])
 
+    async def test_an_answer_goes_on_when_its_adapter_is_gone(self):
+        await self.sounding()
+        agent, phone, answering, id = await self.answering()
+        await agent.close()
+        await asyncio.gather(answering, return_exceptions=True)
+        await self.quiet(phone)
+        phone.send(type="result", id=id, outcome="executed")
+        phone.call("c7", "active", NUMBER)
+        await self.ended_once(phone)
+
+    async def test_two_answers_that_were_taken_start_one_watch(self):
+        link = await self.sounding()
+        agent, phone, answering, id = await self.answering()
+        again = asyncio.create_task(calls.answer(agent, "c7"))
+        second = await self.asked(phone, "answer", "c7")
+        phone.call("c7", "active", NUMBER)
+        for request in (id, second["id"]):
+            phone.send(type="result", id=request, outcome="executed")
+        await asyncio.gather(answering, again)
+        await self.opened(agent)
+        for _ in range(6):
+            await link.exchange(b"\x05\x05")
+            await asyncio.sleep(0.05)
+        await self.quiet(phone)
+
     async def test_a_call_that_ended_before_the_answer_is_not_carried(self):
         link = await self.sounding()
         _, phone, answering, id = await self.answering()
