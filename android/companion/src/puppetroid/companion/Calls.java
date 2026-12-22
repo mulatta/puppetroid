@@ -166,12 +166,22 @@ public final class Calls extends InCallService {
 
     private static void expire() {
         synchronized (Store.INSTANCE) {
+            if (Store.INSTANCE.linked()) {
+                return;
+            }
+            boolean left = false;
             for (Entry entry : LIVE.values()) {
-                if (entry.answered && entry.cause == null) {
-                    entry.cause = "link";
+                if (entry.answered) {
+                    if (entry.cause == null) {
+                        entry.cause = "link";
+                    }
                     entry.call.disconnect();
+                    left = true;
                     Log.i(Link.TAG, "no link for " + GRACE_MS + " ms, ended an answered call");
                 }
+            }
+            if (left) {
+                MAIN.postDelayed(EXPIRE, GRACE_MS);
             }
         }
     }

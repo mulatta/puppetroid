@@ -125,8 +125,12 @@ final class Store {
         opened.send(new JSONObject().put("type", "keys").put("keys", keys).put("last", true));
     }
 
+    synchronized boolean linked() {
+        return link != null && link.isUp();
+    }
+
     synchronized boolean tell(JSONObject line) {
-        if (link == null || !link.isUp()) {
+        if (!linked()) {
             return false;
         }
         link.send(line);
