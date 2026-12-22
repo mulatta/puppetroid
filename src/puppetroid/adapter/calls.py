@@ -1,12 +1,21 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
-from . import Connection
+from . import Connection, frames
+from .frames import MAX_SAMPLES, Audio, Clear, Frame, Mark
 
-type Why = Literal["adapter", "remote", "link", "other"]
+type Why = Literal["adapter", "remote", "link", "audio_link", "other"]
 type Reason = Literal[
-    "not_connected", "unknown_call", "not_ringing", "busy", "rejected"
+    "not_connected",
+    "unknown_call",
+    "not_ringing",
+    "not_holder",
+    "busy",
+    "no_audio_link",
+    "rejected",
 ]
 
 
@@ -83,6 +92,53 @@ async def answer(connection: Connection, call: str, ref: str | None = None) -> O
 
 async def end(connection: Connection, call: str, ref: str | None = None) -> Outcome:
     return _outcome(await connection.call("call.end", ref, call=call))
+
+
+class CallAudio:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self._reader = reader
+        self._writer = writer
+
+    async def read(self) -> Frame | None:
+        try:
+            return await frames.read(self._reader)
+        except OSError:
+            return None
+
+    async def _send(self, frame: Frame) -> None:
+        self._writer.write(frames.encode(frame))
+        await self._writer.drain()
+
+    async def play(self, samples: bytes) -> None:
+        for at in range(0, len(samples), MAX_SAMPLES):
+            await self._send(Audio(samples[at : at + MAX_SAMPLES]))
+
+    async def mark(self, name: str) -> None:
+        await self._send(Mark(name))
+
+    async def clear(self) -> None:
+        await self._send(Clear())
+
+    async def close(self) -> None:
+        self._writer.close()
+        with contextlib.suppress(OSError):
+            await self._writer.wait_closed()
+
+
+async def audio(
+    connection: Connection, call: str, ref: str | None = None
+) -> CallAudio | Failed | Unknown:
+    own = await connection.another()
+    try:
+        result, reader, writer = await own.leave("call.audio", ref, call=call)
+        outcome = _outcome(result)
+    except BaseException:
+        await own.close()
+        raise
+    if isinstance(outcome, Executed):
+        return CallAudio(reader, writer)
+    await own.close()
+    return outcome
 
 
 def _outcome(result: dict[str, Any]) -> Outcome:

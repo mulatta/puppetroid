@@ -2151,7 +2151,9 @@ on, the owner ends each call that it knew and that the list leaves out, with
 `puppetroid.adapter.calls` wraps the three ops for an adapter in Python.
 `event` returns a `Ringing`, an `Active`, or an `Ended`, and `answer` and
 `end` return `Executed`, `Failed`, or `Unknown`. `events` subscribes and
-yields the events. The module knows nothing of audio or of a model.
+yields the events. `audio` opens the audio of a call, see
+[The audio of a call](#the-audio-of-a-call). The module knows nothing of a
+model.
 
 In the check `calls` on the Android 14 emulator, a call that the
 emulator's console placed reached the adapter as `ringing` 0.187 seconds
@@ -2179,6 +2181,13 @@ kind, two bytes of length in network order, and the payload:
 `puppetroid.adapter.frames` holds the codec. A frame that breaks this table
 ends the connection that carried it, and the error names no byte of its
 payload.
+
+`audio` of `puppetroid.adapter.calls` takes a connection that said `hello`,
+opens a second one, and returns a `CallAudio`, or `Failed` with the reason.
+`read` of the `CallAudio` returns the next frame, or `None` once the owner
+closed the connection. `play` takes samples of any length, and `mark` and
+`clear` send their frames. A write to a closed connection raises
+`ConnectionError`.
 
 ### Files and shares
 
@@ -3178,8 +3187,9 @@ adapter these libraries beside [macros](#a-macro):
   notification when the adapter says it stored it.
 - `puppetroid.adapter.sms` reads the phone's SMS store, follows its new
   rows, and sends an SMS. See [SMS ops](#sms-ops).
-- `puppetroid.adapter.calls` follows the phone's calls, answers one, and
-  ends one. See [Call ops](#call-ops).
+- `puppetroid.adapter.calls` follows the phone's calls, answers one, ends
+  one, and carries its audio. See [Call ops](#call-ops) and
+  [The audio of a call](#the-audio-of-a-call).
 - `puppetroid.adapter.mcp` serves a list of tools over MCP. See
   [the MCP adapter](#the-mcp-adapter).
 

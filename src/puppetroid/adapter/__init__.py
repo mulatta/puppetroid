@@ -49,11 +49,13 @@ class Connection:
         self._adapter: str | None = None
         self._protocol = protocol
         self._path = path
+        self._reader = reader
         self._writer = writer
         self._ids = itertools.count(1)
         self._responses: dict[int, asyncio.Future[Message]] = {}
         self._events: asyncio.Queue[Message | None] = asyncio.Queue()
         self._ended: str | None = None
+        self._leaving = False
         self._reading = asyncio.create_task(self._read(reader))
 
     async def _read(self, reader: asyncio.StreamReader) -> None:
@@ -70,6 +72,9 @@ class Connection:
                 waiting = self._responses.get(message.get("id"))
                 if waiting is not None and not waiting.done():
                     waiting.set_result(message)
+                if self._leaving:
+                    why = "the connection left the line protocol"
+                    break
         except asyncio.CancelledError:
             why = "the connection was closed"
             raise
@@ -117,6 +122,17 @@ class Connection:
             raise Refused(response["error"], response.get("reason"))
         return response["result"]
 
+    async def another(self) -> "Connection":
+        if self._adapter is None:
+            raise ValueError("another connection needs hello first")
+        return await connect(self._adapter, self._path)
+
+    async def leave(
+        self, op: str, /, ref: str | None = None, **args: Any
+    ) -> tuple[Any, asyncio.StreamReader, asyncio.StreamWriter]:
+        self._leaving = True
+        return await self.call(op, ref, **args), self._reader, self._writer
+
     async def pieces(self, op: str, **args: Any) -> bytes:
         data = bytearray()
         last = False
@@ -144,11 +160,9 @@ class Connection:
     async def screen(
         self, macro: str, timeout: int | None = None, wait: int | None = None
     ) -> AsyncGenerator[Device]:
-        if self._adapter is None:
-            raise ValueError("a macro needs hello first")
         given: dict[str, Any] = {"timeout": timeout, "wait": wait}
         given = {name: value for name, value in given.items() if value is not None}
-        connection = await connect(self._adapter, self._path)
+        connection = await self.another()
         try:
             opened = await connection.call("lease.open", grant=macro, **given)
             try:

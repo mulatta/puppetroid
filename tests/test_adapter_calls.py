@@ -1,23 +1,30 @@
 import asyncio
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from typing import Any
 
 from test_adapter_sms import WAIT, Library
 
-from puppetroid.adapter import Refused
+from puppetroid.adapter import Refused, connect, frames
 from puppetroid.adapter.calls import (
     Active,
+    CallAudio,
     Ended,
     Executed,
     Failed,
     Ringing,
     Unknown,
     answer,
+    audio,
     end,
     events,
 )
+from puppetroid.adapter.frames import MAX_SAMPLES, Audio, Clear, Frame, Mark, Start
 
 NUMBER = "+15550100123"
 
@@ -91,6 +98,108 @@ class Ops(Library):
         )
         with self.assertRaises(ValueError):
             await answer(connection, "c7")
+
+
+class Sound(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.answers: dict[str, Any] = {"result": {"outcome": "executed"}}
+        self.after = b""
+        self.requests: list[tuple[int, str]] = []
+        self.got: asyncio.Queue[Frame | None] = asyncio.Queue()
+        self.writers: list[asyncio.StreamWriter] = []
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "owner.sock"
+        server = await asyncio.start_unix_server(self.serve, path)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.connection = await connect("agent", path)
+        self.addAsyncCleanup(self.connection.close)
+
+    async def serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self.writers.append(writer)
+        own = len(self.writers)
+        while line := await reader.readline():
+            request = json.loads(line)
+            self.requests.append((own, request["op"]))
+            response = {"id": request["id"], "ok": True}
+            if request["op"] == "hello":
+                response |= {"result": {"device": "phone", "protocol": 1}}
+                writer.write(json.dumps(response).encode() + b"\n")
+                continue
+            response |= self.answers
+            writer.write(json.dumps(response).encode() + b"\n" + self.after)
+            if response.get("result") != {"outcome": "executed"}:
+                continue
+            while (frame := await frames.read(reader)) is not None:
+                self.got.put_nowait(frame)
+            break
+        self.got.put_nowait(None)
+        writer.close()
+
+    async def opened(self) -> CallAudio:
+        got = await asyncio.wait_for(audio(self.connection, "c7"), WAIT)
+        assert isinstance(got, CallAudio), got
+        self.addAsyncCleanup(got.close)
+        return got
+
+    async def taken(self, count: int) -> list[Frame | None]:
+        return [await asyncio.wait_for(self.got.get(), WAIT) for _ in range(count)]
+
+    async def test_it_opens_a_connection_of_its_own(self):
+        await self.opened()
+        self.assertEqual(self.requests, [(1, "hello"), (2, "hello"), (2, "call.audio")])
+
+    async def test_frames_that_come_with_the_answer_are_not_lost(self):
+        told = [Start(8000), Audio(b"\n\n{}\n\n"), Mark("a\n")]
+        self.after = b"".join(frames.encode(frame) for frame in told)
+        opened = await self.opened()
+        got = [await asyncio.wait_for(opened.read(), WAIT) for _ in told]
+        self.assertEqual(got, told)
+
+    async def test_what_it_sends_arrives_as_frames(self):
+        opened = await self.opened()
+        long = bytes(range(256)) * 300
+        await opened.play(long)
+        await opened.mark("end")
+        await opened.clear()
+        self.assertEqual(
+            await self.taken(4),
+            [
+                Audio(long[:MAX_SAMPLES]),
+                Audio(long[MAX_SAMPLES:]),
+                Mark("end"),
+                Clear(),
+            ],
+        )
+
+    async def test_a_connection_that_the_owner_closed_reads_as_none(self):
+        opened = await self.opened()
+        self.writers[1].close()
+        self.assertIsNone(await asyncio.wait_for(opened.read(), WAIT))
+
+    async def test_a_failure_is_typed_and_leaves_no_connection(self):
+        for reason in ("unknown_call", "not_holder", "busy", "no_audio_link"):
+            with self.subTest(reason=reason):
+                self.answers = {"result": {"outcome": "failed", "reason": reason}}
+                self.assertEqual(await audio(self.connection, "c7"), Failed(reason))
+                self.assertEqual(await self.taken(1), [None])
+
+    async def test_a_refusal_raises_and_leaves_no_connection(self):
+        self.answers = {"ok": False, "error": "adapter 'agent' holds no claim calls"}
+        with self.assertRaises(Refused):
+            await audio(self.connection, "c7")
+        self.assertEqual(await self.taken(1), [None])
+
+    async def test_an_end_by_the_audio_link_is_typed(self):
+        following = events(self.connection)
+        self.answers = {"result": {}}
+        first = asyncio.ensure_future(anext(following))
+        while (1, "call.subscribe") not in self.requests:
+            await asyncio.sleep(0.005)
+        told = {"event": "ended", "call": "c7", "why": "audio_link"}
+        self.writers[0].write(json.dumps(told).encode() + b"\n")
+        self.assertEqual(await asyncio.wait_for(first, WAIT), Ended("c7", "audio_link"))
 
 
 class Layers(unittest.TestCase):
