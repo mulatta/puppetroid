@@ -7,11 +7,13 @@ import socket
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
 
 from .adb import Adb, connect
+from .audio import CallAudio, Line, State, Talk
 from .audit import Audit, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
@@ -38,12 +40,15 @@ TABLES = ("sms", "mms")
 PART_REASONS = ("gone", "too_large", "unreadable")
 WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
 KEPT_KEYS = 500
+EXECUTED = {"outcome": "executed"}
 UNKNOWN = {"outcome": "unknown"}
 NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
 UNKNOWN_KEY = {"outcome": "failed", "reason": "unknown_key"}
 UNKNOWN_CALL = {"outcome": "failed", "reason": "unknown_call"}
 NOT_RINGING = {"outcome": "failed", "reason": "not_ringing"}
 BUSY = {"outcome": "failed", "reason": "busy"}
+NOT_HOLDER = {"outcome": "failed", "reason": "not_holder"}
+NO_AUDIO_LINK = {"outcome": "failed", "reason": "no_audio_link"}
 IMAGES = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -66,6 +71,7 @@ type Message = dict[str, Any]
 type Outcome = dict[str, str]
 type Where = Literal["owner", "phone"]
 type CallState = Literal["ringing", "active"]
+type Ender = Literal["adapter", "audio_link"]
 
 
 class LinkError(Exception):
@@ -129,11 +135,25 @@ def _field[T](message: Message, name: str, kind: type[T]) -> T:
     return value
 
 
+@dataclass(frozen=True)
+class Ending:
+    link: Up
+    by: Ender
+    result: asyncio.Task[Outcome]
+
+    def stands(self, link: Up) -> bool:
+        return self.link is link and (
+            not self.result.done() or self.result.result() == EXECUTED
+        )
+
+
 @dataclass
 class Call:
     number: str | None
     state: CallState | None = None
     holder: str | None = None
+    audio: CallAudio = field(default_factory=CallAudio)
+    ending: Ending | None = None
 
     @property
     def taken(self) -> bool:
@@ -342,6 +362,8 @@ class Companion:
         self.takers: AbstractSet[str] = frozenset()
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
+        self.line: Line | None = None
+        self.hanging_up: set[asyncio.Task[Outcome]] = set()
         self.keys: dict[str, dict[str, str]] = {}
         self.removed: set[str] = set()
         self.failure = ""
@@ -513,7 +535,11 @@ class Companion:
                 cause, ms = message.get("cause"), message.get("ms")
                 if cause not in WHYS or not isinstance(ms, int | None):
                     raise LinkError("call: the cause or the time of an end is unknown")
-                self._ended(id, number, WHYS[cause], ms)
+                why = WHYS[cause]
+                call = self.calls.get(id)
+                if cause == "host" and call is not None and call.ending is not None:
+                    why = call.ending.by
+                self._ended(id, number, why, ms)
             case "calls":
                 listed = [
                     (*_described(call), _call_state(call))
@@ -526,6 +552,8 @@ class Companion:
                     self._ended(id, self.calls[id].number, "other", None)
                 for id, number, state in listed:
                     self._seen(id, state, number)
+                    if self.calls[id].audio.state is State.ENDED:
+                        self._hang_up(id, "its audio ended before this link")
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -554,13 +582,65 @@ class Companion:
                 CallRecord(self.name, "answered", id, self._hashed(call.number), holder)
             )
         self._tell(_told(id, call))
+        self._begin_audio(id, call)
+
+    def _begin_audio(self, id: str, call: Call) -> None:
+        if (
+            self.line is not None
+            and call.state == "active"
+            and call.holder is not None
+            and call.audio.state is State.WAITING
+        ):
+            self.line.began(call.audio, partial(self._hang_up, id))
+
+    def _hang_up(self, id: str, why: str) -> None:
+        self.log(f"{self.name}: ending call {id}: {why}")
+        task = asyncio.create_task(self.end_call(id, "audio_link"))
+        self.hanging_up.add(task)
+        task.add_done_callback(self.hanging_up.discard)
+
+    def carry_audio(self, declared: bool) -> None:
+        if declared == (self.line is not None):
+            return
+        if self.line is not None:
+            self.line.close()
+        self.line = Line() if declared else None
+        for id, call in self.calls.items():
+            call.audio.release()
+            self._begin_audio(id, call)
+
+    def open_audio(self, adapter: str, id: str) -> Talk | Outcome:
+        if self.line is None:
+            return NO_AUDIO_LINK
+        call = self.calls.get(id)
+        if call is None:
+            return UNKNOWN_CALL
+        if call.holder != adapter:
+            return NOT_HOLDER
+        match self.line.open(call.audio):
+            case "busy":
+                return BUSY
+            case "no_audio_link":
+                return NO_AUDIO_LINK
+            case talk:
+                return talk
 
     def _ended(self, id: str, number: str | None, why: str, ms: int | None) -> None:
         call = self.calls.pop(id, None) or Call(number)
+        if self.line is not None:
+            self.line.finished(call.audio)
         holder = None if call.holder is None else label(AdapterUser(call.holder))
         self._record(
             CallRecord(
-                self.name, "ended", id, self._hashed(call.number), holder, why, ms
+                self.name,
+                "ended",
+                id,
+                self._hashed(call.number),
+                holder,
+                why,
+                ms,
+                audio_in=call.audio.carried,
+                audio_out=call.audio.carried,
             )
         )
         self._tell({"event": "ended", "call": id, "why": why})
@@ -668,15 +748,21 @@ class Companion:
         outcome = await _result(link, {"type": "answer", "call": id})
         if outcome["outcome"] == "failed" and call.state == "ringing":
             call.holder = None
+            call.audio.release()
         return outcome
 
-    async def end_call(self, id: str) -> Outcome:
-        link = self.link
+    async def end_call(self, id: str, by: Ender = "adapter") -> Outcome:
+        link, call = self.link, self.calls.get(id)
         if not isinstance(link, Up):
             return NOT_CONNECTED
-        if id not in self.calls:
+        if call is None:
             return UNKNOWN_CALL
-        return await _result(link, {"type": "end", "call": id})
+        request = {"type": "end", "call": id}
+        if self.line is None:
+            return await _result(link, request)
+        if call.ending is None or not call.ending.stands(link):
+            call.ending = Ending(link, by, asyncio.create_task(_result(link, request)))
+        return await asyncio.shield(call.ending.result)
 
     def follow(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -780,7 +866,7 @@ async def _result(link: Up, request: Message) -> Outcome:
     if answer is None:
         return UNKNOWN
     if answer["outcome"] == "executed":
-        return {"outcome": "executed"}
+        return EXECUTED
     result = {"outcome": "failed", "reason": "rejected"}
     if isinstance(detail := answer.get("reason"), str):
         result["detail"] = detail

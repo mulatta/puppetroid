@@ -83,6 +83,7 @@ class Config:
     operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
     server_idle: dict[str, int] = field(default_factory=dict)
+    audio_links: dict[str, str] = field(default_factory=dict)
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
@@ -427,6 +428,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     media: dict[str, MediaLimits] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
     server_idle: dict[str, int] = {}
+    audio_links: dict[str, str] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
@@ -448,11 +450,16 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         keep_apps = fields.pop("keepApps", [])
         popups[name] = _popups(fields.pop("popups", {}), f"{where}.popups")
+        audio_link = fields.pop("audioLink", None)
         desired = _device(fields, where, name, environ, apk)
         devices[name] = replace(
             desired,
             keep_apps=_keep_apps(keep_apps, f"{where}.keepApps", desired.unlisted),
         )
+        if audio_link is not None:
+            audio_links[name] = _string(audio_link, f"{where}.audioLink")
+            if not desired.calls:
+                raise ConfigError(f"{where}.audioLink: needs calls")
     adapters: dict[str, Adapter] = {}
     claimants: dict[tuple[str, Claim], str] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
@@ -490,6 +497,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         tuple(operators),
         popups,
         server_idle,
+        audio_links,
     )
 
 

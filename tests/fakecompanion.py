@@ -191,11 +191,13 @@ class Users:
         self.uids = {name: os.getuid() + n for n, name in enumerate(names, 1)}
         self.stranger = os.getuid() + len(names) + 1
         self.peer = self.uids[names[0]]
+        self.identified = 0
 
     def uid_of(self, user: str) -> int:
         return self.uids[user]
 
     def peer_uid(self, sock: socket.socket) -> int:
+        self.identified += 1
         return self.peer
 
     def connect_as(self, user: str) -> None:

@@ -13,10 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
-from .adapter import access
+from .adapter import access, frames
 from .adapter.access import Channel, Grants, Macro, Role, Rules, Whole
+from .adapter.frames import Frame, FrameError
 from .adapter.selector import Selector, SelectorError, parse_selector
 from .adapter.stderr import log
+from .audio import Lost, Talk
 from .audit import (
     MAX_REF,
     SCOPE,
@@ -73,6 +75,8 @@ MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 MAX_STDIN = 16384
+MAX_UNREAD = 160000
+NOT_ALLOWED = "it may no longer have the audio of a call"
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
 LOCAL_SCHEMES = frozenset(
     {"file", "content", "intent", "android-app", "javascript", "data"}
@@ -283,15 +287,17 @@ class Connection:
         self.watching = False
         self.following = False
         self.lease: Lease | None = None
+        self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
 
-    def spawn(self, work: Awaitable[None]) -> None:
+    def spawn(self, work: Awaitable[None]) -> asyncio.Task[None]:
         task = asyncio.ensure_future(work)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+        return task
 
     async def handle(self, request: Message) -> None:
         started = time.monotonic()
@@ -448,6 +454,11 @@ class Connection:
     def posted(self, session: str) -> Mapping[str, str] | None:
         _, companion = self.companion()
         return companion.posted(session)
+
+    def may(self, op: str) -> bool:
+        state = access.State(self.posted)
+        decision = access.decide(RULES, self.who(), op, {}, state)
+        return isinstance(decision, access.Allowed)
 
     def bound(self) -> str:
         if self.adapter is None:
@@ -741,6 +752,17 @@ async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
     return await companion.end_call(_named(args, "call"))
 
 
+async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.companion()
+    if connection.lease is not None or len(connection.tasks) > 1:
+        raise RequestError("call.audio needs a connection of its own")
+    opened = companion.open_audio(name, _named(args, "call"))
+    if not isinstance(opened, Talk):
+        return opened
+    connection.talk = opened
+    return {"outcome": "executed"}
+
+
 def _macro(connection: Connection, args: dict[str, Any]) -> Macro | None:
     who = connection.who()
     if not isinstance(who, access.Adapter) or not isinstance(who.screen, Grants):
@@ -989,6 +1011,7 @@ OPS: dict[object, Op] = {
     "call.subscribe": call_subscribe,
     "call.answer": call_answer,
     "call.end": call_end,
+    "call.audio": call_audio,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,
@@ -1008,6 +1031,54 @@ OPS: dict[object, Op] = {
     "audit.verify": audit_verify,
     "audit.find": audit_find,
 }
+
+
+class Wire:
+    def __init__(
+        self, writer: asyncio.StreamWriter, allowed: Callable[[], bool] = lambda: True
+    ):
+        self.writer = writer
+        self.allowed = allowed
+        self.lost: str | None = None
+
+    def send(self, frame: Frame) -> None:
+        if not self.allowed():
+            self.lost = NOT_ALLOWED
+            self.writer.close()
+        if self.writer.is_closing():
+            return
+        self.writer.write(frames.encode(frame))
+        if self.writer.transport.get_write_buffer_size() > MAX_UNREAD:
+            self.lost = f"it left more than {MAX_UNREAD} bytes of frames unread"
+            self.writer.transport.abort()
+
+    def close(self) -> None:
+        self.writer.close()
+
+
+async def carried(
+    reader: asyncio.StreamReader, wire: Wire, told: Callable[[Frame], None]
+) -> str | None:
+    try:
+        while (frame := await frames.read(reader)) is not None:
+            if not wire.allowed():
+                return NOT_ALLOWED
+            told(frame)
+    except (FrameError, Lost) as e:
+        return wire.lost or str(e)
+    except OSError:
+        pass
+    return wire.lost
+
+
+async def _talk(
+    connection: Connection, talk: Talk, reader: asyncio.StreamReader
+) -> None:
+    wire = Wire(connection.writer, partial(connection.may, "call.audio"))
+    talk.begin(wire)
+    lost = await carried(reader, wire, talk.told)
+    if lost is not None:
+        log(f"{connection.peer_name()} lost its audio connection: {lost}")
 
 
 async def _serve(
@@ -1036,7 +1107,12 @@ async def _serve(
                 )
                 connection.spawn(refused)
                 continue
-            connection.spawn(connection.handle(request))
+            handling = connection.spawn(connection.handle(request))
+            if request.get("op") == "call.audio":
+                await asyncio.wait({handling})
+                if connection.talk is not None:
+                    await _talk(connection, connection.talk, reader)
+                    return
     except (ValueError, OSError):
         pass
     finally:
@@ -1044,6 +1120,8 @@ async def _serve(
             task.cancel()
         if connection.lease is not None:
             owner.end_lease(connection.lease, "the connection closed")
+        if connection.talk is not None:
+            connection.talk.close()
         writer.close()
 
 

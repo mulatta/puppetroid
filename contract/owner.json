@@ -99,6 +99,12 @@
       "turn": "none",
       "args": { "call": { "kind": "string", "audit": "plain" } }
     },
+    "call.audio": {
+      "peers": ["calls"],
+      "claim": "calls",
+      "turn": "none",
+      "args": { "call": { "kind": "string", "audit": "plain" } }
+    },
     "lease.open": {
       "peers": ["screen", "cli"],
       "turn": "takes",

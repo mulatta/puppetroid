@@ -131,6 +131,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "call.subscribe": [{}],
     "call.answer": [{"call": "c7"}],
     "call.end": [{"call": "c7"}],
+    "call.audio": [{"call": "c7"}],
     "lease.open": [
         {"timeout": 5, "wait": 5},
         {"device": "phone", "script": "d.press('home')\n"},

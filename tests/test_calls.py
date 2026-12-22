@@ -59,6 +59,36 @@ class ParseConfig(unittest.TestCase):
         }
         self.assertTrue(parse_config(config).adapters["agent"].requires.calls)
 
+    def test_the_audio_link_names_the_user_of_its_helper(self):
+        config = {
+            "version": 1,
+            "devices": {"p": {"calls": True, "audioLink": "audio"}, "q": {}},
+        }
+        self.assertEqual(parse_config(config).audio_links, {"p": "audio"})
+
+    def test_the_audio_link_needs_calls_and_is_a_user_name(self):
+        for device in (
+            {"audioLink": "audio"},
+            {"calls": False, "audioLink": "audio"},
+            {"calls": True, "audioLink": True},
+        ):
+            with self.subTest(device=device), self.assertRaises(ConfigError):
+                self._device(device)
+
+    def test_an_adapter_does_not_require_the_audio_link(self):
+        adapter = {
+            "device": "p",
+            "user": "agent",
+            "requires": {"calls": True, "audioLink": "agent"},
+        }
+        config = {
+            "version": 1,
+            "devices": {"p": {"calls": True}},
+            "adapters": {"agent": adapter},
+        }
+        with self.assertRaises(ConfigError):
+            parse_config(config)
+
 
 class Reconcile(unittest.TestCase):
     def setUp(self):

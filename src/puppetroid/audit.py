@@ -128,6 +128,8 @@ class CallRecord:
     peer: str | None = None
     why: str | None = None
     ms: int | None = None
+    audio_in: int | None = None
+    audio_out: int | None = None
 
 
 @dataclass(frozen=True)

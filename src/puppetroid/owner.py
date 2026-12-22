@@ -288,6 +288,8 @@ class Owner:
             self.turns[name] = DeviceTurn()
             self.servers[name] = self.server(name)
         self.reverts.clear()
+        for name in self.companions.keys() - config.audio_links.keys():
+            self.companions[name].carry_audio(False)
         self.companions = {
             name: self.companions.get(name)
             or Companion(name, log, partial(self._status_changed, name), self.audit)
@@ -296,6 +298,7 @@ class Owner:
         }
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
+            companion.carry_audio(name in config.audio_links)
             companion.listened = self.devices[name].listener
             companion.feed.readers = {
                 adapter: spec.requires.notifications

@@ -48,11 +48,13 @@ def failed(reason: str) -> dict[str, str]:
 
 
 class OwnerSocket(unittest.IsolatedAsyncioTestCase):
+    config: dict[str, Any] = CONFIG
+
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
-        config.write_text(json.dumps(CONFIG))
-        self.users = Users("agent", "messenger")
+        config.write_text(json.dumps(self.config))
+        self.users = Users("agent", "messenger", "audio", "radio")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -76,6 +78,7 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         )
         owner.load()
         self.owner = owner
+        self.path = config
         self.socket = root / "owner.sock"
         server = await listen(owner, self.socket)
         self.addAsyncCleanup(server.wait_closed)

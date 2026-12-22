@@ -983,9 +983,9 @@ them exists.
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](#adapter-options), may act on it. The ops that act
 carry `claim` in the file: `notifications.reply` and `notifications.act`
-need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`
-and `call.end` need `calls`. After the check of the peers, the gate refuses
-such an op to an adapter that lacks the claim, with
+need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`,
+`call.end` and `call.audio` need `calls`. After the check of the peers, the
+gate refuses such an op to an adapter that lacks the claim, with
 `adapter '<name>' holds no claim <key>`, and nothing reaches the phone. It
 reads the claims at each request, so after a reload that moves a claim the
 next op meets the new claims. The CLI is not subject to claims.
@@ -1032,7 +1032,7 @@ joins.
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](#the-write-turn), because an action may open an app. See [An action in the write turn](#an-action-in-the-write-turn) |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
 | `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
-| `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
+| `call.subscribe`, `call.answer`, `call.end`, `call.audio` | Follows the phone's calls, answers one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants`. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
@@ -2089,13 +2089,12 @@ the console sent it. RCS messages never reach the SMS store, see
 
 An adapter sees the phone's calls, answers one, and ends one through
 [the companion](#the-companion), which holds Android's default dialer role
-while the device declares `calls`. The ops carry no audio. They need no
-lease and take no write turn, because a call does not touch the screen, so a
+while the device declares `calls`. They need no lease and take no write turn, because a call does not touch the screen, so a
 lease or a reconcile run goes on beside a call. They need `hello` with an
 adapter whose `requires` sets `calls`. Any other adapter gets the error
 `adapter '<name>' requires no calls` from each of them. Several adapters may
 follow the calls, but only the adapter that claims `calls` may call
-`call.answer` and `call.end`. Another one gets
+`call.answer`, `call.end`, and `call.audio`. Another one gets
 `adapter '<name>' holds no claim calls`, and the call does not change. No op
 places a call.
 
@@ -2104,6 +2103,7 @@ places a call.
 | `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. The calls that are on when the adapter subscribes come first, each as its current state |
 | `call.answer` | `call`: the ID from a `ringing` event | `outcome`, see below. The adapter then holds the call |
 | `call.end` | `call` | `outcome`. On a ringing call it declines the call. On an active call it hangs up |
+| `call.audio` | `call` | `outcome`: `executed`, or `failed` with a reason. After `executed` the connection carries frames, see [The audio of a call](#the-audio-of-a-call) |
 
 The events:
 
@@ -2117,7 +2117,7 @@ The events:
 | --- | --- |
 | `call` | An ID that the companion gives the call when Android hands it over. It holds no number, and a later call never has it again |
 | `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
-| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
+| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when the companion ended an answered call after its link to the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
 
 Every adapter of the device that requires `calls` gets the events. One
 connection holds one call subscription, beside its other subscriptions. An
@@ -2181,6 +2181,68 @@ kind, two bytes of length in network order, and the payload:
 `puppetroid.adapter.frames` holds the codec. A frame that breaks this table
 ends the connection that carried it, and the error names no byte of its
 payload.
+
+The audio link is whatever carries the audio between the phone and the
+owner. The owner holds it and speaks the same frames with it: `start` when it
+begins to carry audio, `audio` both ways, and `stop` when it carries none any
+more. Without the device option `audioLink` there is no audio link, a call
+keeps the rules of [Call ops](#call-ops), and `call.audio` answers
+`no_audio_link`.
+
+An adapter that answered a call opens a second connection to the socket, says
+`hello`, and sends `call.audio`. After the answer `executed` that connection
+carries frames and no JSON lines. A connection that holds a lease, a
+subscription, or a request without an answer gets an error instead. The first
+frame is `start`, and it comes with the first audio of the active call.
+`audio` then goes both ways. The adapter may send `mark` and `clear`:
+
+- The owner sends a `mark` back when the audio before it has left for the
+  audio link. A mark with no audio before it comes back at once.
+- `clear` drops the audio that has not left, and sends back each mark in it.
+
+| `reason` | What happened |
+| --- | --- |
+| `unknown_call` | The owner knows no call of that ID |
+| `not_holder` | Another adapter answered the call, or nobody did through the owner |
+| `busy` | The call has an audio connection already |
+| `no_audio_link` | The device has no audio link, the link is not connected, or the call has lost its audio |
+
+The audio link is the clock. For each chunk that it brings, the owner sends one
+of the same size back, with silence where the adapter gave nothing, so the
+owner keeps no timer for audio. The owner is the only place that holds audio
+that has not left.
+
+An adapter loses its audio connection when it does one of these things. The
+log names the reason, and the call goes on:
+
+- It sends more than 60 seconds of audio that has not left, or more than 1000
+  marks. No audio is dropped in silence.
+- It leaves more than 160000 bytes of frames unread in the owner. That is 5
+  seconds at 16 kHz, beside what the kernel holds.
+- It sends a frame before `start`, or one that is not `audio`, `mark` or
+  `clear`.
+- It no longer holds the claim `calls`, after a reload. The owner asks
+  [the gate](#the-socket) at each frame in both directions.
+
+An adapter that closes the connection drops its audio that has not left, so it
+waits for a `mark` first. It may open another connection to the call.
+
+The audio of a call is in one of three states, which
+[`audio.py`](../src/puppetroid/audio.py) holds:
+
+| State | Meaning | Left when |
+| --- | --- | --- |
+| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, or 10 seconds after the call became active |
+| Carrying | Audio goes both ways | The link drops, or the call ends |
+| Ended | The call ended, or lost its audio for good | Never |
+
+A link drops when it sends `stop` or closes. The owner then closes the audio
+connection and ends the call through the companion, as `call.end` does. It does
+so only for a call that an adapter holds, so a call that a person answered on
+the phone goes on. A call gets one `end`: a `call.end` of the adapter and the
+owner's own end share it while the first one runs and once it was `executed`.
+When the companion's link closed before the end was answered, the next link
+that still lists the call gets the end again.
 
 `audio` of `puppetroid.adapter.calls` takes a connection that said `hello`,
 opens a second one, and returns a `CallAudio`, or `Failed` with the reason.
@@ -2846,7 +2908,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
-| `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended. See below |
+| `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
 | `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
@@ -2904,7 +2966,7 @@ The fields of an `op` record:
 The fields of a `call` record:
 
 ```json
-{"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200}
+{"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200,"audio_in":2947200,"audio_out":2947200}
 ```
 
 - `call` is the ID that the [call ops](#call-ops) use.
@@ -2919,8 +2981,15 @@ The fields of a `call` record:
   [the call ops](#call-ops) says it.
 - `ms` is the time from the moment the call became active to its end, as the
   companion measured it. A call that never became active has none.
-- `call.answer` and `call.end` are ops, so each also leaves an `op` record,
-  whose `args` hold the `call` in plain.
+- `audio_in` counts the bytes of audio that came from the phone while an
+  adapter held the active call, and `audio_out` the bytes that went to it. The
+  owner sends silence where the adapter gave nothing, and counts it, so the
+  two are equal. Bytes that came while no adapter had the audio open count
+  too. A call on a device without an audio link has neither, and so has a
+  call that no adapter held while it was active. No record and no log line
+  holds audio.
+- `call.answer`, `call.end` and `call.audio` are ops, so each also leaves an
+  `op` record, whose `args` hold the `call` in plain.
 
 The fields of an `adb` record:
 
@@ -3056,7 +3125,7 @@ inside a lease, or acts on a channel:
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes inside a lease | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
-| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end`, `call.audio` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The

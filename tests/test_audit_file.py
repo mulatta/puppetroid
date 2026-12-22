@@ -65,6 +65,7 @@ REFUSED = {
     "sms.send",
     "call.answer",
     "call.end",
+    "call.audio",
 }
 
 
