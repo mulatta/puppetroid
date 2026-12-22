@@ -359,10 +359,10 @@ messages to it.
   alias.
 
 The rules live in the store and not in the host's configuration. A chat's ID can
-be a phone number, a configuration can be public, and an ID is known only after
-the first message. A chat also closes at once and not at the next deploy.
+be a phone number, a configuration can be public, and for most apps an ID is known
+only after the first message. A chat also closes at once and not at the next deploy.
 
-A sender is known by the key alone, and a key counts for one chat. A person whose
+A message without a sender key is never served in a restricted chat. A sender is known by the key alone, and a key counts for one chat. A person whose
 key changes no longer reaches the clients of a restricted chat, and nothing
 reports it. `chats senders` then shows a new line with the state `denied`.
 

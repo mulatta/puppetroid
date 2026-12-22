@@ -60,8 +60,12 @@ measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
 | Item | State |
 | --- | --- |
 | Measure on the real phone: `sms.read` of 1,000 rows, and the first read of the whole SMS store | Can run now. The 1,000 rows should take less than 2 seconds |
+| Measure on the real phone: horizontal swipes, and the changes of a screen over MCP | Can run now |
+| The stream with 3 readers | It took 1.50 and 1.79 times as long as before several clients could read one chat, and the limit was 1.5. It was merged with that known. Speed it up when a third reader comes |
+| Notification latency and reply time with the audit and the claims, and the time until a new SMS row reaches the stream | Never measured. The limits were 10 % and 10 ms more than without, and 2 seconds |
+| Back up the message stores | No store has a backup, and root on the host reads them in clear |
 | Find why the `calls` and `companion` checks fail now and then | One cause in `companion`, an ID that the check used twice for an MMS, is fixed. The cause in `calls` is not known |
-| Narrow root on the phone's host to the one key that deploys | A change of the host's configuration. The operators' role covers the everyday tasks, so no person needs sudo for them. A mistake locks the operator out, so a login at the console comes first |
+| Narrow root on the phone's host | A change of the host's configuration. Only the operator's hardware-backed key logs in as root, and no key of a host that runs agents does. The operator chose no touch for that key when it deploys, and accepted the risk. The operator's account leaves `wheel` and joins `puppetroid.operators` and `systemd-journal`, which cover the everyday tasks. A mistake locks the operator out, so a login at the console comes first |
 | Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](boundary.md#the-phone-acts-without-the-host) |
 | Whether a host turns on the MCP adapter for the screen | Open |
 | Handoff, remote view, `device.info` | Designed and [not built](design.md#not-built-yet). How an operator attaches to a session is to be [discussed again](control-plan.md#open) |
