@@ -13,6 +13,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import MappingProxyType
+from typing import BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from puppetroid.adapter.chat.channel import Adapter
@@ -22,6 +23,7 @@ from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
     Access,
+    AllowedChat,
     Arrived,
     Client,
     Cursor,
@@ -71,6 +73,44 @@ class Api:
     keepalive_s: float = 15.0
     lifetime_ms: int = LIFETIME_S * 1000
     now_ms: Callable[[], int] = clock_ms
+
+    def chat(self, chat: AllowedChat) -> Body:
+        return {
+            "chat_id": chat.chat_id,
+            "alias": chat.alias,
+            "name": chat.name,
+            "chat_kind": kind(chat.is_group),
+            "can_reply": chat.can_reply,
+            "restricted": chat.restricted,
+            "last_message_ms": chat.last_message_ms,
+        }
+
+    def message(self, stored: StoredMessage) -> Body:
+        return message(self.app, stored)
+
+    def item(self, found: Item) -> Body:
+        return {
+            "id": found.id,
+            "chat_id": found.chat_id,
+            "client_key": found.client_key,
+            "state": found.state.value,
+            "reason": found.reason,
+        }
+
+    def announce(self, queued: Item) -> None:
+        self.feed.publish(queued.seq)
+        self.wake.set()
+
+    def open_file(
+        self, store: Store, client: str, file_id: int
+    ) -> tuple[Kept, BinaryIO] | None:
+        kept = store.served_file(client, file_id)
+        if kept is None:
+            return None
+        try:
+            return kept, self.files.open(kept.sha256)
+        except FileNotFoundError:
+            return None
 
 
 class Refusal(Exception):
@@ -254,10 +294,16 @@ def _events_after(
     )
     events = sorted(
         [
-            (stored.seq, _sse("message", stored.seq, message(api.app, stored)))
+            (stored.seq, _sse("message", stored.seq, api.message(stored)))
             for stored in messages
         ]
-        + [(changed.seq, _item_event(changed)) for changed in items]
+        + [
+            (
+                changed.seq,
+                _sse("item", changed.seq, {"seq": changed.seq} | api.item(changed)),
+            )
+            for changed in items
+        ]
     )
     return [event for event in events if complete_to is None or event[0] <= complete_to]
 
@@ -283,7 +329,7 @@ def find_messages(handler: Handler) -> None:
     handler.send_json(
         HTTPStatus.OK,
         {
-            "messages": [message(handler.api.app, found) for found in page.messages],
+            "messages": [handler.api.message(found) for found in page.messages],
             "next": following,
         },
         {
@@ -324,26 +370,22 @@ def queue_item(handler: Handler) -> None:
         raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
     if isinstance(queued, ReusedKey):
         raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
-    api.feed.publish(queued.seq)
-    api.wake.set()
-    handler.send_json(HTTPStatus.ACCEPTED, _item(queued))
+    api.announce(queued)
+    handler.send_json(HTTPStatus.ACCEPTED, api.item(queued))
 
 
 def show_item(handler: Handler, item_id: str) -> None:
     found = item(handler.store, handler.client, int(item_id), handler.api.now_ms())
     if found is None:
         raise NOT_FOUND
-    handler.send_json(HTTPStatus.OK, _item(found))
+    handler.send_json(HTTPStatus.OK, handler.api.item(found))
 
 
 def send_file(handler: Handler, file_id: str) -> None:
-    kept = handler.store.served_file(handler.client, int(file_id))
-    if kept is None:
+    opened = handler.api.open_file(handler.store, handler.client, int(file_id))
+    if opened is None:
         raise NOT_FOUND
-    try:
-        file = handler.api.files.open(kept.sha256)
-    except FileNotFoundError:
-        raise NOT_FOUND from None
+    kept, file = opened
     with file:
         handler.send_response(HTTPStatus.OK)
         handler.send_header("Content-Type", kept.mime)
@@ -357,19 +399,10 @@ def send_file(handler: Handler, file_id: str) -> None:
 
 
 def list_chats(handler: Handler) -> None:
-    chats: list[Body] = [
-        {
-            "chat_id": chat.chat_id,
-            "alias": chat.alias,
-            "name": chat.name,
-            "chat_kind": kind(chat.is_group),
-            "can_reply": chat.can_reply,
-            "restricted": chat.restricted,
-            "last_message_ms": chat.last_message_ms,
-        }
-        for chat in handler.store.allowed_chats(handler.client)
-    ]
-    handler.send_json(HTTPStatus.OK, {"chats": chats})
+    allowed = handler.store.allowed_chats(handler.client)
+    handler.send_json(
+        HTTPStatus.OK, {"chats": [handler.api.chat(chat) for chat in allowed]}
+    )
 
 
 def show_chat(handler: Handler, named: str) -> None:
@@ -496,16 +529,6 @@ def _by_reason[Reason: Enum](counted: Mapping[Reason, int]) -> dict[str, int]:
     }
 
 
-def _item(found: Item) -> Body:
-    return {
-        "id": found.id,
-        "chat_id": found.chat_id,
-        "client_key": found.client_key,
-        "state": found.state.value,
-        "reason": found.reason,
-    }
-
-
 def _file(stored: StoredFile) -> Body:
     file = stored.file
     body: Body = {
@@ -535,10 +558,6 @@ def message(app: Adapter, stored: StoredMessage) -> Body:
         "time_ms": said.time_ms,
         "files": [_file(file) for file in stored.files],
     }
-
-
-def _item_event(changed: Item) -> bytes:
-    return _sse("item", changed.seq, {"seq": changed.seq} | _item(changed))
 
 
 def _sse(kind: str, seq: int, data: Body) -> bytes:
