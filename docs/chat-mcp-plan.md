@@ -95,26 +95,35 @@ Files each task may touch:
 
 ## M1: readers and one answering client
 
-- [ ] Builds: the store keeps the readers of a chat, each with the message from
+- [x] Builds: the store keeps the readers of a chat, each with the message from
       which it reads, and at most one of them as the client that answers. The
       schema makes an answering client that is no reader impossible.
-- [ ] Builds: a store upgrade. The client of a chat today becomes its reader and
+- [x] Builds: a store upgrade. The client of a chat today becomes its reader and
       its answering client, and reads from the same message on.
-- [ ] Builds: `send` of a client in Nix. A client without it is refused by
+- [x] Builds: `send` of a client in Nix. A client without it is refused by
       `--client` and by `POST /v1/outbox`.
-- [ ] Builds: `chats allow` with `--client`, `--reader` and `--alias`.
+- [x] Builds: `chats allow` with `--client`, `--reader` and `--alias`.
       `chats client` goes away. `chats list` shows the readers and who answers.
-- [ ] Builds: `chats export` prints the allowlist, the aliases and the clients as
+      `chats deny --client` takes one client off a chat, which no command above
+      did.
+- [x] Builds: `chats export` prints the allowlist, the aliases and the clients as
       JSON, and `chats import` reads it. The documentation says that the file is
       private.
-- [ ] Unit: two readers get the same message, and only one can answer. A client
+- [x] Unit: two readers get the same message, and only one can answer. A client
       that loses a chat gets no later message of it, and its queued items fail.
-- [ ] Unit: an upgrade of the present store, and an export that is imported into
+- [x] Unit: an upgrade of the present store, and an export that is imported into
       an empty one.
-- [ ] Live, in the VM: two clients stream one chat, and the reader's send gets
+- [x] Live, in the VM: two clients stream one chat, and the reader's send gets
       `chat_not_allowed`.
 - [ ] Performance: `/v1/messages` and the stream with 3 readers. Measure trunk
-      with one client first. Fail above 1.5 times trunk.
+      with one client first. Fail above 1.5 times trunk. `/v1/messages` passes:
+      at most 1.11 times trunk in 16 lookups, on stores of 5,000 and 100,000
+      messages, the median of 7 runs each. The stream does not pass: with 3
+      readers a message took 0.35 ms where trunk took 0.23 ms for one client, 1.50
+      times, with a message every 5 ms, and 0.46 ms for 0.26 ms, 1.79 times, with
+      one every 20 ms. With one client, M1 took 0.94 and 1.02 times trunk. Trunk
+      with 3 clients that each have chats of their own took 1.35 and 1.67 times
+      what it took for one, because the open streams share one Python process.
 
 ## M2: the protocol apart from the tools
 
