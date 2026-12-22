@@ -628,6 +628,7 @@ in
 {
   imports = [
     ./access-point.nix
+    ./adapter-cli.nix
     ./chat.nix
     ./mcp.nix
   ];

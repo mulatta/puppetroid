@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   utils,
   ...
 }:
@@ -12,34 +11,7 @@ let
 
   program = name: a: lib.getExe' a.package "puppetroid-${name}";
 
-  cliSocket = name: "/run/puppetroid-${name}/cli.sock";
-
-  sandbox = import ./sandbox.nix;
-
-  cli =
-    name: a:
-    pkgs.writeShellApplication {
-      name = "puppetroid-${name}";
-      runtimeInputs = [
-        pkgs.coreutils
-        pkgs.util-linux
-      ];
-      text = ''
-        if [ "$(id -un)" = ${a.user} ]; then
-          exec ${program name a} "$@"
-        fi
-        if [ "$(id -u)" != 0 ]; then
-          case " $(id -nG) " in
-            *" puppetroid-operators "*)
-              exec ${lib.getExe cfg.package} adapter-cli call ${cliSocket name} -- "$@"
-              ;;
-          esac
-          echo "puppetroid-${name}: run this as root, as ${a.user}, or as one of puppetroid.operators" >&2
-          exit 1
-        fi
-        exec setpriv --reuid ${a.user} --regid ${a.user} --init-groups -- ${program name a} "$@"
-      '';
-    };
+  checkClients = import ./clients.nix { inherit lib; };
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -158,147 +130,58 @@ in
           in
           [
             {
-              assertion = a.package != null;
-              message = "${at}.package: a chat adapter runs puppetroid-${name} from its package.";
-            }
-            {
               assertion = a.chat.maxFileBytes <= a.chat.maxTotalBytes;
               message = "${at}.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start.";
             }
-            {
-              assertion = a.chat.clients != { };
-              message = "${at}.chat.clients is empty, so the adapter would not start.";
-            }
-            {
-              assertion = lib.all (client: builtins.match "[a-z][a-z0-9-]{0,31}" client != null) (
-                lib.attrNames a.chat.clients
-              );
-              message = "A name in ${at}.chat.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens.";
-            }
-            {
-              assertion = lib.allUnique (lib.mapAttrsToList (_: c: c.tokenHash) a.chat.clients);
-              message = "Two clients in ${at}.chat.clients have the same tokenHash, so a token would not name one client.";
-            }
           ]
+          ++ checkClients "${at}.chat" a.chat.clients
         ) adapters
       );
 
-      users.users = lib.mapAttrs' (
-        _: a:
-        lib.nameValuePair a.user {
-          isSystemUser = true;
-          group = a.user;
+      systemd.services = lib.mapAttrs' (
+        name: a:
+        lib.nameValuePair "puppetroid-${name}" {
+          description = "puppetroid ${name} adapter";
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "puppetroid.service" ];
+          after = [
+            "puppetroid.service"
+            "network.target"
+          ];
+          serviceConfig = {
+            ExecStart = utils.escapeSystemdExecArgs (
+              [
+                (program name a)
+                "serve"
+                "--listen"
+                a.chat.listen
+              ]
+              ++ lib.concatLists (
+                lib.mapAttrsToList (client: c: [
+                  (if c.send then "--client" else "--reader")
+                  "${client}=${c.tokenHash}"
+                ]) a.chat.clients
+              )
+              ++ [
+                "--reply-lifetime"
+                (toString a.chat.replyLifetime)
+                "--max-file-bytes"
+                (toString a.chat.maxFileBytes)
+                "--max-total-bytes"
+                (toString a.chat.maxTotalBytes)
+              ]
+            );
+            User = a.user;
+            Group = a.user;
+            StateDirectory = "puppetroid-${name}";
+            StateDirectoryMode = "0700";
+            UMask = "0077";
+            Restart = "on-failure";
+            RestartSec = 5;
+          }
+          // import ./sandbox.nix;
         }
       ) adapters;
-      users.groups = lib.mapAttrs' (_: a: lib.nameValuePair a.user { }) adapters;
-
-      environment.systemPackages = lib.mapAttrsToList cli adapters;
-
-      systemd.services =
-        lib.mapAttrs' (
-          name: a:
-          lib.nameValuePair "puppetroid-${name}" {
-            description = "puppetroid ${name} adapter";
-            wantedBy = [ "multi-user.target" ];
-            requires = [ "puppetroid.service" ];
-            after = [
-              "puppetroid.service"
-              "network.target"
-            ];
-            serviceConfig = {
-              ExecStart = utils.escapeSystemdExecArgs (
-                [
-                  (program name a)
-                  "serve"
-                  "--listen"
-                  a.chat.listen
-                ]
-                ++ lib.concatLists (
-                  lib.mapAttrsToList (client: c: [
-                    (if c.send then "--client" else "--reader")
-                    "${client}=${c.tokenHash}"
-                  ]) a.chat.clients
-                )
-                ++ [
-                  "--reply-lifetime"
-                  (toString a.chat.replyLifetime)
-                  "--max-file-bytes"
-                  (toString a.chat.maxFileBytes)
-                  "--max-total-bytes"
-                  (toString a.chat.maxTotalBytes)
-                ]
-              );
-              User = a.user;
-              Group = a.user;
-              StateDirectory = "puppetroid-${name}";
-              StateDirectoryMode = "0700";
-              UMask = "0077";
-              Restart = "on-failure";
-              RestartSec = 5;
-            }
-            // sandbox;
-          }
-        ) adapters
-        // lib.optionalAttrs (cfg.operators != [ ]) (
-          lib.mapAttrs' (
-            name: a:
-            lib.nameValuePair "puppetroid-${name}-cli@" {
-              description = "puppetroid ${name} CLI for an operator";
-              serviceConfig = {
-                ExecStart = utils.escapeSystemdExecArgs [
-                  (lib.getExe cfg.package)
-                  "adapter-cli"
-                  "serve"
-                  (program name a)
-                ];
-                StandardInput = "socket";
-                StandardOutput = "socket";
-                StandardError = "journal";
-                SyslogIdentifier = "puppetroid-${name}-cli";
-                User = a.user;
-                Group = a.user;
-                StateDirectory = "puppetroid-${name}";
-                StateDirectoryMode = "0700";
-                UMask = "0077";
-              }
-              // sandbox;
-            }
-          ) adapters
-        );
-
-      security.polkit =
-        let
-          units = lib.mapAttrsToList (name: _: "puppetroid-${name}.service") adapters;
-        in
-        lib.mkIf (cfg.operators != [ ]) {
-          enable = true;
-          extraConfig = ''
-            polkit.addRule(function (action, subject) {
-              if (action.id == "org.freedesktop.systemd1.manage-units" &&
-                  subject.isInGroup("puppetroid-operators") &&
-                  ${builtins.toJSON units}.indexOf(action.lookup("unit")) >= 0 &&
-                  ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
-                return polkit.Result.YES;
-              }
-            });
-          '';
-        };
-
-      systemd.sockets = lib.mkIf (cfg.operators != [ ]) (
-        lib.mapAttrs' (
-          name: _:
-          lib.nameValuePair "puppetroid-${name}-cli" {
-            description = "puppetroid ${name} CLI socket for operators";
-            wantedBy = [ "sockets.target" ];
-            socketConfig = {
-              ListenStream = cliSocket name;
-              Accept = true;
-              SocketGroup = "puppetroid-operators";
-              SocketMode = "0660";
-            };
-          }
-        ) adapters
-      );
     })
   ];
 }

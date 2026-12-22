@@ -8,6 +8,7 @@ let
   inherit (lib) mkOption types;
   cfg = config.puppetroid;
   adapters = lib.filterAttrs (_: a: a.screenMcp.enable) cfg.adapters;
+  checkClients = import ./clients.nix { inherit lib; };
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -71,24 +72,11 @@ in
         in
         [
           {
-            assertion = a.screenMcp.clients != { };
-            message = "${at}.screenMcp.clients is empty, so the adapter would not start.";
-          }
-          {
-            assertion = lib.all (client: builtins.match "[a-z][a-z0-9-]{0,31}" client != null) (
-              lib.attrNames a.screenMcp.clients
-            );
-            message = "A name in ${at}.screenMcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens.";
-          }
-          {
-            assertion = lib.allUnique (lib.mapAttrsToList (_: c: c.tokenHash) a.screenMcp.clients);
-            message = "Two clients in ${at}.screenMcp.clients have the same tokenHash, so a token would not name one client.";
-          }
-          {
             assertion = !a.chat.enable;
             message = "${at}: screenMcp and chat each run the service puppetroid-${name}, so enable one of them.";
           }
         ]
+        ++ checkClients "${at}.screenMcp" a.screenMcp.clients
       ) adapters
     );
 
