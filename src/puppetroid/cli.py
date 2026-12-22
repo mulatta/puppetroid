@@ -19,7 +19,13 @@ from typing import IO, Any
 from . import adapter
 from .adapter import COMMAND_FD
 from .adb import Adb, connect
-from .config import ConfigError, only_device, parse_config
+from .config import (
+    ConfigError,
+    only_device,
+    parse_config,
+    parse_rights,
+    rights_json,
+)
 from .hosts import Host, hosts_path, load_hosts, over_ssh
 from .mcp import read_token_hash
 from .mcp import serve as serve_mcp
@@ -173,6 +179,36 @@ def _apply(args: argparse.Namespace) -> int:
         if not findings:
             print(f"{device}: converged")
     return DIFFERS if findings else NO_DIFF
+
+
+def _rights(given: dict[str, Any]) -> list[str]:
+    macros = [
+        line
+        for name, grant in sorted(given["grants"].items())
+        for line in (
+            f"macro {name} works in {grant['app']}",
+            *(f"macro {name} taps {node}" for node in grant["tap"]),
+            *(f"macro {name} fills {node}" for node in grant["text"]),
+        )
+    ]
+    return [
+        *(["the whole screen"] if given["screen"] else []),
+        *(f"reads {channel}" for channel in given["reads"]),
+        *(f"acts on {claim}" for claim in given["claims"]),
+        *macros,
+    ] or ["no rights"]
+
+
+def _access(args: argparse.Namespace) -> int:
+    if args.config is None:
+        adapters = _ask(args, "access.list")["adapters"]
+    else:
+        declared = parse_rights(json.loads(args.config.read_text()))
+        adapters = {name: rights_json(adapter) for name, adapter in declared.items()}
+    for name, given in sorted(adapters.items()):
+        for right in _rights(given):
+            print(f"{name} on {given['device']}: {right}")
+    return NO_DIFF
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -536,6 +572,20 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         help="also print the runtime permissions of this package; repeat it"
         " for more packages",
     )
+    access = command(
+        "access",
+        "print what each adapter may do, one right on each line",
+        epilog="Compare the lines before a deploy with the lines of --config to"
+        " see what an update of an adapter asks for.",
+    )
+    access.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
+    access.add_argument(
+        "--config",
+        type=Path,
+        help="read this config.json here, such as one that is not deployed yet,"
+        " and ask no owner",
+    )
+    access.set_defaults(run=_access, device=None)
     serve_parser = command("serve", "run the owner; its systemd unit starts it")
     serve_parser.add_argument("--config", help=config_help)
     serve_parser.add_argument(
@@ -701,6 +751,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             f"{args.command}: --config goes with --direct; the owner reads its own"
         )
+    if args.run is _access and args.config:
+        if name is not None:
+            parser.error("access: --config reads a file here, so it takes no --host")
+        args.here = True
     try:
         given = None
         if args.run is _shell:

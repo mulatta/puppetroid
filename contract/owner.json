@@ -242,6 +242,7 @@
         "stdin": { "kind": "string", "audit": "plain" }
       }
     },
+    "access.list": { "peers": ["cli"], "turn": "none", "args": {} },
     "audit.verify": { "peers": ["cli"], "turn": "none", "args": {} },
     "audit.find": {
       "peers": ["cli"],

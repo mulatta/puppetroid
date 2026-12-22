@@ -197,6 +197,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "device.shell": [{"device": "phone", "argv": ["sh"], "stdin": "getprop\n"}],
     "audit.verify": [{}],
     "audit.find": [{"value": NUMBER}],
+    "access.list": [{}],
 }
 OTHER_KIND: dict[str, Any] = {
     "string": 5,

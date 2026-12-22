@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, NewType
 
 from . import credential
-from .adapter.access import Grants, Screen, Whole
+from .adapter.access import Grants, Screen, Whole, resource_id
 from .adapter.request import DAY, LEASE_TIMEOUT
 from .adapter.rights import PACKAGE, ConfigError
 from .adapter.rights import fields as _fields
@@ -50,6 +50,7 @@ APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\
 CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
 CLI_LEASE_TIMEOUT = 600
 MEBIBYTE = 1 << 20
+READS = ("notifications", "sms", "calls", "screen")
 
 
 Claim = NewType("Claim", str)
@@ -454,6 +455,54 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         server_idle,
         audio_links,
     )
+
+
+def _rights_only(adapter: Any, where: str) -> dict[str, Any]:
+    fields = _object(adapter, where)
+    requires = _object(fields.get("requires", {}), f"{where}.requires")
+    return fields | {"requires": {k: v for k, v in requires.items() if k in READS}}
+
+
+def parse_rights(value: Any) -> dict[str, Adapter]:
+    top = _object(value, "config")
+    devices = _object(top.get("devices", {}), "devices")
+    adapters = _object(top.get("adapters", {}), "adapters")
+    stripped = {
+        "version": top.get("version"),
+        "devices": {name: {} for name in devices},
+        "adapters": {
+            name: _rights_only(adapter, f"adapters.{name}")
+            for name, adapter in adapters.items()
+        },
+    }
+    return parse_config(stripped).adapters
+
+
+def rights_json(adapter: Adapter) -> dict[str, Any]:
+    requires, screen = adapter.requires, adapter.screen
+    channels = {"calls": requires.calls, "sms": requires.sms}
+    macros = screen.macros if isinstance(screen, Grants) else {}
+    return {
+        "device": adapter.device,
+        "reads": [
+            *(name for name, read in channels.items() if read),
+            *(f"notifications/{app}" for app in sorted(requires.notifications)),
+        ],
+        "claims": sorted(adapter.claims),
+        "screen": isinstance(screen, Whole),
+        "grants": {
+            name: {
+                "app": grant.app,
+                "tap": _short(grant.tap, grant.app),
+                "text": _short(grant.text, grant.app),
+            }
+            for name, grant in macros.items()
+        },
+    }
+
+
+def _short(ids: Iterable[str], app: str) -> list[str]:
+    return sorted(name.removeprefix(resource_id(app, "")) for name in ids)
 
 
 def only_device(names: Iterable[str]) -> str:

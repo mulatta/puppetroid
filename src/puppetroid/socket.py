@@ -60,7 +60,7 @@ from .companion import (
     Unanswered,
     encode,
 )
-from .config import ConfigError, only_device
+from .config import ConfigError, only_device, rights_json
 from .contract import OWNER, RULES
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
@@ -848,6 +848,11 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
     return await connection.owner.run_shell(device, argv, _typed(args, "stdin"))
 
 
+async def access_list(connection: Connection, args: dict[str, Any]) -> Message:
+    adapters = connection.owner.adapters.items()
+    return {"adapters": {name: rights_json(adapter) for name, adapter in adapters}}
+
+
 async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
     verdict = await asyncio.to_thread(connection.owner.audit.verify)
     return {"intact": isinstance(verdict, Intact)} | asdict(verdict)
@@ -897,6 +902,7 @@ OPS: dict[object, Op] = {
     "device.plan": device_plan,
     "device.reconcile": device_reconcile,
     "device.shell": device_shell,
+    "access.list": access_list,
     "audit.verify": audit_verify,
     "audit.find": audit_find,
 }

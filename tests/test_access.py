@@ -97,6 +97,7 @@ GROUPS = {
         "device.shell",
         "audit.verify",
         "audit.find",
+        "access.list",
     ),
 }
 

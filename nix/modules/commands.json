@@ -1,1 +1,1 @@
-["adapter-cli", "adapter-mcp", "apply", "audit", "observe", "plan", "run", "serve", "shell"]
+["access", "adapter-cli", "adapter-mcp", "apply", "audit", "observe", "plan", "run", "serve", "shell"]
