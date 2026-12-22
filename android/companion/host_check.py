@@ -989,6 +989,11 @@ def main() -> None:
     result = peer.run("k2", type="answer", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
 
+    print("a decline of a call that was answered ends nothing")
+    result = peer.run("k3d", type="end", call=call, decline=True)
+    assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
+    assert call_state() == OFF_HOOK, call_state()
+
     print("an end ends the call, and a second end ends nothing")
     result = peer.run("k3", type="end", call=call)
     assert result == {"type": "result", "id": "k3", "outcome": "executed"}, result
@@ -999,13 +1004,14 @@ def main() -> None:
     result = peer.run("k4", type="end", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "unknown call"), result
 
-    print("an end declines a call that rings")
-    call = ring(peer)
-    result = peer.run("k5", type="end", call=call)
-    assert result["outcome"] == "executed", result
-    ended = peer.until(call_line("ended"))
-    assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None), ended
-    wait_for_call_state(IDLE)
+    print("an end declines a call that rings, also one that does not say so")
+    for id, said in (("k5", {"decline": True}), ("k5b", {})):
+        call = ring(peer)
+        result = peer.run(id, type="end", call=call, **said)
+        assert result["outcome"] == "executed", result
+        ended = peer.until(call_line("ended"))
+        assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None)
+        wait_for_call_state(IDLE)
 
     print("a call that the other party gives up ends as remote")
     call = ring(peer)

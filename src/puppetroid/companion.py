@@ -140,11 +140,12 @@ def _field[T](message: Message, name: str, kind: type[T]) -> T:
 class Ending:
     link: Up
     by: Ender
+    declines: bool
     result: asyncio.Task[Outcome]
     asked: float = field(default_factory=monotonic)
 
-    def stands(self, link: Up) -> bool:
-        if self.link is not link:
+    def stands(self, link: Up, declines: bool) -> bool:
+        if self.link is not link or (self.declines and not declines):
             return False
         if not self.result.done():
             return True
@@ -838,9 +839,10 @@ class Companion:
             return NOT_CONNECTED
         if call is None:
             return UNKNOWN_CALL
-        request = {"type": "end", "call": id}
-        if call.ending is None or not call.ending.stands(link):
-            call.ending = Ending(link, by, self._spawn(_result(link, request)))
+        declines = call.state != "active" and call.holder is None and not call.answered
+        if call.ending is None or not call.ending.stands(link, declines):
+            asking = self._spawn(_end(link, id, declines, call.ending))
+            call.ending = Ending(link, by, declines, asking)
         return await asyncio.shield(call.ending.result)
 
     def follow(self, adapter: str) -> asyncio.Queue[Message]:
@@ -938,6 +940,17 @@ async def _stated(reader: asyncio.StreamReader) -> dict[str, str]:
         if message.get("last") is True:
             return keys
     raise LinkError("closed before the last of its keys")
+
+
+async def _end(link: Up, id: str, declines: bool, earlier: Ending | None) -> Outcome:
+    request = {"type": "end", "call": id}
+    if declines:
+        outcome = await _result(link, request | {"decline": True})
+        return NOT_HOLDER if outcome.get("detail") == "not ringing" else outcome
+    declining = earlier is not None and earlier.declines and not earlier.result.done()
+    if declining and await earlier.result == EXECUTED:
+        return EXECUTED
+    return await _result(link, request)
 
 
 async def _result(link: Up, request: Message) -> Outcome:

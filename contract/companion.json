@@ -34,6 +34,7 @@
     { "type": "send", "id": "t1", "address": "5550100", "text": "hi" },
     { "type": "answer", "id": "k1", "call": "c1" },
     { "type": "end", "id": "k2", "call": "c1" },
+    { "type": "end", "id": "k3", "call": "c1", "decline": true },
     { "type": "ping" }
   ],
   "companion": [

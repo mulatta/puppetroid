@@ -335,7 +335,54 @@ class End(OwnerSocket):
         agent = await self.adapter()
         phone = await self.up()
         phone.call("c7", "ringing", NUMBER)
-        self.assertEqual(await self.end(agent, phone, "c7"), EXECUTED)
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        request = await self.asked(phone, "end", "c7")
+        self.assertIs(request["decline"], True)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
+
+    async def declining(self) -> tuple[Adapter, Phone, asyncio.Task[Any], str]:
+        agent = await self.subscribed()
+        phone = await self.up()
+        phone.call("c7", "ringing", NUMBER)
+        await agent.event()
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        request = await self.asked(phone, "end", "c7")
+        return agent, phone, ending, request["id"]
+
+    async def test_a_decline_that_came_after_a_person_picked_up_ends_nothing(self):
+        _, phone, ending, id = await self.declining()
+        phone.call("c7", "active", NUMBER)
+        phone.send(type="result", id=id, outcome="failed", reason="not ringing")
+        self.assertEqual(await ending, failed("not_holder"))
+        await self.quiet(phone)
+
+    async def test_an_end_after_a_decline_that_came_too_late_hangs_up(self):
+        agent, phone, declining, id = await self.declining()
+        answering = asyncio.create_task(agent.call("call.answer", call="c7"))
+        request = await self.asked(phone, "answer", "c7")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await answering, EXECUTED)
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        await self.quiet(phone)
+        phone.send(type="result", id=id, outcome="failed", reason="not ringing")
+        await declining
+        request = await self.asked(phone, "end", "c7")
+        self.assertNotIn("decline", request)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
+
+    async def test_an_end_after_a_decline_that_ran_ends_nothing_else(self):
+        agent, phone, declining, id = await self.declining()
+        answering = asyncio.create_task(agent.call("call.answer", call="c7"))
+        request = await self.asked(phone, "answer", "c7")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await answering, EXECUTED)
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        await self.quiet(phone)
+        phone.send(type="result", id=id, outcome="executed")
+        self.assertEqual([await declining, await ending], [EXECUTED, EXECUTED])
+        await self.quiet(phone)
 
     async def test_an_end_spares_a_call_that_a_person_answered(self):
         agent = await self.subscribed()

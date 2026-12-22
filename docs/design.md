@@ -2204,6 +2204,11 @@ answer's result, it gets `not_connected` until the next link says who answered.
 A companion with a versionCode below 14 does not say it, so an owner that
 started during a call then ends that call when an adapter asks.
 
+A person may also pick up while an `end` that means to decline is on its way. The
+owner says in its request that it declines, and the companion does nothing when
+the call does not ring any more or has an answer of the owner. The adapter gets
+`not_holder`. A companion with a versionCode below 14 hangs up in this case.
+
 | `reason` | Who decided | What happened |
 | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up, or the link that is up has not said yet who answered the call |

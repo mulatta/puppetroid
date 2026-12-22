@@ -36,6 +36,13 @@ adapter answered once its link to the owner has been down that long.
 the link version stayed 9. An owner from before reads over it, and an owner of
 today takes an entry without it for one of an older companion.
 
+`decline` in an `end` came with versionCode 14 too, and the link version stayed
+9. It is there, and true, when the owner wants to decline a call that rings and
+that no adapter answered. The companion then refuses the `end` of any other call
+with the reason `not ringing`. A companion from before reads over it and ends the
+call in any state. An owner from before leaves it out, and the companion of today
+then does the same.
+
 `owner` and `companion` hold example lines, one for each variant of each type
 that side sends: a `result` that failed has a `reason` and one that ran has
 none, the last `piece` of a stream has `last` and `sha256`. The `version` of

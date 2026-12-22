@@ -212,7 +212,10 @@ final class Link {
             } else if (type.equals("answer")) {
                 send(Calls.answer(message.getString("id"), message.getString("call")));
             } else if (type.equals("end")) {
-                send(Calls.end(message.getString("id"), message.getString("call")));
+                send(Calls.end(
+                        message.getString("id"),
+                        message.getString("call"),
+                        message.optBoolean("decline")));
             } else {
                 throw new JSONException("unknown message type " + type);
             }

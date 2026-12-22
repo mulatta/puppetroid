@@ -202,15 +202,19 @@ public final class Calls extends InCallService {
         return result.put("outcome", "executed");
     }
 
-    static JSONObject end(String id, String name) throws JSONException {
+    static JSONObject end(String id, String name, boolean decline) throws JSONException {
         JSONObject result = new JSONObject().put("type", "result").put("id", id);
         synchronized (Store.INSTANCE) {
             Entry entry = LIVE.get(name);
             if (entry == null) {
                 return result.put("outcome", "failed").put("reason", "unknown call");
             }
+            boolean rings = RINGING.equals(entry.state);
+            if (decline && (!rings || entry.answered)) {
+                return result.put("outcome", "failed").put("reason", "not ringing");
+            }
             entry.cause = "host";
-            if (RINGING.equals(entry.state)) {
+            if (rings) {
                 entry.call.reject(false, null);
             } else {
                 entry.call.disconnect();
