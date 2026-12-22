@@ -3,6 +3,7 @@ package puppetroid.testapp;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
@@ -18,6 +19,7 @@ import android.widget.Toast;
 
 public final class Type extends Activity implements TextWatcher {
     private static final int LINES = 100;
+    private static final int BUSY_MS = 800;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -75,7 +77,15 @@ public final class Type extends Activity implements TextWatcher {
             gap.requestLayout();
         });
         if (getIntent().getData() != null && "notice".equals(getIntent().getData().getHost())) {
-            new AlertDialog.Builder(this).setMessage("새 소식이 있습니다").setPositiveButton("닫기", null).show();
+            AlertDialog notice = new AlertDialog.Builder(this).setMessage("새 소식이 있습니다").setPositiveButton("닫기", null).show();
+            if ("/busy".equals(getIntent().getData().getPath())) {
+                notice.getButton(AlertDialog.BUTTON_POSITIVE).setOnTouchListener((view, event) -> {
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        view.post(() -> SystemClock.sleep(BUSY_MS));
+                    }
+                    return false;
+                });
+            }
         }
     }
 

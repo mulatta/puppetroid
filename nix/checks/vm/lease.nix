@@ -490,24 +490,27 @@ testers.runNixOSTest {
         assert waited["time"] - tapped["time"] >= 1, (tapped, waited)
         wait_restored()
 
-    with subtest("a known popup closes before a write, which finds its node behind it, and the record names the rule"):
+    with subtest("a known popup closes before a write, which finds its node behind it, also when the app is slow to close it, and the record names the rule"):
         notice = {"text": "새 소식이 있습니다"}
         behind = "공지 뒤"
-        adapter(
-            ["lease.open", {}, {}],
-            ["app.start", {"url": "puppetroid-test://notice", "package": "${testPackage}"}, done],
-            [*present(notice), met],
-            ["input.text", {"selector": text_field, "text": behind}, done],
-            ["input.tap", {"selector": send}, done],
-            [*present({**shown, "text": behind}), met],
-            ["screen.wait", {"selector": notice, "until": "absent", "timeout": 0}, met],
-        )
-        records = [json.loads(line) for line in ledger(machine)]
-        [closed] = [r for r in records if r["kind"] == "popup"]
-        assert (closed["device"], closed["app"], closed["popup"], closed["result"]) == ("phone", "${testPackage}", "notice", "done"), closed
-        written = [r for r in records if r.get("op") in ("input.text", "input.tap") and r["id"] > closed["id"]]
-        assert [(r["op"], r["result"]) for r in written[:2]] == [("input.text", "done"), ("input.tap", "done")], written
-        wait_restored()
+        for url in ("puppetroid-test://notice", "puppetroid-test://notice/busy"):
+            before = json.loads(ledger(machine)[-1])["id"]
+            adapter(
+                ["lease.open", {}, {}],
+                ["app.start", {"url": url, "package": "${testPackage}"}, done],
+                [*present(notice), met],
+                ["input.text", {"selector": text_field, "text": behind}, done],
+                ["input.tap", {"selector": send}, done],
+                [*present({**shown, "text": behind}), met],
+                ["screen.wait", {"selector": notice, "until": "absent", "timeout": 0}, met],
+            )
+            records = [r for r in map(json.loads, ledger(machine)) if r["id"] > before]
+            [closed] = [r for r in records if r["kind"] == "popup"]
+            assert (closed["device"], closed["app"], closed["popup"], closed["result"]) == ("phone", "${testPackage}", "notice", "done"), closed
+            written = [r for r in records if r.get("op") in ("input.text", "input.tap")]
+            assert [(r["op"], r["result"]) for r in written] == [("input.text", "done"), ("input.tap", "done")], written
+            assert all(r["id"] > closed["id"] for r in written), (closed, written)
+            wait_restored()
 
     with subtest("a wait gives up at its timeout, a swipe scrolls, a key leaves the app, and no write runs after the lease"):
         end = {"text": "끝"}
