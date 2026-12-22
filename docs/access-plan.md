@@ -74,10 +74,35 @@ The example shows the shape. This plan gives KakaoTalk no macro.
 | `claims` | `notifications` for those of `app`, `sms`, and `calls` |
 | `macro.<name>.tap`, `.text` | The resource IDs that the macro may tap or fill, without the `<app>:id/` in front |
 
-The file is `puppetroid.toml` in the adapter's source. Nix reads it with
+The file is `puppetroid.toml` in the adapter's source, and the option
+`puppetroid.adapters.<name>.rights` takes its path. Nix reads it with
 `builtins.fromTOML`, so evaluation starts no build. It fills `claims`,
-`requires` and the new option `grants` of `puppetroid.adapters.<name>`. An
-adapter that is not in Python can set those options without the file.
+`requires` and the new option `grants` of the same adapter. An adapter that is
+not in Python can set those options without the file. What a host sets by hand
+merges with the file: lists join, two different values for one item fail
+evaluation, and `lib.mkForce` replaces.
+
+`grants` has the same shape in Nix and in the owner's config, and an adapter
+without a macro has no such key in the config:
+
+```json
+"grants": {
+  "send": {
+    "app": "com.kakao.talk",
+    "tap": ["submit_button"],
+    "text": ["message"]
+  }
+}
+```
+
+The IDs stay short up to the owner, whose parser puts `<app>:id/` in front with
+`resource_id` of `access.py`. The fake owner of G3 reads the file without Nix,
+so Nix is not the place for it. An ID that names its app is refused.
+
+The file has no key for a runtime permission, and a claim implies none. An app
+that does not request `android.permission.POST_NOTIFICATIONS` would get the
+finding `NOT_RUNTIME`, and `device.wait_ready` would not answer its adapter. An
+adapter whose app needs the permission sets it in its Nix module.
 
 ## The macro
 
@@ -142,7 +167,7 @@ Files each task may touch:
 | ID | Files |
 | --- | --- |
 | G0 | a new `src/puppetroid/adapter/access.py`, `src/puppetroid/socket.py`, `docs/design.md`, tests |
-| G1 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/config.py`, `src/puppetroid/model.py`, `docs/design.md`, tests |
+| G1 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/config.py`, `src/puppetroid/adapter/access.py`, `src/puppetroid/socket.py`, `docs/design.md`, tests |
 | G2 | `src/puppetroid/adapter/`, `src/puppetroid/socket.py`, `src/puppetroid/turn.py`, `src/puppetroid/phone.py`, `src/puppetroid/script.py`, `src/puppetroid/audit.py`, `contract/owner.json`, `contract/README.md`, `docs/design.md`, `docs/claim-plan.md`, tests, `nix/checks/vm/lease.nix` |
 | G3 | a new `src/puppetroid/adapter/testing.py`, `src/puppetroid/cli.py`, `nix/modules/commands.json`, `nix/packages/adapter.nix`, tests, a new `docs/adapters.md` |
 | G4 | `kakaotalk/puppetroid.toml`, `nix/module.nix`, `nix/module-eval.nix`, `kakaotalk/docs/design.md`, `flake.lock` |
@@ -168,12 +193,16 @@ the same decision.
 
 ## G1: the file and the config
 
-- [ ] Builds: the module option that takes the file, and `grants`. Evaluation
+- [ ] Builds: the module option `rights`, which takes the file, and `grants`. Evaluation
       fails for an unknown key, for `notifications` or a macro without `app`,
       and for `grants` beside `requires.screen = true`. The message names the
       adapter and the key.
 - [ ] Builds: `config.py` parses the screen right of an adapter into one type
-      with three cases: none, whole, and grants.
+      with three cases: none, whole, and grants. It is `Screen` of `access.py`,
+      and `decide` gets it as `Adapter.screen`.
+- [ ] Unit: until G2, the owner refuses every op on the screen to an adapter
+      with grants. The table of G0 has a row for it, at `decide` and at the
+      socket.
 - [ ] Unit: each form, and each failure above. The file of an adapter without
       macros gives the same config as the options that it replaces.
 - [ ] Live: the config of a host with a chat adapter and an MCP adapter does not
@@ -219,7 +248,8 @@ the same decision.
 ## G4: KakaoTalk's file
 
 - [ ] Builds: `kakaotalk/puppetroid.toml` with `app` and `claims`, and no macro.
-      `nix/module.nix` points at it and sets no claim itself.
+      `nix/module.nix` sets `rights` to it and sets no claim itself. It keeps
+      the line that grants `android.permission.POST_NOTIFICATIONS`.
 - [ ] Unit: the owner's config is the same as before.
 - [ ] Live: the VM check `module-vm` passes unchanged.
 - [ ] Performance: none.

@@ -215,6 +215,30 @@ let
     };
     adapters.reader.device = "phone2";
   };
+
+  stated =
+    toml: settings:
+    machine {
+      adapters.agent = lib.mkMerge [
+        {
+          device = "phone1";
+          rights = builtins.toFile "puppetroid.toml" toml;
+        }
+        settings
+      ];
+    };
+
+  macros = ''
+    app = "com.example.messenger"
+    claims = ["notifications"]
+
+    [macro.fetch]
+    tap = ["progress"]
+
+    [macro.send]
+    tap = ["submit_button"]
+    text = ["message"]
+  '';
 in
 assert expect "the apps of a device"
   (lib.getAttrs [
@@ -769,4 +793,153 @@ assert lib.assertMsg (
       true
   )).success
 ) "a claim of mail passes the type of claims";
+assert expect "an adapter's file without macros, beside the options that it replaces"
+  (json (
+    stated ''
+      app = "com.example.contacts"
+      claims = ["notifications", "sms", "calls"]
+    '' { }
+  )).adapters.agent
+  (json (machine {
+    adapters.agent = {
+      device = "phone1";
+      claims = [
+        "notifications/com.example.contacts"
+        "sms"
+        "calls"
+      ];
+      requires.apps."com.example.contacts".state = "installed";
+    };
+  })).adapters.agent;
+assert expect "the file of an adapter that knows no app"
+  (removeAttrs (json (stated ''claims = ["sms"]'' { })).adapters.agent [ "requires" ])
+  {
+    device = "phone1";
+    user = "puppetroid-agent";
+    claims = [ "sms" ];
+  };
+assert expect "the grants of a file" (json (stated macros { })).adapters.agent.grants {
+  fetch = {
+    app = "com.example.messenger";
+    tap = [ "progress" ];
+    text = [ ];
+  };
+  send = {
+    app = "com.example.messenger";
+    tap = [ "submit_button" ];
+    text = [ "message" ];
+  };
+};
+assert expect "grants without a file"
+  (json (machine {
+    adapters.agent = {
+      device = "phone1";
+      grants.fetch = {
+        app = "com.example.messenger";
+        tap = [ "progress" ];
+      };
+    };
+  })).adapters.agent.grants
+  { inherit ((json (stated macros { })).adapters.agent.grants) fetch; };
+assert expect "a file beside options that the host sets"
+  (
+    let
+      agent =
+        (json (
+          stated macros {
+            claims = [ "sms" ];
+            grants.fetch.tap = [
+              "open"
+              "progress"
+            ];
+            requires.apps."com.example.messenger".permissions."android.permission.CAMERA" = "deny";
+          }
+        )).adapters.agent;
+    in
+    {
+      inherit (agent) claims;
+      inherit (agent.grants.fetch) tap;
+      inherit (agent.requires) apps permissions;
+    }
+  )
+  {
+    claims = [
+      messenger
+      "sms"
+    ];
+    tap = [
+      "open"
+      "progress"
+    ];
+    apps."com.example.messenger".state = "installed";
+    permissions."com.example.messenger"."android.permission.CAMERA" = "deny";
+  };
+assert lib.assertMsg (fails (
+  stated macros {
+    requires.apps."com.example.messenger".state = "disabled";
+  }
+)) "a file's app beside another state for it passes evaluation";
+assert expect "a file with an unknown key, a value of the wrong type, or an ID with its app"
+  (map (toml: fails (stated toml { })) [
+    macros
+    ''permissions = ["android.permission.CAMERA"]''
+    ''
+      app = "com.example.messenger"
+      [macro.fetch]
+      press = ["progress"]
+    ''
+    ''claims = ["notifications/com.example.messenger"]''
+    ''app = "com.example messenger"''
+    ''
+      app = "com.example.messenger"
+      [macro.fetch]
+      tap = "progress"
+    ''
+    ''
+      app = "com.example.messenger"
+      [macro.fetch]
+      tap = ["com.example.messenger:id/progress"]
+    ''
+  ])
+  [
+    false
+    true
+    true
+    true
+    true
+    true
+    true
+  ];
+assert expect "a file with notifications or a macro and without app"
+  (map (toml: failed (stated toml { })) [
+    macros
+    ''claims = ["sms", "notifications"]''
+    ''
+      claims = ["notifications"]
+      [macro.fetch]
+      [macro.send]
+    ''
+  ])
+  [
+    [ ]
+    [ "puppetroid.adapters.agent.rights: the file has to set app for claims.notifications." ]
+    [
+      "puppetroid.adapters.agent.rights: the file has to set app for claims.notifications, macro.fetch, macro.send."
+    ]
+  ];
+assert expect "grants beside the whole screen"
+  (map failed [
+    (stated macros { requires.screen = true; })
+    (stated macros {
+      screenMcp = {
+        enable = true;
+        clients.first.tokenHash = hash "0";
+      };
+    })
+  ])
+  (
+    lib.replicate 2 [
+      "puppetroid.adapters.agent.grants: requires.screen gives the whole screen, so the grants fetch, send would limit nothing. Remove one of the two."
+    ]
+  );
 runCommand "puppetroid-module-eval" { } "touch $out"

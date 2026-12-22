@@ -462,6 +462,61 @@ let
       ];
     }).config;
 
+  packageName = types.strMatching "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*";
+
+  resourceNames =
+    what:
+    mkOption {
+      type = types.listOf (types.strMatching "[A-Za-z_][A-Za-z0-9_.]*");
+      default = [ ];
+      example = [ "submit_button" ];
+      description = "The resource IDs of the nodes that the macro may ${what}, without `<app>:id/`.";
+    };
+
+  macroOptions = {
+    tap = resourceNames "tap";
+    text = resourceNames "fill";
+  };
+
+  rights =
+    name: file:
+    (lib.evalModules {
+      prefix = [
+        "puppetroid"
+        "adapters"
+        name
+        "rights"
+      ];
+      modules = [
+        {
+          options = {
+            app = mkOption {
+              type = types.nullOr packageName;
+              default = null;
+            };
+            claims = mkOption {
+              type = types.listOf (
+                types.enum [
+                  "notifications"
+                  "sms"
+                  "calls"
+                ]
+              );
+              default = [ ];
+            };
+            macro = mkOption {
+              type = types.attrsOf (types.submodule { options = macroOptions; });
+              default = { };
+            };
+          };
+        }
+      ]
+      ++ lib.optional (file != null) {
+        _file = toString file;
+        config = lib.importTOML file;
+      };
+    }).config;
+
   declared = lib.unique (
     lib.concatMap (d: lib.attrNames d.value) (
       lib.filter (
@@ -531,11 +586,21 @@ let
         );
       }
     ) cfg.devices;
-    adapters = lib.mapAttrs (_: a: {
-      inherit (a) device user;
-      claims = lib.sort lib.lessThan (lib.unique a.claims);
-      requires = deviceJson (requires a);
-    }) cfg.adapters;
+    adapters = lib.mapAttrs (
+      _: a:
+      {
+        inherit (a) device user;
+        claims = lib.sort lib.lessThan (lib.unique a.claims);
+        requires = deviceJson (requires a);
+      }
+      // lib.optionalAttrs (a.grants != { }) {
+        grants = lib.mapAttrs (_: grant: {
+          inherit (grant) app;
+          tap = lib.sort lib.lessThan (lib.unique grant.tap);
+          text = lib.sort lib.lessThan (lib.unique grant.text);
+        }) a.grants;
+      }
+    ) cfg.adapters;
     inherit (cfg) operators;
   };
 in
@@ -684,6 +749,51 @@ in
                   nothing with it yet.
                 '';
               };
+              rights = mkOption {
+                type = types.nullOr types.path;
+                default = null;
+                example = lib.literalExpression "./puppetroid.toml";
+                description = ''
+                  The adapter's `puppetroid.toml`, a file beside its code that
+                  states what the adapter may do: `app`, the package that it
+                  knows, `claims`, a list of `notifications` for those of
+                  `app`, `sms` and `calls`, and `macro.<name>` with `tap` and
+                  `text`, the resource IDs without `<app>:id/`. It adds to
+                  {option}`claims` and {option}`grants`, and to
+                  {option}`requires` that `app` is installed. What the host
+                  sets there merges with it. An unknown key fails evaluation.
+                '';
+              };
+              grants = mkOption {
+                type = types.attrsOf (
+                  types.submodule {
+                    options = macroOptions // {
+                      app = mkOption {
+                        type = packageName;
+                        example = "com.example.messenger";
+                        description = "The package of the app that the macro works in.";
+                      };
+                    };
+                  }
+                );
+                default = { };
+                example = {
+                  send = {
+                    app = "com.example.messenger";
+                    tap = [ "submit_button" ];
+                    text = [ "message" ];
+                  };
+                };
+                description = ''
+                  What each macro of the adapter may do on the screen, by the
+                  macro's name. {option}`rights` sets them from the adapter's
+                  file, and an adapter without a file sets them here. An
+                  adapter has grants or the whole screen, so grants beside
+                  `screen = true` in {option}`requires` fail evaluation. The
+                  owner enforces no grant yet, and refuses every op on the
+                  screen to an adapter with grants.
+                '';
+              };
               requires = mkOption {
                 type = types.deferredModule;
                 default = { };
@@ -717,18 +827,30 @@ in
                 '';
               };
             };
-            config.requires = lib.mkMerge (
-              map (
-                claim:
-                {
-                  sms.sms = true;
-                  calls.calls = true;
-                }
-                .${claim} or {
-                  apps.${lib.removePrefix "notifications/" claim}.notifications = true;
-                }
-              ) config.claims
-            );
+            config =
+              let
+                inherit (rights name config.rights) app claims macro;
+              in
+              {
+                claims = lib.concatMap (
+                  claim:
+                  if claim != "notifications" then [ claim ] else lib.optional (app != null) "notifications/${app}"
+                ) claims;
+                grants = lib.optionalAttrs (app != null) (lib.mapAttrs (_: ids: { inherit app; } // ids) macro);
+                requires = lib.mkMerge (
+                  lib.optional (app != null) { apps.${app}.state = "installed"; }
+                  ++ map (
+                    claim:
+                    {
+                      sms.sms = true;
+                      calls.calls = true;
+                    }
+                    .${claim} or {
+                      apps.${lib.removePrefix "notifications/" claim}.notifications = true;
+                    }
+                  ) config.claims
+                );
+              };
           }
         )
       );
@@ -791,6 +913,23 @@ in
     ++ lib.mapAttrsToList (name: a: {
       assertion = !lib.elem a.user cfg.operators;
       message = "puppetroid.operators: ${a.user} is the user of adapter ${name}, and an adapter's user is no operator.";
+    }) cfg.adapters
+    ++ lib.mapAttrsToList (
+      name: a:
+      let
+        inherit (rights name a.rights) app claims macro;
+        needs =
+          lib.optional (lib.elem "notifications" claims) "claims.notifications"
+          ++ map (key: "macro.${key}") (lib.attrNames macro);
+      in
+      {
+        assertion = app != null || needs == [ ];
+        message = "puppetroid.adapters.${name}.rights: the file has to set app for ${lib.concatStringsSep ", " needs}.";
+      }
+    ) cfg.adapters
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = a.grants == { } || !(requires a).screen;
+      message = "puppetroid.adapters.${name}.grants: requires.screen gives the whole screen, so the grants ${lib.concatStringsSep ", " (lib.attrNames a.grants)} would limit nothing. Remove one of the two.";
     }) cfg.adapters
     ++ lib.concatLists (
       lib.mapAttrsToList (

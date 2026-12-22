@@ -287,6 +287,8 @@ command. A unit test checks that file against the CLI's parser.
 | `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` runs it. Without `chat.enable`, the module does nothing with it yet |
 | `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter leases the phone only when it sets `screen = true` here, see [The socket](#the-socket) |
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
+| `rights` | The adapter's `puppetroid.toml`, a path. `null` is the default. See [The adapter's file](#the-adapters-file) |
+| `grants.<macro>` | What one macro of the adapter may do on the screen: `app`, the package that it works in, and `tap` and `text`, lists of the resource IDs that it may tap and fill, without the `<app>:id/` in front. Empty by default. `rights` sets it from the adapter's file, and an adapter without the file sets it here. Grants beside `screen = true` in `requires`, which `screenMcp.enable` sets too, fail Nix evaluation and parsing. The owner enforces no grant yet, so an adapter with grants gets no op on the screen, see [The socket](#the-socket) |
 
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
@@ -398,6 +400,33 @@ without sudo would not have it.
 The check `chat` runs such an adapter in a VM, and `module-eval`
 holds its unit and assertions.
 
+#### The adapter's file
+
+An adapter states its rights in `puppetroid.toml` beside its code, and its
+Nix module names the file:
+
+```nix
+puppetroid.adapters.kakaotalk.rights = ./puppetroid.toml;
+```
+
+| Key | What it sets |
+| --- | --- |
+| `app` | `requires.apps.<app>.state = "installed"` |
+| `claims` | `claims`. `notifications` becomes `notifications/<app>`, and `sms` and `calls` stay as they are |
+| `macro.<name>.tap`, `macro.<name>.text` | `grants.<name>`, with `app` |
+
+Nix reads the file during evaluation, and builds nothing for it. A key that
+the table does not list, a value of the wrong type, and an ID that names its
+app fail evaluation, and the message names the adapter and the key.
+So do `notifications` and a macro in a file without `app`.
+
+The values merge with the ones that a host sets for the same options.
+Lists join, so a host can add a claim, or an ID to a macro, and
+`lib.mkForce` replaces what the file states. Two different values for one
+item, such as another `state` for `app`, fail evaluation. The file states no
+runtime permission. An adapter whose app needs one sets
+`requires.apps.<app>.permissions` in its Nix module beside `rights`.
+
 ### Host options
 
 | Option | Rule |
@@ -423,8 +452,11 @@ shape that reconcile reads: `apps.<pkg>` holds `state` and `apk` alone, and
 each app's permissions, app ops, and notifications go to the device's
 `permissions.<pkg>`, `appops.<pkg>`, and `notifications` list. An app without
 a `state` is `{}` under `apps`. The check `module-eval` holds this
-lowering. The file starts with `"version": 1`, and puppetroid refuses a
-version it does not know.
+lowering. An adapter with grants has `grants.<macro>`, with `app`, `tap` and
+`text` as the option names them, and an adapter without grants has no such
+key. The owner puts `<app>:id/` in front of each ID when it parses the
+config, and nothing else does. The file starts with `"version": 1`, and
+puppetroid refuses a version it does not know.
 
 ### Access point
 
@@ -929,8 +961,11 @@ with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
 is the whole rule, and an op that the file does not list is refused to every
 peer. An adapter is `screen` when its `requires` sets `screen`, whether or not
-its device has a companion. The lease and the [phone ops](#phone-ops) list
-`screen` and the CLI, so an adapter without it gets
+its device has a companion. An adapter with [`grants`](#adapter-options) is
+not `screen`: the owner parses its right to the screen as nothing, the whole
+screen, or grants, and only the whole screen passes the gate. The lease and
+the [phone ops](#phone-ops) list `screen` and the CLI, so an adapter without
+it gets
 `adapter '<name>' requires no screen`, and nothing reaches the phone.
 
 The gate is the function `decide` in
