@@ -9,7 +9,7 @@ it is checked.
 | Files | A chat client gets every file that reaches the phone without the screen, and hears of the others | [file-plan.md](file-plan.md), F1 to F6 |
 | Access | An adapter states its rights in one file, and the owner checks each op of a macro against it | [access-plan.md](access-plan.md), G0 to G4 |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M1 to M4 |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4 and K6, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4a, K4b and K6, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
 
 ## Order
 
@@ -34,12 +34,14 @@ run side by side.
           M2 ─────────┘
  Access   G0 ─┬─▶ G2 ─▶ G3 ─▶ G4 ─▶ KakaoTalk's screen
           G1 ─┘
- Calls    K3 ─▶ K4 ─▶ K5 ─▶ K7 ─┬─▶ K8
-                                └─▶ K9 ─▶ K6
+ Calls    K3 ──┐
+          K4a ─┴─▶ K4b ─▶ K5 ─▶ K9 ─┬─▶ K7 ─▶ K8
+                                    └─▶ K6
 ```
 
-The calls wait for no other track. K3 can start on any day on which the
-operator has time for it.
+The calls wait for no other track. K4b needs only the first call of K3, which can
+start on any day on which the operator has time for it. K9 answers incoming calls
+first, and the parts of K5 and K9 that need no phone can start after K4a.
 
 ## What waits for the operator
 

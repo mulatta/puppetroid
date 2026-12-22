@@ -46,7 +46,7 @@ not recorded:
 | --- | --- | --- |
 | Root on the host using the adb server's socket | No | No |
 | Another computer the phone trusts for USB or wireless debugging | No | No |
-| The audio of a call over Bluetooth, planned in [call-plan.md](call-plan.md) | Planned, once K4 of that plan lands | Planned, once K4 of that plan lands |
+| The audio of a call over Bluetooth, planned in [call-plan.md](call-plan.md) | Planned, once K4b of that plan lands | Planned, once K4b of that plan lands |
 
 ## Order
 
@@ -439,7 +439,7 @@ from the discussion:
   logs is separate work.
 - A call goes through the owner and is recorded since K1 of
   [call-plan.md](call-plan.md). Its audio over Bluetooth, and the audio
-  counts of its record, wait for K4 of that plan.
+  counts of its record, wait for K4a of that plan.
 - Which client reads SMS is not decided. Hermes's plugin knows only
   KakaoTalk.
 - The `dynamic-adapter-user` branch is held: no adapter needs it yet.

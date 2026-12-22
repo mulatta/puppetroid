@@ -40,6 +40,14 @@ and has not confirmed each one.
   service says `unknown` and stops there.
 - **The dial goes over USB.** The companion places the call. The audio link still
   sends no command, as [call-plan.md](call-plan.md#decisions) decides.
+- **Incoming calls come first.** The operator's own number calls the phone, and
+  the agent answers. The carrier's forwarding comes after that works. Outgoing
+  calls use the same audio and come last.
+- **The operator allows each number whose calls are answered.** The service keeps
+  the list beside its store, and a command on the host changes it, as
+  `chats allow` does for chats. A call from another number rings on, and the
+  service answers nothing. What the service does with a forwarded call is decided
+  once K3 has shown what number such a call has.
 - **The service makes speech from text, if anything does.** The first version
   takes a recording. The owner never sees text.
 
@@ -183,8 +191,8 @@ until the other party stops speaking before it plays, for a limited time.
 
 | ID | Repository | Change | Depends on | Operator |
 | --- | --- | --- | --- | --- |
-| K5 | puppetroid | The call service: incoming calls, and audio over a WebSocket | K4 | Reviews before the merge. Approves the test calls |
-| K7 | puppetroid | `call.dial`, the list of numbers, and `POST /v1/calls` | K5 | Reviews before the merge. Approves each test call |
+| K5 | puppetroid | The call service: incoming calls, and audio over a WebSocket | K4b | Reviews before the merge. Approves the test calls |
+| K7 | puppetroid | `call.dial`, the list of numbers, and `POST /v1/calls` | K5, and K9 for incoming calls | Reviews before the merge. Approves each test call |
 | K8 | puppetroid | Recordings, and `mode: "play"` | K7 | Approves the test calls |
 | K9 | not decided | The agent that holds a conversation | K5 for incoming calls, K7 for outgoing ones | Answers [the open questions](#open) |
 
@@ -195,11 +203,12 @@ the operator and follows K9.
 
 - [ ] Builds: an adapter with its own user, the claim `calls`, and a token for
       each client. It follows `call.subscribe`, and answers and ends calls.
+- [ ] Builds: `calls allow <number>`, `calls deny` and `calls list` on the host. A
+      call from a number that is not allowed reaches no client.
+- [ ] Builds: the longest time of a call as a host option, 3 minutes by default.
 - [ ] Builds: the WebSocket, with every message of [the table](#the-websocket).
-- [ ] Decides: a small WebSocket server on the Python standard library, or a
-      dependency. The adapter library has none today.
-- [ ] Builds: the owner's part of `clear` and `mark` in `call.audio`, since the
-      owner holds the audio that has not left yet.
+- [ ] Decides: which WebSocket library the service depends on. The owner and the
+      chat adapters stay without a dependency.
 - [ ] Unit: another client gets neither the audio nor the call. A WebSocket that
       closes ends the call after the time to open it again, and one that opens in
       time keeps it. A full buffer closes the WebSocket.
@@ -255,6 +264,13 @@ fit to talk to a stranger, which the operator judges.
 
 - [ ] Builds: a client of the API that joins the WebSocket to a realtime voice
       model. A fault of the model ends the agent's part and not the audio link.
+- [ ] First: play the same Korean speech at 8 kHz to two realtime voice models,
+      and compare what they understood and how soon they answered.
+- [ ] Builds: for an incoming call, the agent says that it is an AI that answers
+      for the operator, asks for the matter, the name and a number, and promises
+      nothing.
+- [ ] Builds: after the call, a summary by SMS to the operator's own number, and
+      the text of the conversation in the agent's store. No audio is kept.
 - [ ] Builds: the limits of a task, such as the date, the hour, the number of
       people and the price that the agent may agree to. Outside them the agent
       says that it will call back.

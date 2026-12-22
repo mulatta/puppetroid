@@ -15,7 +15,7 @@ the bus policy.
 
 Each step names its actor.
 
-- **Operator** runs `sudo` on the host, deploys, places calls from another
+- **Operator** runs the commands of the host as root, deploys, places calls from another
   phone, changes the carrier's forwarding, and handles the phone
   physically. Only the operator does these.
 - **Claude** acts on the phone through the owner, and nowhere else. It runs
@@ -23,7 +23,11 @@ Each step names its actor.
   for screen ops in a lease, as the operator's user on the host, for
   example `ssh <host> 'puppetroid run --lease 120 -f /dev/stdin' < script.py`.
   It never uses adb directly, the owner's adb socket, or root on the host.
-  It runs no command on the host that needs `sudo`.
+  It runs no command on the host that needs root.
+
+The commands below say `sudo`. The operator's user has no `sudo` on the host, so
+the operator logs in as root and leaves the word out. BlueZ and BlueALSA answer
+root and the owner's user only, because whoever holds the link can dial.
 
 Pairing, test calls and the dialer role need the operator's approval. The
 operator gave it for K3. The table under [Approvals](#approvals) shows which

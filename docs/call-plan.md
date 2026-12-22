@@ -34,7 +34,7 @@ K0 and K1 are built, and K2 is built and deployed with three live checks
 left. Nothing from K3 on is built, and nothing in this plan
 is measured on the phone. The Bluetooth stack is not chosen. The unknowns of the hardware come first,
 so a prototype on an existing stack answers them and is thrown away, and the
-stack of the product is decided from its results in K4.
+stack of the product is decided from its results in K4b.
 
 This plan follows [audit-plan.md](audit-plan.md), so the first call an agent
 answers is already audited. The agent is an adapter of the kind that R4 of
@@ -52,7 +52,7 @@ The operator made these. The plan does not reopen them.
 - **Everything through the owner, with no exception.**
   [hermes-phone-hfp](https://github.com/virusz4274/hermes-phone-hfp) does the
   same job with one daemon that holds the hands-free link and controls the
-  call over it. It is not used as it is. K4 takes ideas from it and lists
+  call over it. It is not used as it is. K4b takes ideas from it and lists
   them.
 - **Control is ops through the companion over USB.** The companion holds
   Android's default dialer role, and the owner declares that role like other
@@ -221,7 +221,7 @@ voice model, whether SCO is stable on the onboard chip, and whether an
 adapter's user is refused on a shared BlueZ.
 
 The owner and the CLI use the Python standard library only, and the standard
-library has no D-Bus. The first two shapes talk to BlueZ over D-Bus, so K4
+library has no D-Bus. The first two shapes talk to BlueZ over D-Bus, so K4b
 also decides whether the helper may have a dependency, writes the D-Bus
 messages itself, or avoids BlueZ.
 
@@ -233,8 +233,9 @@ messages itself, or avoids BlueZ.
 | K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
 | K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
 | K3 | dots, removed after | The prototype on an existing stack | K1, K2 | Yes, every row |
-| K4 | puppetroid | The stack decision, the helper, and `call.audio` | K1, K3 | Yes, for the live step |
-| K5 | puppetroid | The call service, in [call-api-plan.md](call-api-plan.md) | K4 | Yes |
+| K4a | puppetroid | `call.audio` in the owner, against a fake audio link | K1 | No |
+| K4b | puppetroid | The stack decision and the helper | K4a, and the first call of K3 | Yes, for the live step |
+| K5 | puppetroid | The call service, in [call-api-plan.md](call-api-plan.md) | K4b | Yes |
 | K6 | not decided | Handing a call back to the operator | K9 of [call-api-plan.md](call-api-plan.md#order) | Yes |
 
 K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
@@ -286,7 +287,7 @@ path that works, K0 is taken back together with this plan.
       become items of "What the host does not control".
 - [x] Edits: in `docs/audit-plan.md`, the row "A call over Bluetooth to the
       phone" and the Open item about it point to this plan. The call goes
-      through the owner and is recorded, once K4 lands.
+      through the owner and is recorded, once K4b lands.
 - [x] Edits: every sentence about a part that is not built says "planned".
 - [x] Live: none. `nix build .#checks.<system>.formatting` passes.
 
@@ -443,14 +444,82 @@ before P10, and before the run of P7 in which the companion answers.
       [The stack is not chosen](#the-stack-is-not-chosen), what K3 found for
       it and against it.
 
-## K4: the stack, the helper, and `call.audio`
+## The first call of K3 decides
 
-K4 proves that the audio of a call reaches an adapter through the owner and
+P11, P2, P3, P1, P4 and P5 need one pairing and one short call. They say
+whether the onboard chip carries the audio at all, and at which rate. K4b
+starts after them. The hour of P6, the restarts of P8 and the carrier's
+forwarding wait until an agent has held a conversation.
+
+## The audio of a call in the owner
+
+An adapter that answered a call opens a second connection to `owner.sock`,
+says `hello`, and sends `call.audio` with the ID of the call. After the
+answer `executed` the connection carries frames and no JSON lines. Two other
+shapes were left out. Audio as base64 in the JSON lines makes each 20
+milliseconds of a call an op, and holds up the answers beside it. A socket pair
+whose end the owner hands over needs file descriptors in the protocol, which an
+adapter in another language may not be able to take.
+
+A frame is one byte of kind, two bytes of length in network order, and the
+payload.
+
+| Kind | Direction | Payload |
+| --- | --- | --- |
+| `start` | Owner to adapter | The rate as JSON, `{"rate": 8000}`. The first frame, sent when the audio link carries the call |
+| `audio` | Both | 16-bit little-endian samples, one channel, a whole number of samples |
+| `mark` | Both | A name of at most 64 bytes. The owner sends it back when the audio before it has left |
+| `clear` | Adapter to owner | Empty. Drops the audio that has not left, and sends back each mark in it |
+
+- The owner sends the audio link one chunk for each chunk that it gets from it,
+  of the same size, and silence where the adapter gave nothing. The link is the
+  clock, so the owner keeps no timer for audio.
+- The owner holds at most 60 seconds of audio that has not left. An adapter that
+  sends more loses the connection. No audio is dropped in silence.
+- An adapter that reads too slowly loses the connection too.
+- `call.audio` fails with `unknown_call`, with `not_holder` when another
+  adapter answered the call or nobody did, with `busy` when the call has an
+  audio connection already, and with `no_audio_link` when no helper is
+  connected.
+- The connection closes when the call ends. When the adapter closes it, the call
+  goes on and the adapter may open another one. How long a call may go on
+  without one is the call service's rule.
+- The owner ends an answered call when the audio link drops, and when the link
+  carries no audio 10 seconds after the call became active. This holds on a
+  device that declares the audio link. Without it, a call keeps today's rules.
+
+The helper is the other end. It connects to a socket of its own that only its
+user may open, and speaks the same frames: `start` when SCO is up, `audio` both
+ways, and a `stop` frame when SCO is down. The owner checks the peer's user. K4a
+builds the owner's side and a fake helper for the tests. K4b builds the helper.
+
+## K4a: `call.audio` in the owner
+
+- [ ] Depends on: K1.
+- [ ] Builds: the frames, `call.audio` in `contract/owner.json`, the helper's
+      socket, and the end of a call without audio, as the section above says.
+- [ ] Builds: `puppetroid.adapter.calls` opens the audio of a call and reads and
+      writes frames.
+- [ ] Builds: the bytes of each direction in the `call` record. No record and no
+      log line holds audio.
+- [ ] Builds: a model of a call in `spec/`: ringing, active, ended, with the
+      exits for a lost link. Audio flows only to the holder of an active call,
+      and an active call without an audio link ends.
+- [ ] Unit: against a fake helper. Another adapter is refused. What each side
+      sent arrives whole and in order. `clear` ends a long tone, and each mark
+      comes back once. A dropped audio link sends one `end` to the companion. A
+      hand-made byte pattern in the audio appears in neither sink of the audit.
+- [ ] Measure: the delay that the owner adds in each direction, and its CPU time
+      during a call.
+
+## K4b: the stack and the helper
+
+K4b proves that the audio of a call reaches an adapter through the owner and
 by no other way, on the one phone and the one host. It does not prove that
 a voice model understands the audio, or that another phone model behaves the
 same.
 
-- [ ] Depends on: K1 and K3.
+- [ ] Depends on: K4a, and the first call of K3.
 - [ ] Decides: the stack, from K3's results, written into this document and
       into `docs/design.md` with the reasons. With it, whether the helper
       may have a dependency, and whether the helper is the owner's child, as
@@ -463,32 +532,19 @@ same.
       operator opens. The pairing compares the passkey, by the owner if P11
       passed and by the operator if not. The contact and the message
       profiles are refused.
-- [ ] Builds: `call.audio`, for the holder of an active call only. The owner
-      moves the audio between the helper and the adapter, counts the bytes,
-      and stops when the call ends. The adapter never gets the SCO socket.
-      Whether the audio travels as frames on the owner's socket or over a
-      socket pair that the owner hands to the adapter is measured first.
-- [ ] Builds: when the audio link drops during a call, the owner ends the
-      call through the companion.
-- [ ] Builds: the audio counts in the `call` record, the records of the
-      audio link and of its signals, and the record of a disagreement.
-- [ ] Builds: a model of a call in `spec/`: ringing, active, ended, with the
-      two exits for a lost link. Audio flows only to the holder of an active
-      call, and an active call without an audio link ends.
+- [ ] Builds: the records of the audio link and of its signals, and the record
+      of a disagreement.
 - [ ] Builds: the module's options for the audio link, the sandbox, and the
       D-Bus policy, moved from dots into puppetroid's module.
-- [ ] Unit: against a fake helper. Audio reaches the holder only, and
-      another adapter is refused. The byte counts match what was sent. A
-      dropped audio link sends one `end` to the companion. A hand-made byte
-      pattern in the audio appears in neither sink.
+- [ ] Unit: the handshake against a fake phone, with a link that drops and
+      comes back, and with an answer that the helper does not expect.
 - [ ] Live, on the real phone with approval: the operator calls the phone
       from another phone. A test adapter answers and plays a tone, which the
       operator hears. What the operator says is checked as byte counts only.
 - [ ] Live: P9 and P10 of K3 again, on the product's stack.
-- [ ] Measure: the delay that the owner adds to the audio in each direction,
-      the frames lost over an hour, and the owner's CPU time during a call.
+- [ ] Measure: the frames lost over an hour.
 
-Ideas that K4 takes from hermes-phone-hfp, as ideas and not as code:
+Ideas that K4b takes from hermes-phone-hfp, as ideas and not as code:
 
 - One process holds everything, and a lock keeps a second one out.
 - The process exits when BlueZ goes away. It does not report a link that it
@@ -504,7 +560,7 @@ Ideas that K4 takes from hermes-phone-hfp, as ideas and not as code:
 - Its buffers have limits, and a full buffer is an error, not a silent drop.
 - It advertises no codec that it does not implement.
 
-K4 does not take these: a pairing accepted without comparison, call control
+K4b does not take these: a pairing accepted without comparison, call control
 by AT command, audio served on a loopback TCP port, the voice model's client
 inside the process that holds the link, and an install script that edits
 `/etc`.
@@ -536,7 +592,7 @@ operator picks one. Only the first needs nothing beyond K9.
   - The adapter bridges the audio to the operator over another channel. The
     call stays on the audio link for the whole conversation, and the
     operator needs a client for that channel.
-- **The stack**, until K4.
+- **The stack**, until K4b.
 - **The chip's default SCO routing**, and whether the chip answers a read
   of it.
 - **Whether the owner can read the phone's side of the passkey.**
@@ -563,7 +619,8 @@ operator picks one. Only the first needs nothing beyond K9.
 - **Notice and the law.** Whether and how a caller is told that an agent
   answers, whether the call may be recorded or transcribed, and whether the
   caller's voice may go to a model's vendor. The operator decides.
-- **How the operator learns of a call.** The summary lives in the adapter's
-  store. Which consumer tells the operator is not part of this plan.
+- **How the operator learns of a call.** By SMS to the operator's own number, as
+  [K9](call-api-plan.md#k9-the-agent) says. A KakaoTalk message needs a
+  notification to reply to, so it cannot be the first message.
 - **A check without a radio.** Whether a VM check can cover the helper, for
   example with a pair of virtual controllers, is not known.
