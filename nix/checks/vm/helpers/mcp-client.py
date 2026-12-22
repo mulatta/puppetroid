@@ -18,11 +18,12 @@ def show(step, **answer):
 
 async def main():
     url, token, steps = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+    mode = sys.argv[4] if len(sys.argv) > 4 else "auto"
     headers = {"Authorization": f"Bearer {token}"}
     timeout = httpx2.Timeout(30.0, read=300.0)
     async with (
         httpx2.AsyncClient(headers=headers, timeout=timeout) as http,
-        Client(streamable_http_client(url, http_client=http)) as client,
+        Client(streamable_http_client(url, http_client=http), mode=mode) as client,
     ):
         show("connected", version=client.protocol_version)
         for name, arguments in steps:

@@ -151,8 +151,8 @@ testers.runNixOSTest {
             print(json.dumps(line, ensure_ascii=False))
         return lines
 
-    def agent(*steps):
-        output = machine.succeed(f"mcp-client {url} ${token} {shlex.quote(json.dumps(steps))}")
+    def agent(*steps, mode="auto"):
+        output = machine.succeed(f"mcp-client {url} ${token} {shlex.quote(json.dumps(steps))} {mode}")
         lines = show([json.loads(line) for line in output.splitlines()])
         answered.extend(lines)
         return lines
@@ -188,8 +188,11 @@ testers.runNixOSTest {
 
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
-        assert connected["version"] == "2025-11-25", connected
+        assert connected["version"] == "2026-07-28", connected
         assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "info"}, listed
+        handshake, listed_again = agent(["list", {}], mode="legacy")
+        assert handshake["version"] == "2025-11-25", handshake
+        assert listed_again["tools"] == listed["tools"], listed_again
         assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
         assert "device.shell" in shell["error"], shell
         _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
