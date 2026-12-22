@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -40,6 +40,7 @@ class Missing(Enum):
     LOST = "lost"
     EXPIRED = "expired"
     GONE = "gone"
+    NOT_CARRIED = "not_carried"
     MISMATCH = "mismatch"
     TIMEOUT = "timeout"
     UNSUPPORTED_TYPE = "unsupported_type"
@@ -55,6 +56,7 @@ class Offered:
     sha256: str
     size: int
     mime: str | None
+    name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +64,7 @@ class Kept:
     sha256: str
     mime: str
     size: int
+    name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,16 @@ class NotKept:
     reason: Missing
     mime: str | None = None
     size: int | None = None
+    name: str | None = None
+
+
+type File = Kept | NotKept
+
+
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    id: int
+    file: File
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +89,7 @@ class Parsed:
     messages: tuple[Message, ...] = ()
     skipped: tuple[FailureReason, ...] = ()
     truncated: int = 0
-    files: Mapping[str, Offered | NotKept] = field(default_factory=dict)
+    files: Mapping[str, Sequence[Offered | NotKept]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +101,7 @@ class ParseFailure:
 class StoredMessage:
     seq: int
     message: Message
-    file: Kept | NotKept | None = None
+    files: tuple[StoredFile, ...] = ()
     chat_alias: str | None = None
 
 

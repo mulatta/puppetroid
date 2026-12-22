@@ -276,7 +276,7 @@ class Pictures(ServiceCase):
 
     def stored(self, chat_id="2002"):
         return {
-            stored.message.message_id: stored.file
+            stored.message.message_id: [file.file for file in stored.files]
             for stored in self.store.messages(chat_id)
         }
 
@@ -294,7 +294,9 @@ class Pictures(ServiceCase):
 
         def on_ack(session, seq):
             other = Store(self.database, SCHEMA)
-            at_ack.append(([s.file for s in other.messages("2002")], self.on_disk()))
+            said = other.messages("2002")
+            files = [[file.file for file in s.files] for s in said]
+            at_ack.append((files, self.on_disk()))
             other.close()
 
         self.owner.on_ack = on_ack
@@ -302,7 +304,7 @@ class Pictures(ServiceCase):
         self.post(1, {3001: large})
         await self.acked(1)
         kept = self.kept(large)
-        self.assertEqual(at_ack, [([kept], {kept.sha256: large})])
+        self.assertEqual(at_ack, [([[kept]], {kept.sha256: large})])
         self.assertEqual(
             [offset for _, offset in self.owner.reads], [0, PIECE, 2 * PIECE]
         )
@@ -313,7 +315,7 @@ class Pictures(ServiceCase):
         self.serve()
         self.post(1, {3001: None})
         await self.acked(1)
-        self.assertEqual((self.stored(), self.on_disk()), ({"3001": None}, {}))
+        self.assertEqual((self.stored(), self.on_disk()), ({"3001": []}, {}))
 
     async def test_message_whose_picture_cannot_be_read_is_stored_and_says_why(self):
         self.serve()
@@ -326,11 +328,11 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": NotKept(Missing.GONE, "image/jpeg", 64),
-                "3002": NotKept(Missing.MISMATCH, "image/jpeg", 64),
-                "3003": None,
-                "3004": NotKept(Missing.UNREADABLE, "image/"),
-                "3005": NotKept(Missing.TOO_LARGE, "image/"),
+                "3001": [NotKept(Missing.GONE, "image/jpeg", 64)],
+                "3002": [NotKept(Missing.MISMATCH, "image/jpeg", 64)],
+                "3003": [],
+                "3004": [NotKept(Missing.UNREADABLE, "image/")],
+                "3005": [NotKept(Missing.TOO_LARGE, "image/")],
             },
         )
         self.assertEqual(self.on_disk(), {})
@@ -349,7 +351,7 @@ class Pictures(ServiceCase):
         )
         kept = self.kept(one)
         self.assertEqual(
-            self.stored(), {"3001": kept, "3002": self.kept(two), "3003": kept}
+            self.stored(), {"3001": [kept], "3002": [self.kept(two)], "3003": [kept]}
         )
         self.assertEqual(set(self.on_disk()), {kept.sha256, self.kept(two).sha256})
 
@@ -367,8 +369,8 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": NotKept(Missing.TOO_LARGE, "image/jpeg", 101),
-                "3002": self.kept(picture(100)),
+                "3001": [NotKept(Missing.TOO_LARGE, "image/jpeg", 101)],
+                "3002": [self.kept(picture(100))],
             },
         )
         self.assertEqual([offset for _, offset in self.owner.reads], [0])
@@ -383,9 +385,9 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": NotKept(Missing.EVICTED, "image/jpeg", 40),
-                "3002": self.kept(middle),
-                "3003": self.kept(new),
+                "3001": [NotKept(Missing.EVICTED, "image/jpeg", 40)],
+                "3002": [self.kept(middle)],
+                "3003": [self.kept(new)],
             },
         )
         self.assertEqual(
@@ -409,7 +411,7 @@ class Pictures(ServiceCase):
         self.assertEqual(lost, [({}, {}, [])])
         self.assertEqual(self.owner.subscriptions, 2)
         kept = self.kept(large)
-        self.assertEqual(self.stored(), {"3001": kept})
+        self.assertEqual(self.stored(), {"3001": [kept]})
         self.assertEqual(self.on_disk(), {kept.sha256: large})
         self.assertEqual([s.seq for s in self.store.messages("2002")], [1])
 
@@ -432,7 +434,7 @@ class Pictures(ServiceCase):
         self.owner.tell(second)
         await self.eventually(lambda: (SESSION, 3) in self.owner.acks)
         await self.eventually(lambda: len(self.message_ids()) == 3)
-        self.assertEqual(self.stored()["3002"], self.kept(data))
+        self.assertEqual(self.stored()["3002"], [self.kept(data)])
         acked = list(dict.fromkeys(seq for _, seq in self.owner.acks))
         self.assertEqual(acked, [1, 2, 3])
 
@@ -444,7 +446,7 @@ class Pictures(ServiceCase):
         await self.acked(2)
         self.assertEqual(
             self.stored(),
-            {"3001": NotKept(Missing.TIMEOUT, "image/jpeg", 64), "3002": None},
+            {"3001": [NotKept(Missing.TIMEOUT, "image/jpeg", 64)], "3002": []},
         )
 
     async def test_picture_of_a_chat_that_is_not_allowed_is_not_read(self):
@@ -453,7 +455,7 @@ class Pictures(ServiceCase):
         await self.acked(1)
         self.assertEqual(
             self.stored("2003"),
-            {"4001": NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", 64)},
+            {"4001": [NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", 64)]},
         )
         self.assertEqual((self.owner.reads, self.on_disk()), ([], {}))
 
@@ -464,7 +466,7 @@ class Pictures(ServiceCase):
         await self.acked(1)
         self.assertEqual(
             self.stored("2003"),
-            {"4001": NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", 64)},
+            {"4001": [NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", 64)]},
         )
         self.assertEqual((self.owner.reads, self.on_disk()), ([], {}))
 
@@ -484,10 +486,10 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": None,
-                "3002": declined,
-                "3003": declined,
-                "3004": self.kept(allowed),
+                "3001": [],
+                "3002": [declined],
+                "3003": [declined],
+                "3004": [self.kept(allowed)],
             },
         )
         self.assertEqual(
@@ -503,7 +505,7 @@ class Pictures(ServiceCase):
         self.post(3, {3003: picture()})
         await asyncio.sleep(0.05)
         self.assertEqual((self.owner.reads, self.on_disk()), ([], {}))
-        self.assertEqual(self.stored(), {"3001": None})
+        self.assertEqual(self.stored(), {"3001": []})
 
     async def test_type_is_read_from_the_bytes(self):
         png = picture(signature=b"\x89PNG\r\n\x1a\n")
@@ -515,9 +517,9 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": self.kept(png, "image/png"),
-                "3002": self.kept(picture(fill=1), "image/jpeg"),
-                "3003": self.kept(picture(fill=2), "image/jpeg"),
+                "3001": [self.kept(png, "image/png")],
+                "3002": [self.kept(picture(fill=1), "image/jpeg")],
+                "3003": [self.kept(picture(fill=2), "image/jpeg")],
             },
         )
 
@@ -530,8 +532,8 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": NotKept(Missing.UNSUPPORTED_TYPE, "video/mp4", 64),
-                "3002": NotKept(Missing.UNSUPPORTED_TYPE, "image/", 64),
+                "3001": [NotKept(Missing.UNSUPPORTED_TYPE, "video/mp4", 64)],
+                "3002": [NotKept(Missing.UNSUPPORTED_TYPE, "image/", 64)],
             },
         )
         self.assertEqual(
@@ -555,8 +557,8 @@ class Pictures(ServiceCase):
         self.assertEqual(
             self.stored(),
             {
-                "3001": NotKept(Missing.EVICTED, "image/jpeg", 40),
-                "3002": self.kept(new),
+                "3001": [NotKept(Missing.EVICTED, "image/jpeg", 40)],
+                "3002": [self.kept(new)],
             },
         )
 

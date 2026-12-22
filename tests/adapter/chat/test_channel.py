@@ -1,10 +1,13 @@
 import asyncio
 import contextlib
+import hashlib
 import tempfile
 import threading
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from fakeowner import picture
 
 from puppetroid.adapter.chat.channel import (
     Batch,
@@ -22,7 +25,15 @@ from puppetroid.adapter.chat.channel import (
 )
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
-from puppetroid.adapter.chat.model import Message, Parsed, State
+from puppetroid.adapter.chat.model import (
+    Kept,
+    Message,
+    Missing,
+    NotKept,
+    Offered,
+    Parsed,
+    State,
+)
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
@@ -197,6 +208,73 @@ class Receive(ChannelCase):
         await self.eventually(lambda: self.channel.committed_places)
         self.assertEqual(self.channel.committed_places, [7])
         self.assertEqual(len(self.store.messages("2002")), 1)
+
+    async def test_message_keeps_each_file_it_offers_in_order_with_its_name(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        data = picture()
+        sha256 = hashlib.sha256(data).hexdigest()
+        reads = []
+
+        async def read(offered):
+            reads.append(offered.id)
+            return data
+
+        offers = (
+            Offered("invented-1", sha256, len(data), "image/", "one.jpg"),
+            NotKept(Missing.UNREADABLE, "image/png", name="two.png"),
+            Offered("invented-3", sha256, len(data), "image/", "three.jpg"),
+            Offered("invented-4", "b" * 64, len(data), "video/mp4", "four.mp4"),
+        )
+        self.channel.news.put_nowait(
+            Batch(
+                Parsed(
+                    (message("3001"), message("3002"), message("3003")),
+                    files={"3002": offers, "3003": offers[:1]},
+                ),
+                routed(7),
+                read,
+            )
+        )
+        await self.eventually(lambda: self.channel.committed_places)
+        first = Kept(sha256, "image/jpeg", len(data), "one.jpg")
+        self.assertEqual(
+            [
+                [file.file for file in stored.files]
+                for stored in self.store.messages("2002")
+            ],
+            [
+                [],
+                [
+                    first,
+                    offers[1],
+                    Kept(sha256, "image/jpeg", len(data), "three.jpg"),
+                    NotKept(
+                        Missing.UNSUPPORTED_TYPE, "video/mp4", len(data), "four.mp4"
+                    ),
+                ],
+                [first],
+            ],
+        )
+        self.assertEqual(reads, ["invented-1"])
+
+    async def test_file_the_channel_did_not_bring_is_listed_and_logs_nothing(self):
+        named = NotKept(Missing.NOT_CARRIED, name="report.pdf")
+        photos = (NotKept(Missing.NOT_CARRIED),) * 3
+        said = (message("3001"), message("3002"))
+        with self.assertNoLogs("puppetroid.adapter.chat", level="WARNING"):
+            self.channel.news.put_nowait(
+                Batch(
+                    Parsed(said, files={"3001": (named,), "3002": photos}),
+                    routed(7),
+                    nothing,
+                )
+            )
+            await self.eventually(lambda: self.channel.committed_places)
+        one, three = self.store.messages("2002")
+        self.assertEqual([file.file for file in one.files], [named])
+        self.assertEqual([file.file for file in three.files], list(photos))
+        self.assertEqual(len({file.id for file in (*one.files, *three.files)}), 4)
 
     async def test_batch_of_another_account_writes_no_rows_of_its_channel(self):
         self.channel.news.put_nowait(

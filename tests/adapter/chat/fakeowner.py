@@ -276,7 +276,7 @@ def parse(event: Mapping[str, object]) -> Parsed | ParseFailure:
         skipped=skipped,
         truncated=whole(event.get("truncated")) or 0,
         files={
-            found.message_id: file
+            found.message_id: (file,)
             for found, media in read
             if isinstance(found, Said) and (file := offered_file(media))
         },

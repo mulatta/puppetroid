@@ -24,19 +24,22 @@
       "message_kind": "string",
       "truncated": "boolean",
       "time_ms": "integer",
-      "file": { "one_of": ["file_ready", "file_failed", "null"] }
+      "files": { "array": { "one_of": ["file_ready", "file_failed"] } }
     },
     "file_ready": {
       "state": "string",
       "id": "integer",
+      "name": { "one_of": ["string", "null"] },
       "mime": "string",
       "size": "integer"
     },
     "file_failed": {
       "state": "string",
-      "reason": "string",
+      "id": "integer",
+      "name": { "one_of": ["string", "null"] },
       "mime": { "one_of": ["string", "null"] },
-      "size": { "one_of": ["integer", "null"] }
+      "size": { "one_of": ["integer", "null"] },
+      "reason": "string"
     },
     "item": {
       "id": "integer",
@@ -175,7 +178,7 @@
             "message_kind": "text",
             "truncated": false,
             "time_ms": 1800000000000,
-            "file": null
+            "files": []
           },
           "item": {
             "seq": 14,
@@ -223,12 +226,23 @@
               "message_kind": "picture",
               "truncated": false,
               "time_ms": 1800000060000,
-              "file": {
-                "state": "ready",
-                "id": 13,
-                "mime": "image/jpeg",
-                "size": 1024
-              }
+              "files": [
+                {
+                  "state": "ready",
+                  "id": 42,
+                  "name": null,
+                  "mime": "image/jpeg",
+                  "size": 1024
+                },
+                {
+                  "state": "failed",
+                  "id": 43,
+                  "name": "report.pdf",
+                  "mime": null,
+                  "size": null,
+                  "reason": "not_carried"
+                }
+              ]
             },
             {
               "seq": 12,
@@ -243,12 +257,16 @@
               "message_kind": "picture",
               "truncated": false,
               "time_ms": 1800000000000,
-              "file": {
-                "state": "failed",
-                "reason": "gone",
-                "mime": null,
-                "size": null
-              }
+              "files": [
+                {
+                  "state": "failed",
+                  "id": 41,
+                  "name": null,
+                  "mime": null,
+                  "size": null,
+                  "reason": "gone"
+                }
+              ]
             }
           ],
           "next": null

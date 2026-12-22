@@ -91,18 +91,29 @@ F3 edits `src/puppetroid/socket.py`, as G0 and G2 of
 
 ## F2: the list in the API
 
-- [ ] Builds: `files` as [above](#the-messages-files) in the store, the event
+- [x] Builds: `files` as [above](#the-messages-files) in the store, the event
       stream, `/v1/messages` and the contract. `file` goes away.
-- [ ] Builds: a store upgrade that gives each kept file an ID of its own. No
+- [x] Builds: a store upgrade that gives each kept file an ID of its own. No
       message and no file is lost.
-- [ ] Builds: the reason `not_carried`, and `Parsed` with a list of files for
+- [x] Builds: the reason `not_carried`, and `Parsed` with a list of files for
       each message.
-- [ ] Unit: an upgrade from the present store with a ready, a failed and an
+- [x] Unit: an upgrade from the present store with a ready, a failed and an
       evicted file. A client gets no file of a chat that is not its own.
-- [ ] Live, in the VM: the `chat` check receives one photo and reads the same
+- [x] Live, in the VM: the `chat` check receives one photo and reads the same
       bytes by the file's ID.
-- [ ] Performance: `/v1/messages` with 500 messages. Measure trunk first. Fail
+- [x] Performance: `/v1/messages` with 500 messages. Measure trunk first. Fail
       above 1.5 times trunk.
+
+An upgraded file keeps its message's `seq` as its ID, because clients fetched
+it by that number. A new file gets a higher ID than every older file.
+
+In the `chat` check, the tests' owner takes the place of the phone and the real
+owner. The check covers the service, its store and its API. A photo from the
+test app to an adapter is what the `notifications` check covers.
+
+`/v1/messages` with 500 messages took 4.4 ms without files and 6.4 ms with one
+file for each message, against 4.0 ms and 5.3 ms before the change. Each is the
+median of 5 runs of 60 requests, on one machine, in turns with trunk.
 
 ## F3: attachments of an MMS
 

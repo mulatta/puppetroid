@@ -26,7 +26,9 @@ FIRST = "+821000000001"
 SECOND = "+821000000002"
 NEVER_WROTE = "+821000000009"
 GROUP = f"{FIRST},{SECOND}"
-PICTURE = {"part": 11, "mime": "image/jpeg", "name": None}
+PICTURE = {"part": 11, "mime": "image/jpeg", "name": "invented.jpg"}
+REPORT = {"part": 12, "mime": "application/pdf", "name": "보고서.pdf"}
+UNTYPED = {"part": 13, "mime": None, "name": None}
 
 
 def row(table, id, address, type="inbox", body="invented text", media=()):
@@ -73,7 +75,7 @@ class EleventhLayout(unittest.TestCase):
         for name in ("old", "new"):
             Store(root / name, SCHEMA).close()
         self.assertEqual(layout(root / "new"), layout(root / "old"))
-        self.assertEqual(layout(root / "old")[0], (12,))
+        self.assertEqual(layout(root / "old")[0], (13,))
         old = Store(root / "old", SCHEMA)
         self.addCleanup(old.close)
         self.assertEqual(cursor(old), sms.Cursor(7, 3))
@@ -207,7 +209,7 @@ class Backfill(SmsCase):
         self.owner.rows += [
             row("sms", 1, "010-0000-0001", body="invented first"),
             row("sms", 2, FIRST, type="sent", body="invented reply"),
-            row("mms", 1, "01000000001", body=None, media=[PICTURE]),
+            row("mms", 1, "01000000001", body=None, media=[PICTURE, REPORT, UNTYPED]),
         ]
         self.allow(FIRST)
         await self.start()
@@ -229,13 +231,22 @@ class Backfill(SmsCase):
             + [("direct", 1_800_000_000_001)],
         )
         self.assertEqual(
-            said[2]["file"],
-            {
-                "state": "failed",
-                "reason": "unreadable",
-                "mime": "image/jpeg",
-                "size": None,
-            },
+            said[2]["files"],
+            [
+                {
+                    "state": "failed",
+                    "id": file_id,
+                    "name": name,
+                    "mime": mime,
+                    "size": None,
+                    "reason": "unreadable",
+                }
+                for file_id, name, mime in (
+                    (1, "invented.jpg", "image/jpeg"),
+                    (2, "보고서.pdf", "application/pdf"),
+                    (3, None, None),
+                )
+            ],
         )
 
     async def test_a_store_larger_than_one_read_is_read_whole(self):

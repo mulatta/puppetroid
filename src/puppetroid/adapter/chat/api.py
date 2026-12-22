@@ -28,10 +28,10 @@ from puppetroid.adapter.chat.model import (
     Item,
     Kept,
     Newest,
-    NotKept,
     NotServed,
     Query,
     ReusedKey,
+    StoredFile,
     StoredMessage,
 )
 from puppetroid.adapter.chat.outbox import (
@@ -506,18 +506,16 @@ def _item(found: Item) -> Body:
     }
 
 
-def _file(stored: StoredMessage) -> Body | None:
-    match stored.file:
-        case Kept(mime=mime, size=size):
-            return {"state": "ready", "id": stored.seq, "mime": mime, "size": size}
-        case NotKept(reason=reason, mime=mime, size=size):
-            return {
-                "state": "failed",
-                "reason": reason.value,
-                "mime": mime,
-                "size": size,
-            }
-    return None
+def _file(stored: StoredFile) -> Body:
+    file = stored.file
+    body: Body = {
+        "state": "ready" if isinstance(file, Kept) else "failed",
+        "id": stored.id,
+        "name": file.name,
+        "mime": file.mime,
+        "size": file.size,
+    }
+    return body if isinstance(file, Kept) else body | {"reason": file.reason.value}
 
 
 def message(app: Adapter, stored: StoredMessage) -> Body:
@@ -535,7 +533,7 @@ def message(app: Adapter, stored: StoredMessage) -> Body:
         "message_kind": app.kind(said.text),
         "truncated": app.truncated(said.text),
         "time_ms": said.time_ms,
-        "file": _file(stored),
+        "files": [_file(file) for file in stored.files],
     }
 
 

@@ -6,6 +6,7 @@ import json
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
@@ -90,18 +91,17 @@ class ApiCase(unittest.TestCase):
         ).start()
         self.seq = 0
 
-    def notify(self, chat_id="2002", allow=True, file=None, **fields):
+    def notify(self, chat_id="2002", allow=True, files=(), **fields):
         self.seq += 1
         if allow:
             self.store.allow(chat_id)
         message_id = 3000 + self.seq
         event = posted(self.seq, message_id, chat_id, **fields)
-        kept = {} if file is None else {str(message_id): file}
         result = record(
             self.store,
             Posted(event["session"], event["seq"], event),
             parse(event),
-            kept,
+            {str(message_id): files},
         )
         assert isinstance(result, Stored)
         if result.new:
@@ -126,7 +126,7 @@ class ApiCase(unittest.TestCase):
     def keep(self, data, chat_id="2002", allow=True, mime="image/jpeg", **fields):
         kept = Kept(hashlib.sha256(data).hexdigest(), mime, len(data))
         self.files.write(kept.sha256, data)
-        return self.notify(chat_id, allow, kept, text=PHOTO, **fields)[0]
+        return self.notify(chat_id, allow, [kept], text=PHOTO, **fields)[0]
 
     def fetch(self, path, token=TOKEN):
         connection = self.connect()
@@ -359,7 +359,10 @@ class Clients(ApiCase):
                 "/v1/chats/{}",
                 ("invented-mine", "invented-other", "invented-denied", "invented"),
             ),
-            ("/v1/files/{}", (mine.seq, other.seq, nobody.seq, denied.seq, 99)),
+            (
+                "/v1/files/{}",
+                (*(kept.files[0].id for kept in (mine, other, nobody, denied)), 99),
+            ),
             ("/v1/outbox/{}", (queued["id"], waiting["id"], 99)),
         ):
             mine_status, *others = (
@@ -438,10 +441,14 @@ class Clients(ApiCase):
         before = self.keep(data, "2002")
         self.store.assign("2002", OTHER)
         after = self.keep(data, "2002", allow=False)
-        self.assertEqual(self.fetch(f"/v1/files/{before.seq}")[0], 404)
-        self.assertEqual(self.fetch(f"/v1/files/{before.seq}", OTHER_TOKEN)[0], 404)
-        self.assertEqual(self.fetch(f"/v1/files/{after.seq}")[0], 404)
-        self.assertEqual(self.fetch(f"/v1/files/{after.seq}", OTHER_TOKEN)[2], data)
+        self.assertEqual(self.fetch(f"/v1/files/{before.files[0].id}")[0], 404)
+        self.assertEqual(
+            self.fetch(f"/v1/files/{before.files[0].id}", OTHER_TOKEN)[0], 404
+        )
+        self.assertEqual(self.fetch(f"/v1/files/{after.files[0].id}")[0], 404)
+        self.assertEqual(
+            self.fetch(f"/v1/files/{after.files[0].id}", OTHER_TOKEN)[2], data
+        )
 
 
 class Senders(ApiCase):
@@ -473,9 +480,9 @@ class Senders(ApiCase):
         allowed = self.keep(data, allow=False)
         other = self.keep(data, allow=False, sender_key="invented-other")
         keyless = self.keep(data, allow=False, sender_key=None)
-        self.assertEqual(self.fetch(f"/v1/files/{allowed.seq}")[2], data)
+        self.assertEqual(self.fetch(f"/v1/files/{allowed.files[0].id}")[2], data)
         for hidden in (other, keyless):
-            status, _, body = self.fetch(f"/v1/files/{hidden.seq}")
+            status, _, body = self.fetch(f"/v1/files/{hidden.files[0].id}")
             self.assertEqual((status, json.loads(body)), (404, {"error": "not_found"}))
 
     def test_chat_says_that_it_is_restricted_and_not_to_whom(self):
@@ -875,9 +882,9 @@ class Health(ApiCase):
         self.keep(same)
         self.keep(same, "2003", allow=False)
         self.keep(picture(60, fill=1))
-        self.notify(file=NotKept(Missing.TOO_LARGE, "image/", 99))
-        self.notify(file=NotKept(Missing.GONE))
-        self.notify("2003", allow=False, file=NotKept(Missing.GONE))
+        self.notify(files=[NotKept(Missing.TOO_LARGE, "image/", 99)])
+        self.notify(files=[NotKept(Missing.GONE)])
+        self.notify("2003", allow=False, files=[NotKept(Missing.GONE)])
         health = self.health()
         self.assertEqual(
             health["files"],
@@ -945,7 +952,7 @@ class Health(ApiCase):
         self.board.post(Status(Up(NOW_MS - 60_000, device_ready=True), dropped=3))
         self.store.assign("2003", OTHER)
         self.keep(picture(40))
-        self.notify(file=NotKept(Missing.GONE))
+        self.notify(files=[NotKept(Missing.GONE)])
         self.send()
         mine = self.health()
         _, other = self.request("GET", "/v1/health", token=OTHER_TOKEN)
@@ -1072,7 +1079,7 @@ class Events(ApiCase):
                 "message_kind": "text",
                 "truncated": False,
                 "time_ms": 1,
-                "file": None,
+                "files": [],
             },
         )
 
@@ -1080,42 +1087,92 @@ class Events(ApiCase):
         stored = self.keep(picture(64))
         _, data = read_event(self.stream(0))
         self.assertEqual(
-            (data["message_kind"], data["text"], data["file"]),
+            (data["message_kind"], data["text"], data["files"]),
             (
                 "picture",
                 PHOTO,
-                {"state": "ready", "id": stored.seq, "mime": "image/jpeg", "size": 64},
+                [
+                    {
+                        "state": "ready",
+                        "id": stored.files[0].id,
+                        "name": None,
+                        "mime": "image/jpeg",
+                        "size": 64,
+                    }
+                ],
             ),
         )
         self.assertNotIn(self.store.kept_hashes().pop(), json.dumps(data))
 
     def test_event_of_a_message_whose_picture_failed_says_why(self):
-        self.notify(file=NotKept(Missing.TOO_LARGE, "image/", 99), text=PHOTO)
-        self.notify(file=NotKept(Missing.UNREADABLE), text=PHOTO)
+        large = self.notify(files=[NotKept(Missing.TOO_LARGE, "image/", 99)])
+        unread = self.notify(files=[NotKept(Missing.UNREADABLE)])
         response = self.stream(0)
         events = [read_event(response)[1] for _ in range(2)]
         self.assertEqual(
-            [(event["message_kind"], event["file"]) for event in events],
+            [event["files"] for event in events],
             [
-                (
-                    "picture",
+                [
                     {
                         "state": "failed",
-                        "reason": "too_large",
+                        "id": large[0].files[0].id,
+                        "name": None,
                         "mime": "image/",
                         "size": 99,
-                    },
-                ),
-                (
-                    "picture",
+                        "reason": "too_large",
+                    }
+                ],
+                [
                     {
                         "state": "failed",
-                        "reason": "unreadable",
+                        "id": unread[0].files[0].id,
+                        "name": None,
                         "mime": None,
                         "size": None,
-                    },
-                ),
+                        "reason": "unreadable",
+                    }
+                ],
             ],
+        )
+
+    def test_message_lists_each_of_its_files_in_order_with_its_name(self):
+        data = picture(64)
+        kept = Kept(hashlib.sha256(data).hexdigest(), "image/jpeg", 64, "a\n/b.jpg")
+        self.files.write(kept.sha256, data)
+        lost = NotKept(Missing.LOST, "image/png", None, 'invented "two".png')
+        self.notify()
+        (stored,) = self.notify(files=[kept, lost, replace(kept, name="last.jpg")])
+        first, second, third = (file.id for file in stored.files)
+        listed = [
+            {
+                "state": "ready",
+                "id": first,
+                "name": "a\n/b.jpg",
+                "mime": "image/jpeg",
+                "size": 64,
+            },
+            {
+                "state": "failed",
+                "id": second,
+                "name": 'invented "two".png',
+                "mime": "image/png",
+                "size": None,
+                "reason": "lost",
+            },
+            {
+                "state": "ready",
+                "id": third,
+                "name": "last.jpg",
+                "mime": "image/jpeg",
+                "size": 64,
+            },
+        ]
+        self.assertEqual(read_event(self.stream(1))[1]["files"], listed)
+        _, found = self.request("GET", "/v1/messages")
+        self.assertEqual([said["files"] for said in found["messages"]], [listed, []])
+        self.assertEqual(
+            [self.fetch(f"/v1/files/{name}")[0] for name in (first, second, third)],
+            [200, 404, 200],
         )
 
     def test_event_tells_the_kind_and_a_cut_text_that_the_app_reads(self):
@@ -1404,46 +1461,70 @@ class Fetch(ApiCase):
         data = picture(300_000)
         stored = self.keep(data, mime="image/png")
         self.assertEqual(
-            self.fetch(f"/v1/files/{stored.seq}"), (200, "image/png", data)
+            self.fetch(f"/v1/files/{stored.files[0].id}"), (200, "image/png", data)
         )
 
     def test_file_needs_the_token(self):
         stored = self.keep(picture())
         for token in (None, "another"):
-            status, _, body = self.fetch(f"/v1/files/{stored.seq}", token)
+            status, _, body = self.fetch(f"/v1/files/{stored.files[0].id}", token)
             self.assertEqual(
                 (status, json.loads(body)), (401, {"error": "unauthorized"})
             )
 
     def test_file_of_a_chat_that_is_not_allowed_is_not_found(self):
         stored = self.keep(picture(), "2003", allow=False)
-        self.assertEqual(self.fetch(f"/v1/files/{stored.seq}")[0], 404)
+        self.assertEqual(self.fetch(f"/v1/files/{stored.files[0].id}")[0], 404)
         self.store.allow("2003")
-        self.assertEqual(self.fetch(f"/v1/files/{stored.seq}")[0], 404)
+        self.assertEqual(self.fetch(f"/v1/files/{stored.files[0].id}")[0], 404)
         later = self.keep(picture(), "2003")
-        self.assertEqual(self.fetch(f"/v1/files/{later.seq}")[0], 200)
+        self.assertEqual(self.fetch(f"/v1/files/{later.files[0].id}")[0], 200)
         self.store.deny("2003")
-        self.assertEqual(self.fetch(f"/v1/files/{later.seq}")[0], 404)
+        self.assertEqual(self.fetch(f"/v1/files/{later.files[0].id}")[0], 404)
 
     def test_picture_of_two_chats_is_found_for_the_allowed_one_only(self):
         data = picture()
         allowed = self.keep(data)
         denied = self.keep(data, "2003", allow=False)
         self.assertEqual(len(self.store.kept_hashes()), 1)
-        self.assertEqual(self.fetch(f"/v1/files/{allowed.seq}")[2], data)
-        status, _, body = self.fetch(f"/v1/files/{denied.seq}")
+        self.assertEqual(self.fetch(f"/v1/files/{allowed.files[0].id}")[2], data)
+        status, _, body = self.fetch(f"/v1/files/{denied.files[0].id}")
         self.assertEqual((status, json.loads(body)), (404, {"error": "not_found"}))
 
     def test_message_without_a_kept_file_has_none_to_fetch(self):
         plain = self.notify()[0]
-        failed = self.notify(file=NotKept(Missing.LOST))[0]
-        for name in (plain.seq, failed.seq, failed.seq + 1, "abc", "0" * 19):
+        failed = self.notify(files=[NotKept(Missing.LOST)])[0]
+        lost = failed.files[0].id
+        for name in (plain.seq + 1, lost, lost + 1, "abc", "0" * 19):
             self.assertEqual(self.fetch(f"/v1/files/{name}")[0], 404, name)
+
+    def test_client_finds_no_file_of_a_chat_of_another_client(self):
+        self.store.assign("2003", OTHER)
+        one, two = picture(fill=1), picture(fill=2)
+        kept = [
+            Kept(hashlib.sha256(data).hexdigest(), "image/jpeg", len(data))
+            for data in (one, two)
+        ]
+        for file, data in zip(kept, (one, two), strict=True):
+            self.files.write(file.sha256, data)
+        mine = self.notify(files=kept)[0].files
+        other = self.notify("2003", files=kept)[0].files
+        for files, token in ((mine, TOKEN), (other, OTHER_TOKEN)):
+            self.assertEqual(
+                [self.fetch(f"/v1/files/{file.id}", token)[2] for file in files],
+                [one, two],
+            )
+        for files, token in ((other, TOKEN), (mine, OTHER_TOKEN)):
+            for file in files:
+                status, _, body = self.fetch(f"/v1/files/{file.id}", token)
+                self.assertEqual(
+                    (status, json.loads(body)), (404, {"error": "not_found"})
+                )
 
     def test_file_whose_bytes_are_gone_is_not_found(self):
         stored = self.keep(picture())
         self.files.keep_only(())
-        self.assertEqual(self.fetch(f"/v1/files/{stored.seq}")[0], 404)
+        self.assertEqual(self.fetch(f"/v1/files/{stored.files[0].id}")[0], 404)
 
     def test_file_is_not_found_by_its_hash(self):
         self.keep(picture())
@@ -1452,7 +1533,7 @@ class Fetch(ApiCase):
 
     def test_file_cannot_be_written(self):
         stored = self.keep(picture())
-        status, body = self.request("POST", f"/v1/files/{stored.seq}", raw=b"")
+        status, body = self.request("POST", f"/v1/files/{stored.files[0].id}", raw=b"")
         self.assertEqual((status, body), (405, {"error": "method_not_allowed"}))
 
 

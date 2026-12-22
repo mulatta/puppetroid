@@ -198,7 +198,7 @@ class Messages(CommandCase):
                     "message_kind": "text",
                     "truncated": False,
                     "time_ms": 1000,
-                    "file": None,
+                    "files": [],
                 }
             ],
         )

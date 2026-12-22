@@ -456,7 +456,9 @@ class Reset(unittest.TestCase):
         event = posted(3, 3003, "2002")
         parsed = parse(event)
         assert not isinstance(parsed, ParseFailure)
-        record(self.store, Posted("invented-session", 3, event), parsed, {"3003": kept})
+        record(
+            self.store, Posted("invented-session", 3, event), parsed, {"3003": [kept]}
+        )
         self.assertEqual(self.reset()[0], 0)
         self.assertEqual(list((self.state / "files").iterdir()), [])
         self.assertEqual(self.store.kept_hashes(), set())

@@ -12,15 +12,20 @@ let
     fileset = lib.fileset.unions [
       ../../../tests/adapter/chat/adapter.py
       ../../../tests/adapter/chat/fakeowner.py
+      ../../../tests/adapter/chat/photo_owner.py
     ];
   };
+
+  python = "${python3.withPackages (_: [ puppetroid-adapter ])}/bin/python3";
 
   invented = writeShellApplication {
     name = "puppetroid-invented";
     text = ''
-      exec ${python3.withPackages (_: [ puppetroid-adapter ])}/bin/python3 ${sources}/adapter.py "$@"
+      exec ${python} ${sources}/adapter.py "$@"
     '';
   };
+
+  token = "invented-token";
 in
 testers.runNixOSTest {
   name = "puppetroid-chat";
@@ -39,13 +44,15 @@ testers.runNixOSTest {
           package = invented;
           chat = {
             enable = true;
-            clients.first.tokenHash = "sha256:${lib.strings.replicate 64 "0"}";
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
           };
         };
       };
     };
 
   testScript = ''
+    import json
+
     machine.wait_for_unit("puppetroid.service")
     machine.wait_for_unit("puppetroid-invented.service")
 
@@ -63,5 +70,23 @@ testers.runNixOSTest {
     with subtest("the command on the PATH runs as the adapter's user"):
         machine.succeed("puppetroid-invented chats list")
         machine.fail("su -s /bin/sh nobody -c 'puppetroid-invented chats list'")
+
+    with subtest("a client reads a photo by the ID that its message lists"):
+        socket = "/run/puppetroid/owner.sock"
+        api = "curl -sf -H 'Authorization: Bearer ${token}' http://127.0.0.1:7441/v1"
+        machine.succeed("puppetroid-invented chats allow 2002", "puppetroid-invented chats client 2002 first")
+        machine.succeed(f"mv {socket} {socket}.real")
+        machine.succeed(f"systemd-run --unit photo-owner ${python} ${sources}/photo_owner.py {socket} /tmp/photo")
+        machine.wait_for_file(socket)
+        machine.succeed("systemctl restart puppetroid-invented.service")
+        photo, text = json.loads(machine.wait_until_succeeds(f"{api}/messages | grep 3002", timeout=60))["messages"]
+        size = int(machine.succeed("stat -c %s /tmp/photo"))
+        (file,) = photo["files"]
+        assert file == {"state": "ready", "id": file["id"], "name": None, "mime": "image/jpeg", "size": size}, file
+        assert text["files"] == [], text
+        assert file["id"] != photo["seq"], photo
+        machine.succeed(f"{api}/files/{file['id']} | cmp - /tmp/photo")
+        machine.fail(f"{api}/files/{photo['seq']}")
+        machine.fail(f"curl -sf http://127.0.0.1:7441/v1/files/{file['id']}")
   '';
 }
