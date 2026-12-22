@@ -2207,7 +2207,7 @@ companion keeps up to 16 such ends. When a new link lists the calls that are
 on, the owner ends each call that it knew and that the list leaves out, with
 `why` set to `other`.
 
-`puppetroid.adapter.calls` wraps the three ops for an adapter in Python.
+`puppetroid.adapter.calls` wraps the call ops for an adapter in Python.
 `event` returns a `Ringing`, an `Active`, or an `Ended`, and `answer` and
 `end` return `Executed`, `Failed`, or `Unknown`. `events` subscribes and
 yields the events. `audio` opens the audio of a call, see
