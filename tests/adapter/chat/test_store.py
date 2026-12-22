@@ -10,6 +10,7 @@ from puppetroid.adapter.chat.model import (
     AccountMismatch,
     Arrived,
     Chat,
+    ChatClients,
     ChatSender,
     Client,
     Item,
@@ -383,6 +384,43 @@ INSERT INTO files VALUES
     (5, '{"b" * 64}', NULL, 'image/png', 20);
 """
 
+THIRTEENTH_LAYOUT = (
+    TWELFTH_LAYOUT
+    + """
+DROP TABLE files;
+CREATE TABLE files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seq INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    name TEXT,
+    sha256 TEXT,
+    reason TEXT,
+    mime TEXT,
+    size INTEGER,
+    CHECK ((sha256 IS NULL) != (reason IS NULL)),
+    CHECK (sha256 IS NULL OR (mime IS NOT NULL AND size IS NOT NULL))
+) STRICT;
+CREATE INDEX files_seq ON files (seq);
+CREATE INDEX files_sha256 ON files (sha256);
+PRAGMA user_version = 13;
+"""
+)
+
+THIRTEENTH_ROWS = """
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, 'invented-alias'),
+    ('2003', 'Invented Other', 0, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented before', 1000),
+        ('2002', '3002', 'Invented Sender', NULL, 'invented after', 2000),
+        ('2003', '3003', 'Invented Sender', NULL, 'invented other', 3000);
+INSERT INTO allowlist VALUES ('2002', 0), ('2003', 0);
+INSERT INTO clients VALUES ('first');
+INSERT INTO chat_clients VALUES ('2002', 'first', 1), ('2003', 'gone', 0),
+    ('2009', 'first', 2);
+INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
+INSERT INTO outbox (client, client_key, chat_id, text, state, expires_at_ms, seq)
+    VALUES ('first', 'key-1', '2002', 'invented waiting', 'queued', 600000, 4);
+"""
+
 
 def arrived(store, client, after=0, limit=100):
     found = store.find(Client(client), Query(Arrived(after), limit=limit))
@@ -463,6 +501,7 @@ class StoreCase(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
         self.store = self.open()
+        self.store.declare([CLIENT, OTHER])
         for chat_id in self.chats:
             self.store.assign(chat_id, CLIENT)
 
@@ -492,8 +531,11 @@ class OldLayout(StoreCase):
         self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
         self.assertEqual(self.store.account_id(), "1001")
         self.assertEqual(cursor(self.store), Cursor("s1", 7))
-        self.assertEqual(self.store.declared(), {CLIENT})
-        self.assertEqual(self.store.assigned(), {"2002": CLIENT, "2003": CLIENT})
+        self.assertEqual(self.store.declared(), {CLIENT: True})
+        self.assertEqual(
+            self.store.assigned(),
+            {"2002": ChatClients(CLIENT), "2003": ChatClients(CLIENT)},
+        )
         self.assertEqual(
             self.store.chats(),
             [
@@ -521,7 +563,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -563,7 +605,7 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
         self.assertEqual(
             targets(self.store),
             [
@@ -602,7 +644,7 @@ class EleventhLayout(StoreCase):
         self.store = self.open()
 
     def test_store_moves_to_this_version_and_keeps_its_rows(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
 
@@ -638,7 +680,7 @@ class TwelfthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -810,6 +852,7 @@ class Served(StoreCase):
         self.store.deny("2002")
         self.store.record(event(message("3002")))
         self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
         self.store.record(event(message("3003")))
         self.assertEqual(self.served(), ["3003"])
 
@@ -826,6 +869,52 @@ def before_the_second_read(store, change):
 
 def kept(digit, size=10, mime="image/jpeg", name=None):
     return Kept(digit * 64, mime, size, name)
+
+
+class ThirteenthLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(THIRTEENTH_LAYOUT + THIRTEENTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        new = self.path.with_name("new")
+        Store(new, SCHEMA).close()
+        self.assertEqual(layout(new), layout(self.path))
+
+    def test_client_of_a_chat_reads_it_from_the_same_message_on_and_answers(self):
+        self.assertEqual(
+            self.store.assigned(),
+            {
+                "2002": ChatClients(CLIENT),
+                "2003": ChatClients("gone"),
+                "2009": ChatClients(CLIENT),
+            },
+        )
+        self.assertEqual(
+            [s.message.message_id for s in arrived(self.store, CLIENT)], ["3002"]
+        )
+        self.assertEqual(
+            [
+                (chat.chat_id, chat.can_reply)
+                for chat in self.store.allowed_chats(CLIENT)
+            ],
+            [("2002", True)],
+        )
+
+    def test_reply_that_waits_over_the_upgrade_still_leaves(self):
+        calls = []
+
+        class Channel:
+            def send(_, store, chat_id, text, ref):
+                calls.append(text)
+                return Executed()
+
+        Sender(self.store, Channel()).send_next(lambda: 1000)
+        self.assertEqual(calls, ["invented waiting"])
 
 
 class FilesCase(StoreCase):
@@ -926,6 +1015,7 @@ class Files(FilesCase):
         self.store.allow("2002")
         self.store.allow("2003")
         self.record(1, {"3001": [kept("a", 60)]})
+        self.store.unassign("2003", CLIENT)
         self.store.assign("2003", OTHER)
         self.record(
             2, {"4001": [kept("a", 60)], "4002": [kept("b", 30)]}, chat_id="2003"
@@ -1352,68 +1442,124 @@ class Clients(SendersCase):
     def test_chat_has_no_client_at_first(self):
         self.store.allow("2002")
         self.assertEqual(self.store.assigned(), {})
+        self.assertFalse(self.store.has_client("2002"))
 
-    def test_chat_takes_a_client(self):
+    def test_chat_takes_a_client_that_answers(self):
         self.assertIsNone(self.store.assign("2002", "first"))
-        self.assertEqual(self.store.assigned(), {"2002": "first"})
+        self.assertEqual(self.store.assigned(), {"2002": ChatClients("first")})
+        self.assertTrue(self.store.has_client("2002"))
 
-    def test_chat_moves_to_another_client_and_tells_the_former_one(self):
+    def test_chat_takes_readers_without_one_that_answers(self):
+        self.assertFalse(self.store.add_reader("2002", "first"))
+        self.assertFalse(self.store.add_reader("2002", "second"))
+        self.assertFalse(self.store.add_reader("2002", "second"))
+        self.assertEqual(
+            self.store.assigned(),
+            {"2002": ChatClients(None, frozenset({"first", "second"}))},
+        )
+        self.assertTrue(self.store.has_client("2002"))
+
+    def test_client_that_answered_before_stays_a_reader_and_is_told(self):
         self.store.assign("2002", "first")
         self.assertEqual(self.store.assign("2002", "second"), "first")
-        self.assertEqual(self.store.assigned(), {"2002": "second"})
+        self.assertEqual(
+            self.store.assigned(),
+            {"2002": ChatClients("second", frozenset({"first"}))},
+        )
 
-    def test_chat_that_stays_with_its_client_tells_no_former_one(self):
+    def test_client_that_goes_on_answering_tells_no_former_one(self):
         self.store.assign("2002", "first")
+        self.store.add_reader("2002", "second")
         self.assertIsNone(self.store.assign("2002", "first"))
-        self.assertEqual(self.store.assigned(), {"2002": "first"})
+        self.assertEqual(
+            self.store.assigned(),
+            {"2002": ChatClients("first", frozenset({"second"}))},
+        )
 
-    def test_store_holds_no_second_client_for_a_chat(self):
+    def test_client_that_answers_becomes_a_reader_only(self):
         self.store.assign("2002", "first")
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.store.db.execute(
-                "INSERT INTO chat_clients (chat_id, client, since_seq)"
-                " VALUES ('2002', 'second', 0)"
-            )
+        self.store.assign("2003", "first")
+        self.assertTrue(self.store.add_reader("2002", "first"))
+        self.assertEqual(
+            self.store.assigned(),
+            {
+                "2002": ChatClients(None, frozenset({"first"})),
+                "2003": ChatClients("first"),
+            },
+        )
+
+    def test_store_holds_no_second_client_that_answers_a_chat(self):
+        self.store.assign("2002", "first")
+        self.store.add_reader("2002", "second")
+        for change in (
+            "UPDATE chat_clients SET answers = 1 WHERE client = 'second'",
+            "INSERT INTO chat_clients VALUES ('third', '2002', 0, 1)",
+            "INSERT INTO chat_clients VALUES ('first', '2002', 0, 0)",
+            "UPDATE chat_clients SET answers = 2",
+        ):
+            with self.subTest(change), self.assertRaises(sqlite3.IntegrityError):
+                self.store.db.execute(change)
 
     def test_client_has_several_chats(self):
         self.store.assign("2002", "first")
         self.store.assign("2003", "first")
-        self.assertEqual(self.store.assigned(), {"2002": "first", "2003": "first"})
+        self.assertEqual(
+            self.store.assigned(),
+            {"2002": ChatClients("first"), "2003": ChatClients("first")},
+        )
 
-    def test_chat_gives_its_client_up(self):
-        self.store.assign("2002", "first")
-        self.store.assign("2003", "first")
-        self.store.unassign("2002")
-        self.assertEqual(self.store.assigned(), {"2003": "first"})
+    def test_one_client_is_taken_off_one_chat(self):
+        for chat_id in ("2002", "2003"):
+            self.store.assign(chat_id, "first")
+            self.store.add_reader(chat_id, "second")
+        self.assertTrue(self.store.unassign("2002", "first"))
+        self.assertTrue(self.store.unassign("2003", "second"))
+        self.assertFalse(self.store.unassign("2003", "second"))
+        self.assertEqual(
+            self.store.assigned(),
+            {
+                "2002": ChatClients(None, frozenset({"second"})),
+                "2003": ChatClients("first"),
+            },
+        )
 
-    def test_client_outlives_a_denial_and_a_restart(self):
-        self.store.allow("2002")
-        self.store.assign("2002", "first")
-        self.store.deny("2002")
+    def test_clients_of_a_chat_outlive_a_restart_and_not_a_denial(self):
+        for chat_id in ("2002", "2003"):
+            self.store.allow(chat_id)
+            self.store.assign(chat_id, "first")
+            self.store.add_reader(chat_id, "second")
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.assigned(), {"2002": "first"})
+        self.store.deny("2002")
+        self.store.allow("2002")
+        self.assertEqual(
+            self.store.assigned(),
+            {"2003": ChatClients("first", frozenset({"second"}))},
+        )
 
     def test_reset_forgets_the_clients_of_the_chats(self):
         self.say(1, "3001", "key-a")
         self.store.assign("2002", "first")
+        self.store.add_reader("2002", "second")
         self.store.reset()
         self.assertEqual(self.store.assigned(), {})
 
     def test_no_client_is_declared_at_first(self):
-        self.assertEqual(self.store.declared(), set())
+        new = Store(self.path.with_name("new"), SCHEMA)
+        self.addCleanup(new.close)
+        self.assertEqual(new.declared(), {})
 
     def test_declared_clients_are_those_of_the_last_declaration(self):
         self.store.declare(["first", "second"])
-        self.store.declare(["second", "third"])
-        self.assertEqual(self.store.declared(), {"second", "third"})
+        self.store.declare(["second"], ["third"])
+        self.assertEqual(self.store.declared(), {"second": True, "third": False})
 
     def test_declaration_survives_a_restart_and_a_reset(self):
-        self.store.declare(["first"])
+        self.store.declare(["first"], ["second"])
         self.store.reset()
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.declared(), {"first"})
+        self.assertEqual(self.store.declared(), {"first": True, "second": False})
 
 
 class ServedToClients(SendersCase):
@@ -1511,6 +1657,7 @@ class ServedToClients(SendersCase):
         self.store.assign("2002", CLIENT)
         self.say(1, "3001", "key-a")
         self.store.assign("2002", OTHER)
+        self.store.unassign("2002", CLIENT)
         self.say(2, "3002", "key-a")
         self.assertEqual(self.served(), [])
         self.assertEqual(self.served(OTHER), ["3002"])
@@ -1521,18 +1668,84 @@ class ServedToClients(SendersCase):
         self.store.allow("2002")
         self.store.assign("2002", CLIENT)
         self.say(1, "3001", "key-a")
+        self.store.unassign("2002", CLIENT)
         self.store.assign("2002", OTHER)
         self.say(2, "3002", "key-a")
         self.store.assign("2002", CLIENT)
+        self.store.unassign("2002", OTHER)
         self.say(3, "3003", "key-a")
         self.assertEqual(self.served(), ["3003"])
         self.assertEqual(self.served(OTHER), [])
+
+    def test_two_readers_are_served_the_same_message(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.store.add_reader("2002", OTHER)
+        said = self.say(1, "3001", "key-a", time_ms=1000)
+        for client in (CLIENT, OTHER):
+            with self.subTest(client=client):
+                self.assertEqual(self.served(client), ["3001"])
+                self.assertEqual(self.store.latest(client), (said, 1000))
+                self.assertTrue(self.store.serves(client, "2002"))
+        self.assertTrue(self.store.answers(CLIENT, "2002"))
+        self.assertFalse(self.store.answers(OTHER, "2002"))
+
+    def test_each_reader_is_served_from_the_message_at_which_it_came(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.add_reader("2002", OTHER)
+        self.say(2, "3002", "key-a")
+        self.assertEqual(self.served(), ["3001", "3002"])
+        self.assertEqual(self.served(OTHER), ["3002"])
+
+    def test_change_of_who_answers_opens_and_hides_no_message(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.say(1, "3001", "key-a")
+        self.store.add_reader("2002", OTHER)
+        self.say(2, "3002", "key-a")
+        for change in (
+            lambda: self.store.assign("2002", OTHER),
+            lambda: self.store.assign("2002", CLIENT),
+            lambda: self.store.add_reader("2002", OTHER),
+            lambda: self.store.add_reader("2002", CLIENT),
+        ):
+            change()
+            self.assertEqual(self.served(), ["3001", "3002"])
+            self.assertEqual(self.served(OTHER), ["3002"])
+
+    def test_only_the_client_that_answers_and_may_send_can_reply(self):
+        self.store.allow("2002")
+        self.store.assign("2002", CLIENT)
+        self.store.add_reader("2002", OTHER)
+        self.say(1, "3001", "key-a")
+        self.store.db.execute(
+            "INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1)"
+        )
+
+        def can_reply():
+            return [
+                chat.can_reply
+                for client in (CLIENT, OTHER)
+                for chat in self.store.allowed_chats(client)
+            ]
+
+        self.assertEqual(can_reply(), [True, False])
+        self.store.declare([OTHER], [CLIENT])
+        self.assertEqual(can_reply(), [False, False])
+        self.assertFalse(self.store.answers(CLIENT, "2002"))
+        self.assertEqual(self.served(), ["3001"])
+        self.store.declare([OTHER])
+        self.assertFalse(self.store.answers(CLIENT, "2002"))
+        self.store.declare([CLIENT, OTHER])
+        self.assertEqual(can_reply(), [True, False])
 
     def test_chat_that_gave_its_client_up_starts_anew_with_it(self):
         self.store.allow("2002")
         self.store.assign("2002", CLIENT)
         self.say(1, "3001", "key-a")
-        self.store.unassign("2002")
+        self.store.unassign("2002", CLIENT)
         self.say(2, "3002", "key-a")
         self.assertEqual(self.served(), [])
         self.store.assign("2002", CLIENT)

@@ -28,6 +28,7 @@ from puppetroid.adapter.chat.model import (
     OPERATOR,
     Access,
     Arrived,
+    ChatClients,
     ChatSender,
     Item,
     Operator,
@@ -140,7 +141,9 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         "chats", help="list the chats and choose which ones the API covers"
     ).add_subparsers(dest="action", required=True)
     chats.add_parser(
-        "list", help="print each chat's ID, state, kind, alias, client, and name"
+        "list",
+        help="print each chat's ID, state, kind, alias, the client that answers in"
+        " it, the clients that only read it, and its name",
     )
     chats.add_parser(
         "senders",
@@ -148,7 +151,9 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         " state, the number of messages, the time of the last one, and the name",
     ).add_argument("chat_id", type=_chat_id)
     allow = chats.add_parser(
-        "allow", help="let the API cover a chat, or only some of its senders"
+        "allow",
+        help="let the API cover a chat, or only some of its senders, and name the"
+        " clients that are served it",
     )
     allow.add_argument("chat_id", type=_chat_id)
     who = allow.add_mutually_exclusive_group()
@@ -168,11 +173,47 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         action="store_true",
         help="open a restricted chat to every sender again",
     )
+    allow.add_argument(
+        "--client",
+        type=_client,
+        metavar="CLIENT",
+        help="let this client of the API read the chat from now on and answer in"
+        " it. The client that answered before goes on reading",
+    )
+    allow.add_argument(
+        "--reader",
+        action="append",
+        type=_client,
+        default=[],
+        dest="readers",
+        metavar="CLIENT",
+        help="let this client read the chat from now on and not answer in it, also"
+        " when it answered before. Give it once for each client",
+    )
+    allow.add_argument(
+        "--alias",
+        type=_alias,
+        metavar="ALIAS",
+        help="give the chat this name, as `chats alias` does",
+    )
     deny = chats.add_parser(
-        "deny", help="take a chat away from the API, or one of its allowed senders"
+        "deny",
+        help="take a chat away from every client of the API, or take away one of"
+        " its clients or allowed senders",
     )
     deny.add_argument("chat_id", type=_chat_id)
-    deny.add_argument(
+    whom = deny.add_mutually_exclusive_group()
+    whom.add_argument(
+        "--client",
+        action="append",
+        type=_client,
+        default=[],
+        dest="clients",
+        metavar="CLIENT",
+        help="take the chat away from this client and leave the others. Give it"
+        " once for each client",
+    )
+    whom.add_argument(
         "--sender",
         action="append",
         type=_key_start,
@@ -195,20 +236,6 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     named.add_argument(
         "--clear", action="store_true", help="take the alias away from the chat"
-    )
-    client = chats.add_parser(
-        "client", help="give a chat to the one client of the API that is served it"
-    )
-    client.add_argument("chat_id", type=_chat_id)
-    whose = client.add_mutually_exclusive_group(required=True)
-    whose.add_argument(
-        "client",
-        nargs="?",
-        type=_client,
-        help="the name of a client that the service declares with `serve --client`",
-    )
-    whose.add_argument(
-        "--clear", action="store_true", help="take the chat away from its client"
     )
     messages = commands.add_parser(
         "messages",
@@ -351,20 +378,15 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
             case "senders":
                 _senders(store, args.chat_id)
             case "allow":
-                status = _allow(store, args.chat_id, args.senders, args.everyone)
-                if status == 0 and args.chat_id not in store.assigned():
-                    print(
-                        "this chat has no client, so the API serves it to nobody."
-                        f" `chats client {args.chat_id} <client>` gives it one.",
-                        file=sys.stderr,
-                    )
-                return status
+                if args.client in args.readers:
+                    root.error(f"--client and --reader both name {args.client}")
+                return _allow(store, args)
+            case "deny" if args.clients:
+                return _take_off(store, args.chat_id, args.clients)
             case "deny":
                 return _deny(store, args.chat_id, args.senders)
             case "alias":
                 return _name(store, args.chat_id, args.alias)
-            case "client":
-                return _assign(store, args.chat_id, args.client)
             case "show":
                 return _show(store, args.item_id)
     finally:
@@ -372,12 +394,72 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _allow(store: Store, chat_id: str, starts: list[str], everyone: bool) -> int:
+def _allow(store: Store, args: argparse.Namespace) -> int:
+    named = [*args.readers, *([] if args.client is None else [args.client])]
+    if not _declared_all(store, named):
+        return 1
+    sender_keys = _sender_keys(store, args.chat_id, args.senders)
+    if sender_keys is None:
+        return 1
+    if args.alias is not None and _name(store, args.chat_id, args.alias) != 0:
+        return 1
+    if not store.allowed(args.chat_id):
+        _tell_of_kept(store, args.chat_id, named)
+    _open(store, args.chat_id, sender_keys, args.everyone)
+    if args.client is not None:
+        former = store.assign(args.chat_id, args.client)
+        if former is not None:
+            _tell_of_former(former)
+    for reader in args.readers:
+        if store.add_reader(args.chat_id, reader):
+            _tell_of_former(reader)
+    if not store.has_client(args.chat_id):
+        print(
+            "this chat has no client, so the API serves it to nobody."
+            f" `chats allow {args.chat_id} --client <client>` names one that reads"
+            " it and answers, and `--reader <client>` one that only reads it.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _declared_all(store: Store, clients: Iterable[str]) -> bool:
+    declared = store.declared()
+    for client in clients:
+        if client not in declared:
+            print(
+                f"the service declared no client {client} at its last start. It"
+                f" declared {', '.join(sorted(declared)) or 'none'}. The options of"
+                " `serve` declare a client.",
+                file=sys.stderr,
+            )
+            return False
+    return True
+
+
+def _tell_of_kept(store: Store, chat_id: str, named: Collection[str]) -> None:
+    kept = store.assigned().get(chat_id, ChatClients())
+    others = sorted(kept.names() - set(named))
+    if others:
+        print(
+            f"this chat was closed and kept its clients, so {', '.join(others)}"
+            f" gets it again too. `chats deny {chat_id} --client <client>` takes"
+            " one off.",
+            file=sys.stderr,
+        )
+
+
+def _tell_of_former(client: str) -> None:
+    print(
+        f"{client} answered in this chat and only reads it now. A reply of"
+        f" {client} that still waits is not sent.",
+        file=sys.stderr,
+    )
+
+
+def _open(store: Store, chat_id: str, sender_keys: list[str], everyone: bool) -> None:
     chat = store.chat(chat_id)
-    if starts:
-        sender_keys = _sender_keys(store, chat_id, starts)
-        if sender_keys is None:
-            return 1
+    if sender_keys:
         store.allow_senders(chat_id, sender_keys)
         if chat is not None and chat.access is Access.ALLOWED:
             print(
@@ -385,19 +467,45 @@ def _allow(store: Store, chat_id: str, starts: list[str], everyone: bool) -> int
                 " senders that it allows.",
                 file=sys.stderr,
             )
-        return 0
+        return
     if chat is not None and chat.access is Access.RESTRICTED and not everyone:
         print(
             "this chat stays restricted to its allowed senders."
             " `chats allow --everyone` opens it to every sender.",
             file=sys.stderr,
         )
-        return 0
+        return
     store.allow(chat_id)
     if chat is None:
         print(
             "no message has arrived in this chat yet,"
             " so check the ID with `chats list` once one has",
+            file=sys.stderr,
+        )
+
+
+def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
+    kept = store.assigned().get(chat_id, ChatClients())
+    known = sorted(kept.names())
+    for client in clients:
+        if client not in known:
+            print(
+                f"this chat has no client {client}. It has"
+                f" {', '.join(known) or 'none'}.",
+                file=sys.stderr,
+            )
+            return 1
+    for client in clients:
+        store.unassign(chat_id, client)
+    if kept.answers in clients:
+        print(
+            f"{kept.answers} answered in this chat, and no client does now. A reply"
+            f" of {kept.answers} that still waits is not sent.",
+            file=sys.stderr,
+        )
+    if not store.has_client(chat_id):
+        print(
+            "this chat has no client anymore, so the API serves it to nobody.",
             file=sys.stderr,
         )
     return 0
@@ -446,36 +554,6 @@ def _name(store: Store, chat_id: str, alias: str | None) -> int:
             file=sys.stderr,
         )
         return 1
-    return 0
-
-
-def _assign(store: Store, chat_id: str, client: str | None) -> int:
-    if client is None:
-        store.unassign(chat_id)
-        return 0
-    declared = sorted(store.declared())
-    if client not in declared:
-        print(
-            f"the service declared no client {client} at its last start. It"
-            f" declared {', '.join(declared) or 'none'}. `serve --client` declares"
-            " a client.",
-            file=sys.stderr,
-        )
-        return 1
-    former = store.assign(chat_id, client)
-    if former is not None:
-        print(
-            f"this chat was the chat of {former}. {client} is served what arrives"
-            f" from now on, and nothing from before. A reply of {former} that"
-            " still waits is not sent.",
-            file=sys.stderr,
-        )
-    if not store.allowed(chat_id):
-        print(
-            "this chat is not allowed, so the API serves it to nobody."
-            f" `chats allow {chat_id}` allows it.",
-            file=sys.stderr,
-        )
     return 0
 
 
@@ -705,13 +783,15 @@ def _declare(path: Path, schema: Schema, clients: Collection[str]) -> None:
     store = Store(path, schema)
     try:
         store.declare(clients)
-        chats = Counter(store.assigned().values())
+        chats = Counter(
+            client for kept in store.assigned().values() for client in kept.names()
+        )
     finally:
         store.close()
     for client in sorted(chats.keys() - clients):
         log.warning(
             "%d chats have the client %s, which this service does not declare,"
-            " so the API serves them to nobody",
+            " so the API does not serve them to it",
             chats[client],
             client,
         )
@@ -739,12 +819,15 @@ def _list(store: Store) -> None:
         kind = "unknown" if chat is None else "group" if chat.is_group else "direct"
         alias = "-" if chat is None or chat.alias is None else chat.alias
         name = "" if chat is None else chat.name
-        client = assigned.get(chat_id, "-")
-        print(chat_id, state.value, kind, alias, client, name, sep="\t")
-    for client in sorted(set(assigned.values()) - store.declared()):
+        clients = assigned.get(chat_id, ChatClients())
+        answers = clients.answers or "-"
+        readers = ",".join(sorted(clients.readers)) or "-"
+        print(chat_id, state.value, kind, alias, answers, readers, name, sep="\t")
+    named = {client for clients in assigned.values() for client in clients.names()}
+    for client in sorted(named - store.declared().keys()):
         print(
             f"the service declared no client {client} at its last start, so the"
-            f" API serves the chats of {client} to nobody.",
+            f" API serves no chat to {client}.",
             file=sys.stderr,
         )
 

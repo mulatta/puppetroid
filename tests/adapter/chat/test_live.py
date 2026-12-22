@@ -14,7 +14,7 @@ from pathlib import Path
 from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready, unready
 
 from puppetroid.adapter.chat.cli import database, main
-from puppetroid.adapter.chat.model import Kept
+from puppetroid.adapter.chat.model import ChatClients, Kept
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.store import Store
 
@@ -81,6 +81,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.owner.stop)
         self.port = free_port()
         store = Store(database(self.state), SCHEMA)
+        store.declare(["first"])
         store.allow("2002")
         store.assign("2002", "first")
         store.close()
@@ -149,8 +150,11 @@ class Declared(LiveCase):
             while b"gone" not in (line := await adapter.stderr.readline()):
                 self.assertNotEqual(line, b"")
         self.assertIn(b"WARNING", line)
-        self.assertEqual(self.in_store(Store.declared), {"first"})
-        self.assertEqual(self.in_store(Store.assigned), {"2002": "gone"})
+        self.assertEqual(self.in_store(Store.declared), {"first": True})
+        self.assertEqual(
+            self.in_store(Store.assigned),
+            {"2002": ChatClients("gone", frozenset({"first"}))},
+        )
 
 
 class Journal(LiveCase):
@@ -572,7 +576,7 @@ class OperatorSends(LiveCase):
             item_id = out.split("\t")[0]
             await self.run_cli("chats", "allow", "2009")
             await self.run_cli("chats", "deny", "2009")
-            await self.run_cli("chats", "client", "2002", "--clear")
+            await self.run_cli("chats", "deny", "2002", "--client", "first")
             _, shown, _ = await self.run_cli("outbox", "show", item_id)
         self.assertEqual(
             shown.rstrip("\n").split("\t")[2:5], ["@cli", "queued", "no_reply_target"]

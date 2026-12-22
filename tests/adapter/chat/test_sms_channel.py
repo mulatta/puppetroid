@@ -85,7 +85,7 @@ class EleventhLayout(unittest.TestCase):
         for name in ("old", "new"):
             Store(root / name, SCHEMA).close()
         self.assertEqual(layout(root / "new"), layout(root / "old"))
-        self.assertEqual(layout(root / "old")[0], (13,))
+        self.assertEqual(layout(root / "old")[0], (14,))
         old = Store(root / "old", SCHEMA)
         self.addCleanup(old.close)
         self.assertEqual(cursor(old), sms.Cursor(7, 3))

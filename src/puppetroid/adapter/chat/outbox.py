@@ -20,7 +20,7 @@ from puppetroid.adapter.chat.model import (
     State,
 )
 from puppetroid.adapter.chat.store import (
-    GRANTED,
+    ANSWERING,
     Store,
     fail_unserved,
     next_seq,
@@ -47,10 +47,7 @@ WHERE o.state = :queued
     AND o.chat_id IN (SELECT chat_id FROM sendable)
     AND (
         o.client = '{OPERATOR}'
-        OR (
-            o.chat_id IN ({GRANTED})
-            AND o.client = (SELECT client FROM chat_clients WHERE chat_id = o.chat_id)
-        )
+        OR (o.chat_id, o.client) IN ({ANSWERING})
     )
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
@@ -99,7 +96,7 @@ def enqueue(
     found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
     with store.transaction() as db:
         chat_id = store.resolve(chat)
-        if client != OPERATOR and not store.serves(client, chat_id):
+        if client != OPERATOR and not store.answers(client, chat_id):
             return NotServed()
         _expire(db, now_ms)
         row = db.execute(found, keyed).fetchone()

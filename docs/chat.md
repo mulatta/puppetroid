@@ -258,12 +258,11 @@ its cursor. An MMS that Android is still writing comes with a later read, see
 [SMS ops](design.md#sms-ops), and an SMS that arrives meanwhile is stored before
 it. A row that has no address after 30 seconds is counted as `no_chat_id`.
 
-A chat of one number can take a client's reply as soon as it is allowed and
-has a client, also before the number ever wrote:
+A chat of one number can take a client's reply as soon as it is allowed with
+that client, also before the number ever wrote:
 
 ```sh
-puppetroid-sms chats allow +821000000009
-puppetroid-sms chats client +821000000009 first
+puppetroid-sms chats allow +821000000009 --client first
 ```
 
 The operator's `send` reaches any one number, with or without a client.
@@ -299,26 +298,48 @@ The `chats` command on the host decides what the API serves.
 
 | Command | Does |
 | --- | --- |
-| `chats list` | Prints each chat's ID, state, kind, alias, client, and name |
-| `chats allow <chat>` | Serves the chat from now on. A chat ID is a number, which may start with `+`, or several joined by commas |
+| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, the clients that only read it, joined by commas, and its name |
+| `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
+| `chats allow <chat> --client <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
+| `chats allow <chat> --reader <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--reader` can be given several times, and beside `--client` |
+| `chats allow <chat> --alias <alias>` | Also gives the chat this alias, as `chats alias` does |
 | `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
 | `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
-| `chats deny <chat> [--sender <key>]` | Takes the chat, or one allowed sender, away |
+| `chats deny <chat>` | Takes the chat away from every client, and forgets its clients and its allowed senders |
+| `chats deny <chat> --client <client>` | Takes the chat away from this client. The others keep it |
+| `chats deny <chat> --sender <key>` | Takes one allowed sender away |
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
-| `chats client <chat> <client>` | Gives the chat to one client of the API |
 | `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
 | `watch [--chat <chat>] [--sender <key>] [--json]` | Prints each message as the store takes it, until interrupted |
 | `send --chat <chat> [<text>]` | Queues a text for the chat in the outbox and prints the item's ID and state. Without `<text>`, standard input is the text |
 | `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names |
 | `account reset` | Empties the store and the files while the service is stopped |
 
-A client is served a message when the chat is allowed, the chat is the
-client's, the message arrived after both, and a restricted chat allows its
+Any number of clients may read a chat, and at most one of them answers in it.
+The one that answers is always a reader too.
+
+A client is served a message when the chat is allowed, the client is a reader
+of the chat, the message arrived after both, and a restricted chat allows its
 sender. Nothing from before a chat was allowed, restricted to a sender, or
 given to a client is ever served. A lookup, the stream and a file follow
 this one rule, so giving a chat to a client does not open the chat's earlier
 messages to it.
+
+- A client keeps the message from which it reads for as long as it is a
+  reader of the chat. `--client` and `--reader` for a client that already
+  reads the chat change only whether it answers.
+- A client that is taken off a chat gets nothing of it from then on, neither
+  new messages nor the ones that it was served before. When the chat is given
+  to it again, it reads from that moment on.
+- `--reader` for the client that answers leaves the chat without a client
+  that answers, until `--client` names one.
+- A denied chat has no clients. `chats allow` with no client serves it to
+  nobody, so opening a chat again never brings back a client that the command
+  does not name. A chat whose last allowed sender was taken away keeps its
+  clients, and `chats allow` names the ones that get it back.
+- `chats allow` changes nothing when it refuses a client, a sender or the
+  alias.
 
 The rule binds clients only. `messages` and `watch` read every chat and all
 its history, and `send` reaches a chat that has no client and is not
@@ -392,8 +413,8 @@ A token names a client program, not a channel. One program uses one token on
 every chat adapter that it reaches, and each of those adapters may declare
 the same `tokenHash`. The channels stay apart because each adapter is its
 own process with its own user and its own store. What a client sees on an
-adapter is set by the operator there, with the allowlist and `chats client`,
-and not by the token.
+adapter is set by the operator there, with `chats allow`, and not by the
+token.
 
 | Request | Does |
 | --- | --- |
@@ -402,7 +423,7 @@ and not by the token.
 | `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/outbox/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
-| `GET /v1/chats` | Lists the client's allowed chats |
+| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat |
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
@@ -603,9 +624,14 @@ is told of it, so an item that was told as `expired` never leaves, and a
 client may send its text again under a new key. At most 10 replies leave
 per minute.
 
-An item stays its client's after the client loses its chat. When a chat is
-denied, loses its last allowed sender, or goes to another client or to none,
-the queued replies of the client that loses it fail as `chat_not_allowed` in
+Only the client that answers in a chat queues a reply to it. For every other
+client, a reader of the chat included, `POST /v1/outbox` is refused with
+`chat_not_allowed`.
+
+An item stays its client's after the client may no longer answer in its chat.
+When a chat is denied or loses its last allowed sender, or when its client is
+taken off it, becomes only a reader, or is followed by another client that
+answers, the queued replies of that client fail as `chat_not_allowed` in
 the same change. A reply that was already leaving keeps its outcome. The
 client still reads each of its items, through `GET /v1/outbox/<id>` and
 the stream, because an item holds what the client sent and nothing that
@@ -615,23 +641,25 @@ none of these changes fails it.
 
 ### Errors
 
-A chat that is not allowed, not the client's, or of another client looks like
-a chat that does not exist. Errors are a status and `{"error": …}`:
+A chat that is not allowed, or that the client does not read, looks like a
+chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
 `too_large` (413), and `unavailable` (503).
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 13`.
-A store at version 0 is created at version 13. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 14`.
+A store at version 0 is created at version 14. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
 fills from the messages that the store holds. One at version 12 gives each
 file an `id` of its own. A file from before has the `seq` of its message as its
 `id`, because clients fetched it by that number, and a later file gets a higher
-one. A store at any other version is refused. A lock file beside it keeps a
+one. One at version 13 has one client for each chat, which becomes a reader of
+the chat and the client that answers in it, and reads from the same message on.
+A store at any other version is refused. A lock file beside it keeps a
 second `serve` or a `reset` out.
 
 | Table | Holds |
@@ -643,7 +671,8 @@ second `serve` or a `reset` out.
 | `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
 | `files` | Each file of a message by its `id`: its name, and a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
-| `clients`, `chat_clients` | The clients that `serve` declared, and each chat's client with its `seq` |
+| `clients` | The clients that `serve` declared at its last start, and whether each may send |
+| `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
 | `outbox` | Each reply, its client or `@cli` for the operator, key, state, and expiry |
 
 `chat.notification` adds its own tables:

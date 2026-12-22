@@ -121,8 +121,8 @@ in
               default = { };
               description = ''
                 The clients of the API, by name. A client is served only the
-                chats that `puppetroid-${name} chats client <chat-id> <client>`
-                gave it on this machine. A name starts with a lower-case letter
+                chats that `puppetroid-${name} chats allow <chat-id>` gave it on
+                this machine, with `--client` or `--reader`. A name starts with a lower-case letter
                 and has up to 32 lower-case letters, digits and hyphens.
               '';
             };

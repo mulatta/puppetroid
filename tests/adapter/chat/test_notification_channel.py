@@ -65,6 +65,7 @@ class ChannelCase(unittest.TestCase):
 
     def open(self):
         store = Store(self.path, SCHEMA)
+        store.declare(["first"])
         self.addCleanup(store.close)
         return store
 

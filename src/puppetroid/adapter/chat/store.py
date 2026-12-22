@@ -24,6 +24,7 @@ from puppetroid.adapter.chat.model import (
     AllowedChat,
     Arrived,
     Chat,
+    ChatClients,
     ChatSender,
     Client,
     File,
@@ -48,7 +49,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 13
+VERSION = 14
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
 
@@ -66,6 +67,21 @@ CREATE TABLE files (
 ) STRICT;
 CREATE INDEX files_seq ON files (seq);
 CREATE INDEX files_sha256 ON files (sha256);
+"""
+
+CLIENTS = """
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY,
+    send INTEGER NOT NULL CHECK (send IN (0, 1))
+) STRICT;
+CREATE TABLE chat_clients (
+    client TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    answers INTEGER NOT NULL DEFAULT 0 CHECK (answers IN (0, 1)),
+    PRIMARY KEY (client, chat_id)
+) STRICT;
+CREATE UNIQUE INDEX chat_clients_answers ON chat_clients (chat_id) WHERE answers;
 """
 
 SCHEMA = f"""
@@ -108,14 +124,7 @@ CREATE TABLE allowed_senders (
     since_seq INTEGER NOT NULL,
     PRIMARY KEY (chat_id, sender_key)
 ) STRICT;
-CREATE TABLE clients (
-    name TEXT PRIMARY KEY
-) STRICT;
-CREATE TABLE chat_clients (
-    chat_id TEXT PRIMARY KEY,
-    client TEXT NOT NULL,
-    since_seq INTEGER NOT NULL
-) STRICT;
+{CLIENTS}
 CREATE TABLE outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     client TEXT NOT NULL,
@@ -174,7 +183,20 @@ INSERT INTO files (id, seq, sha256, reason, mime, size)
 DROP TABLE files_by_seq;
 """
 
-UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13}
+TO_14 = f"""
+CREATE TABLE former_clients AS SELECT name FROM clients;
+CREATE TABLE former_chat_clients AS SELECT client, chat_id, since_seq FROM chat_clients;
+DROP TABLE clients;
+DROP TABLE chat_clients;
+{CLIENTS}
+INSERT INTO clients (name, send) SELECT name, 1 FROM former_clients;
+INSERT INTO chat_clients (client, chat_id, since_seq, answers)
+    SELECT client, chat_id, since_seq, 1 FROM former_chat_clients;
+DROP TABLE former_clients;
+DROP TABLE former_chat_clients;
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13, 13: TO_14}
 
 
 FOUND = """
@@ -230,6 +252,11 @@ SELECT chat_id FROM (
 )
 """
 
+ANSWERING = f"""
+SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
+WHERE c.answers AND d.send AND c.chat_id IN ({GRANTED})
+"""
+
 LATEST = f"""
 SELECT seq, time_ms FROM messages
 WHERE seq = (
@@ -246,10 +273,8 @@ SERVED_FILES = f"FROM files f CROSS JOIN messages m USING (seq) WHERE {SERVED_TO
 
 UNSERVED_QUEUED = f"""
 SELECT o.id FROM outbox o
-WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}' AND NOT EXISTS (
-    SELECT 1 FROM chat_clients c
-    WHERE c.chat_id = o.chat_id AND c.client = o.client AND c.chat_id IN ({GRANTED})
-)
+WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}'
+    AND (o.chat_id, o.client) NOT IN ({ANSWERING})
 ORDER BY o.id
 """
 
@@ -271,7 +296,9 @@ FROM chats c LEFT JOIN allowlist a USING (chat_id)
 
 ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
-    c.chat_id IN (SELECT chat_id FROM sendable) AS can_reply, a.chat_id IS NULL AS restricted,
+    c.chat_id IN (SELECT chat_id FROM sendable)
+        AND (c.chat_id, :client) IN ({ANSWERING}) AS can_reply,
+    a.chat_id IS NULL AS restricted,
     (
         SELECT m.time_ms FROM messages m
         WHERE m.chat_id = c.chat_id AND {SERVED_TO}
@@ -557,6 +584,19 @@ class Store:
         found = self.db.execute(SERVES, {"client": client, "chat": chat_id})
         return found.fetchone() is not None
 
+    def answers(self, client: str, chat_id: str) -> bool:
+        found = self.db.execute(
+            f"SELECT 1 WHERE (:chat, :client) IN ({ANSWERING})",
+            {"client": client, "chat": chat_id},
+        )
+        return found.fetchone() is not None
+
+    def has_client(self, chat_id: str) -> bool:
+        found = self.db.execute(
+            "SELECT 1 FROM chat_clients WHERE chat_id = ? LIMIT 1", (chat_id,)
+        )
+        return found.fetchone() is not None
+
     def admits(self, chat_id: str, sender_key: str | None) -> bool:
         found = self.db.execute(
             "SELECT 1 FROM allowlist WHERE chat_id = :chat UNION ALL"
@@ -611,8 +651,8 @@ class Store:
 
     def deny(self, chat_id: str) -> None:
         with self.transaction() as db:
-            db.execute("DELETE FROM allowlist WHERE chat_id = ?", (chat_id,))
-            db.execute("DELETE FROM allowed_senders WHERE chat_id = ?", (chat_id,))
+            for table in ("allowlist", "allowed_senders", "chat_clients"):
+                db.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
             fail_unserved(db)
 
     def deny_senders(self, chat_id: str, sender_keys: Iterable[str]) -> None:
@@ -623,40 +663,67 @@ class Store:
             )
             fail_unserved(db)
 
-    def declared(self) -> set[str]:
-        return {row["name"] for row in self.db.execute("SELECT name FROM clients")}
+    def declared(self) -> dict[str, bool]:
+        rows = self.db.execute("SELECT name, send FROM clients")
+        return {row["name"]: bool(row["send"]) for row in rows}
 
-    def declare(self, clients: Iterable[str]) -> None:
+    def declare(self, clients: Iterable[str], readers: Iterable[str] = ()) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM clients")
             db.executemany(
-                "INSERT INTO clients (name) VALUES (?)",
-                [(client,) for client in clients],
+                "INSERT INTO clients (name, send) VALUES (?, ?)",
+                [(name, 1) for name in clients] + [(name, 0) for name in readers],
             )
+            fail_unserved(db)
 
-    def assigned(self) -> dict[str, str]:
-        rows = self.db.execute("SELECT chat_id, client FROM chat_clients")
-        return {row["chat_id"]: row["client"] for row in rows}
+    def assigned(self) -> dict[str, ChatClients]:
+        answering: dict[str, str] = {}
+        reading: dict[str, set[str]] = {}
+        for row in self.db.execute("SELECT chat_id, client, answers FROM chat_clients"):
+            only_reads = reading.setdefault(row["chat_id"], set())
+            if row["answers"]:
+                answering[row["chat_id"]] = row["client"]
+            else:
+                only_reads.add(row["client"])
+        return {
+            chat_id: ChatClients(answering.get(chat_id), frozenset(readers))
+            for chat_id, readers in reading.items()
+        }
 
     def assign(self, chat_id: str, client: str) -> str | None:
         with self.transaction() as db:
             former = db.execute(
-                "DELETE FROM chat_clients WHERE chat_id = ? AND client != ?"
-                " RETURNING client",
+                "UPDATE chat_clients SET answers = 0"
+                " WHERE chat_id = ? AND answers AND client != ? RETURNING client",
                 (chat_id, client),
             ).fetchone()
+            _read_from_now(db, chat_id, client)
             db.execute(
-                "INSERT OR IGNORE INTO chat_clients (chat_id, client, since_seq)"
-                " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
+                "UPDATE chat_clients SET answers = 1 WHERE chat_id = ? AND client = ?",
                 (chat_id, client),
             )
             fail_unserved(db)
             return None if former is None else former["client"]
 
-    def unassign(self, chat_id: str) -> None:
+    def add_reader(self, chat_id: str, client: str) -> bool:
         with self.transaction() as db:
-            db.execute("DELETE FROM chat_clients WHERE chat_id = ?", (chat_id,))
+            answered = db.execute(
+                "UPDATE chat_clients SET answers = 0"
+                " WHERE chat_id = ? AND client = ? AND answers",
+                (chat_id, client),
+            ).rowcount
+            _read_from_now(db, chat_id, client)
             fail_unserved(db)
+            return answered == 1
+
+    def unassign(self, chat_id: str, client: str) -> bool:
+        with self.transaction() as db:
+            taken = db.execute(
+                "DELETE FROM chat_clients WHERE chat_id = ? AND client = ?",
+                (chat_id, client),
+            ).rowcount
+            fail_unserved(db)
+            return taken == 1
 
     def reset(self) -> None:
         with self.transaction() as db:
@@ -719,6 +786,14 @@ def _reader(scope: Scope) -> str:
             return f"client {name}"
         case Operator():
             return "cli"
+
+
+def _read_from_now(db: sqlite3.Connection, chat_id: str, client: str) -> None:
+    db.execute(
+        "INSERT OR IGNORE INTO chat_clients (chat_id, client, since_seq)"
+        " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
+        (chat_id, client),
+    )
 
 
 def fail_unserved(db: sqlite3.Connection) -> None:

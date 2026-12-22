@@ -74,7 +74,7 @@ testers.runNixOSTest {
     with subtest("a client reads a photo by the ID that its message lists"):
         socket = "/run/puppetroid/owner.sock"
         api = "curl -sf -H 'Authorization: Bearer ${token}' http://127.0.0.1:7441/v1"
-        machine.succeed("puppetroid-invented chats allow 2002", "puppetroid-invented chats client 2002 first")
+        machine.succeed("puppetroid-invented chats allow 2002 --client first")
         machine.succeed(f"mv {socket} {socket}.real")
         machine.succeed(f"systemd-run --unit photo-owner ${python} ${sources}/photo_owner.py {socket} /tmp/photo")
         machine.wait_for_file(socket)

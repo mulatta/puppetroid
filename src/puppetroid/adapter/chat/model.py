@@ -169,6 +169,15 @@ class Chat:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatClients:
+    answers: str | None = None
+    readers: frozenset[str] = frozenset()
+
+    def names(self) -> frozenset[str]:
+        return self.readers if self.answers is None else self.readers | {self.answers}
+
+
+@dataclass(frozen=True, slots=True)
 class AllowedChat:
     chat_id: str
     name: str

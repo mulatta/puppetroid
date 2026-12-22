@@ -62,6 +62,7 @@ class ApiCase(unittest.TestCase):
         self.files = Files(root / "files")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
+        self.store.declare([CLIENT, OTHER])
         for chat_id in ("2002", "2003", "2004", "2005"):
             self.store.assign(chat_id, CLIENT)
         self.feed = Feed()
@@ -90,6 +91,12 @@ class ApiCase(unittest.TestCase):
             target=self.server.serve_forever, args=(0.01,), daemon=True
         ).start()
         self.seq = 0
+
+    def give(self, chat_id, client):
+        for former in (CLIENT, OTHER):
+            if former != client:
+                self.store.unassign(chat_id, former)
+        self.store.assign(chat_id, client)
 
     def notify(self, chat_id="2002", allow=True, files=(), **fields):
         self.seq += 1
@@ -266,7 +273,7 @@ class Allowed(ApiCase):
 
     def test_reply_to_a_chat_that_is_denied_during_the_request_never_leaves(self):
         self.notify()
-        serves = Store.serves
+        answers = Store.answers
 
         def deny():
             store = Store(self.database, SCHEMA)
@@ -275,13 +282,13 @@ class Allowed(ApiCase):
 
         denying = threading.Thread(target=deny)
 
-        def serves_and_is_denied(store, client, chat_id):
-            served = serves(store, client, chat_id)
+        def answers_and_is_denied(store, client, chat_id):
+            answered = answers(store, client, chat_id)
             denying.start()
             denying.join(0.1)
-            return served
+            return answered
 
-        with mock.patch.object(Store, "serves", serves_and_is_denied):
+        with mock.patch.object(Store, "answers", answers_and_is_denied):
             self.send()
         denying.join()
         self.store.allow("2002")
@@ -311,8 +318,8 @@ class Allowed(ApiCase):
 class Clients(ApiCase):
     def setUp(self):
         super().setUp()
-        self.store.assign("2003", OTHER)
-        self.store.unassign("2004")
+        self.give("2003", OTHER)
+        self.store.unassign("2004", CLIENT)
 
     def texts(self, response, count):
         return [read_event(response)[1]["text"] for _ in range(count)]
@@ -390,7 +397,7 @@ class Clients(ApiCase):
         self.store.set_alias("2002", "invented-alias")
         first, second = self.stream(0), self.stream(0, OTHER_TOKEN)
         self.assertEqual(self.texts(first, 1), ["invented before"])
-        self.store.assign("2002", OTHER)
+        self.give("2002", OTHER)
         self.notify("2002", allow=False, text="invented after")
         self.notify("2005", text="invented other chat")
         self.assertEqual(self.texts(second, 1), ["invented after"])
@@ -405,6 +412,67 @@ class Clients(ApiCase):
         late = self.stream(0, OTHER_TOKEN)
         self.assertEqual(self.texts(late, 1), ["invented after"])
 
+    def test_two_clients_stream_one_chat_and_only_one_answers(self):
+        self.store.add_reader("2002", OTHER)
+        self.notify("2002", text="invented first")
+        first, second = self.stream(0), self.stream(0, OTHER_TOKEN)
+        self.notify("2002", text="invented second")
+        for response in (first, second):
+            self.assertEqual(
+                self.texts(response, 2), ["invented first", "invented second"]
+            )
+        self.assertEqual(
+            self.send(token=OTHER_TOKEN), (403, {"error": "chat_not_allowed"})
+        )
+        self.assertEqual(self.outbox(), 0)
+        self.assertEqual(self.send()[0], 202)
+        listed = [
+            self.request("GET", "/v1/chats", token=token)[1]["chats"]
+            for token in (TOKEN, OTHER_TOKEN)
+        ]
+        self.assertEqual(
+            [[(chat["chat_id"], chat["can_reply"]) for chat in one] for one in listed],
+            [[("2002", True)], [("2002", False)]],
+        )
+
+    def test_client_that_answered_before_reads_on_and_its_waiting_reply_fails(self):
+        self.notify("2002", text="invented before")
+        _, waiting = self.send()
+        self.store.assign("2002", OTHER)
+        self.notify("2002", text="invented after")
+        first = self.stream(0)
+        self.assertEqual(self.texts(first, 1), ["invented before"])
+        failed = read_item(first)
+        self.assertEqual(
+            (failed["id"], failed["state"], failed["reason"]),
+            (waiting["id"], "failed", "chat_not_allowed"),
+        )
+        self.assertEqual(self.texts(first, 1), ["invented after"])
+        self.assertEqual(self.send(client_key="key-2")[0], 403)
+        self.assertEqual(self.texts(self.stream(0, OTHER_TOKEN), 1), ["invented after"])
+
+    def test_client_taken_off_a_chat_gets_nothing_more_of_it(self):
+        self.store.add_reader("2002", OTHER)
+        kept = self.keep(picture(), "2002")
+        stream = self.stream(0, OTHER_TOKEN)
+        read_event(stream)
+        self.store.unassign("2002", OTHER)
+        self.notify("2002", text="invented after")
+        self.notify("2003", text="invented other chat")
+        self.assertEqual(self.texts(stream, 1), ["invented other chat"])
+        found = self.request("GET", "/v1/messages", token=OTHER_TOKEN)[1]["messages"]
+        self.assertEqual([one["text"] for one in found], ["invented other chat"])
+        path = f"/v1/files/{kept.files[0].id}"
+        self.assertEqual(self.fetch(path, OTHER_TOKEN)[0], 404)
+        self.assertEqual(self.fetch(path)[0], 200)
+
+    def test_client_that_the_host_lets_only_read_is_refused(self):
+        self.notify("2002")
+        self.store.declare([OTHER], [CLIENT])
+        self.assertEqual(self.send(), (403, {"error": "chat_not_allowed"}))
+        chats = self.request("GET", "/v1/chats")[1]["chats"]
+        self.assertEqual([chat["can_reply"] for chat in chats], [False])
+
     def test_one_client_key_of_two_clients_gives_each_its_own_item(self):
         self.notify("2002")
         self.notify("2003")
@@ -418,7 +486,7 @@ class Clients(ApiCase):
     def test_reply_that_waits_when_its_chat_moves_fails_for_its_client(self):
         self.notify("2002")
         _, waiting = self.send()
-        self.store.assign("2002", OTHER)
+        self.give("2002", OTHER)
         owner = Owner()
         self.assertIsNone(Sender(self.store, owner).send_next(lambda: self.now_ms))
         self.assertEqual(owner.texts, [])
@@ -439,7 +507,7 @@ class Clients(ApiCase):
     def test_file_from_before_a_chat_moved_is_not_found_by_either_client(self):
         data = picture()
         before = self.keep(data, "2002")
-        self.store.assign("2002", OTHER)
+        self.give("2002", OTHER)
         after = self.keep(data, "2002", allow=False)
         self.assertEqual(self.fetch(f"/v1/files/{before.files[0].id}")[0], 404)
         self.assertEqual(
@@ -950,7 +1018,7 @@ class Health(ApiCase):
 
     def test_health_counts_nothing_of_the_chats_of_another_client(self):
         self.board.post(Status(Up(NOW_MS - 60_000, device_ready=True), dropped=3))
-        self.store.assign("2003", OTHER)
+        self.give("2003", OTHER)
         self.keep(picture(40))
         self.notify(files=[NotKept(Missing.GONE)])
         self.send()
@@ -1289,7 +1357,7 @@ class Filters(ApiCase):
         self.assertEqual(self.texts(response, 1), ["invented both"])
 
     def test_stream_of_another_clients_chat_holds_nothing(self):
-        self.store.assign("2003", OTHER)
+        self.give("2003", OTHER)
         self.store.allow("2002")
         response = self.stream(0, chat="2003")
         self.notify("2003", text="invented other's")
@@ -1427,18 +1495,18 @@ class ItemEvents(ApiCase):
         )
 
     def test_stream_tells_a_client_only_its_own_items(self):
-        self.store.assign("2003", OTHER)
+        self.give("2003", OTHER)
         self.notify("2002")
         self.notify("2003")
         self.send("2003", client_key="key-other", token=OTHER_TOKEN)
         self.send("2002", client_key="key-mine")
-        self.store.assign("2004", OTHER)
+        self.give("2004", OTHER)
         self.store.allow("2004")
         self.send("2004", client_key="key-moved", token=OTHER_TOKEN)
-        self.store.assign("2004", CLIENT)
+        self.give("2004", CLIENT)
         self.store.allow("2005")
         self.send("2005", client_key="key-gone")
-        self.store.assign("2005", OTHER)
+        self.give("2005", OTHER)
         response = self.stream(0)
         read_event(response)
         self.assertEqual(read_item(response)["client_key"], "key-mine")
@@ -1499,7 +1567,7 @@ class Fetch(ApiCase):
             self.assertEqual(self.fetch(f"/v1/files/{name}")[0], 404, name)
 
     def test_client_finds_no_file_of_a_chat_of_another_client(self):
-        self.store.assign("2003", OTHER)
+        self.give("2003", OTHER)
         one, two = picture(fill=1), picture(fill=2)
         kept = [
             Kept(hashlib.sha256(data).hexdigest(), "image/jpeg", len(data))

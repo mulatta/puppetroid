@@ -148,6 +148,7 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.store = Store(self.database, SCHEMA)
+        self.store.declare([CLIENT])
         self.addCleanup(self.store.close)
         self.board = Board(Status(Down(1)))
         self.wake = threading.Event()

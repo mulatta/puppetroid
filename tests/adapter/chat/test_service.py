@@ -60,6 +60,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.files = Files(root / "files")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
+        self.store.declare(["first"])
         self.store.assign("2002", "first")
         self.owner = FakeOwner(root / "owner.sock")
         await self.owner.start()
@@ -469,6 +470,15 @@ class Pictures(ServiceCase):
             {"4001": [NotKept(Missing.CHAT_NOT_ALLOWED, "image/jpeg", 64)]},
         )
         self.assertEqual((self.owner.reads, self.on_disk()), ([], {}))
+
+    async def test_picture_of_a_chat_with_only_a_reader_is_read(self):
+        self.store.allow("2003")
+        self.store.add_reader("2003", "first")
+        self.serve()
+        picked = picture()
+        self.post(1, {4001: picked}, chat_id="2003")
+        await self.acked(1)
+        self.assertEqual(list(self.on_disk().values()), [picked])
 
     async def test_picture_of_a_sender_who_is_not_allowed_is_not_read(self):
         self.serve()

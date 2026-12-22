@@ -370,8 +370,8 @@ the group of the store, for these reasons:
   with files that the user can only read refuses `chats list` with `attempt
   to write a readonly database`. Reading the store needs write access to the
   database, its `-wal` and `-shm` files, and its directory.
-- `chats allow`, `deny`, `alias`, and `client` write the store, and they are
-  the everyday tasks.
+- `chats allow`, `deny`, and `alias` write the store, and they are the
+  everyday tasks.
 - Write access to the store hands over every message and every received file
   in it. Through the socket an operator gets only what the CLI prints, and
   the store stays readable by the adapter's user alone.

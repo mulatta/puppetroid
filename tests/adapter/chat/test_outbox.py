@@ -61,6 +61,7 @@ class OutboxCase(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
         self.store = self.open()
+        self.store.declare([CLIENT, OTHER])
         self.store.assign("2002", CLIENT)
         self.message_id = 3000
 
@@ -590,10 +591,27 @@ class Clients(OutboxCase):
         self.store.assign("2002", CLIENT)
         self.assertEqual(self.sent(), [])
 
+    def test_client_that_only_reads_queues_nothing(self):
+        self.live("2002")
+        self.store.add_reader("2002", OTHER)
+        refused = enqueue(self.store, "2002", "invented", "key-1", client=OTHER)
+        self.assertEqual(refused, NotServed())
+        self.store.assign("2002", OTHER)
+        self.assertEqual(enqueue(self.store, "2002", "invented", "key-1"), NotServed())
+        self.assertEqual(self.sent(), [])
+
+    def test_reply_of_a_client_that_the_store_does_not_let_send_never_leaves(self):
+        self.live("2002")
+        enqueue(self.store, "2002", "invented answer", "key-1")
+        self.store.db.execute("UPDATE clients SET send = 0 WHERE name = ?", (CLIENT,))
+        self.assertEqual(self.sent(), [])
+        self.store.db.execute("DELETE FROM clients WHERE name = ?", (CLIENT,))
+        self.assertEqual(self.sent(), [])
+
     def test_reply_for_a_chat_that_gave_its_client_up_is_not_sent(self):
         self.live("2002")
         enqueue(self.store, "2002", "invented answer", "key-1")
-        self.store.unassign("2002")
+        self.store.unassign("2002", CLIENT)
         self.assertEqual(self.sent(), [])
 
     def test_counts_hold_the_items_of_the_client_that_asks(self):
@@ -651,18 +669,27 @@ class Unserved(OutboxCase):
         changes = {
             "deny": lambda: self.store.deny("2002"),
             "move": lambda: self.store.assign("2002", OTHER),
-            "unassign": lambda: self.store.unassign("2002"),
+            "unassign": lambda: self.store.unassign("2002", CLIENT),
+            "read only": lambda: self.store.add_reader("2002", CLIENT),
+            "send taken by the host": lambda: self.store.declare([OTHER], [CLIENT]),
             "deny the last sender": lambda: self.store.deny_senders("2002", ["key-a"]),
         }
         for name, change in changes.items():
             with self.subTest(name):
-                self.live("2002", "2003")
+                self.store.declare([CLIENT, OTHER])
+                self.live("2002")
+                self.store.allow("2003")
+                self.store.assign("2003", OTHER)
                 self.store.allow_senders("2002", ["key-a"])
                 queued = enqueue(self.store, "2002", "invented answer", f"key-{name}")
-                other = enqueue(self.store, "2003", "invented other", f"other-{name}")
+                other = enqueue(
+                    self.store, "2003", "invented other", f"other-{name}", client=OTHER
+                )
                 change()
                 self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
-                self.assertEqual(self.shown(other)[0], State.QUEUED)
+                kept = item(self.store, other.id, client=OTHER)
+                assert kept is not None
+                self.assertEqual(kept.state, State.QUEUED)
 
     def test_reply_in_flight_when_its_chat_moves_keeps_its_outcome(self):
         self.live("2002")

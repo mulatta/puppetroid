@@ -192,7 +192,7 @@ class Service:
         if account is not None and chat.account_id not in (None, account):
             return {}
         known = store.known(chat.chat_id, parsed.files)
-        allowed = store.allowed(chat.chat_id) and chat.chat_id in store.assigned()
+        allowed = store.allowed(chat.chat_id) and store.has_client(chat.chat_id)
         senders = {said.message_id: said.sender_key for said in parsed.messages}
         fetched: dict[str, File] = {}
         settled: dict[str, list[File]] = {}

@@ -153,8 +153,8 @@ class Lookups(LookupCase):
 
 class Scope(LookupCase):
     def test_client_finds_only_the_chats_that_it_is_served(self):
-        self.store.assign("2003", OTHER)
-        self.store.unassign("2004")
+        self.give("2003", OTHER)
+        self.store.unassign("2004", CLIENT)
         self.notify("2002", text="invented mine")
         self.notify("2003", text="invented other's")
         self.notify("2004", text="invented nobody's")
@@ -177,7 +177,7 @@ class Scope(LookupCase):
         self.assertEqual(self.texts(q="hidden"), [])
 
     def test_client_finds_nothing_from_before_the_chat_was_its_own(self):
-        self.store.unassign("2002")
+        self.store.unassign("2002", CLIENT)
         self.notify(text="invented before")
         self.store.assign("2002", CLIENT)
         self.notify(text="invented after")
@@ -190,7 +190,7 @@ class Scope(LookupCase):
         self.assertEqual(self.texts(), ["invented after"])
 
     def test_position_of_a_client_does_not_move_with_another_clients_chat(self):
-        self.store.assign("2003", OTHER)
+        self.give("2003", OTHER)
         mine = self.notify("2002")[0]
         self.notify("2003")
         response, _ = self.lookup()
