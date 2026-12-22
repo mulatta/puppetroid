@@ -1,0 +1,33 @@
+--- a/emulator/btdev.c
++++ b/emulator/btdev.c
+@@ -1719,9 +1719,11 @@ static void auth_complete(struct btdev_conn *conn, uint8_t status)
+ 
+ 	conn->dev->ssp_status = 0;
+ 	conn->dev->ssp_auth_complete = false;
++	conn->dev->io_cap = 0;
+ 	conn->link->dev->ssp_status = 0;
+ 	conn->link->dev->ssp_auth_complete = false;
++	conn->link->dev->io_cap = 0;
+ }
+ 
+ static int cmd_link_key_reply_complete(struct btdev *dev, const void *data,
+ 						uint8_t len)
+@@ -3269,15 +3271,18 @@
+ 
+ 	if (conn->link->dev->io_cap) {
+ 		struct bt_hci_evt_user_confirm_request cfm;
++		uint32_t passkey = rand() % 900000 + 100000;
+ 
+ 		memcpy(cfm.bdaddr, dev->bdaddr, 6);
+-		cfm.passkey = 0;
++		cfm.passkey = cpu_to_le32(passkey);
+ 
+ 		send_event(conn->link->dev, BT_HCI_EVT_USER_CONFIRM_REQUEST,
+ 							&cfm, sizeof(cfm));
+ 
+ 		memcpy(cfm.bdaddr, cmd->bdaddr, 6);
++		if (!access("/run/btvirt/man-in-the-middle", F_OK))
++			cfm.passkey = cpu_to_le32(passkey ^ 1);
+ 		send_event(dev, BT_HCI_EVT_USER_CONFIRM_REQUEST,
+ 							&cfm, sizeof(cfm));
+ 	} else {
