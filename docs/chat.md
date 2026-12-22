@@ -25,7 +25,7 @@ reply action whose `RemoteInput` takes text. The channel reads each message
 from the notification that the owner forwards when it arrives, and it
 answers through that notification's reply action. It never uses the screen.
 Sending through an app's share intent is a different path,
-[C6](contract-plan.md#c6-files-and-shares), and the core does not use it.
+[Files and shares](design.md#files-and-shares), and the core does not use it.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
@@ -293,7 +293,8 @@ puppetroid.adapters.sms = {
 systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL = "+82";
 ```
 
-`nixosModules.sms` sets `package` and `requires.sms`. The variable reaches
+`nixosModules.sms` sets `package` and the claim `sms`, which implies
+`requires.sms`. The variable reaches
 only `serve`, the one command that reads numbers from the phone; the CLI
 takes a chat ID as `chats list` prints it.
 
@@ -356,6 +357,19 @@ messages to it.
   client is ever served it, or answers in it, half way.
 - `chats allow` changes nothing when it refuses a client, a sender or the
   alias.
+
+The rules live in the store and not in the host's configuration. A chat's ID can
+be a phone number, a configuration can be public, and an ID is known only after
+the first message. A chat also closes at once and not at the next deploy.
+
+A sender is known by the key alone, and a key counts for one chat. A person whose
+key changes no longer reaches the clients of a restricted chat, and nothing
+reports it. `chats senders` then shows a new line with the state `denied`.
+
+A token is the whole identity of a client. The clients of one service still share
+three things: the account of the app, the 10 sends per minute, and the bytes of
+the kept files. `seq` and the IDs of the items count for the whole store, so a
+client sees gaps in both.
 
 The rule binds clients only. `messages` and `watch` read every chat and all
 its history, and `send` reaches a chat that has no client and is not
@@ -464,6 +478,10 @@ puppetroid-sms outbox show 57
   as a chat without a reply target, and `send` names the reason. `send` does
   not read `serve --reply-lifetime`.
 - A send needs the running service. Without it, the item waits and expires.
+- A send needs the [claim](design.md#the-socket) of the adapter. The service sends
+  the operator's item on its own connection, so the owner sees the adapter as the
+  peer. Through an adapter that only reads the channel, the item ends as `failed`
+  with `refused`.
 
 An operator who reaches the CLI through
 [the CLI socket](design.md#adapter-options) gets a command's output when the
@@ -495,6 +513,9 @@ token.
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
+
+The API has no path that names a client, lists the senders of a chat, or changes
+what is allowed. The `chats` command on the host does that.
 
 [`contract/chat-api.json`](../contract/chat-api.json) lists each route with
 the fields of its request and the shape of its answer, and a test checks the
@@ -652,7 +673,23 @@ message without a file, and it is never null.
 | `id` | The file's own number, which no other file of the store ever has. `GET /v1/files/<id>` returns a ready one |
 | `name` | The name that the sender's app gave, or null. It is data from a stranger, never a path |
 | `mime`, `size` | The type and the bytes of the file. Both can be null in a failed entry |
-| `reason` | Why the file is not there. Only a failed entry has it. `not_carried` means that the message said that a file came, and the channel did not bring it |
+| `reason` | Why the file is not there. Only a failed entry has it. See the next table |
+
+| `reason` | What happened |
+| --- | --- |
+| `not_carried` | The message said that a file came, and the channel did not bring it |
+| `chat_not_allowed`, `sender_not_allowed` | The chat was not allowed or had no client, or a restricted chat does not allow the sender. The file was not read |
+| `unsupported_type` | The file is no JPEG, PNG, GIF or WebP, by its declared type or by its first bytes |
+| `too_large` | The file is over a limit of the device or over `--max-file-bytes` |
+| `unreadable`, `dropped`, `lost`, `expired` | The owner or the companion did not get the bytes, or gave them up. See [Media of a message](design.md#media-of-a-message) |
+| `gone` | The owner or the phone no longer had the file when the service asked |
+| `mismatch` | The bytes did not have the size and the hash that the event named |
+| `timeout` | The bytes did not come within 30 seconds |
+| `evicted` | The file was the oldest when the kept files went over `--max-total-bytes` |
+| `other` | A reason that this version of the core does not know |
+
+A message is stored whatever becomes of its file, and it never gets a second try,
+because a client may have read it by then.
 
 A file keeps its `id` for as long as the store keeps its message. A ready file
 that goes over `--max-total-bytes` later becomes a failed entry with the
@@ -708,6 +745,27 @@ arrived in the chat. A chat that comes back does not send a failed reply.
 An item of the operator's `send` is bound to no client and no allowlist, so
 none of these changes fails it.
 
+### Health
+
+`GET /v1/health` answers with counts and times, and with no text, name or chat ID.
+
+| Field | Is |
+| --- | --- |
+| `owner.connected`, `owner.since_ms` | Whether the owner link is up, and since when it is up or down |
+| `owner.device_ready` | Whether the device was ready on this link |
+| `owner.last_event_ms` | When the service took the last event from the owner since it started, or null |
+| `halted` | Whether a message named another account, which stops storing and sending |
+| `store.generation` | The store's generation |
+| `store.latest_seq`, `store.last_message_ms` | The `seq` and the time of the last message that the client is served |
+| `outbox` | The number of the client's items in each state |
+| `outbox.oldest_queued_age_ms` | How long the client's oldest queued item has waited, or null |
+| `reported` | The parse failures and the left-out entries by reason, and the dropped messages, since the service started |
+| `files` | The number and the bytes of the files kept for messages that the client is served, and the number of files not kept, by reason |
+
+`owner`, `halted`, `store.generation` and `reported` are the same for every client.
+The rest counts only what the client is served, so no client can watch another's
+chats here.
+
 ### Errors
 
 A chat that is not allowed, or that the client does not read, looks like a
@@ -736,6 +794,10 @@ tools and the shapes of their answers, and a test checks the service against it.
 | `file` | `id` | A picture as an image, a UTF-8 text file as `text`, and the `name`, `mime` and `size` of any file |
 | `send` | `chat`, `text`, `after` | The [outbox item](#the-outbox), or `not_sent` with the newer messages |
 | `sent` | `id` | The outbox item as it is now |
+
+MCP is for reading on demand. A program that has to react to each message uses the
+stream. The endpoint is always on, because it shows a token nothing that the API
+does not show it, and an agent there sees chats and nothing of the phone.
 
 - The host's `send` of the client decides the list. A client without it is not
   offered `send` and `sent`, and a call of either is refused as an unknown tool.
@@ -818,6 +880,15 @@ A chat that was denied at version 13 keeps its client too, because that version
 kept it. `chats allow` names such a client when it opens the chat.
 A store at any other version is refused. A lock file beside it keeps a
 second `serve` or a `reset` out.
+
+`account reset` empties everything that belongs to the account: the messages, the
+chats with their aliases, senders and clients, the allowlist, the outbox and the
+files. It prints the IDs of the chats that were allowed. The count of `seq` and of
+item IDs goes on, so a number that a client still holds never names something new.
+
+The service writes a file as `<hash>.partial`, syncs it, and renames it before it
+stores the message. At its start it removes every file that no message names, so a
+crash leaves no half file and no message whose file is still to come.
 
 | Table | Holds |
 | --- | --- |
