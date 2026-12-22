@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import email.message
 import hashlib
 import hmac
 import json
@@ -20,8 +22,14 @@ from .audit import MAX_REF
 from .script import WAIT, Device, Element, Failed, Selector, Unsupported, _write
 from .script import _selector as step
 
-LATEST = "2025-11-25"
-VERSIONS = frozenset({"2024-11-05", "2025-03-26", "2025-06-18", LATEST})
+MODERN = ("2026-07-28",)
+HANDSHAKE = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+VERSION = "io.modelcontextprotocol/protocolVersion"
+CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+SERVER = {"name": "puppetroid", "version": "0.1.0"}
+CAPABILITIES = {"tools": {"listChanged": False}}
+CACHE = {"ttlMs": 0, "cacheScope": "private"}
 PATH = "/mcp"
 WRITES = frozenset(
     {"app.start", "screen.scroll", "input.tap", "input.text", "input.key"}
@@ -71,6 +79,7 @@ TOO_LARGE = (
 )
 
 type Message = dict[str, Any]
+type Headers = email.message.Message
 type Call = Callable[..., Any]
 
 
@@ -808,40 +817,63 @@ class Mcp:
                 found = name
         return found
 
-    def answer(self, client: str, request: Message) -> Message:
+    def answer(
+        self, client: str, request: Message, headers: Headers
+    ) -> tuple[HTTPStatus, Message]:
         id = request.get("id")
         method = request.get("method")
         params = request.get("params") or {}
         if not isinstance(params, dict):
-            return _error(id, -32602, "params is not an object")
-        match method:
-            case "initialize":
+            return HTTPStatus.OK, _error(id, -32602, "params is not an object")
+        modern = _modern(params, headers)
+        if modern and (refused := _refused(method, params, headers)) is not None:
+            return HTTPStatus.BAD_REQUEST, {
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": refused,
+            }
+        result: Message
+        match method, modern:
+            case "initialize", False:
                 asked = params.get("protocolVersion")
-                return _result(
-                    id,
-                    {
-                        "protocolVersion": asked if asked in VERSIONS else LATEST,
-                        "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": "puppetroid", "version": "0.1.0"},
-                        "instructions": INSTRUCTIONS,
-                    },
-                )
-            case "ping":
-                return _result(id, {})
-            case "tools/list":
-                return _result(id, {"tools": [t.listed() for t in TOOLS.values()]})
-            case "tools/call":
+                result = {
+                    "protocolVersion": asked if asked in HANDSHAKE else HANDSHAKE[-1],
+                    "capabilities": CAPABILITIES,
+                    "serverInfo": SERVER,
+                    "instructions": INSTRUCTIONS,
+                }
+            case "ping", False:
+                result = {}
+            case "server/discover", True:
+                result = {
+                    "supportedVersions": list(MODERN),
+                    "capabilities": CAPABILITIES,
+                    "instructions": INSTRUCTIONS,
+                    **CACHE,
+                }
+            case "tools/list", _:
+                result = {"tools": [t.listed() for t in TOOLS.values()]}
+                if modern:
+                    result |= CACHE
+            case "tools/call", _:
                 name = params.get("name")
                 tool = TOOLS.get(name) if isinstance(name, str) else None
                 if tool is None:
-                    return _error(id, -32602, f"no tool {params.get('name')!r}")
+                    return HTTPStatus.OK, _error(id, -32602, f"no tool {name!r}")
                 arguments = params.get("arguments") or {}
                 if not isinstance(arguments, dict):
-                    return _error(id, -32602, "arguments is not an object")
+                    return HTTPStatus.OK, _error(
+                        id, -32602, "arguments is not an object"
+                    )
                 ref = f"{client}:{json.dumps(id)}"[:MAX_REF]
                 call = Caller(self.link, self.agents[client], ref)
-                return _result(id, self.call(tool, call, arguments))
-        return _error(id, -32601, f"no method {method!r}")
+                result = self.call(tool, call, arguments)
+            case _:
+                status = HTTPStatus.NOT_FOUND if modern else HTTPStatus.OK
+                return status, _error(id, -32601, f"no method {method!r}")
+        if modern:
+            result |= {"resultType": "complete", "_meta": {SERVER_INFO: SERVER}}
+        return HTTPStatus.OK, _result(id, result)
 
     def call(self, tool: Tool, call: Caller, arguments: Message) -> Message:
         try:
@@ -856,6 +888,47 @@ class Mcp:
         except ConnectionError as e:
             text, error = f"the owner is not reachable: {e}", True
         return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def _modern(params: Message, headers: Headers) -> bool:
+    meta = params.get("_meta")
+    if isinstance(meta, dict) and VERSION in meta:
+        return True
+    return headers.get("MCP-Protocol-Version", HANDSHAKE[0]) not in HANDSHAKE
+
+
+def _decoded(value: str) -> str | None:
+    if not (value.startswith("=?base64?") and value.endswith("?=")):
+        return value
+    try:
+        return base64.b64decode(value[9:-2], validate=True).decode()
+    except ValueError:
+        return None
+
+
+def _refused(method: object, params: Message, headers: Headers) -> Message | None:
+    meta = params.get("_meta")
+    if not isinstance(meta, dict) or not {VERSION, CLIENT_CAPABILITIES} <= meta.keys():
+        return {
+            "code": -32602,
+            "message": f"params._meta needs {VERSION} and {CLIENT_CAPABILITIES}",
+        }
+    mirrored = {"MCP-Protocol-Version": meta[VERSION], "Mcp-Method": method}
+    if method == "tools/call":
+        mirrored["Mcp-Name"] = params.get("name")
+    for header, value in mirrored.items():
+        given = headers.get_all(header) or []
+        if len(given) != 1:
+            return {"code": -32020, "message": f"give the header {header} once"}
+        if (_decoded(given[0]) if header == "Mcp-Name" else given[0]) != value:
+            return {"code": -32020, "message": f"the header {header} is not the body's"}
+    if meta[VERSION] not in MODERN:
+        return {
+            "code": -32022,
+            "message": "Unsupported protocol version",
+            "data": {"supported": [*MODERN, *HANDSHAKE], "requested": meta[VERSION]},
+        }
+    return None
 
 
 def _result(id: object, result: Message) -> Message:
@@ -927,7 +1000,7 @@ class Handler(BaseHTTPRequestHandler):
         if "method" not in request or "id" not in request:
             self._send(HTTPStatus.ACCEPTED, None)
             return
-        self._send(HTTPStatus.OK, mcp.answer(client, request))
+        self._send(*mcp.answer(client, request, self.headers))
 
     def _send(self, status: HTTPStatus, body: Message | None, **headers: str) -> None:
         data = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()

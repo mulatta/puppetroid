@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import hashlib
 import io
@@ -109,6 +110,18 @@ ADDED_LINES = [
 OTHER_SCREEN = hierarchy(
     element("Button", text="다음", clickable="true", bounds="[0,0][320,48]")
 )
+MODERN = "2026-07-28"
+HANDSHAKE = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
+SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+
+
+def envelope(version: Any = MODERN, **params: Any) -> dict[str, Any]:
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    return {"_meta": meta, **params}
 
 
 def listed(*rows: str) -> str:
@@ -183,10 +196,31 @@ class Served(Seen):
     def send(self, request: urllib.request.Request) -> tuple[int, Any]:
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
+                self.answered = response.headers
                 data = response.read()
                 return response.status, json.loads(data) if data else None
         except urllib.error.HTTPError as e:
-            return e.code, None
+            self.answered = e.headers
+            data = e.read()
+            return e.code, json.loads(data) if data else None
+
+    async def modern(
+        self, method: str, params: Any = None, **headers: str | None
+    ) -> tuple[int, Any]:
+        params = envelope() if params is None else params
+        self.ids += 1
+        version = params.get("_meta", {}).get("io.modelcontextprotocol/protocolVersion")
+        sent = {
+            "MCP-Protocol-Version": version,
+            "Mcp-Method": method,
+            "Mcp-Name": params.get("name"),
+            **headers,
+        }
+        request = {"jsonrpc": "2.0", "id": self.ids, "method": method}
+        return await self.post(
+            {**request, "params": params},
+            **{name: value for name, value in sent.items() if value is not None},
+        )
 
     async def rpc(self, method: str, **params: Any) -> dict[str, Any]:
         self.ids += 1
@@ -229,7 +263,7 @@ class Transport(Served):
         self.assertEqual(answer["result"]["protocolVersion"], "2025-06-18")
         self.assertIn("tools", answer["result"]["capabilities"])
         unknown = await self.rpc("initialize", protocolVersion="1999-01-01")
-        self.assertEqual(unknown["result"]["protocolVersion"], mcp.LATEST)
+        self.assertEqual(unknown["result"]["protocolVersion"], "2025-11-25")
         status, _ = await self.post(
             {"jsonrpc": "2.0", "method": "notifications/initialized"}
         )
@@ -247,7 +281,7 @@ class Transport(Served):
         self.assertEqual(self.phone.calls, [])
 
     async def test_a_method_it_does_not_know_is_not_found(self):
-        answer = await self.rpc("server/discover")
+        answer = await self.rpc("resources/list")
         self.assertEqual(answer["error"]["code"], -32601)
 
     async def test_a_request_of_another_shape_gets_an_answer(self):
@@ -268,6 +302,102 @@ class Transport(Served):
         await asyncio.to_thread(server.close)
         server.server_close()
         self.assertTrue(server.mcp.link.loop.is_closed())
+
+
+class Stateless(Served):
+    async def test_discover_gives_the_versions_the_tools_and_the_instructions(self):
+        status, answer = await self.modern("server/discover")
+        self.assertEqual(status, 200)
+        result = answer["result"]
+        self.assertEqual(result["resultType"], "complete")
+        self.assertEqual(result["supportedVersions"], [MODERN])
+        self.assertIn("tools", result["capabilities"])
+        handshake = await self.rpc("initialize", protocolVersion="2025-11-25")
+        self.assertEqual(result["instructions"], handshake["result"]["instructions"])
+        self.assertEqual(result["_meta"][SERVER_INFO]["name"], "puppetroid")
+        self.assertGreaterEqual(result["ttlMs"], 0)
+        self.assertIn(result["cacheScope"], ("public", "private"))
+
+    async def test_an_agent_lists_reads_and_writes_without_initialize(self):
+        status, listed = await self.modern("tools/list")
+        self.assertEqual(status, 200)
+        legacy = await self.rpc("tools/list")
+        self.assertEqual(listed["result"]["tools"], legacy["result"]["tools"])
+        self.assertEqual(listed["result"]["resultType"], "complete")
+        self.assertGreaterEqual(listed["result"]["ttlMs"], 0)
+        self.assertIn(listed["result"]["cacheScope"], ("public", "private"))
+        status, read = await self.modern(
+            "tools/call", envelope(name="nodes", arguments={})
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(read["result"]["resultType"], "complete")
+        self.assertEqual(read["result"]["_meta"][SERVER_INFO]["name"], "puppetroid")
+        self.assertEqual(read["result"]["content"][0]["text"].splitlines(), LINES)
+        status, tapped = await self.modern(
+            "tools/call", envelope(name="click", arguments=ROW)
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(tapped["result"]["isError"], tapped)
+        self.assertEqual(len(self.clicks()), 1)
+
+    async def test_a_request_whose_headers_disagree_with_its_body_runs_nothing(self):
+        for headers in (
+            {"MCP-Protocol-Version": None},
+            {"MCP-Protocol-Version": "2025-11-25"},
+            {"Mcp-Method": None},
+            {"Mcp-Method": "tools/list"},
+            {"Mcp-Name": None},
+            {"Mcp-Name": "click"},
+            {"Mcp-Name": "=?base64?not base64?="},
+        ):
+            with self.subTest(headers=headers):
+                status, answer = await self.modern(
+                    "tools/call", envelope(name="nodes", arguments={}), **headers
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(answer["error"]["code"], -32020)
+        self.assertEqual(self.phone.calls, [])
+
+    async def test_a_name_header_in_base64_is_read_decoded(self):
+        name = f"=?base64?{base64.b64encode(b'nodes').decode()}?="
+        status, read = await self.modern(
+            "tools/call", envelope(name="nodes", arguments={}), **{"Mcp-Name": name}
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(read["result"]["isError"])
+
+    async def test_an_unsupported_version_names_the_versions_served(self):
+        status, answer = await self.modern("tools/list", envelope("1900-01-01"))
+        self.assertEqual(status, 400)
+        self.assertEqual(answer["error"]["code"], -32022)
+        data = answer["error"]["data"]
+        self.assertEqual(data["requested"], "1900-01-01")
+        self.assertEqual(sorted(data["supported"]), sorted([MODERN, *HANDSHAKE]))
+
+    async def test_a_request_without_its_version_or_capabilities_is_invalid(self):
+        meta = envelope()["_meta"]
+        del meta["io.modelcontextprotocol/clientCapabilities"]
+        for params in ({"_meta": meta}, {}):
+            with self.subTest(params=params):
+                status, answer = await self.modern(
+                    "tools/list", params, **{"MCP-Protocol-Version": MODERN}
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(answer["error"]["code"], -32602)
+
+    async def test_a_method_of_the_handshake_alone_is_not_found(self):
+        for method in ("initialize", "ping", "resources/list"):
+            with self.subTest(method=method):
+                status, answer = await self.modern(method)
+                self.assertEqual(status, 404)
+                self.assertEqual(answer["error"]["code"], -32601)
+
+    async def test_a_session_id_is_ignored_and_none_is_given(self):
+        status, _ = await self.modern("tools/list", **{"Mcp-Session-Id": "s"})
+        self.assertEqual(status, 200)
+        self.assertIsNone(self.answered.get("Mcp-Session-Id"))
+        await self.rpc("initialize", protocolVersion="2025-11-25")
+        self.assertIsNone(self.answered.get("Mcp-Session-Id"))
 
 
 def visible_names(dump: str) -> list[str]:
