@@ -30,10 +30,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   reached wait_queue.qnt wait_queue_as_coded
   quint verify wait_queue.qnt --main wait_queue_as_coded --backend tlc \
     --invariants inOrder --temporal everyWaiterGetsTheTurn
-  quint test outbox_test.qnt --main as_coded
+  for m in as_coded check_before_insert clock_before_claim clock_before_claim_expiry_stored expiry_told_unstored; do
+    quint test outbox_test.qnt --main $m
+  done
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
-    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo
+    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession
   quint verify outbox.qnt --main outbox_tlc --step anyStep --backend tlc \
-    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo
+    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession
+  quint verify outbox.qnt --main outbox_settles --step anyStep --backend tlc --temporal itemsSettle
   touch $out
 ''

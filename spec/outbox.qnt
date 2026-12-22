@@ -13,6 +13,9 @@ module outbox {
   const SENDS_PER_WINDOW: int
   const CLOCK_STEPS_BACK: bool
   const STREAM: bool
+  const CHECK_WITH_INSERT: bool
+  const CLOCK_IN_CLAIM: bool
+  const EXPIRY_STORED: bool
 
   type Row = {
     client: Client,
@@ -33,9 +36,11 @@ module outbox {
 
   type ChatState = { granted: bool, client: Client, target: int }
 
-  type Sender = { phase: str, id: int, target: int, result: str, reason: str }
+  type Sender = { phase: str, id: int, target: int, result: str, reason: str, past: Set[int] }
 
   type Request = { id: int, chat: Chat, session: int }
+
+  type Ask = { client: Client, chat: Chat, key: Key, text: Text }
 
   type World = {
     rows: int -> Row,
@@ -49,6 +54,7 @@ module outbox {
     sender: Sender,
     onPhone: Set[Request],
     pending: Client -> Set[int],
+    checked: Set[Ask],
   }
 
   var s: World
@@ -56,7 +62,8 @@ module outbox {
   pure val CHATS: Set[Chat] = FIRST_CLIENT.keys()
   pure val NOBODY: Client = ""
   pure val NO_TARGET: int = -1
-  pure val IDLE: Sender = { phase: "idle", id: -1, target: NO_TARGET, result: "", reason: "" }
+  pure val IDLE: Sender =
+    { phase: "idle", id: -1, target: NO_TARGET, result: "", reason: "", past: Set() }
 
   pure def ids(w: World): Set[int] = 0.to(w.count - 1)
 
@@ -64,11 +71,10 @@ module outbox {
     w.chats.get(ch).granted and w.chats.get(ch).client == c
 
   pure def shownState(r: Row): str =
-    if (r.state == "queued" and r.pastLifetime) "failed" else r.state
+    if (not(EXPIRY_STORED) and r.state == "queued" and r.pastLifetime) "failed" else r.state
 
   pure def shownReason(w: World, r: Row): str =
-    if (r.state == "queued" and r.pastLifetime) "expired"
-    else if (r.state == "queued" and w.chats.get(r.chat).target == NO_TARGET) "no_reply_target"
+    if (r.state == "queued" and w.chats.get(r.chat).target == NO_TARGET) "no_reply_target"
     else r.reason
 
   pure def settled(r: Row): bool = Set("executed", "failed", "unknown").contains(r.state)
@@ -109,12 +115,16 @@ module outbox {
     else acc
   })
 
-  pure def expireAll(w: World): World = w.ids().fold(w, (acc, i) => {
+  pure def past(w: World): Set[int] = w.ids().filter(i => w.rows.get(i).pastLifetime)
+
+  pure def expire(w: World, ended: Set[int]): World = w.ids().fold(w, (acc, i) => {
     val r = acc.rows.get(i)
-    if (r.state == "queued" and r.pastLifetime)
+    if (r.state == "queued" and ended.contains(i))
       acc.moved(i, { ...r, state: "failed", reason: "expired" })
     else acc
   })
+
+  pure def expireAll(w: World): World = w.expire(w.past())
 
   pure def recover(w: World): World = w.ids().fold(w, (acc, i) => {
     val r = acc.rows.get(i)
@@ -136,6 +146,7 @@ module outbox {
     sender: IDLE,
     onPhone: Set(),
     pending: CLIENTS.mapBy(_ => Set()),
+    checked: Set(),
   }
 
   pure val CONFLICT: int = -2
@@ -147,25 +158,36 @@ module outbox {
       if (w.rows.get(i).chat == ch and w.rows.get(i).text == t) i else found)
   }
 
-  action post(c: Client, ch: Chat, k: Key, t: Text): bool = all {
+  action check(c: Client, ch: Chat, k: Key, t: Text): bool = all {
+    not(CHECK_WITH_INSERT),
     s.serves(c, ch),
-    if (s.answerTo(c, ch, k, t) != s.count) s' = s
-    else all {
-      s.count < MAX_ITEMS,
-      s' = { ...s.moved(s.count, {
-        client: c, key: k, chat: ch, text: t, state: "queued", reason: "",
-        inWindow: false, pastLifetime: false, ran: 0, reachedPhone: false,
-        toldFailed: false, toldExecuted: false, ranUnserved: false,
-        heard: "",
-      }), count: s.count + 1 },
-    },
+    s' = { ...s, checked: s.checked.union(Set({ client: c, chat: ch, key: k, text: t })) },
+  }
+
+  action post(c: Client, ch: Chat, k: Key, t: Text): bool = {
+    val ask = { client: c, chat: ch, key: k, text: t }
+    val w = { ...if (EXPIRY_STORED) s.expireAll() else s, checked: s.checked.exclude(Set(ask)) }
+    all {
+      if (CHECK_WITH_INSERT) s.serves(c, ch) else s.checked.contains(ask),
+      if (s.answerTo(c, ch, k, t) != s.count) s' = w
+      else all {
+        s.count < MAX_ITEMS,
+        s' = { ...w.moved(s.count, {
+          client: c, key: k, chat: ch, text: t, state: "queued", reason: "",
+          inWindow: false, pastLifetime: false, ran: 0, reachedPhone: false,
+          toldFailed: false, toldExecuted: false, ranUnserved: false,
+          heard: "",
+        }), count: s.count + 1 },
+      },
+    }
   }
 
   action read(c: Client, i: int): bool = all {
     s.ids().contains(i),
     s.rows.get(i).client == c,
-    val r = s.rows.get(i)
-    s' = s.setRow(i, { ...r,
+    val w = if (EXPIRY_STORED) s.expireAll() else s
+    val r = w.rows.get(i)
+    s' = w.setRow(i, { ...r,
       toldFailed: r.toldFailed or r.shownState() == "failed",
       toldExecuted: r.toldExecuted or r.shownState() == "executed",
     }),
@@ -210,22 +232,36 @@ module outbox {
     s' = s.setRow(i, { ...s.rows.get(i), inWindow: false }),
   }
 
-  action pick: bool = all {
+  action readClock: bool = all {
+    not(CLOCK_IN_CLAIM),
     s.socket != "down",
     s.sender.phase == "idle",
-    val w = s.expireAll()
+    s' = { ...s, sender: { ...IDLE, phase: "clocked", past: s.past() } },
+  }
+
+  action pick: bool = all {
+    s.socket != "down",
+    s.sender.phase == (if (CLOCK_IN_CLAIM) "idle" else "clocked"),
+    val w = { ...s.expire(if (CLOCK_IN_CLAIM) s.past() else s.sender.past), sender: IDLE }
     val ready = w.ids().filter(i => w.eligible(i))
     if (ready == Set()) s' = w
     else {
       val i = ready.fold(MAX_ITEMS, (m, j) => if (j < m) j else m)
       val r = w.rows.get(i)
       s' = { ...w.moved(i, { ...r, state: "sending", inWindow: true }),
-        sender: { ...IDLE, phase: "claimed", id: i, target: w.chats.get(r.chat).target } }
+        sender: { ...IDLE, phase: "claimed", id: i } }
     },
   }
 
-  action call: bool = all {
+  action aim: bool = all {
     s.sender.phase == "claimed",
+    val target = s.chats.get(s.rows.get(s.sender.id).chat).target
+    s' = if (target == NO_TARGET) s.answer("failed", "no_reply_target")
+      else { ...s, sender: { ...s.sender, phase: "aimed", target: target } },
+  }
+
+  action call: bool = all {
+    s.sender.phase == "aimed",
     if (s.socket == "ended" or not(s.linkUp)) s' = s.answer("failed", "not_connected")
     else if (s.sender.target != s.session) s' = s.answer("failed", "session_ended")
     else {
@@ -233,7 +269,7 @@ module outbox {
       val r = s.rows.get(i)
       s' = { ...s.setRow(i, { ...r, reachedPhone: true }),
         sender: { ...s.sender, phase: "waiting" },
-        onPhone: s.onPhone.union(Set({ id: i, chat: r.chat, session: s.session })) }
+        onPhone: s.onPhone.union(Set({ id: i, chat: r.chat, session: s.sender.target })) }
     },
   }
 
@@ -262,7 +298,8 @@ module outbox {
     s.sender.phase == "result",
     val i = s.sender.id
     val r = s.rows.get(i)
-    val requeue = s.sender.result == "failed" and Set("not_connected", "session_ended").contains(s.sender.reason)
+    val requeue = s.sender.result == "failed" and
+      Set("not_connected", "session_ended", "no_reply_target").contains(s.sender.reason)
     val row = if (requeue) { ...r, state: "queued", reason: s.sender.reason, inWindow: false }
       else { ...r, state: s.sender.result, reason: s.sender.reason }
     val w = { ...s.moved(i, row), sender: IDLE }.dropUnserved()
@@ -331,7 +368,7 @@ module outbox {
     nondet ch = CHATS.oneOf()
     nondet k = KEYS.oneOf()
     nondet t = TEXTS.oneOf()
-    post(c, ch, k, t)
+    any { check(c, ch, k, t), post(c, ch, k, t) }
   }
 
   action hear: bool = {
@@ -344,7 +381,9 @@ module outbox {
     ask,
     hear,
     { nondet i = 0.to(MAX_ITEMS - 1).oneOf() windowSlides(i) },
+    readClock,
     pick,
+    aim,
     call,
     all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
     commit,
@@ -434,6 +473,20 @@ module outbox {
     (r.state == "queued" and not(r.pastLifetime)) implies s.serves(r.client, r.chat)
   })
 
+  val orderWithinChat: bool = s.ids().forall(j => 0.to(j - 1).forall(i => {
+    val earlier = s.rows.get(i)
+    val later = s.rows.get(j)
+    and {
+      earlier.client == later.client,
+      earlier.chat == later.chat,
+      Set("queued", "sending").contains(earlier.state),
+    } implies and { Set("queued", "failed").contains(later.state), not(later.reachedPhone) }
+  }))
+
+  val windowIsKept: bool = s.windowCount() <= SENDS_PER_WINDOW
+
+  val replyStaysInItsSession: bool = s.onPhone.forall(q => q.session == s.session)
+
   val noRejectedReply: bool = s.ids().forall(i => s.rows.get(i).reason != "rejected")
 
   val atMostOneRejectedPerChat: bool = CHATS.forall(ch =>
@@ -468,10 +521,14 @@ module outbox {
     failedHasReason,
     unknownOnlyIfReachedPhone,
     ranOnlyForServedChat,
+    orderWithinChat,
+    windowIsKept,
+    replyStaysInItsSession,
   }
 
   temporal fairness = and {
     strongFair(pick, s),
+    weakFair(aim, s),
     weakFair(call, s),
     weakFair(commit, s),
     weakFair(senderStops, s),
@@ -498,6 +555,9 @@ module outbox_code {
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = true,
     STREAM = true,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
   ).*
 }
 
@@ -510,7 +570,27 @@ module outbox_tlc {
     MAX_ITEMS = 2,
     MAX_SESSION = 1,
     SENDS_PER_WINDOW = 1,
+    CLOCK_STEPS_BACK = true,
+    STREAM = false,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
+  ).*
+}
+
+module outbox_settles {
+  import outbox(
+    FIRST_CLIENT = Map("x1" -> "c1"),
+    CLIENTS = Set("c1"),
+    KEYS = Set("k1"),
+    TEXTS = Set("t1"),
+    MAX_ITEMS = 1,
+    MAX_SESSION = 1,
+    SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = false,
     STREAM = false,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
   ).*
 }
