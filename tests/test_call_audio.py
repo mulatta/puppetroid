@@ -590,6 +590,47 @@ class PickedUp(Linked):
         await self.quiet(phone)
 
 
+PHONE: dict[str, Any] = LINKED["devices"]["phone"]
+IDLE: dict[str, Any] = {"device": "tablet", "user": "agent"}
+
+
+class TakenAway(Linked):
+    async def takes_away(self, devices: dict[str, Any], agent: Any) -> None:
+        _, _, link, audio = await self.talking()
+        adapters = {} if agent is None else {"agent": agent}
+        config = {"version": 1, "devices": devices, "adapters": adapters}
+        self.path.write_text(json.dumps(config))
+        self.assertTrue(self.owner.load())
+        self.assertEqual(await self.frames(audio, 1), [None])
+        self.assertEqual(self.owner.adapters.keys(), adapters.keys())
+        self.assertEqual(
+            self.owner.companions.keys(),
+            {name for name, device in devices.items() if "calls" in device},
+        )
+        self.assertEqual(link.closed, "phone" not in devices)
+
+    async def test_an_adapter_that_moved_to_a_device_without_calls(self):
+        devices = {"phone": PHONE, "tablet": {"dnd": "none"}}
+        await self.takes_away(devices, IDLE)
+
+    async def test_an_adapter_that_still_wants_calls_on_a_device_without_them(self):
+        devices = {"phone": PHONE, "tablet": {"dnd": "none"}}
+        await self.takes_away(devices, ADAPTERS["agent"] | {"device": "tablet"})
+
+    async def test_an_adapter_whose_device_is_gone(self):
+        moved = ADAPTERS["agent"] | {"device": "tablet"}
+        await self.takes_away({"tablet": {"calls": True}}, moved)
+
+    async def test_an_adapter_left_without_any_device_with_calls(self):
+        await self.takes_away({"tablet": {"dnd": "none"}}, IDLE)
+
+    async def test_an_adapter_that_is_gone(self):
+        await self.takes_away({"phone": PHONE}, None)
+
+    async def test_an_adapter_that_is_gone_with_its_device(self):
+        await self.takes_away({"tablet": {"dnd": "none"}}, None)
+
+
 class Reload(Linked):
     async def reload(self, device: dict[str, Any]) -> None:
         self.path.write_text(json.dumps(LINKED | {"devices": {"phone": device}}))
