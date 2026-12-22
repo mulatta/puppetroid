@@ -172,4 +172,5 @@ class DeviceTurn:
 
     def disconnected(self) -> None:
         self.connection += 1
+        self.version += 1
         self.server = Server.UNKNOWN

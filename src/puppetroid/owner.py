@@ -525,23 +525,25 @@ class Owner:
         try:
             if writes:
                 closed = await self._close_popups(name, server)
+                version = turn.version
                 if closed is not None and seen:
                     try:
                         screen = (
                             None if look is None else await self._write(look, server)
                         )
                     except CommandFailed as e:
-                        raise Stale(turn.version, closed.name) from e
+                        raise Stale(version, closed.name) from e
                     turn.server_started(connection)
-                    raise Stale(turn.version, closed.name, screen)
+                    raise Stale(version, closed.name, screen)
                 turn.version += 1
+            version = turn.version
             result = await self._write(work, server)
         except MethodFailed:
             turn.server_started(connection)
             raise
         if not isinstance(result, Unknown):
             turn.server_started(connection)
-        return result, turn.version
+        return result, version
 
     async def _close_popups(self, name: str, server: Uiautomator) -> Popup | None:
         turn = self.turns[name]
@@ -571,12 +573,16 @@ class Owner:
         seen: int | None,
         look: Callable[[Uiautomator], dict[str, Any]] | None = None,
     ) -> tuple[T, int]:
-        async def run() -> tuple[T, int]:
-            turn = self.turns[name]
+        turn = self.turns[name]
+
+        def current() -> None:
             if seen is not None and seen != turn.version:
                 raise Stale(turn.version)
+
+        async def run() -> tuple[T, int]:
+            current()
             writes = seen is not None
-            return await self._serve(name, work, writes, lambda: None, writes, look)
+            return await self._serve(name, work, writes, current, writes, look)
 
         return await self._single(name, run, partial(self._rest, name))
 

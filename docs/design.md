@@ -1391,7 +1391,7 @@ A write has one of three outcomes, the same three as a reply:
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
 | `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
-| `stale` | A write with `seen` met a device on which another write ran since that version, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
+| `stale` | A write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
@@ -1515,9 +1515,15 @@ any party, uses it and skips the start. See
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
 each `device.shell`, each return to `idleScreen` after a lease, each
-[known popup](#known-popups) that the owner closes, and each write with
-`seen`. A read moves nothing. `screen.read`, `screen.wait`,
-`screen.info` and `screen.toast` return the count as `version`, read while the op holds the turn. The count
+[known popup](#known-popups) that the owner closes, each write with
+`seen`, and each time the phone goes away. A read moves nothing. A phone that
+is unplugged may be touched or rebooted before it comes back, so a `seen`
+from before the unplug is `stale` even when the write waited for the turn
+the whole time and runs ahead of the reconcile run that the reconnect asks
+for. `screen.read`, `screen.wait`, `screen.info` and `screen.toast` return
+the count as `version`. The owner takes it while the op holds the turn and
+before the op reads the phone, so a `version` is never newer than the screen
+it names. The count
 starts at a random number each time the owner starts, so a version from an
 earlier owner does not match. The count is the owner's: a change that the
 phone makes on its own, such as a dialog or a popup that closes, does not
@@ -1526,7 +1532,8 @@ that case. A point does not, so the MCP adapter offers no tap by point.
 
 A read outside a lease needs nothing more. A write outside a lease carries
 `seen`, the version of the screen that the caller acted on. When the turn
-comes, the owner compares `seen` with the count. When they differ, it runs
+comes, the owner compares `seen` with the count, and again after it started
+a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
 next write needs a new read. Only an adapter with `screen` may send `seen`,
@@ -2384,8 +2391,8 @@ for every order of events:
   runs on the phone, not while it holds the turn, so a lease that ends waits in
   `draining` for the commands that it started. Restoring `idleScreen` is a
   write too.
-- A write with `seen` runs only when no write ran on the device since the
-  read that returned that version.
+- A write with `seen` runs only when no write ran on the device, and the
+  phone did not go away, since the read that returned that version.
 - After a handoff, no adapter gets a lease before one reconcile run ends.
   The owner has no handoff yet, and the model holds this for the planned one.
 - A warm server runs only while nobody holds the turn, on a connected phone

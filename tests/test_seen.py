@@ -6,7 +6,7 @@ from typing import Any
 
 from fakecompanion import Adapter
 from fakescreen import DUMP, INFO, NOTES, PACKAGE, TOAST
-from test_lease import OnePhone
+from test_lease import PLUGGED, OnePhone
 
 ROW = {"text": "우유"}
 TAP = {"selector": ROW}
@@ -244,6 +244,55 @@ class Write(Seen):
         self.assertEqual(self.phone.log.count("start"), 2)
         self.assertEqual(self.phone.log.count("stop"), 2)
         self.assertNotIn("home", self.phone.log)
+
+
+class Unplugged(Seen):
+    def replug(self) -> None:
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+
+    async def refused(self, tap: asyncio.Task[dict[str, Any]]) -> None:
+        response = await asyncio.wait_for(tap, 5)
+        self.assertEqual(response["result"].get("reason"), "stale", response)
+        await self.owner.settle()
+        self.assertEqual(self.clicks(), [])
+
+    async def test_a_write_that_waited_across_an_unplug_is_stale(self):
+        agent = await self.agent()
+        holder = await self.leased()
+        seen = await self.version(holder)
+        tap = self.start(agent, "input.tap", **TAP, seen=seen)
+        await self.until(lambda: bool(self.owner.turns["phone"].waiting))
+        self.replug()
+        await holder.call("lease.close")
+        await self.refused(tap)
+
+    async def test_a_write_whose_server_starts_during_an_unplug_is_stale(self):
+        agent = await self.agent()
+        seen = await self.version(agent)
+        await self.owner.settle()
+        self.phone.log.clear()
+        self.phone.hold("start")
+        tap = self.start(agent, "input.tap", **TAP, seen=seen)
+        await self.until(lambda: self.phone.log == ["start"])
+        self.replug()
+        self.phone.release()
+        await self.refused(tap)
+
+    async def test_a_write_on_a_read_that_an_unplug_met_is_stale(self):
+        agent = await self.agent()
+        self.phone.hold(DUMP)
+        read = self.start(agent, "screen.read")
+        await self.until(lambda: DUMP in self.phone.log)
+        self.owner.on_devices({})
+        self.phone.release()
+        seen = (await asyncio.wait_for(read, 5))["result"]["version"]
+        holder = await self.leased()
+        tap = self.start(agent, "input.tap", **TAP, seen=seen)
+        await self.until(lambda: bool(self.owner.turns["phone"].waiting))
+        self.owner.on_devices(PLUGGED)
+        await holder.call("lease.close")
+        await self.refused(tap)
 
 
 if __name__ == "__main__":
