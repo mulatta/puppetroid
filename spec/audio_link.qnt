@@ -1,78 +1,91 @@
 module audio_link {
-  type Part = str
-  type Pairing = str
+  type Slot = str
+  type Phase = str
+  type Rule = str
 
-  const CHECK_PASSKEYS: bool
-  const BLUEZ_CLOSES: bool
-  const ONE_LINK: bool
-  const LETS_GO: bool
-  const TALK_ENDS: bool
-  const HEARS_SILENCE: bool
   const MAX_BREAKS: int
-  const MAX_CALLS: int
+  const LEFT_OUT: Set[Rule]
+
+  pure val SLOTS: Set[Slot] = Set("a", "b")
+  pure val NOBODY: Slot = "nobody"
 
   type World = {
-    helper: Part,
-    stack: Part,
-    links: int,
-    near: bool,
-    hostBond: str,
-    phoneBond: str,
-    window: bool,
-    pairing: Pairing,
-    profile: bool,
-    sco: bool,
-    call: int,
-    phase: str,
-    held: bool,
-    returned: bool,
-    talk: int,
-    leaked: bool,
+    calls: Slot -> Phase,
+    asked: Slot,
+    test: bool,
+    usb: bool,
+    wanted: bool,
+    host: str,
+    bond: bool,
+    link: bool,
+    finding: bool,
     breaks: int,
+    uncalled: bool,
+    unheard: bool,
   }
 
   var s: World
 
-  pure val NO_CALL: int = 0
+  pure def rule(name: Rule): bool = not(LEFT_OUT.contains(name))
 
-  def bonded: bool = s.hostBond == "phone" and s.phoneBond == "host"
-  def works: bool = s.helper == "up" and s.stack == "up"
-  def active: bool = s.phase == "active"
-  def exposed: bool = s.window and s.stack != "down"
-  def quiet: bool = not(s.sco) or not(works)
+  pure def someCall(w: World, phases: Set[Phase]): bool =
+    SLOTS.exists(c => phases.contains(w.calls.get(c)))
 
-  pure def withoutLink(w: World): World = { ...w, profile: false, sco: false }
+  pure def quiet(w: World): bool =
+    SLOTS.forall(c => w.calls.get(c) == "none") and w.asked == NOBODY
 
-  pure def withoutHelper(w: World): World =
-    { ...withoutLink(w), helper: "down", links: 0, pairing: "no" }
+  pure def waits(w: World): bool =
+    SLOTS.exists(c => c == w.asked and w.calls.get(c) == "ringing")
 
-  pure def withoutCall(w: World): World = {
-    ...w,
-    phase: "none",
-    held: false,
-    returned: false,
-    sco: false,
-    talk: if (TALK_ENDS) NO_CALL else w.talk,
+  pure def hasReason(w: World): bool = or {
+    w.waits(),
+    w.someCall(Set("adapter", "held")),
+    w.test and w.quiet(),
+  }
+
+  pure def seesAPersonsCall(w: World): bool =
+    w.someCall(if (rule("dialing_is_reported")) Set("dialing", "person") else Set("person"))
+
+  pure def wants(w: World): bool = and {
+    w.usb,
+    not(w.seesAPersonsCall()),
+    w.hasReason() or not(rule("down_by_default")),
+  }
+
+  pure def ready(w: World): bool = w.usb and w.host == "works" and w.bond
+
+  pure def aPersonIsOnTheHost(w: World): bool =
+    w.link and w.someCall(Set("dialing", "person"))
+
+  pure def heard(w: World): bool =
+    w.link and w.host == "works" and w.someCall(Set("adapter"))
+
+  pure def moved(w: World, c: Slot, phase: Phase): World =
+    { ...w, calls: w.calls.set(c, phase) }
+
+  pure def onHold(w: World): World =
+    { ...w, calls: w.calls.keys().mapBy(c =>
+      if (w.calls.get(c) == "adapter") "held" else w.calls.get(c)) }
+
+  pure def answered(w: World, c: Slot): World = {
+    ...w.moved(c, if (w.someCall(Set("dialing", "person"))) "held" else "adapter"),
+    asked: NOBODY,
+    unheard: w.unheard or not(w.link),
   }
 
   action init = s' = {
-    helper: "down",
-    stack: "down",
-    links: 0,
-    near: true,
-    hostBond: "none",
-    phoneBond: "none",
-    window: false,
-    pairing: "no",
-    profile: false,
-    sco: false,
-    call: NO_CALL,
-    phase: "none",
-    held: false,
-    returned: false,
-    talk: NO_CALL,
-    leaked: false,
+    calls: SLOTS.mapBy(_ => "none"),
+    asked: NOBODY,
+    test: false,
+    usb: true,
+    wanted: false,
+    host: "works",
+    bond: false,
+    link: false,
+    finding: false,
     breaks: 0,
+    uncalled: false,
+    unheard: false,
   }
 
   action breaks(broken: World): bool = all {
@@ -80,279 +93,270 @@ module audio_link {
     s' = { ...broken, breaks: s.breaks + 1 },
   }
 
-  action stackStarts: bool = all {
-    s.stack == "down",
-    s' = { ...s, stack: "up" },
+  action rings(c: Slot): bool = all {
+    s.calls.get(c) == "none",
+    s' = s.moved(c, "ringing"),
   }
 
-  action helperStarts: bool = all {
-    s.helper == "down",
-    s.stack == "up",
-    s' = { ...s, helper: "up", links: 1, window: false },
+  action personDials(c: Slot): bool = all {
+    s.calls.get(c) == "none",
+    not(s.someCall(Set("dialing"))),
+    s' = s.onHold().moved(c, "dialing"),
   }
 
-  action secondHelper: bool = all {
-    not(ONE_LINK),
-    s.links == 1,
-    s' = { ...s, links: 2 },
+  action personPicksUp(c: Slot): bool = all {
+    s.calls.get(c) == "ringing",
+    s' = s.onHold().moved(c, "person"),
   }
 
-  action helperDies: bool = all {
-    s.helper == "up",
-    breaks(withoutHelper(s)),
+  action dialedCallIsAnswered(c: Slot): bool = all {
+    s.calls.get(c) == "dialing",
+    s' = s.moved(c, "person"),
   }
 
-  action helperHangs: bool = all {
-    s.helper == "up",
-    breaks({ ...s, helper: "hung" }),
+  action callEnds(c: Slot): bool = all {
+    s.calls.get(c) != "none",
+    s' = s.moved(c, "none"),
   }
 
-  action watchdogKills: bool = all {
-    s.helper == "hung",
-    s' = withoutHelper(s),
+  action phoneResumes(c: Slot): bool = all {
+    s.calls.get(c) == "held",
+    not(s.someCall(Set("dialing", "person"))),
+    s' = s.moved(c, "adapter"),
   }
 
-  action stackDies: bool = all {
-    s.stack == "up",
-    breaks({ ...withoutHelper(s), stack: "down" }),
+  action adapterAsks(c: Slot): bool = all {
+    s.usb,
+    s.calls.get(c) == "ringing",
+    s.asked == NOBODY,
+    not(s.someCall(Set("adapter", "held", "orphan"))),
+    s' = if (rule("answer_waits")) { ...s, asked: c } else s.answered(c),
   }
 
-  action stackHangs: bool = all {
-    s.stack == "up",
-    breaks({ ...s, stack: "hung" }),
+  action ownerAnswers: bool = all {
+    s.asked != NOBODY,
+    s.link,
+    s.wanted,
+    s' = if (s.waits()) s.answered(s.asked) else { ...s, asked: NOBODY },
   }
 
-  action hungStackIsKilled: bool = all {
-    s.stack == "hung",
-    s' = { ...withoutHelper(s), stack: "down" },
+  action ownerRefuses: bool = all {
+    s.asked != NOBODY,
+    not(s.ready()) or not(s.wants()),
+    s' = { ...s, asked: NOBODY },
   }
 
-  action phoneLeaves: bool = all {
-    s.near,
-    breaks({ ...withoutLink(s), near: false, pairing: "no" }),
+  action ownerNotices: bool = all {
+    s.wanted != s.wants(),
+    s.usb or rule("unknown_is_down"),
+    s' = { ...s, wanted: s.wants() },
   }
 
-  action phoneReturns: bool = all {
-    not(s.near),
-    s' = { ...s, near: true },
-  }
-
-  action phoneForgets: bool = all {
-    s.phoneBond == "host",
-    breaks({ ...withoutLink(s), phoneBond: "none" }),
-  }
-
-  action reconcilePairs: bool = all {
-    works,
-    s.near,
-    not(bonded),
-    s.pairing == "no",
-    s.phase == "none",
-    s' = {
-      ...withoutLink(s),
-      hostBond: "none",
-      phoneBond: "none",
-      window: true,
-      pairing: "looking",
+  action ownerEnds(c: Slot): bool = all {
+    s.usb,
+    rule("silence_ends"),
+    not(s.heard()),
+    or {
+      s.calls.get(c) == "orphan",
+      Set("adapter", "held").contains(s.calls.get(c)) and not(s.seesAPersonsCall()),
     },
+    s' = s.moved(c, "none"),
   }
 
-  action phoneAsks: bool = all {
-    s.pairing == "looking",
-    exposed,
-    s' = { ...s, pairing: "same passkey" },
+  action graceIsOver(c: Slot): bool = all {
+    not(s.usb),
+    Set("adapter", "held", "orphan").contains(s.calls.get(c)),
+    s' = s.moved(c, "none"),
   }
 
-  action strangerAsks: bool = all {
-    s.pairing == "looking",
-    exposed,
-    breaks({ ...s, pairing: "other passkey" }),
+  action comesUp: bool = s' = {
+    ...s,
+    link: true,
+    uncalled: s.uncalled or (s.wanted == s.wants() and not(s.hasReason())),
   }
 
-  action confirm: bool = all {
-    works,
-    s.pairing == "same passkey",
-    s' = { ...s, hostBond: "phone", phoneBond: "host", pairing: "no" },
+  action helperConnects: bool = all {
+    s.wanted,
+    s.host == "works",
+    s.bond,
+    not(s.link),
+    comesUp,
   }
 
-  action otherPasskey: bool = all {
-    works,
-    s.pairing == "other passkey",
-    s' = if (CHECK_PASSKEYS) { ...s, pairing: "no" }
-      else { ...s, hostBond: "stranger", phoneBond: "stranger", pairing: "no" },
-  }
-
-  action pairingFails: bool = all {
-    s.pairing != "no",
-    breaks({ ...s, pairing: "no" }),
-  }
-
-  action helperCloses: bool = all {
-    works,
-    s.window,
-    s.pairing == "no",
-    s' = { ...s, window: false },
-  }
-
-  action bluezCloses: bool = all {
-    BLUEZ_CLOSES,
-    s.stack == "up",
-    s.window,
-    s' = { ...s, window: false, pairing: "no" },
-  }
-
-  action connect: bool = all {
-    works,
-    s.near,
-    bonded,
-    not(s.profile),
-    not(s.returned),
-    s' = { ...s, profile: true },
-  }
-
-  action ring: bool = all {
-    s.phase == "none",
-    s.pairing == "no",
-    s.call < MAX_CALLS,
-    s' = { ...s, call: s.call + 1, phase: "ringing" },
-  }
-
-  action adapterAnswers: bool = all {
-    s.phase == "ringing",
-    s' = { ...s, phase: "active", held: true },
-  }
-
-  action personAnswers: bool = all {
-    s.phase == "ringing",
-    s' = { ...s, phase: "active" },
-  }
-
-  action adapterListens: bool = all {
-    active,
-    s.held,
-    s.talk == NO_CALL,
-    s' = { ...s, talk: s.call },
-  }
-
-  action phoneOpensSco: bool = all {
-    active,
-    s.profile,
-    s.stack == "up",
-    not(s.sco),
-    s' = { ...s, sco: true },
-  }
-
-  action chunk: bool = all {
-    works,
-    s.sco,
-    s.talk != NO_CALL,
-    s' = { ...s, leaked: s.leaked or not(s.held) or s.talk != s.call },
+  action phoneConnects: bool = all {
+    not(rule("radio_is_off")),
+    s.host == "works",
+    s.bond,
+    not(s.link),
+    comesUp,
   }
 
   action helperLetsGo: bool = all {
-    LETS_GO,
-    works,
-    active,
-    not(s.held),
-    s.sco,
-    s' = { ...withoutLink(s), returned: true },
+    not(s.wanted),
+    s.host == "works",
+    s.link,
+    s' = { ...s, link: false },
   }
 
-  action ownerHangsUp: bool = all {
-    active,
-    s.held,
-    if (HEARS_SILENCE) quiet else (s.links == 0 or (works and not(s.sco))),
-    s' = withoutCall(s),
+  action testStarts: bool = all {
+    rule("tests"),
+    s.usb,
+    s.quiet(),
+    not(s.test),
+    s' = { ...s, test: true },
   }
 
-  action callEnds: bool = all {
-    s.phase != "none",
-    s' = withoutCall(s),
+  action testPasses: bool = all {
+    s.test,
+    s.link,
+    s' = { ...s, test: false, finding: false },
   }
 
-  action step: bool = any {
-    stackStarts,
-    helperStarts,
-    secondHelper,
-    helperDies,
-    helperHangs,
-    watchdogKills,
-    stackDies,
-    stackHangs,
-    hungStackIsKilled,
-    phoneLeaves,
-    phoneReturns,
-    phoneForgets,
-    reconcilePairs,
-    phoneAsks,
-    strangerAsks,
-    confirm,
-    otherPasskey,
-    pairingFails,
-    helperCloses,
-    bluezCloses,
-    connect,
-    ring,
-    adapterAnswers,
-    personAnswers,
-    adapterListens,
-    phoneOpensSco,
-    chunk,
-    helperLetsGo,
-    ownerHangsUp,
-    callEnds,
+  action testFails: bool = all {
+    s.test,
+    not(s.ready()),
+    s' = { ...s, test: false, finding: true },
   }
 
-  val oneLink: bool = s.links <= 1
-  val noStrangerIsBonded: bool = s.hostBond != "stranger" and s.phoneBond != "stranger"
-  val onlyAHeldCallIsHeard: bool = not(s.leaked)
-  val audioNeedsTheBond: bool = s.sco implies bonded
-
-  temporal hostRepairsItself = and {
-    weakFair(stackStarts, s),
-    weakFair(helperStarts, s),
-    weakFair(watchdogKills, s),
-    weakFair(hungStackIsKilled, s),
+  action ownerPairs: bool = all {
+    s.usb,
+    s.host == "works",
+    not(s.bond),
+    s.quiet(),
+    s' = { ...s, bond: true },
   }
 
-  temporal windowCloses =
-    (hostRepairsItself and weakFair(bluezCloses, s))
-      implies always(exposed implies eventually(not(exposed)))
+  action hostRepairsItself: bool = all {
+    s.host != "works",
+    s' = { ...s, host: "works", link: false },
+  }
 
-  temporal linkComesBack = and {
-    hostRepairsItself,
-    weakFair(phoneReturns, s),
-    weakFair(reconcilePairs, s),
-    strongFair(phoneAsks, s),
-    strongFair(confirm, s),
-    weakFair(otherPasskey, s),
-    weakFair(connect, s),
-    weakFair(callEnds, s),
-  } implies always(eventually(s.profile))
+  action usbReturns: bool = all {
+    not(s.usb),
+    s' = { ...s, usb: true },
+  }
 
-  temporal noHeldCallStaysQuiet =
-    weakFair(ownerHangsUp, s) implies
-      always((active and s.held and quiet) implies eventually(not(active and quiet)))
+  action hostDies: bool = all {
+    s.host == "works",
+    breaks({ ...s, host: "dead", link: false }),
+  }
 
-  temporal aPersonGetsTheCall =
-    (hostRepairsItself and weakFair(helperLetsGo, s)) implies
-      always((active and not(s.held) and s.sco) implies eventually(not(s.sco)))
+  action hostHangs: bool = all {
+    s.host == "works",
+    breaks({ ...s, host: "hung" }),
+  }
 
-  val reachedAudio: bool = s.sco and s.held and s.talk == s.call
-  val reachedReturnedCall: bool = active and s.returned
-  val reachedSecondBond: bool = bonded and s.breaks > 0
-  val reachedHungInACall: bool = active and s.held and s.helper == "hung"
+  action linkDrops: bool = all {
+    s.link,
+    breaks({ ...s, link: false }),
+  }
+
+  action bondIsLost: bool = all {
+    s.bond,
+    breaks({ ...s, bond: false, link: false }),
+  }
+
+  action usbBreaks: bool = all {
+    s.usb,
+    breaks({ ...s, usb: false, asked: NOBODY, test: false }),
+  }
+
+  action ownerRestarts: bool = breaks({
+    ...s,
+    calls: SLOTS.mapBy(c =>
+      if (Set("adapter", "held").contains(s.calls.get(c))) "orphan" else s.calls.get(c)),
+    asked: NOBODY,
+    test: false,
+    usb: false,
+    wanted: false,
+    link: false,
+    finding: false,
+  })
+
+  action step: bool = {
+    nondet c = SLOTS.oneOf()
+    any {
+      rings(c),
+      personDials(c),
+      personPicksUp(c),
+      dialedCallIsAnswered(c),
+      callEnds(c),
+      phoneResumes(c),
+      adapterAsks(c),
+      ownerAnswers,
+      ownerRefuses,
+      ownerNotices,
+      ownerEnds(c),
+      graceIsOver(c),
+      helperConnects,
+      phoneConnects,
+      helperLetsGo,
+      testStarts,
+      testPasses,
+      testFails,
+      ownerPairs,
+      hostRepairsItself,
+      usbReturns,
+      hostDies,
+      hostHangs,
+      linkDrops,
+      bondIsLost,
+      usbBreaks,
+      ownerRestarts,
+    }
+  }
+
+  val theLinkHasAReason: bool = not(s.uncalled)
+  val noAnswerWithoutTheLink: bool = not(s.unheard)
+
+  temporal aPersonGetsTheCall = and {
+    weakFair(ownerNotices, s),
+    weakFair(helperLetsGo, s),
+    weakFair(hostRepairsItself, s),
+  } implies always(s.aPersonIsOnTheHost() implies eventually(not(s.aPersonIsOnTheHost())))
+
+  temporal anAnsweredCallHasAudioOrEnds = and {
+    weakFair(usbReturns, s),
+    weakFair(ownerEnds("a"), s),
+    weakFair(ownerEnds("b"), s),
+  } implies always(
+    s.someCall(Set("adapter", "held", "orphan")) implies eventually(or {
+      s.heard(),
+      s.someCall(Set("dialing", "person")),
+      not(s.someCall(Set("adapter", "held", "orphan"))),
+    }))
+
+  temporal theHostIsReadyAgain = and {
+    weakFair(usbReturns, s),
+    weakFair(hostRepairsItself, s),
+    strongFair(ownerPairs, s),
+    always(eventually(s.quiet())),
+  } implies always(eventually(s.ready()))
+
+  temporal aReadyHostTakesTheAnswer = and {
+    weakFair(ownerNotices, s),
+    weakFair(helperConnects, s),
+  } implies always((s.waits() and s.ready()) implies eventually(or {
+    s.link,
+    not(s.wants()),
+    not(s.ready()),
+  }))
+
+  temporal aFaultIsFound = and {
+    weakFair(usbReturns, s),
+    strongFair(testStarts, s),
+    strongFair(testFails, s),
+    always(eventually(s.quiet())),
+  } implies always(not(s.ready()) implies eventually(s.ready() or s.finding))
+
+  val reachedConversation: bool = s.heard()
+  val reachedAnswerThatWaits: bool = s.waits() and not(s.link) and s.wanted
+  val reachedPersonWhileTesting: bool = s.test and s.aPersonIsOnTheHost()
+  val reachedPersonBesideAHeldCall: bool = s.aPersonIsOnTheHost() and s.someCall(Set("held"))
+  val reachedCallThatGoesOn: bool = s.heard() and s.breaks > 1 and s.asked == NOBODY
+  val reachedFindingWithoutACall: bool = s.finding and s.quiet()
 }
 
 module audio_link_designed {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 4,
-    MAX_CALLS = 3,
-  ).*
+  import audio_link(MAX_BREAKS = 3, LEFT_OUT = Set()).*
 }

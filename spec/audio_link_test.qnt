@@ -1,310 +1,251 @@
-module no_comparison {
-  import audio_link(
-    CHECK_PASSKEYS = false,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
+module up_by_default {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("down_by_default")).* from "./audio_link"
 
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
+  run bonded = init.then(ownerPairs)
 
-  run aStrangerInRangeIsBondedTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(strangerAsks)
-      .then(otherPasskey)
-      .expect(not(noStrangerIsBonded))
+  run theLinkIsUpForNobodyTest =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .expect(not(theLinkHasAReason))
+      .then(personDials("a"))
+      .expect(aPersonIsOnTheHost(s))
 }
 
-module only_the_helper_closes {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = false,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
+module radio_stays_on {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("radio_is_off")).* from "./audio_link"
 
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
+  run bonded = init.then(ownerPairs)
 
-  run theWindowOutlivesTheHelperTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(helperDies)
-      .expect(exposed)
-      .then(bluezCloses)
+  run thePhoneConnectsByItselfTest =
+    bonded
+      .then(phoneConnects)
+      .expect(not(theLinkHasAReason))
+}
+
+module answers_at_once {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("answer_waits")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAnsweredCallHasNoAudioTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .expect(and { not(noAnswerWithoutTheLink), not(heard(s)) })
+}
+
+module keeps_the_last_wish {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("unknown_is_down")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+
+  run aCallThatTheOwnerCannotSeeStaysOnTheHostTest =
+    anAdaptersCall
+      .then(usbBreaks)
+      .then(personDials("b"))
+      .expect(aPersonIsOnTheHost(s))
+      .then(ownerNotices)
       .fail()
 }
 
-module any_connection {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = false,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
+module no_word_of_a_dialed_call {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("dialing_is_reported")).* from "./audio_link"
 
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
+  run bonded = init.then(ownerPairs)
 
-  run aSecondHelperIsTakenTooTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(secondHelper)
-      .expect(not(oneLink))
-}
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
 
-module keeps_every_call {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = false,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
-
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
-
-  run aPersonHearsNothingTest =
-    paired
-      .then(ring)
-      .then(personAnswers)
-      .then(phoneOpensSco)
-      .expect(s.sco)
-      .then(helperLetsGo)
+  run aDialedCallStaysOnTheHostTest =
+    anAdaptersCall
+      .then(personDials("b"))
+      .expect(aPersonIsOnTheHost(s))
+      .then(ownerNotices)
       .fail()
-}
-
-module talk_outlives_the_call {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = false,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
-
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
-
-  run theNextCallIsHeardTest =
-    paired
-      .then(ring)
-      .then(adapterAnswers)
-      .then(phoneOpensSco)
-      .then(adapterListens)
-      .then(chunk)
-      .expect(onlyAHeldCallIsHeard)
-      .then(callEnds)
-      .then(ring)
-      .then(personAnswers)
-      .then(phoneOpensSco)
-      .then(chunk)
-      .expect(not(onlyAHeldCallIsHeard))
 }
 
 module waits_for_a_drop {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = false,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("silence_ends")).* from "./audio_link"
 
-  run paired =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
+  run bonded = init.then(ownerPairs)
+
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
 
   run aHungHelperKeepsTheCallTest =
-    paired
-      .then(ring)
-      .then(adapterAnswers)
-      .then(phoneOpensSco)
-      .then(helperHangs)
-      .expect(quiet)
-      .then(ownerHangsUp)
+    anAdaptersCall
+      .then(hostHangs)
+      .expect(not(heard(s)))
+      .then(ownerEnds("a"))
+      .fail()
+}
+
+module never_tested {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("tests")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run aFaultHidesUntilACallTest =
+    bonded
+      .then(bondIsLost)
+      .expect(not(ready(s)))
+      .then(testStarts)
       .fail()
 }
 
 module designed {
-  import audio_link(
-    CHECK_PASSKEYS = true,
-    BLUEZ_CLOSES = true,
-    ONE_LINK = true,
-    LETS_GO = true,
-    TALK_ENDS = true,
-    HEARS_SILENCE = true,
-    MAX_BREAKS = 2,
-    MAX_CALLS = 2,
-  ).* from "./audio_link"
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set()).* from "./audio_link"
 
-  run paired =
+  run bonded = init.then(ownerPairs)
+
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+
+  run theAnswerWaitsForTheLinkTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .expect(s.calls.get("a") == "ringing")
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+      .expect(heard(s))
+
+  run theAnswerIsRefusedWithoutTheBondTest =
     init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerRefuses)
+      .expect(s.calls.get("a") == "ringing")
+      .then(personPicksUp("a"))
+      .expect(not(aPersonIsOnTheHost(s)))
 
-  run differentPasskeysBondNobodyTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(strangerAsks)
-      .then(otherPasskey)
-      .expect(and { s.hostBond == "none", s.phoneBond == "none" })
-      .then(helperCloses)
-      .expect(not(exposed))
-
-  run nobodyAsksOutsideTheWindowTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(phoneAsks)
-      .fail()
-
-  run bluezClosesTheWindowOfADeadHelperTest =
-    init
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(reconcilePairs)
-      .then(helperDies)
-      .then(bluezCloses)
-      .expect(not(exposed))
-
-  run aBondThatExistsStartsNoPairingTest =
-    paired
-      .expect(bonded)
-      .then(reconcilePairs)
-      .fail()
-
-  run aPhoneThatForgotTheBondIsPairedAgainTest =
-    paired
-      .then(phoneForgets)
-      .then(connect)
-      .fail()
-
-  run theBondComesBackTest =
-    paired
-      .then(phoneForgets)
-      .then(reconcilePairs)
-      .then(phoneAsks)
-      .then(confirm)
-      .then(helperCloses)
-      .then(connect)
-      .expect(s.profile)
-
-  run theLinkComesBackAfterTheStackTest =
-    paired
-      .then(stackDies)
-      .expect(and { s.helper == "down", bonded })
-      .then(stackStarts)
-      .then(helperStarts)
-      .then(connect)
-      .expect(s.profile)
-
-  run aPersonGetsTheCallTest =
-    paired
-      .then(ring)
-      .then(personAnswers)
-      .then(phoneOpensSco)
+  run aPersonIsFasterThanTheAnswerTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(personPicksUp("a"))
+      .expect(aPersonIsOnTheHost(s))
+      .then(ownerAnswers)
+      .expect(s.calls.get("a") == "person")
+      .then(ownerNotices)
       .then(helperLetsGo)
-      .expect(and { active, not(s.sco) })
-      .then(connect)
+      .expect(not(aPersonIsOnTheHost(s)))
+
+  run theCallerGivesUpWhileTheLinkComesUpTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(callEnds("a"))
+      .then(ownerRefuses)
+      .then(ownerNotices)
+      .expect(not(s.wanted))
+      .then(helperConnects)
       .fail()
 
-  run theNextCallComesToTheHostAgainTest =
-    paired
-      .then(ring)
-      .then(personAnswers)
-      .then(phoneOpensSco)
-      .then(helperLetsGo)
-      .then(callEnds)
-      .then(connect)
-      .then(ring)
-      .then(adapterAnswers)
-      .then(phoneOpensSco)
-      .expect(s.sco)
+  run aSecondCallThatRingsLeavesTheLinkTest =
+    anAdaptersCall
+      .then(rings("b"))
+      .expect(heard(s))
+      .then(ownerNotices)
+      .fail()
 
-  run aHungHelperEndsTheCallTest =
-    paired
-      .then(ring)
-      .then(adapterAnswers)
-      .then(phoneOpensSco)
-      .then(helperHangs)
-      .then(ownerHangsUp)
-      .expect(not(active))
+  run theHeldCallGoesOnAfterAPersonsCallTest =
+    anAdaptersCall
+      .then(personDials("b"))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .expect(and { s.calls.get("a") == "held", not(aPersonIsOnTheHost(s)) })
+      .then(dialedCallIsAnswered("b"))
+      .then(callEnds("b"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(phoneResumes("a"))
+      .expect(heard(s))
+
+  run aHeldCallDoesNotEndDuringAPersonsCallTest =
+    anAdaptersCall
+      .then(personDials("b"))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .then(ownerEnds("a"))
+      .fail()
+
+  run aHeldCallThatStaysOnHoldEndsTest =
+    anAdaptersCall
+      .then(personDials("b"))
+      .then(callEnds("b"))
+      .then(ownerEnds("a"))
+      .expect(s.calls.get("a") == "none")
+
+  run usbGoesAndTheLinkGoesTest =
+    anAdaptersCall
+      .then(usbBreaks)
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .then(personDials("b"))
+      .expect(not(aPersonIsOnTheHost(s)))
+      .then(graceIsOver("a"))
+      .expect(s.calls.get("a") == "none")
+
+  run aRestartOfTheOwnerLeavesAPersonsCallAloneTest =
+    bonded
+      .then(rings("a"))
+      .then(personPicksUp("a"))
+      .then(ownerRestarts)
+      .then(usbReturns)
+      .expect(not(wants(s)))
+      .then(ownerEnds("a"))
+      .fail()
+
+  run aDialEndsTheTestTest =
+    bonded
+      .then(testStarts)
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(personDials("a"))
+      .expect(aPersonIsOnTheHost(s))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .expect(not(aPersonIsOnTheHost(s)))
+
+  run aTestFindsTheFaultTest =
+    bonded
+      .then(bondIsLost)
+      .then(testStarts)
+      .then(testFails)
+      .expect(s.finding)
+      .then(ownerPairs)
+      .then(testStarts)
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(testPasses)
+      .expect(not(s.finding))
 }
