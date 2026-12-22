@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 
-from fakeowner import APP, ingest
+from invented import APP, ingest
 from performance import CHATS, MESSAGES, lines, percentile_95
 
 from puppetroid.adapter.chat.api import Api, Server

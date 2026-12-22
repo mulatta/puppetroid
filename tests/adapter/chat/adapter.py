@@ -1,6 +1,6 @@
 import sys
 
-from fakeowner import APP
+from invented import APP
 
 from puppetroid.adapter.chat.cli import main
 

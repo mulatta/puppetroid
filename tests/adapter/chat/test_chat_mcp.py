@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timedelta
 from unittest import mock
 
-from fakeowner import PICTURE
+from invented import PICTURE
 from test_api import (
     CLIENT,
     LIFETIME_MS,

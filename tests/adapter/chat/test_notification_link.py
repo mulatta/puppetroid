@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakeowner import EXECUTED, REJECTED, FakeOwner, picture, posted, ready
+from invented import REJECTED, RIGHTS, picture, posted, ready
 
 from puppetroid.adapter import NotSent
 from puppetroid.adapter.notifications import (
@@ -21,6 +21,7 @@ from puppetroid.adapter.notifications import (
     ReplyTarget,
     Subscribed,
 )
+from puppetroid.adapter.testing import EXECUTED, FakeOwner
 
 WAIT = 5
 SESSION = "invented-session"
@@ -29,7 +30,7 @@ SESSION = "invented-session"
 class LinkCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.owner = FakeOwner(root / "owner.sock")
+        self.owner = FakeOwner("invented", RIGHTS, root / "owner.sock")
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.notifications = Notifications("invented", self.owner.path, retry_s=0.01)

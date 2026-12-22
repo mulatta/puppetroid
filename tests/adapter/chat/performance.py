@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from fakeowner import ID, ingest
+from invented import ID, ingest
 
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.store import Store

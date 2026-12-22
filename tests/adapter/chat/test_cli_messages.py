@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakeowner import ingest, posted
+from invented import ingest, posted
 
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.chat.cli import database

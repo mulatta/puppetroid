@@ -7,7 +7,7 @@ import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fakeowner import picture
+from invented import picture
 
 from puppetroid.adapter.chat.channel import (
     Batch,

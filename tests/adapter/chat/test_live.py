@@ -11,13 +11,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakeowner import APP, ID, PIECE, FakeOwner, picture, posted, ready, unready
+from invented import APP, ID, RIGHTS, picture, posted, ready, unready
 
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import ChatClients, Kept
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.request import PIECE
+from puppetroid.adapter.testing import FakeOwner
 
 ADAPTER = Path(__file__).with_name("adapter.py")
 WAIT = 30
@@ -77,7 +79,7 @@ class Client:
 class LiveCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.owner = FakeOwner(self.state / "owner.sock")
+        self.owner = FakeOwner("invented", RIGHTS, self.state / "owner.sock")
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.port = free_port()

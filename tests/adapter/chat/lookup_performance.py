@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fakeowner import APP
+from invented import APP
 from performance import percentile_95
 
 from puppetroid.adapter.chat.api import Api, Server

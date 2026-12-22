@@ -12,15 +12,13 @@ from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
 
-from fakeowner import (
+from invented import (
     APP,
     ID,
     NOT_CONNECTED,
-    PIECE,
     REJECTED,
+    RIGHTS,
     SESSION_ENDED,
-    SILENT,
-    FakeOwner,
     ingest,
     picture,
     posted,
@@ -44,6 +42,8 @@ from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, item
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.request import PIECE
+from puppetroid.adapter.testing import SILENT, FakeOwner
 
 WAIT = 5
 SESSION = "invented-session"
@@ -62,7 +62,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.store.close)
         self.store.declare(["first"])
         self.store.assign("2002", "first")
-        self.owner = FakeOwner(root / "owner.sock")
+        self.owner = FakeOwner("invented", RIGHTS, root / "owner.sock")
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.feed = Feed()

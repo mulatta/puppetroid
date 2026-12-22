@@ -16,6 +16,7 @@ let
       requires = [ "setuptools" ];
       build-backend = "setuptools.build_meta";
     };
+    tool.setuptools.package-data.puppetroid = [ "owner.json" ];
   };
 in
 python3Packages.buildPythonPackage {
@@ -28,8 +29,11 @@ python3Packages.buildPythonPackage {
     fileset = lib.fileset.unions [
       ../../contract/chat-api.json
       ../../contract/chat-mcp.json
+      ../../contract/owner.json
       ../../src/puppetroid/__init__.py
       ../../src/puppetroid/adapter
+      ../../src/puppetroid/contract.py
+      ../../src/puppetroid/owner.json
       ../../tests/adapter
     ];
   };
@@ -50,6 +54,7 @@ python3Packages.buildPythonPackage {
   pythonImportsCheck = [
     "puppetroid.adapter"
     "puppetroid.adapter.chat.cli"
+    "puppetroid.adapter.testing"
   ];
 
   # The tests serve the API on the loopback address.

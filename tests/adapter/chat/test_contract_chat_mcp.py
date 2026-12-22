@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-from fakeowner import APP, PICTURE
+from invented import APP, PICTURE
 from test_api import CLIENT, OTHER, OTHER_TOKEN, TOKEN
 from test_chat_mcp import JPEG, McpCase
 from test_contract_chat_api import SHAPES as API_SHAPES

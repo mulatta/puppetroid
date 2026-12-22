@@ -6,7 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from fakeowner import APP, SCHEMA, ingest, posted
+from invented import APP, SCHEMA, ingest, posted
 
 from puppetroid.adapter import NotSent, Refused
 from puppetroid.adapter.chat.channel import Open

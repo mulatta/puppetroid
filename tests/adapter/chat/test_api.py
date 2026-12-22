@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
+from invented import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
 from puppetroid.adapter.chat import api as api_module
 from puppetroid.adapter.chat.api import Api, Server, read_token_hash

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from fakeowner import APP, ingest, parse, posted
+from invented import APP, ingest, parse, posted
 
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.chat.cli import command, database, files, main, parser

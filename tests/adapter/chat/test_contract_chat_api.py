@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fakeowner import PICTURE
+from invented import PICTURE
 from test_api import NOW_MS, TOKEN, ApiCase, read_kind
 
 from puppetroid.adapter.chat.api import OPEN_ROUTES, ROUTES

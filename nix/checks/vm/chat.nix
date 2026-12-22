@@ -32,7 +32,8 @@ let
     root = ../../../tests/adapter/chat;
     fileset = lib.fileset.unions [
       ../../../tests/adapter/chat/adapter.py
-      ../../../tests/adapter/chat/fakeowner.py
+      ../../../tests/adapter/chat/invented.py
+      ../../../tests/adapter/chat/invented.toml
       ../../../tests/adapter/chat/photo_owner.py
     ];
   };

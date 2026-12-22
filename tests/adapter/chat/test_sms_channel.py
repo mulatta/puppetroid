@@ -14,7 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
-from fakeowner import PIECE, SILENT, FakeOwner, picture
+from invented import picture
 from test_store import ELEVENTH_CORE, layout
 
 from puppetroid.adapter import sms
@@ -27,8 +27,11 @@ from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, App, chat_of, cursor
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.request import PIECE
+from puppetroid.adapter.testing import SILENT, FakeOwner
 
 WAIT = 10
+SMS_RIGHTS = Path(__file__).with_name("sms.toml")
 TOKEN = "invented-token"
 TOKEN_HASH = "sha256:" + hashlib.sha256(TOKEN.encode()).hexdigest()
 FIRST = "+821000000001"
@@ -116,7 +119,7 @@ class Normalised(unittest.TestCase):
 class SmsCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.owner = FakeOwner(self.state / "owner.sock", adapter="sms")
+        self.owner = FakeOwner("sms", SMS_RIGHTS, self.state / "owner.sock")
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.port = free_port()
@@ -309,7 +312,7 @@ class Backfill(SmsCase):
 class Attached(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.owner = FakeOwner(root / "owner.sock", adapter="sms")
+        self.owner = FakeOwner("sms", SMS_RIGHTS, root / "owner.sock")
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.root = root
