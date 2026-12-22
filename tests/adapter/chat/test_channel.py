@@ -11,7 +11,6 @@ from fakeowner import picture
 
 from puppetroid.adapter.chat.channel import (
     Batch,
-    Changed,
     Connected,
     Disconnected,
     Executed,
@@ -288,11 +287,12 @@ class Receive(ChannelCase):
         self.assertEqual(self.place(), 7)
         self.assertEqual(len(self.store.messages("2002")), 1)
 
-    async def test_channel_rows_change_without_a_message(self):
-        self.channel.news.put_nowait(Changed(placed(9)))
+    async def test_lost_messages_are_counted(self):
+        self.channel.news.put_nowait(
+            Batch(Parsed((message("3001"),)), routed(1), nothing)
+        )
         self.channel.news.put_nowait(Lost(2))
         await self.eventually(lambda: self.board.read().dropped == 2)
-        self.assertEqual(self.place(), 9)
 
     async def test_link_state_follows_the_channel(self):
         await self.open()

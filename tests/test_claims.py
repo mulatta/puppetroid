@@ -221,14 +221,16 @@ class Notifications(Claims):
         second = await self.removed(phone, agent)
         for _ in range(499):
             await self.posted(phone, agent)
-        await agent.call("notifications.ack", session="s1", seq=phone.seq)
-        while await phone.receive() != {"type": "ack", "seq": phone.seq}:
-            pass
         self.assertEqual(
             await self.reply(agent, first), {"ok": True, "result": UNPOSTED}
         )
         replying = asyncio.create_task(self.reply(agent, second))
-        await self.executed(phone, replying, "reply")
+        while (sent := await phone.receive()) and sent["type"] == "ack":
+            pass
+        assert sent is not None
+        self.assertEqual((sent["type"], sent["key"]), ("reply", second))
+        phone.send(type="result", id=sent["id"], outcome="executed")
+        self.assertEqual(await replying, {"ok": True, "result": EXECUTED})
 
     async def test_a_stale_session_and_a_link_that_is_down_answer_as_before(self):
         agent, reader = await self.adapter("agent"), await self.adapter("reader")

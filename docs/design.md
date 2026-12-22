@@ -991,10 +991,11 @@ reads the claims at each request, so after a reload that moves a claim the
 next op meets the new claims. The CLI is not subject to claims.
 
 For a notification the package is the one that the companion posted with
-the request's `key` in its `session`. The owner keeps that package for each
-key that the companion posted and has not removed, for the session of the
-link that is up. The companion states these keys at the start of each link,
-and the owner starts its map from them, so a reply to a notification that was
+the request's `key` in its `session`. The owner keeps that package for the
+500 keys that the companion posted last, for the session of the link that is
+up, also after the notification was removed. The companion states the keys that
+were not removed at the start of each link, and the owner starts its map from
+them, so a reply to a notification that was
 acknowledged long ago runs also after the owner restarted. It does not read the
 package from the request or from the key. When the key is outside the map, the
 link is down, or `session` is not the session of the link that is up, the
@@ -1108,9 +1109,12 @@ away:
 `reason` is `app` when the app took the notification away, `user` when a person
 or a listener dismissed it, and `other` for the rest. A `removed` event has no
 `seq` and is not kept. An adapter gets it only through a subscription that is
-open when it happens, and a removal while the link is down is lost. The
-owner answers `unknown_key` to a reply through the `key` of a notification
-that it knows to be gone. An adapter learns from the event
+open when it happens, and a removal while the link is down is lost. A
+reply through the `key` of a removed notification still runs until the link
+closes, because an app may remove its notification when it takes the first
+reply. When the app no longer takes it, the owner answers `unknown_key`.
+`notifications.act` answers `unknown_key` as soon as the notification is
+gone. An adapter learns from the event
 that an app handled a reply whose outcome was only `executed`. An app also removes a notification
 when its conversation opens on the screen, so an adapter that opened the
 conversation itself must not read that as a deleted message.
@@ -2320,7 +2324,7 @@ branches on the code:
 | --- | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up, so the owner sent nothing | It may send the same reply again later. The owner opens a new link every 5 seconds while the phone is connected. If the companion restarted in the meantime, the next try gets `session_ended` |
 | `session_ended` | The owner | The link is up under another `session`, so the companion restarted and the owner sent nothing | It may send the same reply again, to a notification of the new session. The companion sends the notification again under the new session if the phone still shows it, and the adapter replies to that event |
-| `unknown_key` | The owner | The link is up under this `session`, and the companion never posted the `key` or already removed it, so the owner sent nothing | It may send the same reply again, to a newer notification. The refusal may reach the adapter before the `removed` event that explains it |
+| `unknown_key` | The owner | The link is up under this `session`, and the owner does not know the `key`, or its notification was removed and the companion could not run the reply action any more. The app got nothing | It may send the same reply again, to a newer notification |
 | `rejected` | The companion | The companion received the reply and did not run the action. `detail` holds the companion's text, such as `unknown key`, `no action 1`, `action takes no text`, or `action canceled` | It does not repeat this reply, because the companion would give the same answer |
 
 The owner never repeats a reply. An adapter must not repeat one whose outcome is

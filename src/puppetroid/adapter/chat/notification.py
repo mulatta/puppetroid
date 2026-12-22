@@ -11,7 +11,6 @@ from typing import Protocol
 from puppetroid.adapter import Mismatch, NotSent, Refused, notifications
 from puppetroid.adapter.chat.channel import (
     Batch,
-    Changed,
     Connected,
     Disconnected,
     Executed,
@@ -152,8 +151,8 @@ class NotificationChannel:
                         yield Disconnected()
                     case Posted():
                         yield self._batch(event)
-                    case Removed(session=session, key=key):
-                        yield Changed(_forget(session, key))
+                    case Removed():
+                        pass
                     case Dropped(count=count):
                         yield Lost(count)
 
@@ -281,16 +280,6 @@ def _rows(posted: Posted, parsed: Parsed | ParseFailure) -> Write:
             " session = excluded.session, key = excluded.key,"
             " action = excluded.action",
             (chat_id, target.session, target.key, target.action),
-        )
-
-    return write
-
-
-def _forget(session: str, key: str) -> Write:
-    def write(db: sqlite3.Connection) -> None:
-        db.execute(
-            "DELETE FROM notification_targets WHERE session = ? AND key = ?",
-            (session, key),
         )
 
     return write

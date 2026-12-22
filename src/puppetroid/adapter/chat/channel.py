@@ -46,16 +46,11 @@ class Batch:
 
 
 @dataclass(frozen=True, slots=True)
-class Changed:
-    write: Write
-
-
-@dataclass(frozen=True, slots=True)
 class Lost:
     count: int
 
 
-type News = Connected | Ready | Open | Disconnected | Batch | Changed | Lost
+type News = Connected | Ready | Open | Disconnected | Batch | Lost
 
 
 @dataclass(frozen=True, slots=True)

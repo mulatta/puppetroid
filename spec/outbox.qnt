@@ -50,7 +50,6 @@ module outbox {
     chats: Chat -> ChatState,
     held: Set[Chat],
     known: Set[Chat],
-    removals: Set[Chat],
     canceled: Chat -> bool,
     session: int,
     linkUp: bool,
@@ -147,7 +146,6 @@ module outbox {
     chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), target: NO_TARGET }),
     held: Set(),
     known: Set(),
-    removals: Set(),
     canceled: CHATS.mapBy(_ => false),
     session: 0,
     linkUp: true,
@@ -297,7 +295,7 @@ module outbox {
     val back = and { s.linkUp, s.socket == "up", s.sender.phase == "waiting", s.sender.id == q.id }
     s' = if (not(back)) w
       else if (runs) w.answer("executed", "")
-      else w.answer("failed", "rejected"),
+      else w.answer("failed", if (s.held.contains(q.chat)) "rejected" else "unknown_key"),
   }
 
   action timeout: bool = all {
@@ -330,22 +328,13 @@ module outbox {
     s' = { ...s.aimed(ch, s.session),
       held: s.held.union(Set(ch)),
       known: s.known.union(Set(ch)),
-      removals: s.removals.exclude(Set(ch)),
       canceled: s.canceled.set(ch, false),
       sender: { ...s.sender, renewed: s.sender.phase != "idle" } },
   }
 
   action dismiss(ch: Chat, cancels: bool): bool = all {
     s.held.contains(ch),
-    val w = { ...s, held: s.held.exclude(Set(ch)), canceled: s.canceled.set(ch, cancels) }
-    s' = if (not(s.linkUp)) w
-      else { ...w, known: s.known.exclude(Set(ch)),
-        removals: if (s.socket == "up") s.removals.union(Set(ch)) else s.removals },
-  }
-
-  action hearRemoval(ch: Chat): bool = all {
-    s.removals.contains(ch),
-    s' = { ...s.aimed(ch, NO_TARGET), removals: s.removals.exclude(Set(ch)) },
+    s' = { ...s, held: s.held.exclude(Set(ch)), canceled: s.canceled.set(ch, cancels) },
   }
 
   action linkDown: bool = all {
@@ -365,7 +354,7 @@ module outbox {
   }
 
   pure def socketEnds(w: World): World = {
-    val ended = { ...w, socket: "ended", removals: Set() }
+    val ended = { ...w, socket: "ended" }
     if (w.sender.phase == "waiting") ended.answer("unknown", "") else ended
   }
 
@@ -390,7 +379,7 @@ module outbox {
     s' = { ...s.recover(), socket: "up" },
   }
 
-  action crash: bool = s' = { ...s, socket: "down", sender: IDLE, removals: Set() }
+  action crash: bool = s' = { ...s, socket: "down", sender: IDLE }
 
   action allow(ch: Chat): bool = s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: true }) }
   action deny(ch: Chat): bool =
@@ -422,7 +411,7 @@ module outbox {
     call,
     all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
     commit,
-    { nondet ch = CHATS.oneOf() any { notify(ch), hearRemoval(ch) } },
+    { nondet ch = CHATS.oneOf() notify(ch) },
     senderStops,
     reconnect,
   }

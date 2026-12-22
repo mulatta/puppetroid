@@ -120,21 +120,24 @@ module as_coded {
       .then(reconnect)
       .expect(and { s.rows.get(0).state == "unknown", not(unknownOnlyIfReachedPhone) })
 
-  run dismissedTargetWaitsTest =
+  run repliesAfterTheRemovalReachThePhoneTest =
     init
       .then(notify("x1"))
+      .then(dismiss("x1", false))
       .then(post("c1", "x1", "k1", "t1"))
-      .then(dismiss("x1", true))
-      .then(hearRemoval("x1"))
-      .then(pick)
-      .expect(and { s.rows.get(0).state == "queued", shownReason(s, s.rows.get(0)) == "no_reply_target" })
-      .then(notify("x1"))
+      .then(post("c1", "x1", "k2", "t1"))
       .then(pick)
       .then(aim)
       .then(call)
       .then(phoneActs(Q0))
       .then(commit)
-      .expect(and { s.rows.get(0).state == "executed", noRejectedReply, safety })
+      .then(windowSlides(0))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(phoneActs({ ...Q0, id: 1 }))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(1).state == "executed", safety })
 
   run removalWhileTheLinkIsDownHoldsEveryReplyTest =
     init
@@ -156,7 +159,7 @@ module as_coded {
         safety,
       })
 
-  run replyAheadOfTheRemovalGoesToTheNextNotificationTest =
+  run replyThatTheAppNoLongerTakesGoesToTheNextNotificationTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
@@ -164,9 +167,9 @@ module as_coded {
       .then(pick)
       .then(aim)
       .then(call)
+      .then(phoneActs(Q0))
       .then(commit)
-      .expect(and { s.rows.get(0).state == "queued", not(s.rows.get(0).reachedPhone), safety })
-      .then(hearRemoval("x1"))
+      .expect(and { s.rows.get(0).state == "queued", s.rows.get(0).ran == 0, noRejectedReply, safety })
       .then(notify("x1"))
       .then(pick)
       .then(aim)
@@ -183,6 +186,7 @@ module as_coded {
       .then(pick)
       .then(aim)
       .then(call)
+      .then(phoneActs(Q0))
       .then(notify("x1"))
       .then(commit)
       .then(pick)
@@ -252,22 +256,6 @@ module as_coded {
       .then(lifetimeEnds(0))
       .then(pick)
       .expect(and { s.rows.get(0).reason == "expired", s.sender == IDLE, safety })
-
-  run dismissedAfterTheClaimGoesBackTest =
-    init
-      .then(notify("x1"))
-      .then(post("c1", "x1", "k1", "t1"))
-      .then(pick)
-      .then(dismiss("x1", true))
-      .then(hearRemoval("x1"))
-      .then(aim)
-      .then(commit)
-      .expect(and {
-        s.rows.get(0).state == "queued",
-        s.rows.get(0).reason == "no_reply_target",
-        s.windowCount() == 0,
-        safety,
-      })
 
   run restartAfterTheAimHoldsTheReplyTest =
     init
@@ -506,17 +494,6 @@ module keys_unstated_refused {
       .then(aim)
       .then(call)
       .expect(not(noReplyRefusedForAKeyTheCompanionHolds))
-      .then(commit)
-      .expect(and { s.rows.get(0).state == "failed", s.rows.get(0).reason == "refused" })
-
-  run replyAheadOfTheRemovalIsRefusedTest =
-    init
-      .then(notify("x1"))
-      .then(post("c1", "x1", "k1", "t1"))
-      .then(dismiss("x1", true))
-      .then(pick)
-      .then(aim)
-      .then(call)
       .then(commit)
       .expect(and { s.rows.get(0).state == "failed", s.rows.get(0).reason == "refused" })
 }

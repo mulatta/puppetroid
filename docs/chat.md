@@ -126,12 +126,11 @@ notifications, and sends through the owner's `notifications.reply`.
   When the owner link breaks while a file of one is read, that notification
   and the later ones that had already arrived are left, and the owner sends
   them again on the next link.
-- A `removed` event for the notification that a chat's replies go through
-  takes that reply target away, so replies to the chat wait with
-  `no_reply_target` until its next notification instead of going to a
-  notification that the phone no longer shows. A reply may leave before the
-  channel has read that event. The owner then answers `unknown_key` without
-  sending it, and the reply waits in the same way.
+- A `removed` event changes nothing. An app such as KakaoTalk removes a chat's
+  notification when it takes a reply, and its reply action still runs after
+  that, so further replies to the chat go through the same notification. When
+  the action no longer runs, the owner answers `unknown_key`, and the reply
+  waits with `no_reply_target` until the chat's next notification.
 - A file that an entry offers is read from the owner only for an allowed chat
   and sender, only when it is a picture within `--max-file-bytes`, and kept
   by its SHA-256 under `files` in the state directory. Over
@@ -161,11 +160,10 @@ class Channel(Protocol):
 | `Ready` | Marks the device ready and reports its findings with `report`, before the channel subscribes |
 | `Open(lost)` | Starts the thread that sends, until the channel sets `lost` |
 | `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither. When `read` raises `ConnectionError`, the core stores neither this batch nor a later one until the next `Connected` |
-| `Changed(write)` | Runs the channel's `write` in a transaction, with no message |
 | `Lost(count)` | Counts messages that the channel's source lost |
 | `Disconnected` | Stops the thread that sends and marks the owner link down |
 
-After it stored a `Batch`, `Changed` or `Lost`, the core calls `committed`,
+After it stored a `Batch` or `Lost`, the core calls `committed`,
 and `chat.notification` acknowledges its cursor to the owner there.
 
 The core gives `send` the `ref` `outbox:<id>` of the outbox item, and the
@@ -681,8 +679,8 @@ the owner connection had already ended, goes back to `queued` with
 `not_connected` and leaves again later. A reply that the owner did not send
 because the companion restarted, `session_ended`, goes back to `queued` too,
 and it waits with the other replies of that session for its chat's next
-notification. So does a reply to a notification that the phone removed before
-the owner sent the reply. A repeated
+notification. So does a reply to a removed notification whose action no
+longer runs. A repeated
 `client_key` with the same chat and text returns the existing item, and an
 alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the

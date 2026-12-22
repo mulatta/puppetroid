@@ -153,11 +153,11 @@ error `adapter '<name>' holds no claim <key>`:
 | `calls` | `calls` |
 | `notifications` | `notifications/<package>`, where the package is that of the notification that `session` and `key` name, as the companion posted it |
 
-The owner keeps the package of each key that the companion posted and did
-not remove, for the session of the link that is up. When the key is outside that
-map, the link is down, or `session` is another one, the owner names no claim
-and sends nothing, and the op answers `unknown_key`, `not_connected`, or
-`session_ended` whatever the adapter claims. A `cli` peer
+The owner keeps the package of the 500 keys that the companion posted last,
+removed ones included, for the session of the link that is up. When the key is
+outside that map, the link is down, or `session` is another one, the owner
+names no claim and sends nothing, and the op answers `unknown_key`,
+`not_connected`, or `session_ended` whatever the adapter claims. A `cli` peer
 is not checked against claims. The op's record carries the key in `claim`
 whenever the owner named one.
 

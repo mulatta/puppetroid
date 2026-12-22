@@ -11,7 +11,6 @@ from pathlib import Path
 from puppetroid.adapter.chat.channel import (
     Adapter,
     Batch,
-    Changed,
     Channel,
     Connected,
     Disconnected,
@@ -128,7 +127,7 @@ class Service:
                         self._post(owner=Down(clock_ms()))
                     case Batch() if gap:
                         pass
-                    case Batch() | Changed() | Lost():
+                    case Batch() | Lost():
                         try:
                             status = await self._take(store, news)
                         except ConnectionError:
@@ -149,7 +148,7 @@ class Service:
     def _findings(self, store: Store, status: Status) -> list[Finding]:
         return status.findings(store.halted(), self.adapter.title)
 
-    async def _take(self, store: Store, news: Batch | Changed | Lost) -> Status:
+    async def _take(self, store: Store, news: Batch | Lost) -> Status:
         status = replace(self.board.read(), last_event_ms=clock_ms())
         match news:
             case Batch(parsed=parsed, write=write, read=read):
@@ -175,9 +174,6 @@ class Service:
                             parse_failures=Counter(status.parse_failures)
                             + Counter([reason]),
                         )
-            case Changed(write=write):
-                with store.transaction() as db:
-                    write(db)
             case Lost(count=count):
                 status = replace(status, dropped=status.dropped + count)
         return status

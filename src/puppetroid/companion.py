@@ -36,6 +36,7 @@ SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
 TABLES = ("sms", "mms")
 PART_REASONS = ("gone", "too_large", "unreadable")
 WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
+KEPT_KEYS = 500
 UNKNOWN = {"outcome": "unknown"}
 NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
 UNKNOWN_KEY = {"outcome": "failed", "reason": "unknown_key"}
@@ -341,6 +342,7 @@ class Companion:
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
         self.keys: dict[str, dict[str, str]] = {}
+        self.removed: set[str] = set()
         self.failure = ""
 
     async def run(self, open: Opener) -> None:
@@ -383,6 +385,7 @@ class Companion:
             total = _field(hello, "dropped", int)
             keys = await asyncio.wait_for(_stated(reader), START_TIMEOUT)
             self.keys = {up.session: keys}
+            self.removed = set()
             self.link = mine = up
             self.failure = ""
             self.log(f"{self.name}: companion link up, {total} notification(s) dropped")
@@ -423,7 +426,14 @@ class Companion:
                 if seq < 0:
                     raise LinkError(f"posted: seq {seq} is negative")
                 key = _field(message, "key", str)
-                self.keys[up.session][key] = _field(message, "package", str)
+                keys = self.keys[up.session]
+                keys.pop(key, None)
+                keys[key] = _field(message, "package", str)
+                self.removed.discard(key)
+                if len(keys) > KEPT_KEYS:
+                    oldest = next(iter(keys))
+                    del keys[oldest]
+                    self.removed.discard(oldest)
                 event = {k: v for k, v in message.items() if k != "type"}
                 self.feed.post(
                     {"event": "posted", "session": up.session} | event,
@@ -440,7 +450,8 @@ class Companion:
                 if reason not in REMOVAL_REASONS:
                     raise LinkError(f"removed: unknown reason {reason!r}")
                 key = _field(message, "key", str)
-                self.keys[up.session].pop(key, None)
+                if key in self.keys[up.session]:
+                    self.removed.add(key)
                 self.feed.tell(
                     _field(message, "package", str),
                     {
@@ -609,12 +620,20 @@ class Companion:
         return self.keys[session]
 
     async def reply(self, session: str, key: str, action: int, text: str) -> Outcome:
-        return await self._run(
-            session, {"type": "reply", "key": key, "action": action, "text": text}
-        )
+        link = self._of(session, key)
+        if not isinstance(link, Up):
+            return link
+        request = {"type": "reply", "key": key, "action": action, "text": text}
+        outcome = await _result(link, request)
+        if outcome["outcome"] == "failed" and key in self.removed:
+            return UNKNOWN_KEY
+        return outcome
 
     async def act(self, session: str, key: str, action: int) -> Outcome:
-        return await self._run(session, {"type": "act", "key": key, "action": action})
+        link = self._shown(session, key)
+        if not isinstance(link, Up):
+            return link
+        return await _result(link, {"type": "act", "key": key, "action": action})
 
     def _of(self, session: str, key: str) -> Up | Outcome:
         link = self.link
@@ -626,13 +645,13 @@ class Companion:
             return UNKNOWN_KEY
         return link
 
-    def refusal(self, session: str, key: str) -> Outcome | None:
+    def _shown(self, session: str, key: str) -> Up | Outcome:
         link = self._of(session, key)
-        return None if isinstance(link, Up) else link
+        return UNKNOWN_KEY if isinstance(link, Up) and key in self.removed else link
 
-    async def _run(self, session: str, request: Message) -> Outcome:
-        link = self._of(session, request["key"])
-        return await _result(link, request) if isinstance(link, Up) else link
+    def refusal(self, session: str, key: str) -> Outcome | None:
+        link = self._shown(session, key)
+        return None if isinstance(link, Up) else link
 
     async def answer_call(self, adapter: str, id: str) -> Outcome:
         link, call = self.link, self.calls.get(id)
