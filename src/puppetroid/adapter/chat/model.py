@@ -8,6 +8,7 @@ ALIAS = re.compile("[a-z][a-z0-9-]{0,31}")
 CHAT_ID = re.compile(r"\+?[0-9]+(?:,\+?[0-9]+)*")
 CLIENT = re.compile("[a-z][a-z0-9-]{0,31}")
 OPERATOR = "@cli"
+ME = "me"
 
 
 @dataclass(frozen=True, slots=True)

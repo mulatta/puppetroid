@@ -16,9 +16,11 @@ from types import MappingProxyType
 from typing import BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
+from puppetroid.adapter import mcp
 from puppetroid.adapter.chat.channel import Adapter
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.mcp import instructions, tools
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
@@ -177,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             methods = self._methods(OPEN_ROUTES)
             if not methods:
                 self.client = self._authenticate()
-                methods = self._methods(ROUTES)
+                methods = self._methods(ROUTES + MCP_ROUTES)
             if not methods:
                 raise NOT_FOUND
             if self.command not in methods:
@@ -228,12 +230,13 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(
         self,
         status: HTTPStatus,
-        body: Body,
+        body: Body | None,
         headers: Mapping[str, str] = MappingProxyType({}),
     ) -> None:
-        payload = json.dumps(body, ensure_ascii=False).encode()
+        payload = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        if body is not None:
+            self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         for name, value in headers.items():
             self.send_header(name, value)
@@ -421,6 +424,19 @@ def show_chat(handler: Handler, named: str) -> None:
     )
 
 
+def answer_mcp(handler: Handler) -> None:
+    api, store, client = handler.api, handler.store, handler.client
+    handler.send_json(
+        *mcp.answer(
+            client,
+            handler.headers,
+            handler.body,
+            instructions(api, store, client),
+            tools(api, store, client),
+        )
+    )
+
+
 def check_health(handler: Handler) -> None:
     if not isinstance(handler.api.board.read().owner, Up) or handler.store.halted():
         raise Refusal(HTTPStatus.SERVICE_UNAVAILABLE, "unavailable")
@@ -485,6 +501,8 @@ ROUTES: list[Route] = [
     ("GET", re.compile(r"/v1/chats"), list_chats),
     ("GET", re.compile(rf"/v1/chats/({CHAT_ID.pattern}|{ALIAS.pattern})"), show_chat),
 ]
+
+MCP_ROUTES: list[Route] = [("POST", re.compile(mcp.PATH), answer_mcp)]
 
 
 def _whole(value: str) -> int:

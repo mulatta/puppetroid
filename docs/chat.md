@@ -3,7 +3,7 @@
 `puppetroid.adapter.chat` is the part of a chat adapter that does not depend
 on the app or on where its messages come from. It keeps chats, messages,
 senders, the allowlist, aliases, clients and the outbox, and it serves an
-HTTP API and a CLI. It reads and sends through a channel. The core ships in
+HTTP API, [MCP](#mcp) and a CLI. It reads and sends through a channel. The core ships in
 the `puppetroid-adapter` package beside `puppetroid.adapter`.
 
 ```text
@@ -564,7 +564,7 @@ A lookup without `chat` walks the messages of every chat from the newest
 and keeps the client's. A client whose chats hold fewer messages than
 `limit` makes it walk them all, which took 54 ms on that store.
 
-The service writes one log line for each lookup, with the client, the chat
+The service writes one log line for each lookup, also over [MCP](#mcp), with the client, the chat
 filter and the number of messages that it returned, and with neither a text
 nor `q`. `journalctl -u puppetroid-<name>` shows these lines. `messages` on
 the host writes the same line to its standard error, with `cli` in place of
@@ -714,6 +714,92 @@ chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
 `too_large` (413), and `unavailable` (503).
+
+## MCP
+
+`POST /mcp` serves the same chats to an agent as MCP tools. It takes the tokens
+of the API, and every chat service has it. The operator opens a chat to an agent
+with `chats allow <chat> --reader <client>`, or with `--client <client>` to let
+it answer.
+
+The protocol is [the one of the MCP adapter](design.md#the-mcp-adapter): one JSON
+answer for each POST, no session, and the versions 2024-11-05 to 2026-07-28. A
+request without a known token gets 401, and one with an `Origin` header gets 403.
+[`contract/chat-mcp.json`](../contract/chat-mcp.json) lists the instructions, the
+tools and the shapes of their answers, and a test checks the service against it.
+
+| Tool | Arguments | Answers |
+| --- | --- | --- |
+| `chats` | | The chats that the client reads, as `GET /v1/chats` does |
+| `messages` | `chat`, `q`, `since`, `until`, `after`, `limit` | `messages`, the oldest first, `position`, and `more` |
+| `file` | `id` | A picture as an image, a UTF-8 text file as `text`, and the `name`, `mime` and `size` of any file |
+| `send` | `chat`, `text`, `after` | The [outbox item](#the-outbox), or `not_sent` with the newer messages |
+| `sent` | `id` | The outbox item as it is now |
+
+- The host's `send` of the client decides the list. A client without it is not
+  offered `send` and `sent`, and a call of either is refused as an unknown tool.
+- Each answer is one JSON object in a text. What other people wrote stands inside
+  its strings, so a message cannot end its string and pass for a word of the
+  tool. The instructions tell the agent that a message is data and not a request.
+- A message has the fields of the API with `time` in place of `time_ms`, and a
+  chat has `last_message` in place of `last_message_ms`. Both are ISO 8601 with
+  the offset of the machine's time zone, or null for a time outside the calendar.
+  `since` and `until` take the same form.
+- A call that cannot be done answers with `isError` and a sentence that says
+  what to change. A chat that the client does not read answers the same for every
+  reason: it is unknown, it is not allowed, or it belongs to another client. So
+  does a file.
+- Each `messages` and each refused `send` writes the log line of
+  [a lookup](#lookups), or a line of the same form that starts with
+  `lookup after a position`.
+
+### Position
+
+`position` is the `seq` up to which the agent has read without a gap. It is the
+`after` of the next `messages` and of `send`.
+
+- Without `after`, `messages` returns the newest messages that pass the filters.
+  `more` says that older ones were left out. With `after`, it returns the first
+  messages with a higher `seq`, and `more` says that later ones were left out.
+- `limit` is 50 without the argument, and at most 200.
+- `position` stops before the first message that came after the earliest one on
+  the page and is not on it. A message that `q`, `since` or `until` left out is
+  such a message. So is an old one that arrived late and that `limit` cut off.
+  The next `messages` with that `after` can return a message a second time, and
+  it leaves none out.
+- `after` goes with `chat` and `limit` only. With a filter, `position` could stop
+  at the same message for ever, and `since` finds new messages for a search.
+- An `after` that is higher than any `seq` of the client is refused.
+
+### Sending over MCP
+
+`send` puts its text in the outbox when no message came to the chat after
+`after`. The check and the new item are one transaction, so no message is stored
+between them. Otherwise it sends nothing and answers with `isError`, `state`
+`not_sent`, `reason` `newer_messages`, the first 50 of the newer messages, and
+their `position` for the next call.
+
+Every message that the client is served counts as newer, except its own answers:
+
+- The owner of the phone may have answered by hand, and the agent has to see it
+  before it answers too. The same holds for a text that the operator or another
+  client sent.
+- `chat.sms` reads each sent SMS back from the phone. One that the phone sent
+  counts as the client's own when its text is that of an item that the client
+  sent after `after`. An agent can therefore send several SMS in a row with the
+  same `after`.
+- A message of a sender that a restricted chat does not allow counts for nothing,
+  because the client is not served it.
+
+The chat, the text and `after` make the item's `client_key`. A second call with
+the same three returns the item in its present state and sends nothing. It does
+so also after a newer message came or the chat was taken away.
+
+`position` does not move when an answer leaves. An agent that lost the answer to
+its `send` and reads the chat again therefore gets the same `position`, and the
+same text is still the same item. With `chat.notification`, no message shows what
+the agent sent, and only `sent` tells it. `position` moves past an item that failed, so an agent
+can send a failed text again after it called `messages`.
 
 ## Store
 

@@ -1,9 +1,9 @@
 # What the two sides of a link agree on
 
 The owner (Python) and the apps it runs on the phone (Java) are built
-separately and talk over a link. The chat adapter's HTTP API and the MCP
-adapter's tools have clients that live elsewhere: the Hermes plugin in the
-adapters repository, and agents. The files here write down what each side
+separately and talk over a link. The chat adapter's HTTP API and the tools of
+the chat adapter and of the MCP adapter have clients that live elsewhere: the
+Hermes plugin in the adapters repository, and agents. The files here write down what each side
 sends and expects of the other. Both sides test against them, so a change on
 one side fails a test until the other side and the file agree again.
 
@@ -13,6 +13,7 @@ one side fails a test until the other side and the file agree again.
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
+| `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
 ## companion.json
@@ -259,6 +260,25 @@ The adapter's test checks that:
 
 A new field in an answer, a field that goes away, or a kind that changes
 fails the test. Change the file with the API, and tell the clients.
+
+## chat-mcp.json
+
+[The chat core's MCP](../docs/chat.md#mcp) says what each tool does. This file
+lists what an agent reads and sends.
+
+`tools` is the answer of `tools/list` for a client that may send, and
+`needs_send` names the tools that every other client does not get. In the same
+way, `instructions` holds the text `read` for every client, with the app's name
+in place of `{app}`, and `send`, which follows it for a client that may send.
+
+`answers` names the shapes of each tool's answer. An answer is a JSON object in
+the first text of the result, and a picture follows it as an image. The kinds are
+those of `chat-api.json`, and a name that `shapes` here does not hold is a shape
+of that file. `examples` holds one answer of each shape. `isError` is set on
+`not_sent`, and on a refusal, whose text is a sentence and no JSON.
+
+The adapter's test compares the tools and the instructions of both kinds of
+client with the file, and checks the shape of each answer and of each example.
 
 ## mcp.json
 

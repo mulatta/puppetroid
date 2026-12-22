@@ -21,7 +21,7 @@ SAMPLES = {"integer": "7", "chat_or_alias": "invented-alias"}
 JPEG = b"\xff\xd8\xff\xe0invented"
 
 
-def fits(value, kind):
+def fits(value, kind, shapes=SHAPES):
     match kind:
         case "string":
             return isinstance(value, str)
@@ -32,20 +32,23 @@ def fits(value, kind):
         case "null":
             return value is None
         case str():
-            return fits(value, SHAPES[kind])
+            return fits(value, shapes[kind], shapes)
         case {"one_of": kinds}:
-            return any(fits(value, one) for one in kinds)
+            return any(fits(value, one, shapes) for one in kinds)
         case {"array": each}:
-            return isinstance(value, list) and all(fits(one, each) for one in value)
+            return isinstance(value, list) and all(
+                fits(one, each, shapes) for one in value
+            )
         case {"map": each}:
             return isinstance(value, dict) and all(
-                isinstance(name, str) and fits(one, each) for name, one in value.items()
+                isinstance(name, str) and fits(one, each, shapes)
+                for name, one in value.items()
             )
         case dict():
             return (
                 isinstance(value, dict)
                 and value.keys() == kind.keys()
-                and all(fits(value[name], kind[name]) for name in kind)
+                and all(fits(value[name], kind[name], shapes) for name in kind)
             )
     raise AssertionError(f"the contract names no kind {kind!r}")
 

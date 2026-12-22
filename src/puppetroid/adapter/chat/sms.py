@@ -29,6 +29,7 @@ from puppetroid.adapter.chat.channel import (
     Unknown,
 )
 from puppetroid.adapter.chat.model import (
+    ME,
     FailureReason,
     Message,
     Missing,
@@ -46,7 +47,6 @@ NOT_CONNECTED = "not_connected"
 READ_ONLY = "read_only"
 REFUSED = "refused"
 TOO_LONG = "too_long"
-ME = "me"
 MAX_TEXT = 30000
 PREFIX = re.compile(r"\+[1-9][0-9]{0,4}")
 SEPARATORS = str.maketrans("", "", " -.()")

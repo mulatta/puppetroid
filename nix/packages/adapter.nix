@@ -27,6 +27,7 @@ python3Packages.buildPythonPackage {
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../contract/chat-api.json
+      ../../contract/chat-mcp.json
       ../../src/puppetroid/__init__.py
       ../../src/puppetroid/adapter
       ../../tests/adapter
