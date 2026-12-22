@@ -152,6 +152,7 @@ class Call:
     number: str | None
     state: CallState | None = None
     holder: str | None = None
+    answered: bool = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
 
@@ -589,7 +590,7 @@ class Companion:
         if (
             self.line is not None
             and call.state == "active"
-            and call.holder is not None
+            and call.answered
             and call.audio.state is State.WAITING
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
@@ -747,7 +748,10 @@ class Companion:
             return NOT_RINGING
         call.holder = adapter
         outcome = await _result(link, {"type": "answer", "call": id})
-        if outcome["outcome"] == "failed" and call.state == "ringing":
+        if outcome["outcome"] != "failed":
+            call.answered = True
+            self._begin_audio(id, call)
+        elif not call.answered:
             call.holder = None
             call.audio.release()
         return outcome

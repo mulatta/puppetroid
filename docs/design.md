@@ -2184,6 +2184,12 @@ link broke, or 30 seconds passed, before the companion's result. `executed`
 does not say that the call is active or ended. The adapter waits for the
 event.
 
+An adapter holds a call once its `call.answer` was not refused. A person may
+pick up on the phone while the answer is on its way. The companion then refuses
+it, the call has no holder, and the owner carries none of its audio. After
+`unknown` the adapter holds the call, because the phone may have taken the
+answer.
+
 | `reason` | Who decided | What happened |
 | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up |
@@ -3080,7 +3086,9 @@ The fields of a `call` record:
   line that holds it.
 - `peer` is the adapter whose `call.answer` holds the call. A call that
   nobody answered through the owner has none, and neither does an
-  `answered` record of a call that a person answered on the phone.
+  `answered` record of a call that a person answered on the phone. When a
+  person picks up while an adapter's answer is on its way, `answered` names the
+  adapter, its `call.answer` is recorded as refused, and `ended` names nobody.
 - `why` says who ended the call, as the `ended` event of
   [the call ops](#call-ops) says it.
 - `ms` is the time from the moment the call became active to its end, as the

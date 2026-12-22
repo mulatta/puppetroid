@@ -486,6 +486,80 @@ class Unattended(Linked):
         self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
 
 
+class PickedUp(Linked):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.enterContext(mock.patch.object(audio_module, "WAIT", 0.2))
+        self.enterContext(mock.patch.object(audio_module, "UNATTENDED", 0.2))
+
+    async def answering(self) -> tuple[Connection, Phone, asyncio.Task[Any], str]:
+        phone = await self.up()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        phone.call("c7", "ringing", NUMBER)
+        await self.event(agent)
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        request = await self.asked(phone, "answer", "c7")
+        return agent, phone, answering, request["id"]
+
+    async def test_a_call_that_a_person_picked_up_first_is_theirs(self):
+        link = await self.sounding()
+        agent, phone, answering, id = await self.answering()
+        phone.call("c7", "active", NUMBER)
+        await self.event(agent)
+        early = await self.opened(agent)
+        await link.exchange(b"\x05\x05")
+        phone.send(type="result", id=id, outcome="failed", reason="not ringing")
+        self.assertEqual(await answering, Failed("rejected", "not ringing"))
+        self.assertEqual(await self.frames(early, 1), [None])
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("not_holder"))
+        await asyncio.sleep(0.3)
+        link.drop()
+        await self.quiet(phone)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=900)
+        await self.event(agent)
+        ended = self.calls()[-1]
+        self.assertNotIn("peer", ended)
+        self.assertNotIn("audio_in", ended)
+
+    async def test_an_answer_that_came_after_the_call_turned_active_counts(self):
+        link = await self.sounding()
+        agent, phone, answering, id = await self.answering()
+        phone.call("c7", "active", NUMBER)
+        await self.event(agent)
+        phone.send(type="result", id=id, outcome="executed")
+        self.assertEqual(await answering, calls.Executed())
+        audio = await self.opened(agent)
+        await link.exchange(b"\x05\x05")
+        self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x05\x05")])
+
+    async def test_a_second_answer_that_is_refused_keeps_the_holder(self):
+        link = await self.sounding()
+        agent, phone, answering, id = await self.answering()
+        again = asyncio.create_task(calls.answer(agent, "c7"))
+        second = await self.asked(phone, "answer", "c7")
+        phone.send(type="result", id=id, outcome="executed")
+        await answering
+        phone.call("c7", "active", NUMBER)
+        await self.event(agent)
+        phone.send(type="result", id=second["id"], outcome="failed", reason="no")
+        await again
+        audio = await self.opened(agent)
+        await link.exchange(b"\x05\x05")
+        self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x05\x05")])
+
+    async def test_a_call_that_ended_before_the_answer_is_not_carried(self):
+        link = await self.sounding()
+        _, phone, answering, id = await self.answering()
+        phone.call("c7", "active", NUMBER)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=1)
+        phone.send(type="result", id=id, outcome="executed")
+        await answering
+        link.drop()
+        await asyncio.sleep(0.3)
+        await self.quiet(phone)
+
+
 class Reload(Linked):
     async def reload(self, device: dict[str, Any]) -> None:
         self.path.write_text(json.dumps(LINKED | {"devices": {"phone": device}}))
