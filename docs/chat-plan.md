@@ -196,7 +196,9 @@ The owner grants them only on a device whose declaration, or an adapter's
 | `sms.subscribe` | none | An event each time the companion sees a new row, carrying only `table` and `id`, so the adapter reads it with `sms.read` |
 | `sms.send` | `address`, `text` | `outcome`: `executed` when the radio accepted every part, `failed` with `no_service`, `radio_off`, `generic_failure` or `null_pdu`, `unknown` when no result came within 60 seconds |
 
-Long text goes out as a multipart SMS. Sending MMS is not part of S5.
+Long text goes out as a multipart SMS. Sending MMS is not part of S5. Since
+then a long text leaves as an MMS where the carrier asks for one, see
+[SMS ops](design.md#sms-ops).
 
 `puppetroid.adapter.sms` is the layer 1 library over these ops, the
 counterpart of `adapter.notifications`: typed rows, a read loop that resumes
@@ -346,11 +348,14 @@ This PR is pushed with the operator's approval.
 
 ## Open
 
-- A group MMS lands in the chat of one number. Sending to several addresses
-  needs MMS sending, which a later plan takes up.
+- A group MMS lands in the chat of one number. `sms.send` takes one address,
+  also for a text that leaves as an MMS.
 - `rcs_user_setting = 0` keeps Chat+ off on pint's phone. RCS messages never
   reach the SMS store, so Chat+ must stay off for S6 to see every message.
-- Whether the carrier joins a multipart SMS into one message is measured in
-  S5, not assumed.
+- Two long Korean replies from pint's phone arrived in pieces and out of
+  order. That suggests that its carrier does not join a multipart SMS. The
+  companion now sends such a text as an MMS when the carrier's values ask for it, see
+  [SMS ops](design.md#sms-ops). Whether that MMS arrives as one message is not
+  checked on the phone yet.
 - Whether an outbox item can name the message its send became. The phone
   would have to report the sent message's ID; S8 leaves the item without it.

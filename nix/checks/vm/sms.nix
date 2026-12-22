@@ -12,6 +12,7 @@ let
   sender = "5550100";
   token = "invented-token";
   backlog = 300;
+  mmscPort = "7442";
 
   sdk =
     (androidenv.composeAndroidPackages {
@@ -30,6 +31,8 @@ let
   smsAdapter = writers.writePython3Bin "sms-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/sms-adapter.py
   );
+
+  mmsc = writers.writePython3Bin "mmsc" { } (builtins.readFile ./helpers/mmsc.py);
 in
 testers.runNixOSTest {
   name = "puppetroid-sms";
@@ -372,6 +375,25 @@ testers.runNixOSTest {
         assert "puppetroid-chat-sent" not in journal and "${sender}" not in journal
         _, echoed = streamed("puppetroid-chat-sent")
         assert (echoed["sender"], echoed["sender_key"]) == ("me", None), echoed
+
+    with subtest("a reply that the carrier takes as an MMS leaves as one and reads back once as the phone's own"):
+        machine.succeed("systemd-run --unit mmsc ${mmsc}/bin/mmsc ${mmscPort} /tmp/mmsc")
+        machine.succeed(
+            f"{adb} shell \"su 0 content update --uri content://telephony/carriers --bind mmsproxy:s:10.0.2.2 --bind mmsport:s:${mmscPort} --where \\\"numeric='310260'\\\"\"",
+            f"{adb} shell su 0 cmd phone cc set-value enabledMMS true",
+            f"{adb} shell su 0 cmd phone cc set-value smsToMmsTextLengthThreshold 80",
+        )
+        machine.wait_until_succeeds(f"{adb} shell su 0 cmd phone cc get-value smsToMmsTextLengthThreshold | grep -qw 80", timeout=30)
+        before, sent_sms = stored(), held_by_phone()
+        text = "puppetroid-long " + "가나다라마바사아자차" * 20
+        body = json.dumps({"chat_id": "${sender}", "text": text, "client_key": "vm-2"})
+        item = json.loads(machine.succeed(f"{api}/v1/outbox -H 'Content-Type: application/json' -d '{body}'"))
+        machine.wait_until_succeeds(f"{api}/v1/outbox/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
+        _, echoed = streamed(text)
+        assert (echoed["message_id"].split(":")[0], echoed["chat_id"], echoed["sender"], echoed["files"]) == ("mms", "${sender}", "me", []), echoed
+        machine.sleep(5)
+        assert (stored(), held_by_phone()) == (before + 1, sent_sms + 1), (stored(), held_by_phone())
+        assert len(machine.succeed("cat /tmp/mmsc").splitlines()) == 1
 
     with subtest("the sms adapter starts again without a duplicate"):
         before = stored()
