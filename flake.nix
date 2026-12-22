@@ -52,6 +52,9 @@
           puppetroid-calls = pkgsFor.${system}.callPackage ./nix/packages/calls.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
         }
+        // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
+          bluealsa = pkgsFor.${system}.callPackage ./nix/packages/bluealsa.nix { };
+        }
         // lib.optionalAttrs (lib.elem system apkSystems) {
           companion = (androidPkgsFor system).callPackage ./nix/packages/companion.nix { };
           companion-test = (androidPkgsFor system).callPackage ./nix/packages/companion.nix {
@@ -182,6 +185,9 @@
           mcp = (androidPkgsFor system).callPackage ./nix/checks/vm/mcp.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) companion-test puppetroid-adapter;
+          };
+          audio-link = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
+            inherit (packages.${system}) bluealsa;
           };
           lease = (androidPkgsFor system).callPackage ./nix/checks/vm/lease.nix {
             module = self.nixosModules.default;
