@@ -16,6 +16,8 @@ module outbox {
   const CHECK_WITH_INSERT: bool
   const CLOCK_IN_CLAIM: bool
   const EXPIRY_STORED: bool
+  const KEYS_STATED: bool
+  const GONE_KEY_WAITS: bool
 
   type Row = {
     client: Client,
@@ -36,7 +38,7 @@ module outbox {
 
   type ChatState = { granted: bool, client: Client, target: int }
 
-  type Sender = { phase: str, id: int, target: int, result: str, reason: str, past: Set[int] }
+  type Sender = { phase: str, id: int, target: int, result: str, reason: str, past: Set[int], renewed: bool }
 
   type Request = { id: int, chat: Chat, session: int }
 
@@ -46,7 +48,9 @@ module outbox {
     rows: int -> Row,
     count: int,
     chats: Chat -> ChatState,
-    shown: Chat -> bool,
+    held: Set[Chat],
+    known: Set[Chat],
+    removals: Set[Chat],
     canceled: Chat -> bool,
     session: int,
     linkUp: bool,
@@ -63,7 +67,7 @@ module outbox {
   pure val NOBODY: Client = ""
   pure val NO_TARGET: int = -1
   pure val IDLE: Sender =
-    { phase: "idle", id: -1, target: NO_TARGET, result: "", reason: "", past: Set() }
+    { phase: "idle", id: -1, target: NO_TARGET, result: "", reason: "", past: Set(), renewed: false }
 
   pure def ids(w: World): Set[int] = 0.to(w.count - 1)
 
@@ -134,11 +138,16 @@ module outbox {
   pure def answer(w: World, result: str, reason: str): World =
     { ...w, sender: { ...w.sender, phase: "result", result: result, reason: reason } }
 
+  pure def aimed(w: World, ch: Chat, target: int): World =
+    { ...w, chats: w.chats.set(ch, { ...w.chats.get(ch), target: target }) }
+
   action init = s' = {
     rows: Map(),
     count: 0,
     chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), target: NO_TARGET }),
-    shown: CHATS.mapBy(_ => false),
+    held: Set(),
+    known: Set(),
+    removals: Set(),
     canceled: CHATS.mapBy(_ => false),
     session: 0,
     linkUp: true,
@@ -257,13 +266,15 @@ module outbox {
     s.sender.phase == "claimed",
     val target = s.chats.get(s.rows.get(s.sender.id).chat).target
     s' = if (target == NO_TARGET) s.answer("failed", "no_reply_target")
-      else { ...s, sender: { ...s.sender, phase: "aimed", target: target } },
+      else { ...s, sender: { ...s.sender, phase: "aimed", target: target, renewed: false } },
   }
 
   action call: bool = all {
     s.sender.phase == "aimed",
     if (s.socket == "ended" or not(s.linkUp)) s' = s.answer("failed", "not_connected")
     else if (s.sender.target != s.session) s' = s.answer("failed", "session_ended")
+    else if (not(s.known.contains(s.rows.get(s.sender.id).chat)))
+      s' = s.answer("failed", if (GONE_KEY_WAITS) "unknown_key" else "refused")
     else {
       val i = s.sender.id
       val r = s.rows.get(i)
@@ -299,8 +310,9 @@ module outbox {
     val i = s.sender.id
     val r = s.rows.get(i)
     val requeue = s.sender.result == "failed" and
-      Set("not_connected", "session_ended", "no_reply_target").contains(s.sender.reason)
-    val row = if (requeue) { ...r, state: "queued", reason: s.sender.reason, inWindow: false }
+      Set("not_connected", "session_ended", "no_reply_target", "unknown_key").contains(s.sender.reason)
+    val reason = if (s.sender.reason == "unknown_key") "no_reply_target" else s.sender.reason
+    val row = if (requeue) { ...r, state: "queued", reason: reason, inWindow: false }
       else { ...r, state: s.sender.result, reason: s.sender.reason }
     val w = { ...s.moved(i, row), sender: IDLE }.dropUnserved()
     s' = if (s.sender.reason == "session_ended")
@@ -308,21 +320,32 @@ module outbox {
         val c = w.chats.get(ch)
         if (c.target == s.sender.target) { ...c, target: NO_TARGET } else c
       }) }
+      else if (s.sender.reason == "unknown_key" and not(s.sender.renewed)) w.aimed(r.chat, NO_TARGET)
       else w,
   }
 
   action notify(ch: Chat): bool = all {
     s.linkUp,
     s.socket == "up",
-    s' = { ...s, shown: s.shown.set(ch, true), canceled: s.canceled.set(ch, false),
-      chats: s.chats.set(ch, { ...s.chats.get(ch), target: s.session }) },
+    s' = { ...s.aimed(ch, s.session),
+      held: s.held.union(Set(ch)),
+      known: s.known.union(Set(ch)),
+      removals: s.removals.exclude(Set(ch)),
+      canceled: s.canceled.set(ch, false),
+      sender: { ...s.sender, renewed: s.sender.phase != "idle" } },
   }
 
   action dismiss(ch: Chat, cancels: bool): bool = all {
-    s.shown.get(ch),
-    val w = { ...s, shown: s.shown.set(ch, false), canceled: s.canceled.set(ch, cancels) }
-    s' = if (not(s.linkUp and s.socket == "up")) w
-      else { ...w, chats: s.chats.set(ch, { ...s.chats.get(ch), target: NO_TARGET }) },
+    s.held.contains(ch),
+    val w = { ...s, held: s.held.exclude(Set(ch)), canceled: s.canceled.set(ch, cancels) }
+    s' = if (not(s.linkUp)) w
+      else { ...w, known: s.known.exclude(Set(ch)),
+        removals: if (s.socket == "up") s.removals.union(Set(ch)) else s.removals },
+  }
+
+  action hearRemoval(ch: Chat): bool = all {
+    s.removals.contains(ch),
+    s' = { ...s.aimed(ch, NO_TARGET), removals: s.removals.exclude(Set(ch)) },
   }
 
   action linkDown: bool = all {
@@ -334,14 +357,26 @@ module outbox {
   action linkUpAgain(restarted: bool): bool = all {
     not(s.linkUp),
     not(restarted) or s.session < MAX_SESSION,
-    s' = if (restarted) { ...s, linkUp: true, session: s.session + 1, onPhone: Set() }
-      else { ...s, linkUp: true },
+    val held = if (restarted) Set() else s.held
+    val known = if (KEYS_STATED) held else if (restarted) Set() else s.known
+    s' = if (restarted)
+        { ...s, linkUp: true, held: held, known: known, session: s.session + 1, onPhone: Set() }
+      else { ...s, linkUp: true, held: held, known: known },
+  }
+
+  pure def socketEnds(w: World): World = {
+    val ended = { ...w, socket: "ended", removals: Set() }
+    if (w.sender.phase == "waiting") ended.answer("unknown", "") else ended
   }
 
   action socketDrops: bool = all {
     s.socket == "up",
-    val w = { ...s, socket: "ended" }
-    s' = if (s.sender.phase == "waiting") w.answer("unknown", "") else w,
+    s' = s.socketEnds(),
+  }
+
+  action ownerRestarts: bool = {
+    val w = if (s.socket == "up") s.socketEnds() else s
+    s' = { ...w, linkUp: false, known: Set() }
   }
 
   action senderStops: bool = all {
@@ -355,7 +390,7 @@ module outbox {
     s' = { ...s.recover(), socket: "up" },
   }
 
-  action crash: bool = s' = { ...s, socket: "down", sender: IDLE }
+  action crash: bool = s' = { ...s, socket: "down", sender: IDLE, removals: Set() }
 
   action allow(ch: Chat): bool = s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: true }) }
   action deny(ch: Chat): bool =
@@ -387,7 +422,7 @@ module outbox {
     call,
     all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
     commit,
-    { nondet ch = CHATS.oneOf() notify(ch) },
+    { nondet ch = CHATS.oneOf() any { notify(ch), hearRemoval(ch) } },
     senderStops,
     reconnect,
   }
@@ -410,6 +445,7 @@ module outbox {
     linkDown,
     { nondet restarted = Bool.oneOf() linkUpAgain(restarted) },
     socketDrops,
+    ownerRestarts,
     crash,
     operate,
   }
@@ -489,13 +525,16 @@ module outbox {
 
   val noRejectedReply: bool = s.ids().forall(i => s.rows.get(i).reason != "rejected")
 
-  val atMostOneRejectedPerChat: bool = CHATS.forall(ch =>
-    s.ids().filter(i => s.rows.get(i).chat == ch and s.rows.get(i).reason == "rejected").size() <= 1
-  )
-
   val noSessionEndedFailure: bool = s.ids().forall(i =>
     s.rows.get(i).state == "failed" implies s.rows.get(i).reason != "session_ended"
   )
+
+  val noReplyRefusedForAKeyTheCompanionHolds: bool = and {
+    s.sender.phase == "result",
+    s.sender.reason == "refused",
+  } implies not(s.held.contains(s.rows.get(s.sender.id).chat))
+
+  val heldKeyIsATarget: bool = s.held.forall(ch => s.chats.get(ch).target == s.session)
 
   val rateLimitIsPerClient: bool = s.ids().forall(i => {
     val r = s.rows.get(i)
@@ -524,6 +563,8 @@ module outbox {
     orderWithinChat,
     windowIsKept,
     replyStaysInItsSession,
+    noReplyRefusedForAKeyTheCompanionHolds,
+    heldKeyIsATarget,
   }
 
   temporal fairness = and {
@@ -558,6 +599,8 @@ module outbox_code {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).*
 }
 
@@ -575,6 +618,8 @@ module outbox_tlc {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).*
 }
 
@@ -592,5 +637,7 @@ module outbox_settles {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).*
 }

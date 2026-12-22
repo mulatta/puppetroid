@@ -12,10 +12,11 @@ module as_coded {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).* from "./outbox"
 
   pure val Q0 = { id: 0, chat: "x1", session: 0 }
-  pure val Q1 = { id: 1, chat: "x1", session: 0 }
 
   run sentOnceTest =
     init
@@ -124,6 +125,7 @@ module as_coded {
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
       .then(dismiss("x1", true))
+      .then(hearRemoval("x1"))
       .then(pick)
       .expect(and { s.rows.get(0).state == "queued", shownReason(s, s.rows.get(0)) == "no_reply_target" })
       .then(notify("x1"))
@@ -134,7 +136,7 @@ module as_coded {
       .then(commit)
       .expect(and { s.rows.get(0).state == "executed", noRejectedReply, safety })
 
-  run removalWhileTheLinkIsDownStillRejectsEachReplyTest =
+  run removalWhileTheLinkIsDownHoldsEveryReplyTest =
     init
       .then(notify("x1"))
       .then(post("c1", "x1", "k1", "t1"))
@@ -145,19 +147,65 @@ module as_coded {
       .then(pick)
       .then(aim)
       .then(call)
-      .then(phoneActs(Q0))
       .then(commit)
-      .then(windowSlides(0))
+      .then(pick)
+      .expect(and {
+        shownReason(s, s.rows.get(0)) == "no_reply_target",
+        shownReason(s, s.rows.get(1)) == "no_reply_target",
+        noRejectedReply,
+        safety,
+      })
+
+  run replyAheadOfTheRemovalGoesToTheNextNotificationTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(dismiss("x1", true))
       .then(pick)
       .then(aim)
       .then(call)
-      .then(phoneActs(Q1))
       .then(commit)
-      .expect(and {
-        s.rows.get(0).reason == "rejected",
-        s.rows.get(1).reason == "rejected",
-        not(atMostOneRejectedPerChat),
-      })
+      .expect(and { s.rows.get(0).state == "queued", not(s.rows.get(0).reachedPhone), safety })
+      .then(hearRemoval("x1"))
+      .then(notify("x1"))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).ran == 1, safety })
+
+  run notificationDuringTheRefusalStaysTheTargetTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(dismiss("x1", true))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(notify("x1"))
+      .then(commit)
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).ran == 1, safety })
+
+  run replyAfterTheOwnerRestartedReachesThePhoneTest =
+    init
+      .then(notify("x1"))
+      .then(ownerRestarts)
+      .then(senderStops)
+      .then(reconnect)
+      .then(linkUpAgain(false))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).ran == 1, safety })
 
   run companionRestartHoldsEveryReplyTest =
     init
@@ -211,6 +259,7 @@ module as_coded {
       .then(post("c1", "x1", "k1", "t1"))
       .then(pick)
       .then(dismiss("x1", true))
+      .then(hearRemoval("x1"))
       .then(aim)
       .then(commit)
       .expect(and {
@@ -299,6 +348,8 @@ module check_before_insert {
     CHECK_WITH_INSERT = false,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).* from "./outbox"
 
   run denyBetweenCheckAndInsertLeavesAReplyQueuedTest =
@@ -327,6 +378,8 @@ module clock_before_claim {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = false,
     EXPIRY_STORED = false,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).* from "./outbox"
 
   run replyToldAsExpiredIsSentTwiceTest =
@@ -366,6 +419,8 @@ module clock_before_claim_expiry_stored {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = false,
     EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).* from "./outbox"
 
   run waitForTheStoreSendsAReplyPastItsLifetimeTest =
@@ -402,6 +457,8 @@ module expiry_told_unstored {
     CHECK_WITH_INSERT = true,
     CLOCK_IN_CLAIM = true,
     EXPIRY_STORED = false,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
   ).* from "./outbox"
 
   run clockStepBackSendsAReplyToldAsExpiredTest =
@@ -417,4 +474,82 @@ module expiry_told_unstored {
       .then(phoneActs({ id: 0, chat: "x1", session: 0 }))
       .then(commit)
       .expect(and { s.rows.get(0).state == "executed", not(toldTruth) })
+}
+
+module keys_unstated_refused {
+  import outbox(
+    FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
+    CLIENTS = Set("c1", "c2"),
+    KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1", "t2"),
+    MAX_ITEMS = 3,
+    MAX_SESSION = 2,
+    SENDS_PER_WINDOW = 1,
+    CLOCK_STEPS_BACK = true,
+    STREAM = true,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
+    KEYS_STATED = false,
+    GONE_KEY_WAITS = false,
+  ).* from "./outbox"
+
+  run replyAfterTheOwnerRestartedIsRefusedTest =
+    init
+      .then(notify("x1"))
+      .then(ownerRestarts)
+      .then(senderStops)
+      .then(reconnect)
+      .then(linkUpAgain(false))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .expect(not(noReplyRefusedForAKeyTheCompanionHolds))
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "failed", s.rows.get(0).reason == "refused" })
+
+  run replyAheadOfTheRemovalIsRefusedTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(dismiss("x1", true))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "failed", s.rows.get(0).reason == "refused" })
+}
+
+module keys_unstated {
+  import outbox(
+    FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
+    CLIENTS = Set("c1", "c2"),
+    KEYS = Set("k1", "k2"),
+    TEXTS = Set("t1", "t2"),
+    MAX_ITEMS = 3,
+    MAX_SESSION = 2,
+    SENDS_PER_WINDOW = 1,
+    CLOCK_STEPS_BACK = true,
+    STREAM = true,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
+    KEYS_STATED = false,
+    GONE_KEY_WAITS = true,
+  ).* from "./outbox"
+
+  run replyAfterTheOwnerRestartedLosesItsTargetTest =
+    init
+      .then(notify("x1"))
+      .then(ownerRestarts)
+      .then(senderStops)
+      .then(reconnect)
+      .then(linkUpAgain(false))
+      .then(post("c1", "x1", "k1", "t1"))
+      .then(pick)
+      .then(aim)
+      .then(call)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "queued", not(heldKeyIsATarget) })
 }

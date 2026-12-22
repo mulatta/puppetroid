@@ -36,13 +36,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   reached shown_screen.qnt shown_screen_as_coded
   quint verify shown_screen.qnt --main shown_screen_as_coded --backend tlc \
     --invariants writesOnAGottenScreen
-  for m in as_coded check_before_insert clock_before_claim clock_before_claim_expiry_stored expiry_told_unstored; do
+  for m in as_coded check_before_insert clock_before_claim clock_before_claim_expiry_stored expiry_told_unstored keys_unstated keys_unstated_refused; do
     quint test outbox_test.qnt --main $m
   done
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
-    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession
+    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
   quint verify outbox.qnt --main outbox_tlc --step anyStep --backend tlc \
-    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession
+    --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
   quint verify outbox.qnt --main outbox_settles --step anyStep --backend tlc --temporal itemsSettle
   for m in two_reads one_snapshot; do
     quint test stream_test.qnt --main $m
