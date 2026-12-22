@@ -2,7 +2,7 @@ import json
 import unittest
 from typing import Any
 
-from fakescreen import DUMP, NOTES, PACKAGE, element, hierarchy
+from fakescreen import DUMP, EXIST, INFOS, NOTES, PACKAGE, element, hierarchy
 from test_seen import DECLARED, ROW, TAP, Seen
 
 from puppetroid.config import Config, ConfigError, parse_config
@@ -18,9 +18,22 @@ NOTICE = hierarchy(
         bounds="[0,180][320,340]",
     )
 )
+LEAVING = hierarchy(element("FrameLayout", bounds="[0,180][320,340]"))
+OFFER_TEXT = "오늘만 할인"
+OFFER = hierarchy(
+    element(
+        "FrameLayout",
+        element("TextView", text=OFFER_TEXT, bounds="[20,200][300,260]"),
+        element("Button", text="나중에", clickable="true", bounds="[20,280][120,320]"),
+        bounds="[0,180][320,340]",
+    )
+)
 CLOSE = ("click", [250, 300, 100])
+DECLINE = ("click", [70, 300, 100])
 WRITE = ("click", [120, 80, 100])
 RULE = {"when": {"text": NOTICE_TEXT}, "tap": {"text": "닫기"}}
+DECLINED = {"when": {"text": OFFER_TEXT}, "tap": {"text": "나중에"}}
+TEXT = {"selector": {"class": "android.widget.EditText"}, "text": "달걀"}
 
 
 def parse(popups: Any, requires: dict | None = None) -> Config:
@@ -238,6 +251,85 @@ class Known(Seen):
         holder = await self.leased()
         await holder.call("input.tap", **TAP)
         self.assertNotIn("exist", [method for method, _ in self.phone.calls])
+
+
+class Leaving(Seen):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        declare(self, {PACKAGE: {"notice": RULE, "offer": DECLINED}})
+        self.phone.answers["waitForWindowUpdate"] = False
+
+    def show(self, *closing: str, declining: tuple[str, ...] = ()) -> None:
+        self.phone.answers[DUMP] = NOTICE
+        self.looks = []
+        call = self.phone.call
+
+        def leaving(method: str, params: list[Any], timeout: float) -> Any:
+            if method in (EXIST, INFOS, DUMP) and self.looks:
+                self.phone.answers[DUMP] = self.looks.pop(0)
+            answer = call(method, params, timeout)
+            for tapped, looks in ((CLOSE, closing), (DECLINE, declining)):
+                if (method, params) == tapped:
+                    self.looks = list(looks)
+            return answer
+
+        self.phone.call = leaving
+
+    async def test_a_write_waits_until_the_window_of_the_popup_is_gone(self):
+        for op, args, method in (
+            ("input.tap", TAP, "click"),
+            ("input.text", TEXT, "setText"),
+        ):
+            for looks in (
+                (NOTICE, NOTICE, NOTICE, NOTES),
+                (NOTICE, LEAVING, NOTES),
+                (LEAVING, NOTES),
+            ):
+                with self.subTest(op=op, looks=len(looks)):
+                    self.phone.calls.clear()
+                    self.show(*looks)
+                    holder = await self.leased()
+                    answer = await holder.call(op, **args)
+                    await holder.call("lease.close")
+                    await self.owner.settle()
+                    del self.phone.call
+                    self.assertEqual(answer, {"outcome": "done"})
+                    writes = [call for call in self.phone.calls if call[0] == method]
+                    self.assertEqual(len([w for w in writes if w != CLOSE]), 1)
+                    self.assertEqual(self.clicks().count(CLOSE), 1)
+
+    async def test_a_stale_behind_a_popup_shows_the_screen_after_its_window_is_gone(
+        self,
+    ):
+        self.show(NOTICE, NOTICE, LEAVING, NOTES)
+        agent = await self.agent()
+        seen = await self.version(agent)
+        stale = await agent.call("input.tap", **TAP, seen=seen, then="read")
+        self.assertEqual((stale["reason"], stale["popup"]), ("stale", "notice"))
+        self.assertIn("우유", [node["text"] for node in stale["screen"]["nodes"]])
+        self.assertEqual(self.clicks(), [CLOSE])
+
+    async def test_a_popup_behind_a_popup_closes_too(self):
+        self.show(NOTICE, LEAVING, OFFER, declining=(OFFER, LEAVING, NOTES))
+        holder = await self.leased()
+        self.assertEqual(await holder.call("input.tap", **TAP), {"outcome": "done"})
+        self.assertEqual(self.clicks(), [CLOSE, DECLINE, WRITE])
+
+    async def test_a_node_the_app_lacks_is_looked_up_once_after_the_popup(self):
+        self.show(NOTICE, LEAVING, NOTES)
+        holder = await self.leased()
+        absent = {"selector": {"text": "없는 글"}, "text": "달걀"}
+        self.phone.calls.clear()
+        self.assertEqual(
+            await holder.call("input.text", **absent),
+            {"outcome": "failed", "reason": "no_match"},
+        )
+        lookups = [
+            params
+            for method, params in self.phone.calls
+            if method == INFOS and params[0].get("text") == "없는 글"
+        ]
+        self.assertEqual(len(lookups), 1)
 
 
 if __name__ == "__main__":
