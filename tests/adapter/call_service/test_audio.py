@@ -7,7 +7,8 @@ from unittest import mock
 from aiohttp import ClientWebSocketResponse, WSServerHandshakeError
 from bench import NUMBER, RATE, WAIT, Phone, Service
 
-from puppetroid.adapter.call_service import talk
+from puppetroid import audio
+from puppetroid.adapter.call_service import desk, talk
 
 TONE = b"\x11\x22" * RATE
 CHUNK = 320
@@ -196,6 +197,18 @@ class Leave(Service):
         self.assertEqual((await answering)[0], 200)
         await ws.send_str('{"type": "end"}')
         await self.quiet(phone)
+
+    async def test_a_service_that_lost_the_owner_lets_the_call_go(self):
+        self.enterContext(mock.patch.object(audio, "UNATTENDED", 0.2))
+        self.enterContext(mock.patch.object(talk, "OVER_S", 0.2))
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 60))
+        phone, _, _, ws = await self.conversing()
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "owner"})
+        self.assertEqual(await self.told(ws), (1000, "ended"))
+        await self.settle(phone, "end")
 
 
 class Limits(Service):

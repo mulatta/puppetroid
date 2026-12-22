@@ -79,14 +79,14 @@ class Talk:
     async def run(self, seat: Seat) -> Close | None:
         hearing = asyncio.create_task(self._hear())
         speaking = asyncio.create_task(self._speak())
+        outliving = asyncio.create_task(self._outlive())
         replaced = asyncio.create_task(seat.replaced.wait())
-        tasks = (hearing, speaking, replaced)
+        tasks = (hearing, speaking, outliving, replaced)
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            if hearing.done():
-                return hearing.result()
-            if speaking.done():
-                return speaking.result()
+            for task in (hearing, speaking, outliving):
+                if task.done():
+                    return task.result()
             return REPLACED
         finally:
             for task in tasks:
@@ -113,12 +113,21 @@ class Talk:
             return TOO_SLOW
         except ConnectionError:
             return None
-        with contextlib.suppress(TimeoutError):
+        try:
             await asyncio.wait_for(self.call.over.wait(), OVER_S)
-            with contextlib.suppress(ConnectionError):
-                await self._tell(type="ended", why=self.call.why)
-            return OVER
-        return AUDIO_LOST
+        except TimeoutError:
+            return AUDIO_LOST
+        return await self._ended()
+
+    async def _outlive(self) -> Close:
+        await self.call.over.wait()
+        await asyncio.sleep(OVER_S)
+        return await self._ended()
+
+    async def _ended(self) -> Close:
+        with contextlib.suppress(ConnectionError):
+            await self._tell(type="ended", why=self.call.why)
+        return OVER
 
     async def _speak(self) -> Close | None:
         async for message in self.ws:
