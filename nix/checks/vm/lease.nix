@@ -566,10 +566,13 @@ testers.runNixOSTest {
         wait_restored()
         _, read = adapter(["screen.read", {}])
         assert processes(), "the server stopped at once"
-        retry(lambda _: not processes(), timeout=dt.timedelta(seconds=60))
+        retry(
+            lambda _: not processes() and machine.succeed(f"{adb} forward --list").strip() == "",
+            timeout=dt.timedelta(seconds=60),
+        )
         [stopped] = [r for r in map(json.loads, ledger(machine)) if r["kind"] == "server"]
         assert (stopped["event"], stopped["why"]) == ("stopped", "idle") and stopped["time"] - read["time"] >= 4.5, (read, stopped)
-        assert not touched() and machine.succeed(f"{adb} forward --list").strip() == ""
+        assert not touched()
         configure(declared)
 
     with subtest("the audit holds one record per answered request, and its chain verifies"):
