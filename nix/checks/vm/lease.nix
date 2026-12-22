@@ -63,6 +63,10 @@ let
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/lease-adapter.py
   );
+
+  macroAdapter = writers.writePython3Bin "macro-adapter" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/macro-adapter.py
+  );
 in
 testers.runNixOSTest {
   name = "puppetroid-lease";
@@ -116,6 +120,16 @@ testers.runNixOSTest {
           user = "reader-adapter";
           requires.apps.${testPackage}.state = "installed";
         };
+        adapters.macros = {
+          device = "phone";
+          user = "macros-adapter";
+          requires.apps.${testPackage}.state = "installed";
+          grants.echo = {
+            app = testPackage;
+            tap = [ "send" ];
+            text = [ "field" ];
+          };
+        };
       };
 
       users.users.test-adapter = {
@@ -128,6 +142,11 @@ testers.runNixOSTest {
         group = "reader-adapter";
       };
       users.groups.reader-adapter = { };
+      users.users.macros-adapter = {
+        isSystemUser = true;
+        group = "macros-adapter";
+      };
+      users.groups.macros-adapter = { };
 
       # adb scans emulator ports only when its server starts.
       systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
@@ -140,6 +159,7 @@ testers.runNixOSTest {
       environment.systemPackages = [
         pkgs.android-tools
         leaseAdapter
+        macroAdapter
       ];
 
       systemd.services.emulator = {
@@ -319,6 +339,86 @@ testers.runNixOSTest {
         leases = [r for r in records if r["kind"] == "lease" and r["peer"] == "adapter:reader"]
         assert leases == [], leases
         assert not processes() and "auncher" in front(), (processes(), front())
+
+    def records_of(peer):
+        records = [json.loads(line) for line in ledger(machine)]
+        return [(r["op"], r["result"]) for r in records if r["kind"] == "op" and r["peer"] == peer]
+
+    with subtest("a macro types, taps and reads what its grant lists, and its lease names the grant"):
+        spoken = "매크로가 쓴 글"
+        printed = machine.succeed(f"runuser -u macros-adapter -- macro-adapter ${testPackage} {shlex.quote(spoken)}")
+        assert printed.strip() == spoken, printed
+        records = [json.loads(line) for line in ledger(machine)]
+        [opened] = [r for r in records if r["kind"] == "lease" and r["peer"] == "adapter:macros" and r["event"] == "opened"]
+        assert opened["grant"] == "echo", opened
+        assert spoken not in json.dumps(records, ensure_ascii=False)
+        wait_restored()
+
+    with subtest("what a grant lacks is refused before the phone, and another app in front shows nothing and stays as it is"):
+        settings = "com.android.settings"
+        toast = {"res_id": f"{ids}/toast"}
+        whole = {"class": "android.widget.FrameLayout", "index": 0}
+        dump = ["test.call", {"method": "dumpWindowHierarchy", "params": [False, 50, True]}]
+        start_settings = ["test.shell", {"script": "am start -W -a android.settings.SETTINGS"}]
+        outside = {"outcome": "failed", "reason": "outside_grant"}
+        refused = [
+            ["input.tap", {"selector": toast}],
+            ["input.tap", {"selector": {"text": "보내기", "within": {"res_id": f"{ids}/send"}}}],
+            ["input.tap", {"x": 160, "y": 240}],
+            ["input.tap", {"selector": send, "long": True}],
+            ["app.start", {"package": settings}],
+            ["app.start", {"url": "puppetroid-test://notice", "package": "${testPackage}"}],
+            ["input.key", {"key": "enter"}],
+            ["screen.read", {"within": {"package": settings}}],
+        ]
+        behind_settings = [
+            ["screen.info", {}, outside],
+            ["screen.toast", {}, outside],
+            ["input.key", {"key": "back"}, outside],
+            ["input.swipe", {"selector": whole, "direction": "up"}, outside],
+            ["screen.scroll", {"container": whole, "target": {"text": "끝"}}, outside],
+        ]
+        since = machine.succeed(f"{adb} shell date +%s").strip()
+        before = len(records_of("adapter:macros"))
+        steps = [
+            ["lease.open", {"grant": "echo"}, {"app": "${testPackage}"}],
+            ["app.start", {"package": "${testPackage}"}, done],
+            [*present(send), met],
+            *refused,
+            ["screen.info", {}, {"package": "${testPackage}"}],
+            ["screen.read", {}],
+            start_settings,
+            ["sleep", 3],
+            dump,
+            ["screen.read", {"all": True}, {"nodes": [], "package": ""}],
+            ["screen.wait", {"selector": {"class": "android.widget.TextView"}, "until": "present", "timeout": 0}, {"met": False, "nodes": []}],
+            ["input.tap", {"selector": send}, {"outcome": "failed", "reason": "no_match"}],
+            *behind_settings,
+            ["input.key", {"key": "back", "then": "read", "rest": 1}, outside],
+            dump,
+            ["input.key", {"key": "home"}, done],
+        ]
+        output = machine.succeed(f"runuser -u macros-adapter -- lease-adapter macros {shlex.quote(json.dumps(steps))}")
+        batch = [json.loads(line) for line in output.splitlines()]
+        assert not [answer for answer in batch if answer["op"] == "unexpected"], batch
+        _, _, _, _, *answers_of = batch
+        escapes, (_, own, _, hidden, *_, last_back, after, _) = answers_of[:len(refused)], answers_of[len(refused):]
+        for (op, _), answer in zip(refused, escapes):
+            print(json.dumps(answer, ensure_ascii=False))
+            assert (answer["ok"], answer["error"]) == (False, f"adapter 'macros' has no grant for {op}"), answer
+        assert by_id(own, "field")["text"] == by_id(own, "shown")["text"] == by_id(own, "picked")["text"] == "", own
+        shown_nodes = [answer["result"]["value"].count(f'package="{settings}"') for answer in (hidden, after)]
+        assert shown_nodes[0] > 10 and hidden["result"]["value"] == after["result"]["value"], (shown_nodes, hidden, after)
+        assert last_back["result"]["screen"]["nodes"] == [], last_back
+        told = [answer for answer in batch if answer["op"] not in ("test.call", "test.shell")]
+        assert settings not in json.dumps([answer for answer in told if answer["ok"]]), told
+        assert touches(since) == 0, touches(since)
+        audited = records_of("adapter:macros")[before:]
+        for (op, _), record in zip(refused, audited[4:]):
+            assert record == (op, f"error: adapter 'macros' has no grant for {op}"), (op, record)
+        assert [result for _, result in audited].count("failed: outside_grant") == len(behind_settings) + 1, audited
+        print(f"settings: {shown_nodes[0]} nodes on the screen, none told. audit: {audited}")
+        wait_restored()
 
     with subtest("an adapter reads the screen, types Korean, taps a button by its resource ID, and waits for the text"):
         korean = "안녕하세요, 값 입력"
