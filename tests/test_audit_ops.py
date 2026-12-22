@@ -6,7 +6,7 @@ from test_phone_ops import Ops
 from test_sms_ops import MSG, OwnerSocket
 
 from puppetroid.adapter import sms
-from puppetroid.audit import MAX_REF
+from puppetroid.adapter.request import MAX_REF
 
 NUMBER = "+15550100123"
 TEXT = "meet me at the north gate"

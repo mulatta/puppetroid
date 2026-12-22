@@ -17,13 +17,13 @@ from recorded import Recorded
 from puppetroid import companion
 from puppetroid import socket as socket_module
 from puppetroid.adapter import connect
+from puppetroid.adapter.request import PIECE
 from puppetroid.adapter.sms import Cursor, follow
 from puppetroid.config import MediaLimits
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
 from puppetroid.socket import listen
-from puppetroid.stream import PIECE
 
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"

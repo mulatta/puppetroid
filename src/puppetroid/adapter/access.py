@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from .request import NO_LEASE
 from .selector import SelectorError, Step, parse_selector
 
 
@@ -235,7 +236,7 @@ def _granted(
     if op == "lease.close":
         return Allowed()
     if macro is None:
-        return Refused("this op needs lease.open first")
+        return Refused(NO_LEASE)
     if screen.macros.get(macro.name) != macro.grant:
         return Refused(
             f"the grant {macro.name!r} changed after lease.open, so open a new lease"

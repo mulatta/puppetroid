@@ -2,17 +2,29 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
-from enum import IntEnum, StrEnum
+from dataclasses import dataclass
+from enum import IntEnum
 from typing import Any, NamedTuple
 
+from .adapter.nodes import (
+    Bounds,
+    Failed,
+    Failure,
+    Node,
+    find,
+    forest,
+    of_app,
+    pick,
+    pick_enabled,
+    readable,
+)
+from .adapter.request import QUIET_MS, Axis, Direction, Until
 from .adapter.selector import Selector, Step
 from .adb import Adb, TimedOut, reached
 from .reconcile import USER, CommandFailed
 from .uiautomator import CALL_TIMEOUT, SCROLL_TIMEOUT, MethodFailed, Unanswered
 
 type Call = Callable[[str, list[Any], float], Any]
-type Bounds = tuple[int, int, int, int]
 
 
 class Attribute(NamedTuple):
@@ -38,7 +50,6 @@ LONG_TAP_MS = 1000
 SWIPE_MS = 300
 STEP_MS = 5
 SETTLE_MS = 2000
-QUIET_MS = 1000
 POLL = 0.5
 CLOSE_TIMEOUT = 5
 CLOSE_POLL = 0.1
@@ -53,23 +64,6 @@ class Popup:
 
 
 @dataclass(frozen=True)
-class Node:
-    text: str
-    desc: str
-    res_id: str
-    class_name: str
-    package: str
-    bounds: Bounds
-    clickable: bool
-    long_clickable: bool
-    enabled: bool
-    checkable: bool
-    checked: bool
-    selected: bool
-    parent: int | None
-
-
-@dataclass(frozen=True)
 class Point:
     x: int
     y: int
@@ -81,24 +75,6 @@ class Key(IntEnum):
     ENTER = 66
 
 
-class Until(StrEnum):
-    PRESENT = "present"
-    ABSENT = "absent"
-    IDLE = "idle"
-
-
-class Axis(StrEnum):
-    VERTICAL = "vertical"
-    HORIZONTAL = "horizontal"
-
-
-class Direction(StrEnum):
-    LEFT = "left"
-    RIGHT = "right"
-    UP = "up"
-    DOWN = "down"
-
-
 ACROSS: dict[Direction, tuple[tuple[float, float], tuple[float, float]]] = {
     Direction.LEFT: ((0.8, 0.5), (0.2, 0.5)),
     Direction.RIGHT: ((0.2, 0.5), (0.8, 0.5)),
@@ -107,27 +83,9 @@ ACROSS: dict[Direction, tuple[tuple[float, float], tuple[float, float]]] = {
 }
 
 
-class Failure(StrEnum):
-    NO_MATCH = "no_match"
-    AMBIGUOUS = "ambiguous"
-    DISABLED = "disabled"
-    NO_LAUNCHER = "no_launcher"
-    NO_HANDLER = "no_handler"
-    REJECTED = "rejected"
-    OUTSIDE_GRANT = "outside_grant"
-    ERROR = "error"
-
-
 @dataclass(frozen=True)
 class Done:
     pass
-
-
-@dataclass(frozen=True)
-class Failed:
-    reason: Failure
-    nodes: tuple[Node, ...] = ()
-    detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -249,7 +207,7 @@ def read_screen(call: Call) -> list[Node]:
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
     if isinstance(call, Confined):
-        return _forest(screen, [node for node in screen if node.package == call.app])
+        return of_app(screen, call.app)
     return screen
 
 
@@ -259,41 +217,6 @@ def _wanted(step: Step) -> list[tuple[Attribute, str]]:
         for attribute in ATTRIBUTES
         if (value := getattr(step, attribute.name)) is not None
     ]
-
-
-def find(screen: Sequence[Node], selector: Selector) -> list[Node]:
-    inside = [True] * len(screen)
-    found: list[int] = []
-    for step in selector:
-        wanted = _wanted(step)
-        found = [
-            place
-            for place, node in enumerate(screen)
-            if inside[place]
-            and all(getattr(node, a.name) == value for a, value in wanted)
-        ]
-        if step.index is not None:
-            found = found[step.index : step.index + 1]
-        chosen = set(found)
-        inside = []
-        for node in screen:
-            under = node.parent is not None and (
-                node.parent in chosen or inside[node.parent]
-            )
-            inside.append(under)
-    return [screen[place] for place in found]
-
-
-def _forest(screen: Sequence[Node], picked: Sequence[Node]) -> list[Node]:
-    places = {id(node): place for place, node in enumerate(picked)}
-
-    def nearest(node: Node) -> int | None:
-        above = node.parent
-        while above is not None and id(screen[above]) not in places:
-            above = screen[above].parent
-        return None if above is None else places[id(screen[above])]
-
-    return [replace(node, parent=nearest(node)) for node in picked]
 
 
 def _server_step(step: Step, instance: int | None) -> dict[str, Any]:
@@ -323,16 +246,6 @@ def server_selector(selector: Selector, every: bool = False) -> dict[str, Any]:
     }
 
 
-def _resolve(call: Call, selector: Selector) -> Node | Failed:
-    screen = read_screen(call)
-    found = _forest(screen, find(screen, selector))
-    if not found:
-        return Failed(Failure.NO_MATCH)
-    if len(found) > 1:
-        return Failed(Failure.AMBIGUOUS, nodes=tuple(found))
-    return found[0]
-
-
 def _centre(left: int, top: int, right: int, bottom: int) -> Point:
     return Point((left + right) // 2, (top + bottom) // 2)
 
@@ -360,12 +273,8 @@ def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
             }
         ]:
             return left, top, right, bottom
-    node = _resolve(call, selector)
-    if isinstance(node, Failed):
-        return node
-    if not node.enabled:
-        return Failed(Failure.DISABLED, nodes=(node,))
-    return node.bounds
+    node = pick_enabled(read_screen(call), selector)
+    return node if isinstance(node, Failed) else node.bounds
 
 
 def _write(
@@ -442,11 +351,7 @@ def _started(phone: Adb, *intent: str) -> Outcome:
 
 
 def read(call: Call, within: Selector | None, every: bool) -> list[Node]:
-    screen = read_screen(call)
-    nodes = screen if within is None else find(screen, (*within, Step()))
-    if not every:
-        nodes = [node for node in nodes if node.text or node.desc or node.res_id]
-    return _forest(screen, nodes)
+    return readable(read_screen(call), within, every)
 
 
 def window(call: Call) -> Window:
@@ -482,7 +387,7 @@ def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited
     if until is Until.ABSENT:
         return Waited(met, None)
     screen = read_screen(call) if met else []
-    nodes = _forest(screen, find(screen, selector))
+    nodes = forest(screen, find(screen, selector))
     return Waited(bool(nodes), nodes)
 
 
@@ -546,7 +451,7 @@ def set_text(call: Call, selector: Selector, text: str) -> Outcome:
 def scroll(
     call: Call, container: Selector, target: Selector, axis: Axis
 ) -> Scrolled | Failed | Unknown:
-    node = _resolve(call, container)
+    node = pick(read_screen(call), container)
     if isinstance(node, Failed):
         return node
     match _write(

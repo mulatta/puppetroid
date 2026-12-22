@@ -1193,7 +1193,7 @@ class Tools(Served):
         self.assertEqual(ops[2]["args"]["seen"], ops[1]["args"]["seen"] + 1)
 
     async def test_a_screen_still_changing_after_a_write_says_so(self):
-        self.enterContext(mock.patch.object(socket_module, "REST", 1))
+        self.enterContext(mock.patch("puppetroid.adapter.request.REST", 1))
         self.phone.answers["waitForWindowUpdate"] = True
         await self.tool("nodes")
         error, text = await self.tool("click", **ROW, full=True)

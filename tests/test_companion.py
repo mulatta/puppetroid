@@ -13,12 +13,13 @@ from credentials import credentials
 from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
 from fakeserver import FakeServer
 
-from puppetroid import companion
+from puppetroid import companion, contract
 from puppetroid import socket as socket_module
+from puppetroid.adapter.access import Role
 from puppetroid.model import COMPANION, Desired, Finding, Reason
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
-from puppetroid.socket import Role, listen
+from puppetroid.socket import listen
 
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
@@ -686,7 +687,7 @@ class Peers(OwnerSocket):
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.free": free}))
         self.enterContext(
             mock.patch.dict(
-                socket_module.PEERS, {"test.free": frozenset({Role.ADAPTER, Role.CLI})}
+                contract.PEERS, {"test.free": frozenset({Role.ADAPTER, Role.CLI})}
             )
         )
         adapter = await Adapter.connect(self.socket)

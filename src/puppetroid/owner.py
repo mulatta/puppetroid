@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import credential, helper
+from .adapter.request import CLOSED, TIMED_OUT, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
 from .audit import (
@@ -68,7 +69,6 @@ from .reconcile import (
 from .socket import Untrusted, listen
 from .turn import (
     RECONCILE,
-    TIMED_OUT,
     DeviceTurn,
     Lease,
     LeaseError,
@@ -478,13 +478,13 @@ class Owner:
             pass
         finally:
             if not lease.settled.is_set():
-                self.end_lease(lease, f"the write turn was not free within {wait} s")
+                self.end_lease(lease, not_free(wait))
         if lease.ended:
             raise LeaseError(lease.ended)
 
     def close_lease(self, lease: Lease) -> None:
         self.turns[lease.device].require(lease)
-        self.end_lease(lease, "the lease was closed")
+        self.end_lease(lease, CLOSED)
 
     def end_lease(self, lease: Lease, why: str) -> None:
         name = lease.device

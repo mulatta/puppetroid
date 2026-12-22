@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from .adapter.access import Macro
+from .adapter.request import NO_LEASE, TIMED_OUT
 from .peer import Peer
 
 
@@ -64,8 +65,6 @@ class Stale(Exception):
         self.screen = screen
 
 
-TIMED_OUT = "the lease timed out"
-
 RECONCILE: Literal["reconcile"] = "reconcile"
 type Party = Lease | Single | Literal["reconcile"]
 
@@ -108,7 +107,7 @@ class DeviceTurn:
 
     def require(self, lease: Lease) -> None:
         if self.state is not State.LEASED or self.holder is not lease:
-            raise LeaseError(lease.ended or "this op needs lease.open first")
+            raise LeaseError(lease.ended or NO_LEASE)
         if time.monotonic() >= lease.expires:
             raise LeaseError(TIMED_OUT)
 

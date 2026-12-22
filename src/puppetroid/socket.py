@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import re
 import socket
@@ -14,13 +13,39 @@ from typing import TYPE_CHECKING, Any
 
 from . import phone
 from .adapter import access, frames
-from .adapter.access import Channel, Grants, Macro, Role, Rules, Whole
+from .adapter.access import Channel, Grants, Macro, Whole
 from .adapter.frames import Frame, FrameError
-from .adapter.selector import Selector, SelectorError, parse_selector
+from .adapter.nodes import (
+    Failed,
+    Failure,
+    failed_json,
+    node_json,
+    screen_json,
+)
+from .adapter.request import (
+    NO_LEASE,
+    PIECE,
+    SECOND_LEASE,
+    RequestError,
+    awaited,
+    axis,
+    direction,
+    hello_name,
+    lease_times,
+    piece,
+    ref,
+    request_args,
+    rest_time,
+)
+from .adapter.request import arg as _arg
+from .adapter.request import choice as _choice
+from .adapter.request import flag as _flag
+from .adapter.request import named as _named
+from .adapter.request import selector as _selector
+from .adapter.request import whole as _whole
 from .adapter.stderr import log
 from .audio import Lost, Talk
 from .audit import (
-    MAX_REF,
     SCOPE,
     Intact,
     MaintenanceRecord,
@@ -35,29 +60,22 @@ from .companion import (
     Unanswered,
     encode,
 )
-from .config import DAY, ConfigError, only_device
-from .contract import OWNER
+from .config import ConfigError, only_device
+from .contract import OWNER, RULES
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
-    Axis,
     Call,
     Confined,
-    Direction,
     Done,
-    Failed,
-    Failure,
     Key,
-    Node,
     Outcome,
     OutsideGrant,
     Point,
     Scrolled,
     Unknown,
-    Until,
 )
 from .reconcile import CommandFailed
-from .stream import PIECE
 from .turn import Lease, LeaseError, Stale
 from .uiautomator import Uiautomator
 
@@ -69,7 +87,6 @@ PROTOCOL: int = OWNER["version"]
 FIRST = 1
 MAX_RESPONSE = 2 * MAX_LINE
 MAX_SWIPE_MS = 10000
-REST = 5
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
@@ -83,16 +100,6 @@ LOCAL_SCHEMES = frozenset(
 )
 
 
-PEERS: dict[object, frozenset[Role]] = {
-    op: frozenset(Role(peer) for peer in entry["peers"])
-    for op, entry in OWNER["ops"].items()
-}
-CLAIMS: dict[object, Channel] = {
-    op: Channel(entry["claim"])
-    for op, entry in OWNER["ops"].items()
-    if "claim" in entry
-}
-RULES = Rules(PEERS, CLAIMS)
 LEASED = frozenset(
     op
     for op, entry in OWNER["ops"].items()
@@ -103,12 +110,6 @@ WRITES = frozenset(
     for op, entry in OWNER["ops"].items()
     if entry["turn"] in ("takes", "lease or seen") or "claim" in entry
 )
-
-
-class RequestError(Exception):
-    def __init__(self, error: str, reason: str | None = None):
-        super().__init__(error)
-        self.reason = reason
 
 
 class Untrusted(Exception):
@@ -124,50 +125,6 @@ def peer_uid(sock: socket.socket) -> int:
         return struct.unpack("3i", credentials)[1]
     credentials = sock.getsockopt(0, socket.LOCAL_PEERCRED, struct.calcsize("IIh16I"))
     return struct.unpack_from("II", credentials)[1]
-
-
-def _arg[T](args: dict[str, Any], name: str, kind: type[T]) -> T:
-    value = args.get(name)
-    if not isinstance(value, kind) or isinstance(value, bool):
-        raise RequestError(f"{name} is not a {kind.__name__}")
-    return value
-
-
-def _seconds(args: dict[str, Any], name: str, least: int) -> int | None:
-    if args.get(name) is None:
-        return None
-    value = _arg(args, name, int)
-    if not least <= value <= DAY:
-        raise RequestError(f"{name} is not between {least} and {DAY}")
-    return value
-
-
-def _flag(args: dict[str, Any], name: str) -> bool:
-    value = args.get(name, False)
-    if not isinstance(value, bool):
-        raise RequestError(f"{name} is not a boolean")
-    return value
-
-
-def _named(args: dict[str, Any], name: str) -> str:
-    value = _arg(args, name, str)
-    if not value:
-        raise RequestError(f"{name} is empty")
-    return value
-
-
-def _whole(args: dict[str, Any], name: str, most: int) -> int:
-    value = _arg(args, name, int)
-    if not 0 <= value <= most:
-        raise RequestError(f"{name} is not between 0 and {most}")
-    return value
-
-
-def _choice[T](args: dict[str, Any], name: str, choices: dict[str, T]) -> T:
-    value = args.get(name)
-    if not isinstance(value, str) or value not in choices:
-        raise RequestError(f"{name} is not one of {', '.join(choices)}")
-    return choices[value]
 
 
 def _url(args: dict[str, Any]) -> str:
@@ -201,26 +158,10 @@ def _scripted(request: Message) -> bool:
     )
 
 
-def _unknown_protocol(protocol: object) -> str:
-    return f"protocol {protocol!r} is not known, the owner speaks {PROTOCOL}"
-
-
-def _ref(request: Message) -> str | None:
-    ref = request.get("ref")
-    return ref if isinstance(ref, str) and 0 < len(ref) <= MAX_REF else None
-
-
 def _point(value: object, name: str) -> Point:
     if not isinstance(value, dict):
         raise RequestError(f"{name} is not a point")
     return Point(_arg(value, "x", int), _arg(value, "y", int))
-
-
-def _selector(value: object, name: str) -> Selector:
-    try:
-        return parse_selector(value, name)
-    except SelectorError as e:
-        raise RequestError(str(e)) from None
 
 
 def _reach(server: Uiautomator, macro: Macro | None, front: bool) -> Call:
@@ -233,31 +174,7 @@ def _look(rest: int, macro: Macro | None, server: Uiautomator) -> Message:
     call = _reach(server, macro, front=False)
     rested = phone.rest(call, rest)
     nodes = phone.read(call, None, True)
-    return _screen(nodes) | {"rested": rested}
-
-
-def _screen(nodes: list[Node]) -> Message:
-    return {
-        "nodes": [_node(node) for node in nodes],
-        "package": nodes[0].package if nodes else "",
-    }
-
-
-def _node(node: Node) -> Message:
-    return {
-        "class": node.class_name,
-        "res_id": node.res_id,
-        "text": node.text,
-        "desc": node.desc,
-        "bounds": list(node.bounds),
-        "clickable": node.clickable,
-        "long_clickable": node.long_clickable,
-        "enabled": node.enabled,
-        "checkable": node.checkable,
-        "checked": node.checked,
-        "selected": node.selected,
-        "parent": node.parent,
-    }
+    return screen_json(nodes) | {"rested": rested}
 
 
 def _outcome(outcome: Outcome | Scrolled) -> Message:
@@ -268,13 +185,8 @@ def _outcome(outcome: Outcome | Scrolled) -> Message:
             return {"outcome": "done", "found": found}
         case Unknown():
             return {"outcome": "unknown"}
-        case Failed(reason, nodes, detail):
-            message: Message = {"outcome": "failed", "reason": reason}
-            if nodes:
-                message["nodes"] = [_node(node) for node in nodes]
-            if detail is not None:
-                message["detail"] = detail
-            return message
+        case Failed():
+            return failed_json(outcome)
 
 
 class Connection:
@@ -341,17 +253,7 @@ class Connection:
         id = request.get("id")
         try:
             first = FIRST if isinstance(self.peer(), Cli) else PROTOCOL
-            spoken = request.get("protocol", first)
-            if type(spoken) is not int or spoken != PROTOCOL:
-                raise RequestError(_unknown_protocol(spoken))
-            op = OPS.get(request.get("op"))
-            if op is None:
-                raise RequestError(f"unknown op {request.get('op')!r}")
-            if request.get("ref") is not None and _ref(request) is None:
-                raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
-            args = request.get("args", {})
-            if not isinstance(args, dict):
-                raise RequestError("args is not an object")
+            args = request_args(request, OPS, first, PROTOCOL)
             macro = None if self.lease is None else self.lease.macro
             state = access.State(self.posted, macro)
             decision = access.decide(RULES, self.who(), request["op"], args, state)
@@ -362,7 +264,7 @@ class Connection:
             unavailable = self.owner.audit.unavailable()
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
-            result = await op(self, args)
+            result = await OPS[request["op"]](self, args)
         except OutsideGrant:
             result = _outcome(Failed(Failure.OUTSIDE_GRANT))
         except RequestError as e:
@@ -395,7 +297,7 @@ class Connection:
                 args=self.owner.audit.args(name, args)
                 if known and isinstance(args, dict)
                 else {},
-                ref=_ref(request),
+                ref=ref(request),
                 result=result if known or name is None else "error: unknown op",
                 ms=round((time.monotonic() - started) * 1000),
                 count=count,
@@ -467,7 +369,7 @@ class Connection:
 
     def held(self) -> Lease:
         if self.lease is None:
-            raise LeaseError("this op needs lease.open first")
+            raise LeaseError(NO_LEASE)
         return self.lease
 
     def alone(self) -> bool:
@@ -508,23 +410,13 @@ class Connection:
             raise found
         return found, version
 
-    def rest(self, args: dict[str, Any]) -> int | None:
-        if args.get("then") is None:
-            if args.get("rest") is not None:
-                raise RequestError("rest goes with then")
-            return None
-        _choice(args, "then", {"read": None})
-        if args.get("rest") is None:
-            return min(REST, self.longest())
-        return _whole(args, "rest", self.longest())
-
     async def act(
         self,
         args: dict[str, Any],
         work: Callable[[Call], Outcome | Scrolled],
         front: bool,
     ) -> Message:
-        rest = self.rest(args)
+        rest = rest_time(args, self.longest)
         macro = self.macro()
         look = None if rest is None else partial(_look, rest, macro)
 
@@ -594,17 +486,12 @@ class Connection:
 
 
 async def hello(connection: Connection, args: dict[str, Any]) -> Message:
-    name = _arg(args, "adapter", str)
-    protocol = _arg(args, "protocol", int)
-    if protocol != PROTOCOL:
-        raise RequestError(_unknown_protocol(protocol))
-    adapter = connection.owner.adapters.get(name)
-    if adapter is None:
-        raise RequestError(f"no adapter {name!r} is registered")
+    adapters = connection.owner.adapters
+    name = hello_name(args, adapters, PROTOCOL)
     if connection.peer() != AdapterUser(name):
         raise RequestError(f"adapter {name!r} is registered to another user")
     connection.adapter = name
-    return {"device": adapter.device, "protocol": PROTOCOL}
+    return {"device": adapters[name].device, "protocol": PROTOCOL}
 
 
 async def wait_ready(connection: Connection, args: dict[str, Any]) -> Message:
@@ -680,14 +567,7 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
             f"notification {seq} of session {session!r} keeps no media {wanted!r}"
         )
     offset = _whole(args, "offset", len(data))
-    return _piece(data[offset : offset + PIECE], offset, len(data))
-
-
-def _piece(data: bytes, offset: int, size: int) -> Message:
-    return {
-        "data": base64.b64encode(data).decode(),
-        "last": offset + len(data) == size,
-    }
+    return piece(data[offset : offset + PIECE], offset, len(data))
 
 
 async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
@@ -712,7 +592,7 @@ async def sms_media(connection: Connection, args: dict[str, Any]) -> Message:
         data, size = await companion.read_part(part, offset)
     except Unanswered as e:
         raise RequestError(str(e), e.reason) from None
-    return _piece(data, _whole(args, "offset", size), size)
+    return piece(data, _whole(args, "offset", size), size)
 
 
 async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message:
@@ -784,12 +664,9 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
                 raise RequestError(f"{name} is for the CLI only")
         device = owner.adapters[holder.adapter].device
     longest = owner.longest_leases(holder)[device]
-    timeout = _seconds(args, "timeout", 1) or owner.lease_timeouts[device]
-    if timeout > longest:
-        raise RequestError(f"timeout is more than the device's {longest} s")
-    wait = _seconds(args, "wait", 0)
+    timeout, wait = lease_times(args, owner.lease_timeouts[device], longest)
     if connection.lease is not None and connection.lease.ended is None:
-        raise RequestError("this connection already holds or awaits a lease")
+        raise RequestError(SECOND_LEASE)
     macro = _macro(connection, args)
     connection.lease = Lease(device, holder, timeout, macro)
     await owner.open_lease(connection.lease, wait)
@@ -825,20 +702,16 @@ async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
     nodes, version = await connection.look(
         lambda call: phone.read(call, scope, every), front=False
     )
-    return _screen(nodes) | {"version": version}
+    return screen_json(nodes) | {"version": version}
 
 
 async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
-    until = _choice(args, "until", {until.value: until for until in Until})
-    timeout = _whole(args, "timeout", connection.longest())
-    if until is Until.IDLE:
-        if args.get("selector") is not None:
-            raise RequestError("a wait until idle takes no selector")
+    until, selector, timeout = awaited(args, connection.longest)
+    if selector is None:
         rested, version = await connection.look(
             lambda call: phone.rest(call, timeout), front=False
         )
         return {"met": rested, "version": version}
-    selector = _selector(args.get("selector"), "selector")
     waited, version = await connection.look(
         lambda call: phone.wait(call, selector, until, timeout), front=False
     )
@@ -846,7 +719,7 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
         return {"met": waited.met, "version": version}
     return {
         "met": waited.met,
-        "nodes": [_node(node) for node in waited.nodes],
+        "nodes": [node_json(node) for node in waited.nodes],
         "version": version,
     }
 
@@ -864,14 +737,10 @@ async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
 async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message:
     container = _selector(args.get("container"), "container")
     target = _selector(args.get("target"), "target")
-    axis = (
-        Axis.VERTICAL
-        if args.get("direction") is None
-        else _choice(args, "direction", {axis.value: axis for axis in Axis})
-    )
+    along = axis(args)
     return await connection.act(
         args,
-        lambda call: phone.scroll(call, container, target, axis),
+        lambda call: phone.scroll(call, container, target, along),
         front=True,
     )
 
@@ -916,10 +785,10 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
         )
     if by_selector:
         selector = _selector(args["selector"], "selector")
-        direction = _choice(args, "direction", {d.value: d for d in Direction})
+        toward = direction(args)
         return await connection.act(
             args,
-            lambda call: phone.swipe_across(call, selector, direction),
+            lambda call: phone.swipe_across(call, selector, toward),
             front=True,
         )
     start = _point(args.get("from"), "from")

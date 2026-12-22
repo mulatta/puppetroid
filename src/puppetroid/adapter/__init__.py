@@ -8,9 +8,9 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+from .request import PROTOCOL
 from .screen import Device
 
-PROTOCOL = 1
 SOCKET = Path("/run/puppetroid/owner.sock")
 MAX_REQUEST = 262144
 MAX_LINE = 524288

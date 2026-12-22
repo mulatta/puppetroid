@@ -12,11 +12,11 @@ from typing import Any
 
 from . import phone
 from .adapter import SOCKET, Connection, Refused, connect, mcp
+from .adapter.request import MAX_REF
 from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported
 from .adapter.screen import selector as step
 from .adapter.screen import write as _write
 from .adapter.selector import parse_selector
-from .audit import MAX_REF
 
 HASH_PREFIX = "sha256:"
 NAME = 80

@@ -24,7 +24,6 @@ from .contract import OWNER
 IDENTIFIER = "puppetroid-audit"
 JOURNAL = Path("/run/systemd/journal/socket")
 KEPT_MONTHS = 3
-MAX_REF = 128
 FILE = re.compile(r"metadata-(\d{4})-(\d{2})\.jsonl")
 TAIL = 4096
 

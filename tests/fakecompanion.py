@@ -10,8 +10,8 @@ from typing import Any
 
 from puppetroid import adapter
 from puppetroid.adapter import Connection, Refused
+from puppetroid.adapter.request import PIECE
 from puppetroid.companion import Start
-from puppetroid.stream import PIECE
 
 WAIT = 2
 MAX_LINE = 262144

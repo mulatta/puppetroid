@@ -6,7 +6,13 @@ from pathlib import Path
 from typing import Any, NewType
 
 from . import credential
-from .adapter.access import Grant, Grants, Screen, Whole, resource_id
+from .adapter.access import Grants, Screen, Whole
+from .adapter.request import DAY, LEASE_TIMEOUT
+from .adapter.rights import PACKAGE, ConfigError
+from .adapter.rights import fields as _fields
+from .adapter.rights import grant as _grant
+from .adapter.rights import string as _string
+from .adapter.rights import table as _object
 from .adapter.selector import Selector, SelectorError, parse_selector
 from .apk import ApkError, read_apk
 from .model import (
@@ -41,20 +47,12 @@ from .phone import Popup
 DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\.\*)?")
-PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*")
 CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
-RESOURCE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
-LEASE_TIMEOUT = 60
 CLI_LEASE_TIMEOUT = 600
-DAY = 86400
 MEBIBYTE = 1 << 20
 
 
 Claim = NewType("Claim", str)
-
-
-class ConfigError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -86,31 +84,11 @@ class Config:
     audio_links: dict[str, str] = field(default_factory=dict)
 
 
-def _object(value: Any, where: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ConfigError(f"{where}: expected an object")
-    return value
-
-
-def _fields(value: Any, where: str, known: set[str]) -> dict[str, Any]:
-    fields = _object(value, where)
-    unknown = fields.keys() - known
-    if unknown:
-        raise ConfigError(f"{where}: unsupported fields {sorted(unknown)}")
-    return fields
-
-
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
     for choice in choices:
         if value == choice:
             return choice
     raise ConfigError(f"{where}: expected one of {list(choices)}, got {value!r}")
-
-
-def _string(value: Any, where: str) -> str:
-    if not isinstance(value, str):
-        raise ConfigError(f"{where}: expected a string")
-    return value
 
 
 def _settings(value: Any, where: str) -> dict[SettingKey, str]:
@@ -273,29 +251,6 @@ def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
             raise ConfigError(f"{where}: {key} needs its read requirement in requires")
         claims.add(Claim(key))
     return frozenset(claims)
-
-
-def _resource_ids(value: Any, where: str, app: str) -> frozenset[str]:
-    if not isinstance(value, list):
-        raise ConfigError(f"{where}: expected a list")
-    for i, name in enumerate(value):
-        if not RESOURCE_NAME.fullmatch(_string(name, f"{where}[{i}]")):
-            raise ConfigError(
-                f"{where}[{i}]: {name!r} is not a resource ID without its <app>:id/"
-            )
-    return frozenset(resource_id(app, name) for name in value)
-
-
-def _grant(value: Any, where: str) -> Grant:
-    fields = _fields(value, where, {"app", "tap", "text"})
-    app = _string(fields.get("app"), f"{where}.app")
-    if not PACKAGE.fullmatch(app):
-        raise ConfigError(f"{where}.app: {app!r} is not a package name")
-    return Grant(
-        app,
-        _resource_ids(fields.get("tap", []), f"{where}.tap", app),
-        _resource_ids(fields.get("text", []), f"{where}.text", app),
-    )
 
 
 def _screen(value: Any, where: str, requires: Desired) -> Screen:
