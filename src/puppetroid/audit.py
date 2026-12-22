@@ -482,8 +482,8 @@ class Audit:
         with self.lock:
             self._flush(0)
             self.works = None
-        if self.ledger is not None:
-            self.ledger.close()
+            if self.ledger is not None:
+                self.ledger.close()
 
     def _flush(self, age: float) -> None:
         now = self.clock()
