@@ -634,10 +634,13 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
             f"notification {seq} of session {session!r} keeps no media {wanted!r}"
         )
     offset = _whole(args, "offset", len(data))
-    piece = data[offset : offset + PIECE]
+    return _piece(data[offset : offset + PIECE], offset, len(data))
+
+
+def _piece(data: bytes, offset: int, size: int) -> Message:
     return {
-        "data": base64.b64encode(piece).decode(),
-        "last": offset + len(piece) == len(data),
+        "data": base64.b64encode(data).decode(),
+        "last": offset + len(data) == size,
     }
 
 
@@ -654,6 +657,16 @@ async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
         return {"rows": await companion.read_sms(ids, limit)}
     except Unanswered as e:
         raise RequestError(str(e), e.reason) from None
+
+
+async def sms_media(connection: Connection, args: dict[str, Any]) -> Message:
+    _, companion = connection.companion()
+    part, offset = _whole(args, "part", MAX_ID), _whole(args, "offset", MAX_ID)
+    try:
+        data, size = await companion.read_part(part, offset)
+    except Unanswered as e:
+        raise RequestError(str(e), e.reason) from None
+    return _piece(data, _whole(args, "offset", size), size)
 
 
 async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message:
@@ -915,6 +928,7 @@ OPS: dict[object, Op] = {
     "notifications.act": act,
     "notifications.media": media,
     "sms.read": sms_read,
+    "sms.media": sms_media,
     "sms.subscribe": sms_subscribe,
     "sms.send": sms_send,
     "call.subscribe": call_subscribe,

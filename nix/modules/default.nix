@@ -309,8 +309,8 @@ let
         default = 16 * 1024 * 1024;
         description = ''
           The largest file in bytes that the companion reads from a
-          notification's message. A larger one is not read, and its message
-          says `too_large`. An adapter's `requires` cannot set it.
+          notification's message or from an MMS. A larger one is not read, and
+          its message says `too_large`. An adapter's `requires` cannot set it.
         '';
       };
       maxTotalBytes = mkOption {

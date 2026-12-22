@@ -67,6 +67,14 @@
         "limit": { "kind": "integer", "audit": "plain" }
       }
     },
+    "sms.media": {
+      "peers": ["sms"],
+      "turn": "none",
+      "args": {
+        "part": { "kind": "integer", "audit": "plain" },
+        "offset": { "kind": "integer", "audit": "plain" }
+      }
+    },
     "sms.subscribe": { "peers": ["sms"], "turn": "none", "args": {} },
     "sms.send": {
       "peers": ["sms"],

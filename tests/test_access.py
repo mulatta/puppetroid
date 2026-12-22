@@ -72,7 +72,7 @@ GROUPS = {
         "notifications.media",
     ),
     "act on notifications": ("notifications.reply", "notifications.act"),
-    "sms": ("sms.read", "sms.subscribe"),
+    "sms": ("sms.read", "sms.media", "sms.subscribe"),
     "act on sms": ("sms.send",),
     "calls": ("call.subscribe",),
     "act on calls": ("call.answer", "call.end"),

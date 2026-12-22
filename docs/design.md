@@ -250,7 +250,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `cliLeaseTimeout` | The longest time in seconds that the CLI may ask for with one lease, as [`puppetroid run --lease`](#run) does. The default is 600, and the most is 86400. A value below `leaseTimeout` counts as `leaseTimeout`. A lease of the CLI that asks for no time still gets `leaseTimeout`. An operator is trusted with the turn, as with `device.shell`, so the CLI may hold it longer than an adapter. An adapter that sets it in `requires` fails evaluation and parsing |
 | `serverIdle` | The seconds that the [uiautomator server](#the-uiautomator-server) keeps running after a [phone op outside a lease](#a-phone-op-outside-a-lease), so that the next such op of any party skips the start. 0, the default, stops it after each op, as for a phone whose accessibility services must stay bound, because Android unbinds them while the server runs. The most is 86400. It belongs to the device, because one server serves every party, so an adapter that sets it in `requires` fails evaluation and parsing |
-| `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
+| `media.maxFileBytes`, `media.maxTotalBytes`, `media.maxAge` | The bounds on the files that the messages of notifications carry: the largest file that is read, 16777216 bytes by default, which also bounds a part that [`sms.media`](#sms-ops) reads, the bytes that are kept in all, 67108864 by default, and the seconds that the owner keeps a file, 86400 by default and at most. A file limit above the total fails evaluation and parsing. They belong to the device, because they bound the owner's memory and the phone's storage, so an adapter that sets one in `requires` fails evaluation and parsing. See [Media of a message](#media-of-a-message) |
 | `lockOnUnplug` | `true` locks the phone when it loses USB power. The owner installs the companion, allows it as a notification listener, and makes it a device admin, which the companion uses to lock the screen. See [Locking on unplug](#locking-on-unplug). `false`, the default, removes that admin. A lock stops nobody unless the phone has a PIN, a pattern, or a password, and puppetroid does not set one |
 | `sms` | `true` lets the adapters that require it read the phone's SMS store and send SMS through the [SMS ops](#sms-ops). The owner installs the [companion](#the-companion) and grants it `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS`. `false`, the default, revokes the three whenever the companion is on the phone and the device does not declare `calls`, so a companion keeps none that the declaration does not ask for. With `calls`, Android grants the three with the dialer role, and the owner leaves them. A companion that does not request them gets the finding `NOT_RUNTIME` for each, and a missing one gets `NO_PACKAGE`. Android grants the three only to an app whose installer exempted it from their restriction, and an install through `adb install` does that, so a companion that another installer put on the phone gets `COMMAND_FAILED`. Android ends the companion's process when it revokes one, and the owner opens the link again |
 | `calls` | `true` lets the adapters that require it see, answer, and end the phone's calls through the [call ops](#call-ops). The owner installs the [companion](#the-companion) and gives it Android's default dialer role, so the phone shows no call screen and no dial pad of its own. Android grants the role's holder the SMS permissions that it requests, see [The dialer role](#the-dialer-role). `false`, the default, takes the role away from the companion whenever the companion holds it, and Android gives the role back to the phone's own dialer. A dialer role that another app holds is left alone. A companion that Android does not let hold the role gets `COMMAND_FAILED`, and a missing one gets `NO_PACKAGE` |
@@ -926,11 +926,11 @@ and does these things:
 The socket takes one JSON object per line in each direction. A request is
 `{"id", "op", "args"}`, and a response is `{"id", "ok", "result"}` or
 `{"id", "ok": false, "error"}`. An error that a caller handles by itself also
-has `reason`, a fixed code, and `puppetroid.adapter.Refused` carries it. The
-one such code is `not_connected`, of [`sms.read`](#sms-ops). A request may also carry `ref`, a string of 1
-to 128 characters that the owner does not read and copies into the request's
-[audit record](#the-audit). A caller puts there the ID of the item in its own
-store that the request concerns, such as `outbox:57`. Any other `ref` is an
+has `reason`, a fixed code, and `puppetroid.adapter.Refused` carries it.
+[`sms.read` and `sms.media`](#sms-ops) have such codes. A request may also
+carry `ref`, a string of 1 to 128 characters that the owner does not read and
+copies into the request's [audit record](#the-audit). A caller
+puts there the ID of the item in its own store that the request concerns, such as `outbox:57`. Any other `ref` is an
 error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
 [`puppetroid run`](#run) sends `run:<id>`, the id of the record that holds
@@ -1025,7 +1025,7 @@ joins.
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](#the-write-turn), because an action may open an app. See [An action in the write turn](#an-action-in-the-write-turn) |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](#media-of-a-message) |
-| `sms.read`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, follows its new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
+| `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.end` | Follows the phone's calls, answers one, and ends or declines one. They need no lease. See [Call ops](#call-ops) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter whose `requires` sets `screen` or the CLI. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
@@ -1800,6 +1800,7 @@ nothing is sent.
 | Op | Arguments | Result |
 | --- | --- | --- |
 | `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down or closes before the answer, with the `reason` `not_connected`. An error without a `reason` when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
+| `sms.media` | `part`: the `part` of an entry in a row's `media`. `offset`: the byte to start at, from 0 to the part's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the part. An error when the phone gave no bytes, see below |
 | `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row, and one for each table that has a row each time the link comes up |
 | `sms.send` | `address`, `text`. Neither is empty | `outcome`, see below |
 
@@ -1833,8 +1834,30 @@ the radio's result, as sent. The phone's own SMS app writes a message that a
 person sends on the phone to the outbox first and marks it sent afterwards. A
 reader that a later row moved past its id by then never reads it.
 
-`media` names a part, and no op reads its bytes yet. See
-[Open decisions](#open-decisions).
+`sms.media` returns the bytes of a part that `media` names, in the form of
+`notifications.media`. The phone's SMS store keeps the part, so the companion
+opens it for each piece and holds no copy, and the owner passes the piece on.
+Nothing is held between two calls. A read that a closed link ended therefore
+goes on from its `offset` on the next link. The op needs no claim, because it
+changes nothing on the phone. A refused read has one of these as its `reason`:
+
+| `reason` | What happened |
+| --- | --- |
+| `not_connected` | The link is down, or it closed before the answer |
+| `gone` | The store has no such part, or the part belongs to a row that `sms.read` leaves out, such as a draft |
+| `too_large` | The part is larger than `media.maxFileBytes`. The companion reads none of it |
+| `unreadable` | Android refused the part or the read broke. The error names the class of the exception, such as `SecurityException` without `READ_SMS` |
+| `lost` | The bytes did not arrive whole |
+
+An error without a `reason` means that the companion did not answer within 30
+seconds.
+
+Android lets the companion read a part, though it is not the default SMS app.
+The provider of the SMS store asks for `READ_SMS` alone to open one. It gives
+an app that is not the default one a view of the rows without drafts, but it
+opens the part of any row, so the companion checks the row by itself. Both are
+read from the source of Android 14. In the VM the companion read a part whole
+while another app was the default SMS app.
 
 `sms.subscribe` sends an event when the newest row of a table changes:
 
@@ -1864,11 +1887,12 @@ The owner never repeats a send. An adapter must not repeat one whose outcome is
 `unknown`, or a person may get the same text twice. Sending MMS is not part of
 the ops.
 
-`puppetroid.adapter.sms` wraps the three ops for an adapter in Python. `read`
+`puppetroid.adapter.sms` wraps the four ops for an adapter in Python. `read`
 returns a `Batch` of typed `Row`s with the `Cursor` past them, the pair of ids
-to store with the rows. `follow` subscribes, reads from a cursor, and reads
-again after each `row` event, so it yields every row once in the order of the
-reads. A read that is refused with `not_connected` waits for the `row` event
+to store with the rows. `media` reads every piece of a part and returns its
+bytes. `follow` subscribes, reads from a cursor, and reads again
+after each `row` event, so it yields every row once in the order of the reads.
+A read that is refused with `not_connected` waits for the `row` event
 of the next link and starts from the same cursor, and any other refusal is
 raised. `next_rows` is one such step, for an adapter that keeps the cursor in
 its own store. Both take the events of the connection, so it subscribes to
@@ -3671,7 +3695,6 @@ place that says where commands go.
 | What an adapter may touch | Every adapter whose `requires` sets `screen` can act on the whole screen of its device. Limiting an adapter to the packages in its `requires` needs the owner to check each selector's package. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
-| The bytes of an MMS part | A row names each media part of an MMS, and no op reads it. The store keeps the part, so an op can read it when it is asked, a piece at a time like `notifications.media`, with no copy held ahead. No adapter needs the pictures of an MMS yet. Not decided |
 | Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |
 | Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |
 | One file in several notifications | An app that lists every unread message posts the same picture again with each new message, and each copy counts toward `media.maxTotalBytes` until its notification is acknowledged. Keeping one copy per URI needs a count of the notifications that name it. Add it if adapters lose files to the total |

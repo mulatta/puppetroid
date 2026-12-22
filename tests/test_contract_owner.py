@@ -118,6 +118,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "notifications.act": [{"session": "s1", "key": key(MSG, 1), "action": 0}],
     "notifications.media": [{"session": "s1", "seq": 1, "media": "m1", "offset": 0}],
     "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
+    "sms.media": [{"part": 11, "offset": 0}],
     "sms.subscribe": [{}],
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
     "call.subscribe": [{}],
@@ -340,6 +341,9 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             match asked["type"]:
                 case "read":
                     phone.send(type="rows", id=asked["id"], rows=[])
+                case "part":
+                    phone.stream(asked["id"], PICTURE)
+                    phone.send(type="part", id=asked["id"], size=len(PICTURE))
                 case "reply" | "act" | "answer" | "end":
                     phone.send(type="result", id=asked["id"], outcome="executed")
                 case "send":
