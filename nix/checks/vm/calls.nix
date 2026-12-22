@@ -195,7 +195,17 @@ testers.runNixOSTest {
         said(name, 0)
 
     def said(name, count):
-        machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {3 + count} ]", timeout=90)
+        try:
+            machine.wait_until_succeeds(f"[ $(wc -l < /run/{name}.jsonl) -ge {3 + count} ]", timeout=90)
+        except Exception:
+            for command in (
+                f"cat /run/{name}.jsonl",
+                f"{owned} shell dumpsys telephony.registry | grep -m1 -o 'mCallState=[0-9]'",
+                f"{owned} shell dumpsys activity processes | grep -A30 ':puppetroid.companion/' | grep -m2 -E 'setProcState|isFrozen'",
+                f"{owned} logcat -d -v time -b all | grep -E 'Telecom|CallTracker|puppetroid' | tail -300",
+            ):
+                print(f"{command}:\n{machine.execute(command)[1]}")
+            raise
         lines = machine.succeed(f"cat /run/{name}.jsonl").splitlines()
         return [json.loads(line) for line in lines][3:]
 
