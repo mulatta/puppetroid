@@ -63,7 +63,7 @@ from .reconcile import (
     reconcile_run,
     snapshot,
 )
-from .socket import listen
+from .socket import Untrusted, listen
 from .turn import (
     RECONCILE,
     TIMED_OUT,
@@ -524,9 +524,11 @@ class Owner:
         connection = turn.connection
         try:
             if writes:
-                closed = await self._close_popups(name, server)
+                closed, answered = await self._close_popups(name, server)
                 version = turn.version
                 if closed is not None and seen:
+                    if not answered:
+                        raise Stale(version, closed.name)
                     try:
                         screen = (
                             None if look is None else await self._write(look, server)
@@ -535,6 +537,8 @@ class Owner:
                         raise Stale(version, closed.name) from e
                     turn.server_started(connection)
                     raise Stale(version, closed.name, screen)
+                if not answered:
+                    raise Untrusted(Unknown())
                 turn.version += 1
             version = turn.version
             result = await self._write(work, server)
@@ -545,10 +549,12 @@ class Owner:
             turn.server_started(connection)
         return result, version
 
-    async def _close_popups(self, name: str, server: Uiautomator) -> Popup | None:
+    async def _close_popups(
+        self, name: str, server: Uiautomator
+    ) -> tuple[Popup | None, bool]:
         turn = self.turns[name]
         left = list(self.popups.get(name, ()))
-        closed = None
+        closed, answered = None, True
         while left:
             popup = await self._write(shown, server.call, left)
             if popup is None:
@@ -561,10 +567,10 @@ class Owner:
             self.audit.record(
                 PopupRecord(name, popup.app, popup.name, _result(outcome), ms)
             )
-            closed = popup
+            closed, answered = popup, not isinstance(outcome, Unknown)
             if not isinstance(outcome, Done):
                 break
-        return closed
+        return closed, answered
 
     async def alone[T](
         self,

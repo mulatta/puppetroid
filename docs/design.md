@@ -1384,7 +1384,7 @@ A write has one of three outcomes, the same three as a reply:
 | --- | --- |
 | `done` | The phone took the action. It does not say that the app did what the adapter wanted |
 | `failed` | The action did not run. `reason` says why |
-| `unknown` | The request for the write left and no answer came in time, or the phone left before one came. The action may still run on the phone |
+| `unknown` | The request for the write, or for the tap on a [known popup](#known-popups) before it, left and no answer came in time, or the phone left before one came. The action may still run on the phone |
 
 | Reason | Meaning |
 | --- | --- |
@@ -1563,6 +1563,14 @@ and reads in the same turn after the popup closed, as after a write, and the
 `stale` holds that `screen` at its `version`, so the caller acts on it
 without another read. When that read gets no answer, the `stale` comes
 without `screen`.
+
+A tap on the popup that gets no answer may still run on the phone, so the
+owner treats it like any write without an answer: it sends the server
+nothing more, and stops it before the next write or read of the device.
+The caller's write does not run. In a lease its outcome is `unknown`, since
+a write left for the phone and may still run there, so the holder reads the
+screen before it tries again. With `seen` the answer is the same `stale`
+with the rule's name in `popup`, and without `screen` even with `then`.
 
 A device without rules asks the phone nothing more. Reads close nothing,
 and a person who uses the phone is never in a lease, so a rule acts only

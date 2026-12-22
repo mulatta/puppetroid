@@ -7,6 +7,7 @@ from test_seen import DECLARED, ROW, TAP, Seen
 
 from puppetroid.config import Config, ConfigError, parse_config
 from puppetroid.phone import Popup, Step
+from puppetroid.uiautomator import Unanswered
 
 NOTICE_TEXT = "새 소식이 있습니다"
 NOTICE = hierarchy(
@@ -68,8 +69,8 @@ class Declared(unittest.TestCase):
             parse({}, {"popups": {"com.example.shop": {"notice": RULE}}})
 
 
-def declare(test: Seen, popups: dict[str, Any]) -> None:
-    devices = {"phone": {"popups": popups}}
+def declare(test: Seen, popups: dict[str, Any], **device: Any) -> None:
+    devices = {"phone": {"popups": popups, **device}}
     test.config.write_text(json.dumps(DECLARED | {"devices": devices}))
     test.assertTrue(test.owner.load(), test.owner.config_error)
 
@@ -159,6 +160,51 @@ class Known(Seen):
         )
         self.assertEqual(tapped["outcome"], "done")
         self.assertEqual(self.clicks(), [CLOSE, WRITE])
+
+    def unanswered(self) -> None:
+        self.phone.answers["waitForWindowUpdate"] = False
+        call = self.phone.call
+
+        def closing(method: str, params: list[Any], timeout: float) -> Any:
+            answer = call(method, params, timeout)
+            if (method, params) == CLOSE:
+                raise Unanswered("click got no answer")
+            return answer
+
+        self.phone.call = closing
+
+    async def test_a_popup_tap_without_an_answer_makes_a_write_in_a_lease_unknown(
+        self,
+    ):
+        self.unanswered()
+        holder = await self.leased()
+        self.assertEqual(
+            await holder.call("input.tap", **TAP, then="read"), {"outcome": "unknown"}
+        )
+        self.assertEqual(self.clicks(), [CLOSE])
+        self.assertEqual(self.closed(), [("phone", PACKAGE, "notice", "unknown")])
+        self.phone.log.clear()
+        self.assertEqual(await holder.call("input.tap", **TAP), {"outcome": "done"})
+        self.assertEqual(self.phone.log[:2], ["stop", "start"])
+        self.assertEqual(self.clicks(), [CLOSE, WRITE])
+
+    async def test_a_popup_tap_without_an_answer_makes_a_write_with_seen_stale(self):
+        declare(self, {PACKAGE: {"notice": RULE}}, serverIdle=10)
+        self.unanswered()
+        agent = await self.agent()
+        seen = await self.version(agent)
+        self.assertEqual(
+            await agent.call("input.tap", **TAP, seen=seen, then="read"),
+            {
+                "outcome": "failed",
+                "reason": "stale",
+                "version": seen + 1,
+                "popup": "notice",
+            },
+        )
+        await self.owner.settle()
+        self.assertEqual(self.clicks(), [CLOSE])
+        self.assertEqual(self.phone.log[-2:], ["click", "stop"])
 
     async def test_a_read_closes_nothing(self):
         holder = await self.leased()
