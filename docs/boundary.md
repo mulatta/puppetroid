@@ -68,6 +68,12 @@ treats it. An item is added here when it is found.
   their own connections for push delivery, remote configuration, remote lock
   and erase, and system updates. A declared setting can ask for no update
   download. It cannot remove the services.
+- **Another computer that the phone trusts.** A computer whose key the phone
+  authorized once can use adb over USB, and over Wi-Fi while wireless debugging
+  is on. Nothing that it does reaches the owner or the audit. Declare
+  `settings.global.adb_wifi_enabled = "0"`, so reconcile reverts and reports
+  wireless debugging. Revoke the USB debugging authorizations on the phone by
+  hand once, and accept only the host's key again.
 - **App updates.** An app store may replace an app with a newer version. The
   declared version is a floor, not a pin.
 - **Other radios.** Bluetooth, NFC, and Wi-Fi Direct stay available to the

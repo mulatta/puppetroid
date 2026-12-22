@@ -55,10 +55,13 @@ puppetroid does these things:
   and return the screen to its idle state after each lease.
 - Pass the notifications of chosen apps to adapters, with the files that their
   messages carry, and run a notification's reply action for them.
-- Hand a file to an app through a share to one of its conversations.
 - Lock a phone when it loses USB power, if its declaration asks for that.
-- Hand a phone over to an operator and back, and let the operator see and
-  control its screen from another machine during the handoff.
+- Let an operator and an agent drive the screen, each through the same ops as
+  an adapter.
+
+Two more are designed and [not built yet](#not-built-yet): handing a file to an
+app through a share, and handing a phone over to an operator who sees and
+controls its screen from another machine.
 
 puppetroid does not do these things:
 
@@ -66,8 +69,8 @@ puppetroid does not do these things:
   repositories. This repository holds [the contract](#the-contract) that they
   build on, a test adapter and a test app for its own checks, and the SMS
   adapter `puppetroid-sms`, which needs no app code.
-- Serve consumers. An adapter opens whatever API its consumers need. An MCP
-  server and a script runner are adapters of that kind.
+- Serve consumers. An adapter opens whatever API its consumers need. The MCP
+  adapter for the screen is one of that kind, and it ships in this repository.
 - Decide which operations to run in which order, such as exploring a phone
   with an LLM. Adapters and consumers decide. phone-harness covers
   exploration.
@@ -76,7 +79,7 @@ puppetroid does not do these things:
 
 ## The contract
 
-An adapter depends on four things. Together they are the contract, and they
+An adapter depends on these things. Together they are the contract, and they
 are all that an adapter repository needs from this one.
 
 | Part | Defined in |
@@ -98,7 +101,8 @@ The flake packages the contract:
 | --- | --- |
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
-| `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with `requires.sms` |
+| `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
+| `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
@@ -594,7 +598,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | App op default | `cmd appops get --user 0 9999 <OP>`, only when one scope has a line and the other has none | `No operations.` and `Default mode: <mode>`. UID 9999 is Android's nobody UID, which no app runs as, so it holds no app op |
 | Settings | `settings list <ns>` | `<key>=<value>`, one per line. Split at the first `=` only |
 | Input method | `settings get secure default_input_method` | One component name, or `null` |
-| Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source, not yet on a phone: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
+| Notification listeners | `settings get secure enabled_notification_listeners` | Full component names such as `puppetroid.companion/puppetroid.companion.Listener`, joined by `:`, or `null`. Read from the Android 14 source and checked on the emulator: `NotificationManagerService` keeps the approved listeners in its own policy file and copies them to this setting 250 ms after a change, so puppetroid waits 0.5 s after `cmd notification allow_listener` before it reads again |
 | Wi-Fi | `cmd wifi list-suggestions` | A header line, then one line per network that adb suggested: the SSID, spaces, and the security types such as `wpa2-psk/wpa3-sae^`. The SSID is everything before the last run of spaces, so an SSID may hold spaces. With none, `No suggestions on this device` |
 | Device admins | `dumpsys device_policy` | Under `Enabled Device Admins (User 0, provisioningState: <n>):`, one line `<component>:` for each active admin, such as `puppetroid.companion/.Admin`, followed by that admin's lines, which are indented deeper. A blank line ends the list. An admin that is being removed stays in the list until it has received `DEVICE_ADMIN_DISABLED`. Checked on the Android 14 emulator, not yet on a phone |
 | Dialer role | `cmd role get-role-holders --user 0 android.app.role.DIALER`, when the device declares `calls` or the companion is on the phone | The packages that hold the role, joined by `;`, or an empty line. Read from `RoleShellCommand` of Android 14 and checked on the emulator, not yet on a phone |
@@ -993,6 +997,13 @@ gate refuses such an op to an adapter that lacks the claim, with
 reads the claims at each request, so after a reload that moves a claim the
 next op meets the new claims. The CLI is not subject to claims.
 
+The screen is a capability and not a claim. A claim keeps two adapters from
+acting on one inbound channel, so that one message does not get two answers. The
+screen has no inbound channel, and [the write turn](#the-write-turn) orders its
+writes, so several adapters may share it. A claim changes nothing on the phone,
+and its rule is the opposite of the merge of `requires`, so it is an option of
+its own.
+
 For a notification the package is the one that the companion posted with
 the request's `key` in its `session`. The owner keeps that package for the
 500 keys that the companion posted last, for the session of the link that is
@@ -1039,7 +1050,7 @@ joins.
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants`. See [The write turn](#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
-| `screen.capture` | Planned in R4 of [the control plan](control-plan.md). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
+| `screen.capture` | Planned in [the control plan](control-plan.md#tasks). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops), [A phone op outside a lease](#a-phone-op-outside-a-lease), and [The screen of a macro](#the-screen-of-a-macro) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
@@ -1197,14 +1208,12 @@ command.
   the owner stops the server first, as a reconcile run does. A command that
   waits gives up its place when its CLI disconnects, and gets an error when
   the owner stops.
-- Until R1 of [the control plan](control-plan.md) the command took no turn.
-  A command can write anything, and the write turn model found two writers
-  on one device that way: a shell beside a lease's tap, beside a reconcile
-  run, and beside the return to `idleScreen`. The module `as_today` of
-  `spec/write_turn_test.qnt` keeps those traces. A shell now waits up to a
-  lease's timeout, which an operator who repairs a phone can afford, and an
-  adapter's tap no longer meets a `settings put` or an `input` of the
-  operator halfway.
+- The command takes the turn because it can write anything. Without the turn,
+  the write turn model finds two writers on one device: a shell beside a
+  lease's tap, beside a reconcile run, and beside the return to `idleScreen`.
+  The module `as_today` of `spec/write_turn_test.qnt` keeps those traces. A
+  shell waits up to a lease's timeout, which an operator who repairs a phone
+  can afford.
 - Output that is not UTF-8 is an error, and output longer than a response
   line is an error too. `dumpsys` without a service name is that long.
 - Without `device`, the owner runs the command on its only device, and
@@ -1233,8 +1242,8 @@ command.
   journal keep `argv` and `stdin` in clear, and the journal's copy leaves
   the host. A screen unlock that needs a password is planned as a path of
   its own, which reads the password on standard input and records only its
-  keyed hash. See the [Open](control-plan.md#open) list of the control
-  plan. Until it lands, a person unlocks the phone by hand.
+  keyed hash. See the tasks of [the control plan](control-plan.md#tasks).
+  Until it lands, a person unlocks the phone by hand.
 
 ### A lease of the CLI
 
@@ -1387,12 +1396,11 @@ next op starts the server anew, as after `unknown`. A `screen` too large for
 the response is left out with `unread` `too_large`, see above. `rest`
 without `then` is an error.
 
-The wait ends with a quiet second, so five seconds fit a screen that draws
-for about four. A web view on a real phone showed all but two of its nodes
-4.4 seconds after a tap, see [the control plan](control-plan.md). A screen
-that never comes to rest, such as a map that animates, holds the turn up to
-five seconds longer for each write, and a caller that knows it gives a
-shorter `rest`.
+The wait ends with a quiet second, so five seconds fit a screen that draws for
+about four. A web view on a real phone showed all but two of its nodes 4.4
+seconds after a tap. A screen that never comes to rest, such as a map that
+animates, holds the turn up to five seconds longer for each write, and a caller
+that knows it gives a shorter `rest`.
 
 The `url` of `app.start` needs a scheme, and the owner refuses one with a
 space or a control character, or of the schemes `file`, `content`,
@@ -1650,10 +1658,9 @@ The owner cannot stop the companion as it stops the server. The companion
 runs an action as soon as it reads the request, so only a link that breaks at
 that moment leaves one behind.
 
-Until these rules the action took no turn, so a chat adapter's action would
-not wait behind an agent's lease. An agent's read could then return the nodes
-from before the action with the count from after it, and a write with `seen`
-passed while the action ran.
+Without the turn, an agent's read could return the nodes from before the action
+with the count from after it, and a write with `seen` would pass while the action
+runs. That is why a chat adapter's action waits even behind an agent's lease.
 
 `notifications.reply` still takes no turn, because a reply action is meant to
 work without the app's screen. An app whose reply action opens a screen
@@ -1787,8 +1794,19 @@ These gaps remain between the check and the phone:
 - The server keeps the text of the last toast and not its app. A toast that
   another app showed during the lease is read like one of the grant's app.
 
-[The plan](access-plan.md#what-a-grant-does-not-stop) lists what a grant does
-not stop at all.
+A grant does not stop these at all:
+
+- **The wrong row.** Two rows of a chat list have the same `res_id`, and the
+  owner cannot tell whether a tap picks the right chat. The adapter checks that
+  before it sends.
+- **A button that shares its `res_id` with another.** Before an ID enters the
+  adapter's file, a person looks at where the app uses it.
+- **What a swipe does.** A swipe may start on any node of the app, and an app
+  can answer, archive or confirm on a swipe.
+- **A line break in a text.** An app may send when its field gets one, as it
+  does on `enter`.
+- **What the app shows.** Within its app, the adapter reads every screen that
+  it can reach.
 
 The gate compares the grant that the lease holds with the one in the config at
 each request. After a reload that changed or removed the grant, each op of the
@@ -2108,8 +2126,8 @@ off, a text of 200 Korean characters left in parts and came back `executed`, and
 its row reached the store as sent. With invented carrier values and a test
 server as the MMSC, texts on both sides of each threshold left as the rule says,
 and Android's own parser read the MMS back as one sent message with the whole
-text. No MMS was sent to a real MMSC yet, and a vendor's `MmsService` may give
-other codes or keep no row.
+text. On one real phone, a long text left as one MMS. Only that phone was
+tried, and another vendor's `MmsService` may give other codes or keep no row.
 
 An SMS in airplane mode, and one while the emulator's modem reported no voice
 and data registration, both came back `generic_failure`
@@ -2873,9 +2891,8 @@ for every order of events:
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
 scheduled ones and those `device.reconcile` asks for, adapters' leases and
 their ops, `device.shell`, `notifications.act`, a handoff, an operator who
-holds a lease as an adapter does, which R2 of [the control
-plan](control-plan.md) adds, and an agent that reads outside a lease and
-writes with `seen`, which R4 adds, and the warm server that R6 adds. A write
+holds a lease as an adapter does, an agent that reads outside a lease and
+writes with `seen`, and the warm server. A write
 of a lease or with `seen` may first tap a [known popup](#known-popups). An
 action in the adapter's own lease is one of its ops there.
 
@@ -3448,8 +3465,10 @@ changing:` and the lines of `nodes`. A write that failed shows its reason and th
 whole screen. The tools have no way to turn the read off. An agent reads
 after each write anyway, and the read inside the write saves it a tool
 call, a model turn and a start of the server. Its price is the quiet second
-at the end of each write, on a screen at rest too; see R4 of
-[the control plan](control-plan.md) for the time of an agent's step.
+at the end of each write, on a screen at rest too. In the `mcp` check, a `click`
+that shows the screen after it took 2.3 s at the median. The three calls `click`,
+`wait_idle` and `nodes` took 3.5 to 3.7 s, and `click` and `nodes` without the
+wait 1.8 to 1.9 s. With `serverIdle` at 10, a `click` took 1.4 s.
 
 Every answer that shows a screen names it with five letters: `nodes` opens
 with `Screen gvkqt:`, and a write answers `done. Screen mzhwp after it, at
@@ -3577,14 +3596,14 @@ order, and from their `parent`:
 - A name longer than 80 characters is cut to 79 and `…`.
 - The states are `checked`, `selected` and `disabled`.
 
-A screen whose lines take more than 3000 characters keeps the lines of its
-first 2400 characters and of its last 600, as browser-use cuts a page at
-3000 characters, and between them a line that says how many lines it left
-out and to read them with `nodes` `within` a node that holds them. A read
-within a node has the same budget. On the three real screens of R6 in
-[the control plan](control-plan.md) the largest took 963 characters in 50
-lines, so a screen of a native app fits with room; a long web page or a
-dense list is cut.
+A screen whose lines take more than 3000 characters keeps the lines of its first
+2400 characters and of its last 600, as browser-use cuts a page at 3000
+characters, and between them a line that says how many lines it left out and to
+read them with `nodes` `within` a node that holds them. A read within a node has
+the same budget. Three screens of a real phone were rendered: a map app's
+booking page, a saved list in it, and a shopping app's home. The largest took
+963 characters in 50 lines, so a screen of a native app fits with room; a long
+web page or a dense list is cut.
 
 While a dialog is up, a read shows the dialog alone, as agent-browser shows
 only the topmost modal. This takes no call of its own. The server's
@@ -3643,7 +3662,7 @@ screen the agent read, while the owner counts on the screen at the write; a
 node that an app adds between them moves no version, shifts the count onto
 another node, and leaves no second match for the owner to refuse. For the
 same reason a read within a selector that has `instance` gives no refs. On
-the three real screens of R6, 62 of the 71 nodes that act have a ref: 29 by
+those three real screens, 62 of the 71 nodes that act have a ref: 29 by
 their own identity and 33 by a text inside them. Of the other 9, 4 are a
 second node of the same text and 5 are a row with no text inside it.
 
@@ -3680,12 +3699,11 @@ Screen mzhwp after it, at rest:
 text "장보기"
 ```
 
-On three screens of the emulator, R4's lines of each node's class and
-fields took 84 to 86 percent fewer tokens than `screen.read`, see R4 of
-[the control plan](control-plan.md). On the two screens of the unit tests,
-these lines take 31 and 44 percent of the characters of R4's, and on
-three screens of a real phone 21, 25 and 11 percent, 17 percent together,
-with 0 of 99 visible names lost. The role and the ref of each node that
+A simpler form, with a line for each node's class and fields, took 84 to 86
+percent fewer tokens than `screen.read` on three screens of the emulator. The
+lines above take 31 and 44 percent of its characters on the two screens of the
+unit tests, and 21, 25 and 11 percent on the three real screens, 17 percent
+together, with 0 of 99 visible names lost. The role and the ref of each node that
 acts now weigh as much as the names.
 
 The transport is MCP's Streamable HTTP, with one JSON answer per POST to
@@ -3943,8 +3961,8 @@ EOF
   `click` waits up to 20 seconds for its node, which would be two ops. A
   script calls `wait` before a tap on a screen that still loads.
 - There is no `d.shell`. A function that would need a shell command is an
-  op that the owner lacks, and R3 of [the control plan](control-plan.md)
-  lists those.
+  op that the owner lacks, and
+  [the control plan](control-plan.md#ops-that-scripts-miss) lists those.
 
 | Function | Op | Result |
 | --- | --- | --- |
@@ -4077,25 +4095,18 @@ place that says where commands go.
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
-## Build order
+## Not built yet
 
-| Step | Content | Done when |
-| --- | --- | --- |
-| 1 | The serial variables, the `settings` device option, the types, the `settings` resource, and the CLI in direct mode | On a real phone, `plan --direct` exits 0 after a second `apply --direct`, and `plan --direct` reports a setting that someone changed on the phone |
-| 2 | The app, input method, permission, and app op resources | Each resource passes the same check as step 1. The permission parser passes a test with a `Hidden system packages:` block |
-| Before 3 | A Quint model of the write turn: reconcile, two adapters, an operator, owner restarts, unplugged phones, and timeouts, over two devices | Simulation finds no trace with two writers on one device, and TLC finds that every state other than `idle` reaches `idle` under the fairness of [The write turn](#the-write-turn) |
-| 3 | `puppetroid serve` with its adb child, `track-devices`, the reconcile schedule, `status.json` without revert counts, and the Nix module. The flake check `serve` runs it in a NixOS VM against an emulator | A setting that someone changed on the phone returns to the declared value at the next scheduled run, and a reconnected phone is reconciled at once |
-| Panel | The `panel` device option, the scrcpy server jar in the package, and the panel check every 10 seconds | In the VM, the emulator's panel turns off, and after the power key sleeps and wakes the emulator, the panel turns off again within seconds |
-| Do Not Disturb | The `dnd` device option and resource | In the VM, a run sets the emulator to `none`. After a `set_dnd off` on the phone, the first scheduled run returns it to `none` and ends with no findings. In `none`, `dumpsys notification` shows `mIntercept=true` on the record of the shell notification that reaches the test adapter and on the record of the test app's notification that the adapter replies to, and the reply reaches the test app |
-| After 3 | Revert counts and `REVERTED` in `status.json` | An item that a test changes on the phone after each run reaches `REVERTED` at the limit |
-| 4a | The socket, `hello`, adapter registration, `device.wait_ready`, `health.report`, the companion, and the notification ops. [The contract plan](contract-plan.md) splits this step into changes | A test adapter gets a Korean notification from a test app and replies to it |
-| 4b | Leases and `idleScreen`. The flake check `lease` runs them in a NixOS VM against an emulator, with a test op that only the check adds | A test adapter makes an app install through `requires`, gets `device.wait_ready` only after reconcile, and cannot write while reconcile does. An owner that is killed during a swipe, and a lease that times out during one, leave no server and no touch on the phone |
-| 5 | Not built: `device.info`, `screen.capture`, handoff, the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
-| 6 | [The phone ops](#phone-ops) on the socket. [The contract plan](contract-plan.md) lists the changes | In the VM, a test adapter starts the test app, types Korean text into it with `input.text`, taps a button by its resource ID, and `screen.wait` returns when the app shows the text. An ambiguous selector taps nothing |
-| 7 | The adapter's `user`, the check of the peer against it, the protocol version in `hello`, and the package `puppetroid-adapter` | A test adapter outside this source tree runs as its own user, imports the package, and passes the checks of 4a and 6. It cannot open the adb server's socket, and a `hello` under another adapter's name is refused |
-| 8 | The planned fields of `posted`, the `removed` event, and `notifications.act` | A test adapter tells two messages with the same text apart by their IDs, runs an action without a text, and gets `removed` when the test app cancels its notification |
-| 8b | [The media of a message](#media-of-a-message), the `piece` and `limits` messages of the link, and `notifications.media` | A test adapter reads the same bytes that the test app's provider serves, after the test app removed the notification, and 1 MiB arrives within 5 seconds |
-| 9 | [Files and shares](#files-and-shares), with the `piece` message of step 8b in the other direction | A test adapter puts a file of 1 MiB, shares it to a conversation of the test app, and the app shows the same bytes |
+These parts are designed above, and no code of them exists:
+
+| Part | Done when |
+| --- | --- |
+| `device.info` | An adapter reads the battery and the state of the screen without a lease |
+| `screen.capture` | See the tasks of [the control plan](control-plan.md#tasks) |
+| [Handoff](#handoff), the relay socket, and `puppetroid view` | From another machine, an operator takes a handoff from a test adapter, sees and controls the screen, and returns it. The adapter waits during the handoff and continues after it, and reconcile runs once after the return |
+| [Files and shares](#files-and-shares) | A test adapter puts a file of 1 MiB within 10 seconds and shares it to a conversation of the test app, and the app shows the same bytes. A share without a lease and a piece after `last` are refused, and the file is gone after the lease |
+
+[The roadmap](roadmap.md) says what comes next.
 
 ## Open decisions
 
@@ -4105,7 +4116,10 @@ place that says where commands go.
 | What an adapter may touch | An adapter with [`grants`](#the-screen-of-a-macro) acts in one app, on the IDs that its file lists. Every adapter whose `requires` sets `screen`, such as the MCP adapter, and the CLI can act on the whole screen of its device. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
-| Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. Not decided |
+| Media that a notification does not carry | A message with several pictures and a video came without a URI, so [the media of a message](#media-of-a-message) has nothing to read for them. Getting them needs the screen, inside a lease, or a share out of the app. An adapter can tell its client that such a file came, with `not_carried`. Whether to fetch them waits for [KakaoTalk's screen](roadmap.md#kakaotalks-screen) |
+| Runs while the audit file fails | The periodic reconcile run and the return to `idleScreen` still write to the phone then, because the owner refuses only requests. Whether they wait too is not decided |
+| Finding a reply by its chat | The record of `notifications.reply` holds the notification's `key` and the text, so `audit find` with a chat ID finds nothing. A field that the owner records as a keyed hash would close that. Not decided |
+| Handing a claim over at run time | A claim moves only with the config, through a deploy or a reload. Whether a second adapter takes over when the claimant is down is not decided |
 | Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |
 | One file in several notifications | An app that lists every unread message posts the same picture again with each new message, and each copy counts toward `media.maxTotalBytes` until its notification is acknowledged. Keeping one copy per URI needs a count of the notifications that name it. Add it if adapters lose files to the total |
 | A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
@@ -4121,7 +4135,6 @@ place that says where commands go.
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |
-| A test bench that may write | nix-android tests every write on an AOSP emulator before a real phone. puppetroid tests on one real phone so far |
 | A changed Wi-Fi passphrase | adb cannot read it back. Applying every declared network on a start, a connect, or a reload would pick up a new passphrase without storing anything. Not decided |
 | Resources that nix-android has and puppetroid lacks | Battery optimization exemptions, default roles, and suspension. Add each when an adapter needs it |
 | `status` over `owner.sock` | Deferred. `device.plan` reads the drift now, and `status.json` holds the last run's findings for a reader with access to the owner's state directory. Add the op when an operator needs the last run without reading the phone |

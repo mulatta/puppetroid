@@ -37,9 +37,9 @@ K4b and what follows are not built. The Bluetooth stack is not chosen. The
 prototype of K3 is thrown away, and the stack of the product is decided from
 its results in K4b.
 
-This plan follows [audit-plan.md](audit-plan.md), so the first call an agent
-answers is already audited. The agent is an adapter of the kind that R4 of
-[control-plan.md](control-plan.md) describes. It has its own user and its own
+[The audit](design.md#the-audit) records every op, so the first call an agent
+answers is already audited. The agent is an adapter like
+[the MCP adapter](design.md#the-mcp-adapter). It has its own user and its own
 `requires`, and it holds no lease while a model thinks.
 
 ## Decisions
@@ -90,7 +90,7 @@ The plan adds these, and the operator has not confirmed them.
 - **A call has one holder.** The adapter whose `call.answer` ran holds the
   call. Only the holder gets its audio. One adapter of a device may require
   `calls`, and Nix evaluation fails on a second. K1 did not build that
-  check. [claim-plan.md](claim-plan.md) replaces it: several adapters may
+  check. [A claim](design.md#the-socket) replaces it: several adapters may
   require `calls`, and the owner's gate refuses `call.answer` and `call.end`
   to every adapter but the one that claims `calls`. Nix evaluation fails
   when two adapters of one device claim it, so a device has one claimant.
