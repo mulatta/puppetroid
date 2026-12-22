@@ -804,7 +804,7 @@ def main() -> None:
     print("the carrier's values say which text leaves as an MMS")
     mmsc = Mmsc()
     apart = {"enableMultipartSMS": False, "smsToMmsTextThreshold": -1}
-    for values, text, is_mms in (
+    texts_by_values = (
         ({"enabledMMS": True, "smsToMmsTextLengthThreshold": 80}, "a" * 80, False),
         ({}, "a" * 81, True),
         ({}, "가" * 40, False),
@@ -823,11 +823,15 @@ def main() -> None:
         (apart, "가" * 70, False),
         ({}, "가" * 71, True),
         ({"sendMultipartSmsAsSeparateMessages": True}, "가" * 71, False),
-    ):
+    )
+    # Android takes back its right to read an MMS after it gave the result, so an
+    # id that is used again at once can lose the right for the next MMS.
+    for number, (values, text, is_mms) in enumerate(texts_by_values):
+        id = f"m1-{number}"
         carrier(**values)
         before = len(mmsc.got)
-        sent = peer.ask("m1", type="send", address=SENDER, text=text)
-        assert sent == {"type": "sent", "id": "m1", "outcome": "executed"}, sent
+        sent = peer.ask(id, type="send", address=SENDER, text=text)
+        assert sent == {"type": "sent", "id": id, "outcome": "executed"}, sent
         assert len(mmsc.got) - before == is_mms, (values, len(text), is_mms)
     carrier(
         enableMultipartSMS=True,
@@ -841,10 +845,11 @@ def main() -> None:
         r["table"]: r["id"] for r in peer.rows("m2", EVERYTHING)
     }
     texts = ("첫 줄\n둘째 줄 👍 " + LONG_TEXT, "나" * 30000)
-    for text in texts:
+    for number, text in enumerate(texts):
+        id = f"m3-{number}"
         before = len(mmsc.got)
-        sent = peer.ask("m3", type="send", address="+1 555-0100", text=text)
-        assert sent == {"type": "sent", "id": "m3", "outcome": "executed"}, sent
+        sent = peer.ask(id, type="send", address="+1 555-0100", text=text)
+        assert sent == {"type": "sent", "id": id, "outcome": "executed"}, sent
         assert len(mmsc.got) == before + 1, len(mmsc.got)
     rows = peer.rows("m4", held)
     assert [
@@ -878,8 +883,10 @@ def main() -> None:
     print("an MMS whose end Android cannot tell is unknown")
     for status, answer, requests in ((200, b"", 1), (503, MMS_ACCEPTED, 3)):
         mmsc.status, mmsc.answer, before = status, answer, len(mmsc.got)
-        sent = peer.ask("m7", type="send", address=SENDER, text=LONG_TEXT)
-        assert sent == {"type": "sent", "id": "m7", "outcome": "unknown"}, sent
+        sent = peer.ask(f"m7-{status}", type="send", address=SENDER, text=LONG_TEXT)
+        assert sent == {"type": "sent", "id": f"m7-{status}", "outcome": "unknown"}, (
+            sent
+        )
         assert len(mmsc.got) == before + requests, len(mmsc.got) - before
         assert len(set(mmsc.got[before:])) == 1, "Android repeated another MMS"
     mmsc.status, mmsc.answer = 200, MMS_ACCEPTED
