@@ -611,7 +611,17 @@ class Companion:
             call.audio.release()
             self._begin_audio(id, call)
 
-    def open_audio(self, adapter: str, id: str) -> Talk | Outcome:
+    def check_audio(self) -> None:
+        for id, call in self.calls.items():
+            if not call.audio.check():
+                self.log(
+                    f"{self.name}: closed the audio connection of call {id}: "
+                    "its adapter may no longer have it"
+                )
+
+    def open_audio(
+        self, adapter: str, id: str, allowed: Callable[[], bool]
+    ) -> Talk | Outcome:
         if self.line is None:
             return NO_AUDIO_LINK
         call = self.calls.get(id)
@@ -619,7 +629,7 @@ class Companion:
             return UNKNOWN_CALL
         if call.holder != adapter:
             return NOT_HOLDER
-        match self.line.open(call.audio):
+        match self.line.open(call.audio, allowed):
             case "busy":
                 return BUSY
             case "no_audio_link":

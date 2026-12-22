@@ -90,6 +90,15 @@ class CallAudio:
     carried: int | None = None
     lost: Cause | None = None
 
+    def check(self) -> bool:
+        talk = self.talk
+        if talk is None or talk.allowed():
+            return True
+        talk.close()
+        if talk.end is not None:
+            talk.end.close()
+        return False
+
     def release(self) -> None:
         talk, self.talk = self.talk, None
         if talk is not None and talk.end is not None:
@@ -104,6 +113,7 @@ class CallAudio:
 class Talk:
     call: CallAudio
     left: Callable[[CallAudio], None]
+    allowed: Callable[[], bool]
     end: End | None = None
     unsent: Unsent | None = None
 
@@ -257,12 +267,12 @@ class Line:
             self.finished(live.call)
             live.hang_up(cause, why)
 
-    def open(self, call: CallAudio) -> Talk | Refusal:
+    def open(self, call: CallAudio, allowed: Callable[[], bool]) -> Talk | Refusal:
         if call.talk is not None:
             return "busy"
         if self.link is None or call.state is State.ENDED:
             return "no_audio_link"
         if self.live is not None and self.live.call is call:
             self.live.attend()
-        call.talk = Talk(call, self._left)
+        call.talk = Talk(call, self._left, allowed)
         return call.talk

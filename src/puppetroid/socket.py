@@ -93,7 +93,6 @@ TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 MAX_STDIN = 16384
 MAX_UNREAD = 160000
-NOT_ALLOWED = "it may no longer have the audio of a call"
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
 LOCAL_SCHEMES = frozenset(
     {"file", "content", "intent", "android-app", "javascript", "data"}
@@ -357,9 +356,9 @@ class Connection:
         _, companion = self.companion()
         return companion.posted(session)
 
-    def may(self, op: str) -> bool:
+    def may_hear(self) -> bool:
         state = access.State(self.posted)
-        decision = access.decide(RULES, self.who(), op, {}, state)
+        decision = access.decide(RULES, self.who(), "call.audio", {}, state)
         return isinstance(decision, access.Allowed)
 
     def bound(self) -> str:
@@ -636,7 +635,7 @@ async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     if connection.lease is not None or len(connection.tasks) > 1:
         raise RequestError("call.audio needs a connection of its own")
-    opened = companion.open_audio(name, _named(args, "call"))
+    opened = companion.open_audio(name, _named(args, "call"), connection.may_hear)
     if not isinstance(opened, Talk):
         return opened
     connection.talk = opened
@@ -909,17 +908,11 @@ OPS: dict[object, Op] = {
 
 
 class Wire:
-    def __init__(
-        self, writer: asyncio.StreamWriter, allowed: Callable[[], bool] = lambda: True
-    ):
+    def __init__(self, writer: asyncio.StreamWriter):
         self.writer = writer
-        self.allowed = allowed
         self.lost: str | None = None
 
     def send(self, frame: Frame) -> None:
-        if not self.allowed():
-            self.lost = NOT_ALLOWED
-            self.writer.close()
         if self.writer.is_closing():
             return
         self.writer.write(frames.encode(frame))
@@ -936,8 +929,6 @@ async def carried(
 ) -> str | None:
     try:
         while (frame := await frames.read(reader)) is not None:
-            if not wire.allowed():
-                return NOT_ALLOWED
             told(frame)
     except (FrameError, Lost) as e:
         return wire.lost or str(e)
@@ -949,7 +940,7 @@ async def carried(
 async def _talk(
     connection: Connection, talk: Talk, reader: asyncio.StreamReader
 ) -> None:
-    wire = Wire(connection.writer, partial(connection.may, "call.audio"))
+    wire = Wire(connection.writer)
     talk.begin(wire)
     lost = await carried(reader, wire, talk.told)
     if lost is not None:

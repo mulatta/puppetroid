@@ -261,6 +261,25 @@ class Refuse(Linked):
         self.assertEqual(await self.frames(audio, 1), [None])
         self.assertEqual(await link.exchange(tone(CHUNK)), bytes(CHUNK))
 
+    async def test_the_audio_of_an_adapter_that_lost_the_claim_is_dropped(self):
+        _, _, link, audio = await self.talking()
+        self.addCleanup(audio._writer.transport.abort)
+        await audio.play(b"\x11" * RATE * 2 * 30)
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\x01\x00") != b"\x11\x11":
+                pass
+        await link.exchange(bytes(60000))
+        self.reclaim()
+        self.assertEqual(await link.exchange(tone(CHUNK)), bytes(CHUNK))
+
+    async def test_a_user_that_is_no_longer_the_adapter_hears_nothing_more(self):
+        _, _, link, audio = await self.talking()
+        adapters = {"agent": ADAPTERS["agent"] | {"user": "radio"}}
+        self.path.write_text(json.dumps(LINKED | {"adapters": adapters}))
+        self.assertTrue(self.owner.load())
+        await link.exchange(tone(CHUNK))
+        self.assertEqual(await self.frames(audio, 1), [None])
+
     async def test_a_second_audio_connection_of_one_call(self):
         agent, _, link, audio = await self.talking()
         self.assertEqual(await calls.audio(agent, "c7"), Failed("busy"))

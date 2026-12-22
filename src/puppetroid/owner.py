@@ -320,6 +320,8 @@ class Owner:
                 for adapter, spec in self.adapters.items()
                 if spec.device == name and spec.requires.calls
             }
+        for companion in self.companions.values():
+            companion.check_audio()
         self.helpers = helpers
         self._match_phones()
         self._end_unregistered()

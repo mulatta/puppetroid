@@ -43,7 +43,7 @@ class Lines(unittest.IsolatedAsyncioTestCase):
         self.line.received(self.line.link, frame)
 
     def talking(self) -> Talk:
-        talk = self.line.open(self.call)
+        talk = self.line.open(self.call, lambda: True)
         assert isinstance(talk, Talk)
         talk.begin(self.adapter)
         return talk
@@ -194,7 +194,9 @@ class Ends(Lines):
                 self.assertTrue(self.adapter.closed)
                 self.line.unplug(self.line.link)
                 self.assertEqual(len(self.ended), 1)
-                self.assertEqual(self.line.open(self.call), "no_audio_link")
+                self.assertEqual(
+                    self.line.open(self.call, lambda: True), "no_audio_link"
+                )
 
     async def test_a_call_that_ended_is_not_ended_again(self):
         self.carrying()
@@ -222,7 +224,7 @@ class Connections(Lines):
     async def test_one_connection_has_the_audio_of_a_call(self):
         first = self.carrying()
         first.told(Audio(b"\x01\x02"))
-        self.assertEqual(self.line.open(self.call), "busy")
+        self.assertEqual(self.line.open(self.call, lambda: True), "busy")
         first.close()
         self.adapter = End()
         self.talking()
@@ -234,11 +236,11 @@ class Connections(Lines):
         return self.phone.take()
 
     async def test_no_link_gives_no_audio(self):
-        self.assertEqual(self.line.open(self.call), "no_audio_link")
+        self.assertEqual(self.line.open(self.call, lambda: True), "no_audio_link")
 
     async def test_a_call_that_ended_before_the_answer_closes_the_connection(self):
         self.line.plug(self.phone)
-        talk = self.line.open(self.call)
+        talk = self.line.open(self.call, lambda: True)
         assert isinstance(talk, Talk)
         self.line.finished(self.call)
         talk.begin(self.adapter)
