@@ -493,7 +493,7 @@ class OldLayout(StoreCase):
                 calls.append((chat_id, text))
                 return Executed()
 
-        sent = Sender(self.store, Channel()).send_next(1000)
+        sent = Sender(self.store, Channel()).send_next(lambda: 1000)
         assert sent is not None
         self.assertEqual((sent.id, sent.state), (2, State.EXECUTED))
         self.assertEqual(calls, [("2002", "invented waiting")])

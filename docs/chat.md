@@ -488,8 +488,8 @@ item's state at that time. An item whose state changed twice before the
 stream read it comes once, with the later state, so a client that resumes
 gets the current state of every item that changed after its `seq` and no
 history. An item that passes its lifetime is failed as `expired` by the
-next stream that wakes, which an open stream does at least every 15
-seconds. `message` is
+next request that reads the outbox, the next send, or the next stream that
+wakes, which an open stream does at least every 15 seconds. `message` is
 the default event of server-sent events, so a browser's `onmessage` still
 gets only messages.
 
@@ -534,7 +534,10 @@ alias counts as its chat's ID. The same `client_key` with another chat or
 text is refused with `idempotency_conflict`, so a client never takes the
 old item for its new text. An item that waits longer than
 `--reply-lifetime` fails as `expired`, and one for a chat without a reply
-target says `no_reply_target`. At most 10 replies leave per minute.
+target says `no_reply_target`. The store holds the failure before any client
+is told of it, so an item that was told as `expired` never leaves, and a
+client may send its text again under a new key. At most 10 replies leave
+per minute.
 
 An item stays its client's after the client loses its chat. When a chat is
 denied, loses its last allowed sender, or goes to another client or to none,

@@ -392,7 +392,7 @@ class Clients(ApiCase):
         _, waiting = self.send()
         self.store.assign("2002", OTHER)
         owner = Owner()
-        self.assertIsNone(Sender(self.store, owner).send_next(self.now_ms))
+        self.assertIsNone(Sender(self.store, owner).send_next(lambda: self.now_ms))
         self.assertEqual(owner.texts, [])
         self.assertEqual(
             self.request("GET", f"/v1/outbox/{waiting['id']}"),
@@ -403,7 +403,7 @@ class Clients(ApiCase):
             (404, {"error": "not_found"}),
         )
         _, new = self.send(text="invented new", token=OTHER_TOKEN)
-        Sender(self.store, owner).send_next(self.now_ms)
+        Sender(self.store, owner).send_next(lambda: self.now_ms)
         self.assertEqual(owner.texts, ["invented new"])
         _, sent = self.request("GET", f"/v1/outbox/{new['id']}", token=OTHER_TOKEN)
         self.assertEqual(sent["state"], "executed")
@@ -483,7 +483,7 @@ class Messages(ApiCase):
         self.assertEqual((status, queued["state"]), (202, "queued"))
         self.assertTrue(self.wake.is_set())
         owner = Owner()
-        Sender(self.store, owner).send_next(0)
+        Sender(self.store, owner).send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
         status, sent = self.request("GET", f"/v1/outbox/{queued['id']}")
         self.assertEqual(
@@ -508,8 +508,8 @@ class Messages(ApiCase):
         self.assertEqual(self.outbox(), 1)
         owner = Owner()
         sender = Sender(self.store, owner)
-        sender.send_next(0)
-        sender.send_next(0)
+        sender.send_next(lambda: 0)
+        sender.send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
@@ -532,7 +532,7 @@ class Messages(ApiCase):
         items = [self.send(client_key=f"key-{n}")[1] for n in range(11)]
         owner = Owner()
         sender = Sender(self.store, owner)
-        while sender.send_next(0) is not None:
+        while sender.send_next(lambda: 0) is not None:
             pass
         states = [
             self.request("GET", f"/v1/outbox/{queued['id']}")[1]["state"]
@@ -739,7 +739,7 @@ class Aliases(ApiCase):
             self.store.db.execute("SELECT chat_id FROM outbox").fetchone()[0], "2003"
         )
         owner = Owner()
-        Sender(self.store, owner).send_next(0)
+        Sender(self.store, owner).send_next(lambda: 0)
         self.assertEqual(owner.texts, ["invented answer"])
 
     def test_message_to_an_alias_that_no_chat_has_is_refused(self):
@@ -878,7 +878,7 @@ class Health(ApiCase):
         self.notify()
         self.notify()
         self.send(client_key="key-1")
-        Sender(self.store, Owner()).send_next(self.now_ms)
+        Sender(self.store, Owner()).send_next(lambda: self.now_ms)
         self.send(client_key="key-2")
         self.now_ms += 1_500
         self.send(client_key="key-3")
@@ -1234,7 +1234,7 @@ class Filters(ApiCase):
 
 class ItemEvents(ApiCase):
     def sent(self, owner=None):
-        found = Sender(self.store, owner or Owner()).send_next(self.now_ms)
+        found = Sender(self.store, owner or Owner()).send_next(lambda: self.now_ms)
         assert found is not None
         self.feed.publish(self.feed.latest() + 1)
         return found

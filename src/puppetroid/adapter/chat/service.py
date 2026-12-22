@@ -277,7 +277,7 @@ def send_until_lost(
         sender = Sender(store, channel)
         while not lost.is_set():
             wake.clear()
-            sent = sender.send_next(clock_ms())
+            sent = sender.send_next(clock_ms)
             if sent is None:
                 wake.wait(IDLE_S)
                 continue

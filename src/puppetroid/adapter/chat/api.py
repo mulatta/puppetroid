@@ -246,7 +246,7 @@ def _events_after(
         messages = handler.store.find(
             Client(handler.client), replace(followed, order=Arrived(seq))
         ).messages
-        items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
+        items = changed_after(handler.store, handler.client, seq, BATCH)
     complete_to = min(
         (batch[-1].seq for batch in (messages, items) if len(batch) == BATCH),
         default=None,
