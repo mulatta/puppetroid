@@ -18,6 +18,7 @@ from typing import IO, Any
 
 from . import adapter
 from .adapter import COMMAND_FD
+from .adapter.clients import listen_address, read_token_hash
 from .adb import Adb, connect
 from .config import (
     ConfigError,
@@ -27,7 +28,6 @@ from .config import (
     rights_json,
 )
 from .hosts import Host, hosts_path, load_hosts, over_ssh
-from .mcp import read_token_hash
 from .mcp import serve as serve_mcp
 from .model import Desired, Finding, Package
 from .owner import serve
@@ -380,13 +380,6 @@ def relay(
     answers.flush()
 
 
-def _address(value: str) -> tuple[str, int]:
-    host, _, port = value.rpartition(":")
-    if not host or not port.isascii() or not port.isdigit():
-        raise argparse.ArgumentTypeError("an address is HOST:PORT")
-    return host.removeprefix("[").removesuffix("]"), int(port)
-
-
 def _client(value: str) -> tuple[str, bytes]:
     name, _, digest = value.partition("=")
     try:
@@ -675,7 +668,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
     served.add_argument("adapter", help="the adapter's name in the owner's config")
     served.add_argument(
         "--listen",
-        type=_address,
+        type=listen_address,
         required=True,
         metavar="HOST:PORT",
         help="the address of the MCP endpoint, which has no TLS",

@@ -18,7 +18,6 @@ from .adapter.screen import selector as step
 from .adapter.screen import write as _write
 from .adapter.selector import parse_selector
 
-HASH_PREFIX = "sha256:"
 NAME = 80
 BUDGET = 3000
 REFS = 4096
@@ -73,13 +72,6 @@ TOO_LARGE = (
 
 type Message = dict[str, Any]
 type Call = Callable[..., Any]
-
-
-def read_token_hash(value: str) -> bytes:
-    digest = value.removeprefix(HASH_PREFIX)
-    if not value.startswith(HASH_PREFIX) or len(digest) != 64:
-        raise ValueError("the token hash is not sha256: and 64 hex digits")
-    return bytes.fromhex(digest)
 
 
 class Invalid(Exception):

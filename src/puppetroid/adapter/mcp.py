@@ -1,7 +1,5 @@
 import base64
 import email.message
-import hashlib
-import hmac
 import json
 import socket
 from collections.abc import Callable, Mapping, Sequence
@@ -11,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from puppetroid.adapter import MAX_REQUEST
+from puppetroid.adapter.clients import known_client
 
 MODERN = ("2026-07-28",)
 HANDSHAKE = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -58,17 +57,6 @@ class Tool:
 
 def text(said: str, error: bool = False) -> Message:
     return {"content": [{"type": "text", "text": said}], "isError": error}
-
-
-def known_client(clients: Mapping[str, bytes], header: str | None) -> str | None:
-    if header is None or not header.startswith("Bearer "):
-        return None
-    given = hashlib.sha256(header.removeprefix("Bearer ").encode()).digest()
-    found = None
-    for name, digest in clients.items():
-        if hmac.compare_digest(given, digest):
-            found = name
-    return found
 
 
 def answer(

@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from invented import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
 from puppetroid.adapter.chat import api as api_module
-from puppetroid.adapter.chat.api import Api, Server, read_token_hash
+from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.channel import Executed, Failed
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
@@ -31,6 +31,7 @@ from puppetroid.adapter.chat.notification import SCHEMA, record
 from puppetroid.adapter.chat.outbox import Sender, enqueue
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.clients import read_token_hash
 from puppetroid.adapter.notifications import Posted
 
 WAIT = 5

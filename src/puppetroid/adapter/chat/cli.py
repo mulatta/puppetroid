@@ -25,7 +25,6 @@ from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
-    CLIENT,
     OPERATOR,
     Access,
     Arrived,
@@ -43,6 +42,12 @@ from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, enqueue, held
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
+from puppetroid.adapter.clients import (
+    CLIENT,
+    client_name,
+    declared_client,
+    listen_address,
+)
 from puppetroid.adapter.stderr import STDERR
 
 log = logging.getLogger(__name__)
@@ -92,7 +97,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     serve.add_argument(
         "--listen",
-        type=_address,
+        type=listen_address,
         required=True,
         metavar="HOST:PORT",
         help="the address of the API, which has no TLS",
@@ -100,7 +105,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     serve.add_argument(
         "--client",
         action="append",
-        type=_declared,
+        type=declared_client,
         default=[],
         dest="clients",
         metavar="NAME=sha256:HEX",
@@ -110,7 +115,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     serve.add_argument(
         "--reader",
         action="append",
-        type=_declared,
+        type=declared_client,
         default=[],
         dest="readers",
         metavar="NAME=sha256:HEX",
@@ -189,7 +194,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     allow.add_argument(
         "--client",
-        type=_client,
+        type=client_name,
         metavar="CLIENT",
         help="let this client of the API read the chat from now on and answer in"
         " it. The client that answered before goes on reading",
@@ -197,7 +202,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     allow.add_argument(
         "--reader",
         action="append",
-        type=_client,
+        type=client_name,
         default=[],
         dest="readers",
         metavar="CLIENT",
@@ -220,7 +225,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     whom.add_argument(
         "--client",
         action="append",
-        type=_client,
+        type=client_name,
         default=[],
         dest="clients",
         metavar="CLIENT",
@@ -1041,13 +1046,6 @@ def _start(sender_key: str, known: Collection[str]) -> str:
     return sender_key
 
 
-def _address(value: str) -> tuple[str, int]:
-    host, _, port = value.rpartition(":")
-    if not host or not port.isascii() or not port.isdigit():
-        raise argparse.ArgumentTypeError("an address is HOST:PORT")
-    return host.removeprefix("[").removesuffix("]"), int(port)
-
-
 def _seconds(value: str) -> int:
     if not value.isascii() or not value.isdigit() or int(value) == 0:
         raise argparse.ArgumentTypeError("a lifetime is a whole number of seconds")
@@ -1098,20 +1096,6 @@ def _alias(value: str) -> str:
         raise argparse.ArgumentTypeError(
             "an alias starts with a lower-case letter and has up to 32 lower-case"
             " letters, digits and hyphens"
-        )
-    return value
-
-
-def _declared(value: str) -> tuple[str, bytes]:
-    name, _, token_hash = value.partition("=")
-    return _client(name), api.read_token_hash(token_hash)
-
-
-def _client(value: str) -> str:
-    if not CLIENT.fullmatch(value):
-        raise argparse.ArgumentTypeError(
-            "the name of a client starts with a lower-case letter and has up to 32"
-            " lower-case letters, digits and hyphens"
         )
     return value
 

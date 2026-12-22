@@ -1,6 +1,4 @@
 import base64
-import hashlib
-import hmac
 import json
 import re
 import shutil
@@ -49,6 +47,7 @@ from puppetroid.adapter.chat.outbox import (
 )
 from puppetroid.adapter.chat.status import Board, Up
 from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.clients import known_client
 
 MAX_BODY = 65536
 MAX_DISCARDED = 16 * MAX_BODY
@@ -57,7 +56,6 @@ PAGE = 50
 MAX_PAGE = 500
 MAX_DIGITS = 18
 MAX_INTEGER = 2**63
-HASH_PREFIX = "sha256:"
 
 type Body = dict[str, object]
 type Route = tuple[str, re.Pattern[str], Callable[..., None]]
@@ -125,13 +123,6 @@ class Refusal(Exception):
 INVALID = Refusal(HTTPStatus.BAD_REQUEST, "invalid_request")
 NOT_FOUND = Refusal(HTTPStatus.NOT_FOUND, "not_found")
 TOO_LARGE = Refusal(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large")
-
-
-def read_token_hash(value: str) -> bytes:
-    digest = value.removeprefix(HASH_PREFIX)
-    if not value.startswith(HASH_PREFIX) or len(digest) != 64:
-        raise ValueError("the token hash is not sha256: and 64 hex digits")
-    return bytes.fromhex(digest)
 
 
 class Server(ThreadingHTTPServer):
@@ -213,16 +204,10 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _authenticate(self) -> str:
-        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
-        digest = hashlib.sha256(token.encode()).digest()
-        known = [
-            client
-            for client, token_hash in self.api.clients.items()
-            if hmac.compare_digest(digest, token_hash)
-        ]
-        if scheme.lower() != "bearer" or not known:
+        client = known_client(self.api.clients, self.headers.get("Authorization"))
+        if client is None:
             raise Refusal(HTTPStatus.UNAUTHORIZED, "unauthorized")
-        return known[0]
+        return client
 
     def given(self) -> dict[str, str]:
         given = parse_qs(urlsplit(self.path).query)
