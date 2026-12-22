@@ -1,0 +1,295 @@
+import asyncio
+import contextlib
+import json
+import unittest
+from unittest import mock
+
+from aiohttp import WSServerHandshakeError
+from bench import NUMBER, RATE, WAIT, Service
+
+from puppetroid.adapter.call_service import talk
+
+TONE = b"\x11\x22" * RATE
+CHUNK = 320
+
+
+class Open(Service):
+    async def refused(self) -> tuple[int, object]:
+        with self.assertRaises(WSServerHandshakeError) as refused:
+            await self.first.talk()
+        return refused.exception.status, await self.why()
+
+    async def why(self) -> object:
+        headers = {
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA==",
+        }
+        url = f"{self.url}/v1/calls/c7/audio"
+        async with self.first.session.get(url, headers=headers) as response:
+            return (await response.json())["error"]
+
+    async def test_a_request_that_is_no_upgrade(self):
+        await self.held()
+        self.assertEqual(
+            await self.first.get("/v1/calls/c7/audio"),
+            (426, {"error": "upgrade_required"}),
+        )
+
+    async def test_a_call_that_nobody_answered(self):
+        await self.ringing()
+        self.assertEqual(await self.refused(), (409, "not_held"))
+
+    async def test_a_phone_without_an_audio_link(self):
+        phone, events = await self.held()
+        self.assertEqual(await self.refused(), (503, "no_audio_link"))
+        await self.ends(phone, events, "unattended")
+
+    async def test_an_owner_that_takes_no_connection(self):
+        await self.held()
+        self.socket.unlink()
+        self.assertEqual(await self.refused(), (503, "not_connected"))
+
+    async def test_a_call_that_ended(self):
+        phone, events, _, _ = await self.conversing()
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        await events.until("ended")
+        self.assertEqual(await self.refused(), (409, "ended"))
+
+
+class Carry(Service):
+    async def test_what_each_side_sent_arrives_whole_and_in_order(self):
+        _, _, link, ws = await self.conversing()
+        said = bytes(i % 251 + 1 for i in range(CHUNK * 20))
+        for at in range(0, len(said), 1000):
+            await ws.send_bytes(said[at : at + 1000])
+        await ws.send_str('{"type": "mark", "name": "said"}')
+        sent, reached, got = b"", b"", b""
+        async with asyncio.timeout(WAIT):
+            while len(reached.replace(b"\0", b"")) < len(said):
+                chunk = bytes((len(sent) + i) % 253 + 1 for i in range(CHUNK))
+                sent += chunk
+                reached += await link.exchange(chunk)
+                await asyncio.sleep(0.001)
+            while (told := await self.told(ws)) != {"type": "mark", "name": "said"}:
+                got += told
+        self.assertEqual(got, sent)
+        self.assertEqual(reached.replace(b"\0", b""), said)
+
+    async def test_marks_come_back_in_order_as_their_audio_leaves(self):
+        _, _, link, ws = await self.conversing()
+        for name in ("one", "둘", "three"):
+            await ws.send_bytes(b"\x11\x11" * CHUNK)
+            await ws.send_json({"type": "mark", "name": name})
+        await self.queued(link, b"\x11")
+        told = []
+        async with asyncio.timeout(WAIT):
+            while len(told) < 3:
+                await link.exchange(bytes(CHUNK))
+                while isinstance(got := await self.told(ws), dict):
+                    told.append(got["name"])
+        self.assertEqual(told, ["one", "둘", "three"])
+
+    async def queued(self, link, sample: bytes) -> None:
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\0\0") != sample * 2:
+                await asyncio.sleep(0.001)
+
+    async def test_clear_stops_a_long_tone_and_its_mark_comes_back(self):
+        _, _, link, ws = await self.conversing()
+        for _ in range(30):
+            await ws.send_bytes(TONE)
+        await ws.send_json({"type": "mark", "name": "tone"})
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(bytes(CHUNK)) == bytes(CHUNK):
+                await asyncio.sleep(0.001)
+        await ws.send_json({"type": "clear"})
+        async with asyncio.timeout(WAIT):
+            while isinstance(told := await self.told(ws), bytes):
+                pass
+        self.assertEqual(told, {"type": "mark", "name": "tone"})
+        self.assertEqual(await link.exchange(bytes(CHUNK)), bytes(CHUNK))
+        await ws.send_bytes(b"\x33\x33")
+        await self.queued(link, b"\x33")
+
+    async def test_the_other_party_hangs_up(self):
+        phone, _, link, ws = await self.conversing()
+        await link.exchange(b"\x07\x07")
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        self.assertEqual(await self.told(ws), b"\x07\x07")
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "remote"})
+        self.assertEqual(await self.told(ws), (1000, "ended"))
+        await self.quiet(phone)
+
+    async def test_the_client_ends_the_call_over_the_websocket(self):
+        phone, events, _, ws = await self.conversing()
+        await ws.send_str('{"type": "end"}')
+        await self.ends(phone, events, "client")
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "client"})
+
+    async def test_the_audio_link_drops(self):
+        phone, events, link, ws = await self.conversing()
+        link.drop()
+        await self.ends(phone, events, "audio_link")
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "audio_link"})
+
+
+class Leave(Service):
+    async def test_a_websocket_that_closes_ends_the_call_after_a_while(self):
+        phone, events, _, ws = await self.conversing()
+        await asyncio.sleep(self.reopen_s + 0.1)
+        await self.quiet(phone)
+        await ws.close()
+        await self.quiet(phone)
+        await self.ends(phone, events, "unattended")
+
+    async def test_one_that_opens_again_in_time_keeps_the_call(self):
+        phone, _, link, ws = await self.conversing()
+        await ws.send_bytes(TONE)
+        await ws.close()
+        again = await self.first.talk()
+        await self.starts(link, again)
+        await asyncio.sleep(self.reopen_s + 0.1)
+        await self.quiet(phone)
+        await again.send_bytes(b"\x33\x33")
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\0\0") != b"\x33\x33":
+                await asyncio.sleep(0.001)
+
+    async def test_a_newer_websocket_of_the_client_takes_the_place(self):
+        phone, _, link, ws = await self.conversing()
+        again = await self.first.talk()
+        self.assertEqual(await self.closing(ws), (4001, "replaced"))
+        await self.starts(link, again)
+        await asyncio.sleep(self.reopen_s + 0.1)
+        await self.quiet(phone)
+
+    async def test_a_client_that_vanished_is_noticed(self):
+        self.enterContext(mock.patch.object(talk, "HEARTBEAT_S", 0.2))
+        phone, events, _, _ = await self.conversing()
+        await self.ends(phone, events, "unattended")
+
+
+class Limits(Service):
+    async def test_more_audio_than_the_service_holds_closes_the_websocket(self):
+        phone, _, link, ws = await self.conversing()
+        with mock.patch.object(talk, "MAX_UNSENT_S", 3):
+            for _ in range(3):
+                await ws.send_bytes(TONE)
+            await ws.send_bytes(b"\x11\x11")
+            self.assertEqual(await self.closing(ws), (4002, "too_much_audio"))
+        await self.starts(link, await self.first.talk())
+        await self.quiet(phone)
+
+    async def test_audio_that_left_or_was_cleared_makes_room(self):
+        self.enterContext(mock.patch.object(talk, "MAX_UNSENT_S", 1))
+        _, _, link, ws = await self.conversing()
+        await ws.send_bytes(TONE)
+        await ws.send_json({"type": "mark", "name": "left"})
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\0\0") == b"\0\0":
+                await asyncio.sleep(0.001)
+            await link.exchange(bytes(len(TONE)))
+            while await self.told(ws) != {"type": "mark", "name": "left"}:
+                pass
+        for name in ("cleared", "again"):
+            await ws.send_bytes(TONE)
+            await ws.send_json({"type": "mark", "name": name})
+            await ws.send_json({"type": "clear"})
+            self.assertEqual(await self.told(ws), {"type": "mark", "name": name})
+
+    async def test_an_audio_connection_that_closes_late_is_waited_for(self):
+        link = await self.sounding()
+        await self.held()
+        agent = await self.agent()
+        earlier = await self.opened(agent)
+        opening = asyncio.create_task(self.first.talk())
+        await asyncio.sleep(0.15)
+        self.assertFalse(opening.done())
+        await earlier.close()
+        await self.starts(link, await opening)
+
+    async def test_a_client_that_does_not_read_loses_the_websocket(self):
+        self.enterContext(mock.patch.object(talk, "SLOW_S", 0.2))
+        phone, _, link, ws = await self.conversing()
+        connection = ws._response.connection
+        assert connection is not None and connection.transport is not None
+        connection.transport.pause_reading()
+        async with asyncio.timeout(WAIT * 5):
+            while not any("too_slow" in line for line in self.logs):
+                await link.exchange(bytes(8000))
+                await asyncio.sleep(0.002)
+        await self.starts(link, await self.first.talk())
+        await self.quiet(phone)
+
+    async def test_a_message_that_breaks_the_table_closes_the_websocket(self):
+        _, _, link, ws = await self.conversing()
+        for message in (
+            b"\x01",
+            "hello",
+            "[]",
+            '{"type": "start", "rate": 8000}',
+            '{"type": "mark"}',
+            '{"type": "mark", "name": 7}',
+            json.dumps({"type": "mark", "name": "m" * 65}),
+            '{"type": "mark", "name": "\\ud800"}',
+            "[" * 100000,
+        ):
+            with self.subTest(message=message[:40]):
+                if isinstance(message, bytes):
+                    await ws.send_bytes(message)
+                else:
+                    await ws.send_str(message)
+                code, _ = await self.closing(ws)
+                self.assertEqual(code, 1008)
+            ws = await self.first.talk()
+            await self.starts(link, ws)
+
+    async def test_a_message_over_the_limit_closes_the_websocket(self):
+        _, _, link, ws = await self.conversing()
+        with contextlib.suppress(ConnectionError):
+            await ws.send_bytes(bytes(talk.MAX_MESSAGE + 2))
+        await self.closing(ws)
+        await self.starts(link, await self.first.talk())
+
+    async def test_audio_before_start_closes_the_websocket(self):
+        await self.sounding()
+        await self.held()
+        for message in ('{"type": "clear"}', '{"type": "mark", "name": "m"}'):
+            ws = await self.first.talk()
+            await ws.send_str(message)
+            self.assertEqual((await self.closing(ws))[0], 1008)
+        ws = await self.first.talk()
+        await ws.send_bytes(b"\x01\x00")
+        self.assertEqual((await self.closing(ws))[0], 1008)
+
+
+class Privacy(Service):
+    async def test_no_log_and_no_record_holds_audio_or_a_number(self):
+        phone, events, link, ws = await self.conversing()
+        said, heard = b"the agent speaks", b"the caller spoke"
+        reached = b""
+        async with asyncio.timeout(WAIT):
+            await ws.send_bytes(said * 40)
+            while said not in reached:
+                reached += await link.exchange(heard)
+                await asyncio.sleep(0.001)
+        await ws.send_str(said.decode())
+        await self.closing(ws)
+        phone.call("c8", "ringing", "+15550100199")
+        await self.said("no client is served")
+        await self.ends(phone, events, "unattended")
+        written = self.written() + self.stderr.getvalue().encode()
+        written += "\n".join(self.logs).encode()
+        self.assertIn(b"audio_in", written)
+        self.assertIn(b"call c7 ended", written)
+        for secret in (said, heard, b"5550100"):
+            for form in (secret, secret.hex().encode(), repr(secret).encode()):
+                self.assertNotIn(form, written)
+
+
+del Service
+
+if __name__ == "__main__":
+    unittest.main()

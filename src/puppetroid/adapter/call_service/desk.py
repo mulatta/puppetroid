@@ -1,0 +1,371 @@
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, calls, connect
+from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
+
+from .numbers import Allowed, shown
+
+log = logging.getLogger(__name__)
+
+RETRY_S = 1.0
+REOPEN_S = 5.0
+LONGEST_S = 180
+BUSY_S = 0.05
+BUSY_TRIES = 20
+KEPT = 100
+MAX_NEWS = 100
+
+type State = Literal["ringing", "active", "ended"]
+type Cause = Literal["client", "unattended", "time_limit"]
+type Why = Cause | Literal["remote", "link", "audio_link", "owner", "other"]
+type Error = Literal[
+    "not_found",
+    "held_by_another",
+    "not_held",
+    "not_ringing",
+    "ended",
+    "busy",
+    "no_audio_link",
+    "rejected",
+    "not_connected",
+    "unknown",
+]
+type Op[T] = Callable[[Connection, str], Awaitable[T]]
+
+
+ERRORS: dict[calls.Reason, Error] = {
+    "not_connected": "not_connected",
+    "unknown_call": "ended",
+    "not_ringing": "not_ringing",
+    "not_holder": "not_held",
+    "busy": "busy",
+    "no_audio_link": "no_audio_link",
+    "rejected": "rejected",
+}
+
+
+class Declined(Exception):
+    def __init__(self, error: Error) -> None:
+        super().__init__(error)
+        self.error: Error = error
+
+
+@dataclass(frozen=True, slots=True)
+class Seen:
+    id: str
+    number: str
+    state: State
+    holder: str | None
+    why: Why | None
+
+
+@dataclass(eq=False)
+class Seat:
+    replaced: asyncio.Event = field(default_factory=asyncio.Event)
+    left: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass(eq=False)
+class Call:
+    id: str
+    number: str
+    state: State = "ringing"
+    holder: str | None = None
+    why: Why | None = None
+    cause: Cause | None = None
+    answering: asyncio.Task[None] | None = None
+    ending: bool = False
+    seat: Seat | None = None
+    vacant: asyncio.TimerHandle | None = None
+    longest: asyncio.TimerHandle | None = None
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def seen(self) -> Seen:
+        return Seen(self.id, self.number, self.state, self.holder, self.why)
+
+
+type News = asyncio.Queue[Seen | None]
+
+
+class Desk:
+    def __init__(
+        self,
+        allowed: Allowed,
+        country: str | None = None,
+        longest_s: float = LONGEST_S,
+        adapter: str = "calls",
+        socket: Path = SOCKET,
+    ) -> None:
+        self._allowed = allowed
+        self._country = country
+        self._longest_s = longest_s
+        self._adapter = adapter
+        self._socket = socket
+        self._owner: Connection | None = None
+        self._failure: str | None = None
+        self._calls: dict[str, Call] = {}
+        self._orphans: set[str] = set()
+        self._watchers: set[News] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self._follow()
+            except (OSError, Refused) as e:
+                if str(e) != self._failure:
+                    self._failure = str(e)
+                    log.warning("no connection to the owner: %s", self._failure)
+            await asyncio.sleep(RETRY_S)
+
+    async def _follow(self) -> None:
+        connection = await connect(self._adapter, self._socket)
+        try:
+            await calls.subscribe(connection)
+            self._owner, self._failure = connection, None
+            log.info("the owner tells of calls")
+            while True:
+                self._told(await calls.event(connection))
+        finally:
+            self._owner = None
+            self._forsake()
+            await connection.close()
+
+    def _forsake(self) -> None:
+        for call in list(self._calls.values()):
+            if call.state != "ended":
+                if call.holder is not None:
+                    self._orphans.add(call.id)
+                self._over(call, "owner")
+
+    def _told(self, event: calls.Event) -> None:
+        id = event.call
+        if id in self._orphans:
+            if isinstance(event, calls.Ended):
+                self._orphans.discard(id)
+            else:
+                log.info("call %s outlived the last owner connection", id)
+                self._spawn(self._end_until(id, asyncio.Event()))
+            return
+        call = self._calls.get(id)
+        if call is not None and call.state == "ended":
+            call = None
+        match event:
+            case calls.Ringing(number=given):
+                number = shown(given, self._country)
+                if number is None or number not in self._allowed:
+                    log.info("a call rings that no client is served")
+                    return
+                log.info("call %s rings", id)
+                call = self._calls[id] = Call(id, number)
+                self._publish(call)
+            case calls.Active() if call is not None:
+                call.state = "active"
+                self._publish(call)
+            case calls.Ended(why=why) if call is not None:
+                if why == "adapter":
+                    self._over(call, call.cause or "other")
+                else:
+                    self._over(call, why)
+
+    def _over(self, call: Call, why: Why) -> None:
+        for timer in (call.vacant, call.longest):
+            if timer is not None:
+                timer.cancel()
+        call.state, call.why = "ended", why
+        call.over.set()
+        log.info("call %s ended: %s", call.id, why)
+        self._publish(call)
+        self._calls[call.id] = self._calls.pop(call.id)
+        ended = [id for id, other in self._calls.items() if other.state == "ended"]
+        for id in ended[:-KEPT]:
+            del self._calls[id]
+
+    def _publish(self, call: Call) -> None:
+        for news in list(self._watchers):
+            if news.qsize() >= MAX_NEWS:
+                self._watchers.discard(news)
+                news.put_nowait(None)
+            else:
+                news.put_nowait(call.seen())
+
+    @contextmanager
+    def watch(self) -> Generator[News]:
+        news: News = asyncio.Queue()
+        for seen in self.now():
+            news.put_nowait(seen)
+        self._watchers.add(news)
+        try:
+            yield news
+        finally:
+            self._watchers.discard(news)
+
+    def now(self) -> list[Seen]:
+        return [
+            call.seen()
+            for call in self._calls.values()
+            if call.state != "ended" and self._served(call)
+        ]
+
+    def _served(self, call: Call) -> bool:
+        return call.holder is not None or call.number in self._allowed
+
+    def show(self, id: str) -> Seen:
+        return self._find(id).seen()
+
+    def _find(self, id: str) -> Call:
+        call = self._calls.get(id)
+        if call is None or not self._served(call):
+            raise Declined("not_found")
+        return call
+
+    async def _ask[T](self, op: Op[T], id: str) -> T:
+        if self._owner is None:
+            raise Declined("not_connected")
+        try:
+            return await op(self._owner, id)
+        except NotSent:
+            raise Declined("not_connected") from None
+        except ConnectionError:
+            raise Declined("unknown") from None
+        except OSError:
+            raise Declined("not_connected") from None
+        except Refused as e:
+            log.warning("the owner refused an op: %s", e)
+            raise Declined("rejected") from None
+
+    def _spawn(self, work: Awaitable[None]) -> asyncio.Task[None]:
+        task = asyncio.ensure_future(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def answer(self, client: str, id: str) -> Seen:
+        call = self._find(id)
+        if call.holder is None and call.state == "ringing":
+            call.holder = client
+            call.answering = self._spawn(self._answer(call))
+        if call.holder is None and call.state == "active":
+            raise Declined("not_ringing")
+        self._check(client, call)
+        if call.answering is not None and call.state == "ringing":
+            await asyncio.shield(call.answering)
+        return call.seen()
+
+    def _check(self, client: str, call: Call) -> None:
+        if call.state == "ended":
+            raise Declined("ended")
+        if call.holder is None:
+            raise Declined("not_held")
+        if call.holder != client:
+            raise Declined("held_by_another")
+
+    async def _answer(self, call: Call) -> None:
+        error: Error | None = None
+        try:
+            outcome = await self._ask(calls.answer, call.id)
+            error = _error(outcome)
+        except Declined as e:
+            error = e.error
+        if error not in (None, "unknown"):
+            call.holder = None
+            raise Declined(error)
+        if call.state == "ended":
+            raise Declined("ended")
+        call.longest = asyncio.get_running_loop().call_later(
+            self._longest_s, self._hang_up, call, "time_limit"
+        )
+        if call.seat is None:
+            self._vacate(call)
+        self._publish(call)
+        if error is not None:
+            raise Declined(error)
+
+    def _vacate(self, call: Call) -> None:
+        call.vacant = asyncio.get_running_loop().call_later(
+            REOPEN_S, self._hang_up, call, "unattended"
+        )
+
+    async def end(self, client: str, id: str) -> Seen:
+        call = self._find(id)
+        if call.state == "ended":
+            return call.seen()
+        if call.state != "ringing" or call.holder is not None:
+            self._check(client, call)
+        if not call.ending:
+            call.cause = "client"
+        error = _error(await self._ask(calls.end, id))
+        if error is not None:
+            raise Declined(error)
+        return call.seen()
+
+    def hang_up(self, call: Call) -> None:
+        self._hang_up(call, "client")
+
+    def _hang_up(self, call: Call, cause: Cause) -> None:
+        if not call.ending:
+            call.ending, call.cause = True, cause
+            self._spawn(self._end_until(call.id, call.over))
+
+    async def _end_until(self, id: str, over: asyncio.Event) -> None:
+        while self._owner is not None and not over.is_set():
+            with contextlib.suppress(Declined):
+                outcome = await self._ask(calls.end, id)
+                if outcome in (Executed(), Failed("unknown_call")):
+                    return
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(over.wait(), RETRY_S)
+
+    @asynccontextmanager
+    async def attend(
+        self, client: str, id: str
+    ) -> AsyncGenerator[tuple[Call, Seat, CallAudio]]:
+        call = self._find(id)
+        self._check(client, call)
+        while call.seat is not None:
+            call.seat.replaced.set()
+            await call.seat.left.wait()
+        self._check(client, call)
+        seat = call.seat = Seat()
+        try:
+            audio = await self._open(call)
+            if call.vacant is not None:
+                call.vacant.cancel()
+                call.vacant = None
+            try:
+                yield call, seat, audio
+            finally:
+                await audio.close()
+        finally:
+            call.seat = None
+            seat.left.set()
+            if call.state != "ended" and call.longest and call.vacant is None:
+                self._vacate(call)
+
+    async def _open(self, call: Call) -> CallAudio:
+        tries = BUSY_TRIES
+        while True:
+            opened = await self._ask(calls.audio, call.id)
+            if isinstance(opened, CallAudio):
+                return opened
+            tries -= 1
+            if opened != Failed("busy") or tries == 0:
+                raise Declined(_error(opened) or "unknown")
+            await asyncio.sleep(BUSY_S)
+
+
+def _error(outcome: calls.Outcome) -> Error | None:
+    match outcome:
+        case Executed():
+            return None
+        case Unknown():
+            return "unknown"
+        case Failed(reason=reason):
+            return ERRORS[reason]

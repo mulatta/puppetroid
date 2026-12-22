@@ -1,0 +1,189 @@
+import asyncio
+import hashlib
+import json
+import logging
+import tempfile
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+from aiohttp import ClientSession, ClientWebSocketResponse, WSMsgType, web
+from fakecompanion import WAIT, Phone
+from fakelink import FakeLink
+from test_call_audio import RATE, Linked
+from test_call_ops import NUMBER
+
+from puppetroid.adapter.call_service import desk as desk_module
+from puppetroid.adapter.call_service.api import Api
+from puppetroid.adapter.call_service.desk import Desk
+from puppetroid.adapter.call_service.numbers import Allowed
+
+STRANGER = "+15550100199"
+TOKENS = {"first": "token-of-first", "second": "token-of-second"}
+CLIENTS = {
+    name: hashlib.sha256(token.encode()).digest() for name, token in TOKENS.items()
+}
+
+__all__ = ["NUMBER", "RATE", "STRANGER", "WAIT", "FakeLink", "Phone", "Service"]
+
+
+class Client:
+    def __init__(self, url: str, session: ClientSession) -> None:
+        self.url = url
+        self.session = session
+
+    async def ask(self, method: str, path: str) -> tuple[int, Any]:
+        async with self.session.request(method, self.url + path) as response:
+            return response.status, await response.json()
+
+    async def get(self, path: str) -> tuple[int, Any]:
+        return await self.ask("GET", path)
+
+    async def post(self, path: str) -> tuple[int, Any]:
+        return await self.ask("POST", path)
+
+    async def calls(self) -> Any:
+        return (await self.get("/v1/calls"))[1]["calls"]
+
+    async def talk(self, call: str = "c7") -> ClientWebSocketResponse:
+        return await self.session.ws_connect(f"{self.url}/v1/calls/{call}/audio")
+
+
+class Events:
+    def __init__(self, response: Any) -> None:
+        self.response = response
+
+    async def next(self) -> dict[str, Any]:
+        async with asyncio.timeout(WAIT):
+            while True:
+                line = await self.response.content.readline()
+                assert line, "the stream ended"
+                if line.startswith(b"data: "):
+                    return json.loads(line.removeprefix(b"data: "))
+
+    async def until(self, state: str) -> dict[str, Any]:
+        while (told := await self.next())["state"] != state:
+            pass
+        return told
+
+
+class Service(Linked):
+    longest_s: float = 60
+    reopen_s: float = 0.4
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.enterContext(mock.patch.object(desk_module, "RETRY_S", 0.02))
+        self.enterContext(mock.patch.object(desk_module, "REOPEN_S", self.reopen_s))
+        self.logs = self.enterContext(self.assertLogs(level=logging.INFO)).output
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.allowed = Allowed(state / "state.db")
+        self.addCleanup(self.allowed.close)
+        self.allowed.allow(NUMBER)
+        self.desk = Desk(self.allowed, "+1", self.longest_s, "agent", self.socket)
+        runner = web.AppRunner(
+            Api(self.desk, CLIENTS).app(), access_log=None, shutdown_timeout=0.1
+        )
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        self.url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+        self.first = await self.client("first")
+        self.second = await self.client("second")
+
+    async def client(self, name: str) -> Client:
+        session = ClientSession(headers={"Authorization": f"Bearer {TOKENS[name]}"})
+        self.addAsyncCleanup(session.close)
+        return Client(self.url, session)
+
+    def serve(self) -> None:
+        self.users.connect_as("agent")
+        self.following = asyncio.create_task(self.desk.run())
+        self.addAsyncCleanup(self.stop)
+
+    async def stop(self) -> None:
+        self.following.cancel()
+        await asyncio.gather(self.following, return_exceptions=True)
+
+    async def follow(self, client: Client) -> Events:
+        response = await client.session.get(f"{self.url}/v1/events")
+        self.addCleanup(response.close)
+        self.assertEqual(response.status, 200)
+        return Events(response)
+
+    async def started(self) -> tuple[Phone, Events]:
+        phone = await self.up()
+        self.serve()
+        await self.said("the owner tells of calls")
+        return phone, await self.follow(self.first)
+
+    async def said(self, text: str, times: int = 1) -> None:
+        async with asyncio.timeout(WAIT):
+            while sum(text in line for line in self.logs) < times:
+                await asyncio.sleep(0.005)
+
+    async def ringing(self, call: str = "c7") -> tuple[Phone, Events]:
+        phone, events = await self.started()
+        phone.call(call, "ringing", NUMBER)
+        await events.until("ringing")
+        return phone, events
+
+    async def settle(self, phone: Phone, op: str, outcome: str = "executed") -> None:
+        request = await self.asked(phone, op, "c7")
+        phone.send(type="result", id=request["id"], outcome=outcome)
+
+    async def held(self) -> tuple[Phone, Events]:
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        status, call = await answering
+        self.assertEqual((status, call["held_by"]), (200, "you"))
+        phone.call("c7", "active", NUMBER)
+        await events.until("active")
+        return phone, events
+
+    async def conversing(
+        self,
+    ) -> tuple[Phone, Events, FakeLink, ClientWebSocketResponse]:
+        link = await self.sounding()
+        phone, events = await self.held()
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        await self.starts(link, ws)
+        return phone, events, link, ws
+
+    async def starts(self, link: FakeLink, ws: ClientWebSocketResponse) -> None:
+        await self.opened_to(1)
+        await link.exchange(b"\x01\x00")
+        self.assertEqual(await self.told(ws), {"type": "start", "rate": RATE})
+        self.assertEqual(await self.told(ws), b"\x01\x00")
+
+    async def opened_to(self, count: int) -> None:
+        line = self.owner.companions["phone"].line
+        assert line is not None
+        async with asyncio.timeout(WAIT):
+            while True:
+                call = line.live.call if line.live else None
+                if (call is not None and call.talk is not None) == bool(count):
+                    return
+                await asyncio.sleep(0.005)
+
+    async def told(self, ws: ClientWebSocketResponse) -> Any:
+        message = await asyncio.wait_for(ws.receive(), WAIT)
+        match message.type:
+            case WSMsgType.TEXT:
+                return json.loads(message.data)
+            case WSMsgType.BINARY:
+                return message.data
+            case _:
+                return (ws.close_code, message.extra)
+
+    async def closing(self, ws: ClientWebSocketResponse) -> Any:
+        while isinstance(told := await self.told(ws), (bytes, dict)):
+            pass
+        return told
+
+    async def ends(self, phone: Phone, events: Events, why: str) -> None:
+        await self.settle(phone, "end")
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual((await events.until("ended"))["why"], why)

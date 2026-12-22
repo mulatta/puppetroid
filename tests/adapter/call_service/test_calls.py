@@ -1,0 +1,306 @@
+import asyncio
+import unittest
+from unittest import mock
+
+from aiohttp import WSServerHandshakeError
+from bench import NUMBER, STRANGER, WAIT, Service
+
+from puppetroid import companion
+from puppetroid.adapter.call_service import desk
+
+NOT_FOUND = (404, {"error": "not_found"})
+
+
+def call(
+    state: str, held_by: str | None = None, why: str | None = None
+) -> dict[str, str | None]:
+    return {
+        "id": "c7",
+        "number": NUMBER,
+        "state": state,
+        "held_by": held_by,
+        "why": why,
+    }
+
+
+class Access(Service):
+    async def test_a_request_without_a_known_token_is_refused(self):
+        for header in ({}, {"Authorization": "Bearer guessed"}):
+            for path in ("/v1/calls", "/v1/events", "/v1/calls/c7/audio", "/other"):
+                async with self.first.session.get(
+                    self.url + path, headers={"Authorization": ""} | header
+                ) as response:
+                    self.assertEqual(response.status, 401)
+                    self.assertEqual(await response.json(), {"error": "unauthorized"})
+
+    async def test_what_is_no_route_is_refused(self):
+        self.assertEqual(await self.first.get("/v1/other"), NOT_FOUND)
+        self.assertEqual(
+            await self.first.post("/v1/calls"), (405, {"error": "method_not_allowed"})
+        )
+
+    async def test_no_route_changes_the_list(self):
+        for method in ("PUT", "DELETE", "PATCH"):
+            for path in ("/v1/calls", "/v1/numbers", "/v1/allowed"):
+                status, _ = await self.first.ask(method, path)
+                self.assertIn(status, (404, 405))
+        self.assertEqual(self.allowed.numbers(), [NUMBER])
+
+
+class Rings(Service):
+    async def test_an_allowed_call_reaches_every_client(self):
+        phone, events = await self.started()
+        others = await self.follow(self.second)
+        phone.call("c7", "ringing", "(555) 010-0123".replace("(", "0("))
+        for told in (events, others):
+            self.assertEqual(await told.next(), call("ringing"))
+        for client in (self.first, self.second):
+            self.assertEqual(await client.calls(), [call("ringing")])
+            self.assertEqual(await client.get("/v1/calls/c7"), (200, call("ringing")))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        self.assertEqual(await events.next(), call("ended", why="remote"))
+        self.assertEqual(await self.first.calls(), [])
+        self.assertEqual(
+            await self.first.get("/v1/calls/c7"),
+            (200, call("ended", why="remote")),
+        )
+
+    async def test_a_stream_begins_with_the_calls_that_are_on(self):
+        await self.ringing()
+        self.assertEqual(await (await self.follow(self.second)).next(), call("ringing"))
+
+    async def test_another_number_and_a_withheld_one_reach_no_client(self):
+        phone, events = await self.started()
+        for id, number in (("c1", STRANGER), ("c2", None), ("c3", "unknown")):
+            phone.call(id, "ringing", number)
+        await self.said("no client is served", 3)
+        for id in ("c1", "c2", "c3"):
+            self.assertEqual(await self.first.get(f"/v1/calls/{id}"), NOT_FOUND)
+            self.assertEqual(
+                await self.first.get(f"/v1/calls/{id}/audio"),
+                (426, {"error": "upgrade_required"}),
+            )
+            for op in ("answer", "end"):
+                self.assertEqual(
+                    await self.first.post(f"/v1/calls/{id}/{op}"), NOT_FOUND
+                )
+            with self.assertRaises(WSServerHandshakeError) as refused:
+                await self.first.talk(id)
+            self.assertEqual(refused.exception.status, 404)
+        self.assertEqual(await self.first.calls(), [])
+        phone.call("c1", "active", STRANGER)
+        phone.call("c1", "ended", STRANGER, cause="remote", ms=5)
+        await self.quiet(phone)
+        phone.call("c7", "ringing", NUMBER)
+        self.assertEqual((await events.next())["id"], "c7")
+
+    async def test_a_number_that_is_denied_while_it_rings_is_served_no_more(self):
+        phone, _ = await self.ringing()
+        self.allowed.deny(NUMBER)
+        self.assertEqual(await self.first.calls(), [])
+        self.assertEqual(await self.first.post("/v1/calls/c7/answer"), NOT_FOUND)
+        await self.quiet(phone)
+
+
+class Answers(Service):
+    async def test_the_client_that_answers_holds_the_call_and_no_other_has_it(self):
+        phone, _ = await self.held()
+        self.assertEqual(await self.first.calls(), [call("active", "you")])
+        self.assertEqual(await self.second.calls(), [call("active", "another")])
+        refused = (409, {"error": "held_by_another"})
+        for op in ("answer", "end"):
+            self.assertEqual(await self.second.post(f"/v1/calls/c7/{op}"), refused)
+        with self.assertRaises(WSServerHandshakeError) as handshake:
+            await self.second.talk()
+        self.assertEqual(handshake.exception.status, 409)
+        await self.quiet(phone)
+
+    async def test_of_two_answers_at_once_one_wins(self):
+        phone, _ = await self.ringing()
+        answers = [
+            asyncio.create_task(client.post("/v1/calls/c7/answer"))
+            for client in (self.first, self.second)
+        ]
+        await self.settle(phone, "answer")
+        self.assertEqual(sorted([(await a)[0] for a in answers]), [200, 409])
+        await self.quiet(phone)
+
+    async def test_a_repeated_answer_reaches_the_phone_once(self):
+        phone, _ = await self.ringing()
+        answers = [
+            asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+            for _ in range(2)
+        ]
+        await self.settle(phone, "answer")
+        phone.call("c7", "active", NUMBER)
+        for answer in (*answers, self.first.post("/v1/calls/c7/answer")):
+            self.assertEqual((await answer)[0], 200)
+        await self.quiet(phone)
+
+    async def test_an_answer_that_the_phone_refused_leaves_the_call_to_others(self):
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer", "failed")
+        self.assertEqual(await answering, (502, {"error": "rejected"}))
+        self.assertEqual(await self.first.calls(), [call("ringing")])
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+
+    async def test_a_call_that_a_person_answered_is_theirs(self):
+        phone, events = await self.ringing()
+        phone.call("c7", "active", NUMBER)
+        self.assertEqual(await events.next(), call("active"))
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/answer"),
+            (409, {"error": "not_ringing"}),
+        )
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/end"), (409, {"error": "not_held"})
+        )
+        await self.quiet(phone)
+
+    async def test_a_second_call_rings_and_is_busy(self):
+        phone, events = await self.held()
+        phone.call("c8", "ringing", NUMBER)
+        self.assertEqual((await events.next())["id"], "c8")
+        for client in (self.first, self.second):
+            self.assertEqual(
+                await client.post("/v1/calls/c8/answer"), (409, {"error": "busy"})
+            )
+        await self.quiet(phone)
+        self.assertEqual((await self.first.get("/v1/calls/c7"))[1]["state"], "active")
+
+
+class Ends(Service):
+    async def test_a_client_declines_a_ringing_call(self):
+        phone, events = await self.ringing()
+        ending = asyncio.create_task(self.second.post("/v1/calls/c7/end"))
+        await self.ends(phone, events, "client")
+        self.assertEqual((await ending)[0], 200)
+        self.assertEqual(
+            await self.second.post("/v1/calls/c7/end"),
+            (200, call("ended", why="client")),
+        )
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/answer"), (409, {"error": "ended"})
+        )
+        await self.quiet(phone)
+
+    async def test_the_holder_ends_the_call(self):
+        phone, events = await self.held()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        await self.ends(phone, events, "client")
+        self.assertEqual((await ending)[0], 200)
+
+    async def test_an_end_that_the_phone_refused_is_no_cause(self):
+        phone, events = await self.held()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        await self.settle(phone, "end", "failed")
+        self.assertEqual(await ending, (502, {"error": "rejected"}))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        self.assertEqual(await events.next(), call("ended", "you", "remote"))
+
+    async def test_a_call_that_got_no_websocket_ends(self):
+        phone, events = await self.held()
+        await self.quiet(phone)
+        await self.ends(phone, events, "unattended")
+
+    async def test_an_end_that_failed_is_sent_again(self):
+        phone, events = await self.held()
+        for _ in range(3):
+            await self.settle(phone, "end", "failed")
+        await self.ends(phone, events, "unattended")
+        await self.quiet(phone)
+
+
+class Owner(Service):
+    async def test_without_the_owner_there_is_no_call(self):
+        self.serve()
+        await self.up()
+        await self.said("the owner tells of calls")
+        self.assertEqual(await self.first.calls(), [])
+
+    async def test_a_held_call_that_outlives_the_connection_is_ended(self):
+        phone, events = await self.held()
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+        self.assertEqual(await events.next(), call("ended", "you", "owner"))
+        await self.settle(phone, "end")
+        phone.call("c7", "ended", NUMBER, cause="host", ms=9)
+        phone.call("c8", "ringing", NUMBER)
+        self.assertEqual((await events.next())["id"], "c8")
+        self.assertEqual([c["id"] for c in await self.first.calls()], ["c8"])
+
+    async def test_a_ringing_call_comes_back_with_the_connection(self):
+        _, events = await self.ringing()
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+        self.assertEqual(await events.next(), call("ended", why="owner"))
+        self.assertEqual(await events.next(), call("ringing"))
+
+    async def test_a_call_that_a_person_has_stays_ended_with_the_connection(self):
+        phone, events = await self.ringing()
+        phone.call("c7", "active", NUMBER)
+        await events.until("active")
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+        self.assertEqual(await events.next(), call("ended", why="owner"))
+        await self.said("the owner tells of calls", 2)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        phone.call("c8", "ringing", NUMBER)
+        self.assertEqual((await events.next())["id"], "c8")
+        self.assertEqual(
+            await self.first.get("/v1/calls/c7"), (200, call("ended", why="owner"))
+        )
+
+    async def test_the_last_calls_are_kept_and_older_ones_forgotten(self):
+        self.enterContext(mock.patch.object(desk, "KEPT", 1))
+        phone, events = await self.started()
+        for id in ("c1", "c2", "c7"):
+            phone.call(id, "ringing", NUMBER)
+            await events.until("ringing")
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+        await self.said("the owner tells of calls", 2)
+        self.assertEqual(len(await self.first.calls()), 3)
+        for id in ("c1", "c2", "c7"):
+            phone.call(id, "ended", NUMBER, cause="remote", ms=None)
+            await events.until("ended")
+        await self.said("call c7 ended: remote")
+        self.assertEqual(await self.first.get("/v1/calls/c2"), NOT_FOUND)
+        self.assertEqual((await self.first.get("/v1/calls/c7"))[0], 200)
+
+    async def test_an_answer_while_the_phone_is_away_says_so(self):
+        phone, _ = await self.ringing()
+        phone.close()
+        self.enterContext(mock.patch.object(companion, "RETRY", 9))
+        async with asyncio.timeout(WAIT):
+            while "companion link closed" not in self.stderr.getvalue():
+                await asyncio.sleep(0.005)
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/answer"),
+            (503, {"error": "not_connected"}),
+        )
+        self.assertEqual(await self.first.calls(), [call("ringing")])
+
+
+class Longest(Service):
+    longest_s = 0.6
+    reopen_s = 30
+
+    async def test_a_call_ends_at_its_longest_time(self):
+        phone, events, _, ws = await self.conversing()
+        await self.quiet(phone)
+        await self.ends(phone, events, "time_limit")
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "time_limit"})
+
+
+del Service
+
+if __name__ == "__main__":
+    unittest.main()
