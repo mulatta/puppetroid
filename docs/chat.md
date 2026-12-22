@@ -493,6 +493,10 @@ seconds. `message` is
 the default event of server-sent events, so a browser's `onmessage` still
 gets only messages.
 
+A stream reads the messages and the items after its `seq` from one snapshot
+of the store. It never passes a message or a change that is committed while
+it reads.
+
 A stream starts after the `seq` in the `Last-Event-ID` header when the request
 carries one, and after `after` otherwise. The header wins over `after`
 because a browser's `EventSource` reconnects to the URL that it first

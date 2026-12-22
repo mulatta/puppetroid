@@ -242,10 +242,11 @@ def _events_after(
     handler: Handler, followed: Query, seq: int
 ) -> list[tuple[int, bytes]]:
     api = handler.api
-    messages = handler.store.find(
-        Client(handler.client), replace(followed, order=Arrived(seq))
-    ).messages
-    items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
+    with handler.store.snapshot():
+        messages = handler.store.find(
+            Client(handler.client), replace(followed, order=Arrived(seq))
+        ).messages
+        items = changed_after(handler.store, handler.client, seq, api.now_ms(), BATCH)
     complete_to = min(
         (batch[-1].seq for batch in (messages, items) if len(batch) == BATCH),
         default=None,

@@ -7,10 +7,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from fakeowner import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
 
+from puppetroid.adapter.chat import api as api_module
 from puppetroid.adapter.chat.api import Api, Server, read_token_hash
 from puppetroid.adapter.chat.channel import Executed, Failed
 from puppetroid.adapter.chat.feed import Feed
@@ -23,7 +25,7 @@ from puppetroid.adapter.chat.model import (
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
-from puppetroid.adapter.chat.outbox import Sender
+from puppetroid.adapter.chat.outbox import Sender, enqueue
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
@@ -1280,6 +1282,43 @@ class ItemEvents(ApiCase):
         )
         resumed = self.stream(told[0]["seq"])
         self.assertEqual(read_item(resumed), told[1])
+
+    def test_stream_skips_nothing_that_is_stored_between_its_reads(self):
+        self.notify()
+        stored = []
+        done = threading.Event()
+
+        def change():
+            number = len(stored)
+            if number == 40:
+                done.set()
+                return
+            store = Store(self.database, SCHEMA)
+            event = posted(100 + number, 4000 + number)
+            stored.append(ingest(store, event).new[0].seq)
+            key = f"key-{number}"
+            queued = enqueue(
+                store, CLIENT, "2002", "an answer", key, NOW_MS, LIFETIME_MS
+            )
+            stored.append(queued.seq)
+            store.close()
+
+        class Interrupted(Store):
+            def __init__(self, path, schema):
+                super().__init__(path, schema)
+                self.db.set_trace_callback(
+                    lambda statement: (
+                        change() if statement.lstrip().startswith("SELECT") else None
+                    )
+                )
+
+        with mock.patch.object(api_module, "Store", Interrupted):
+            response = self.stream(1)
+        self.assertTrue(done.wait(WAIT))
+        told = []
+        while not told or told[-1] < stored[-1]:
+            told.append(read_kind(response)[1])
+        self.assertEqual(told, stored)
 
     def test_failed_reply_says_why(self):
         self.notify()
