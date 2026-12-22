@@ -163,7 +163,7 @@ class Desk:
                 self._orphans.pop(id).set()
             else:
                 log.info("call %s outlived the last owner connection", id)
-                self._spawn(self._end_until(id, self._orphans[id]))
+                self._spawn(self._end_orphan(event, self._orphans[id]))
             return
         call = self._calls.get(id)
         if call is not None and call.state == "ended":
@@ -359,6 +359,14 @@ class Desk:
             call.ending, call.cause = False, None
         elif await self._end_until(call.id, call.over) == "not_holder":
             self._let_go(call)
+
+    async def _end_orphan(
+        self, event: calls.Ringing | calls.Active, over: asyncio.Event
+    ) -> None:
+        reason = await self._end_until(event.call, over)
+        if reason == "not_holder" and not over.is_set():
+            self._orphans.pop(event.call, None)
+            self._told(event)
 
     async def _end_until(self, id: str, over: asyncio.Event) -> calls.Reason | None:
         owner = self._owner
