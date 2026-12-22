@@ -23,6 +23,7 @@ KEPT = 100
 MAX_NEWS = 100
 
 type State = Literal["ringing", "active", "ended"]
+type Shown = State | Literal["withdrawn"]
 type Cause = Literal["client", "unattended", "time_limit"]
 type Why = Cause | Literal["remote", "link", "audio_link", "owner", "other"]
 type Error = Literal[
@@ -64,10 +65,10 @@ class Declined(Exception):
 @dataclass(frozen=True, slots=True)
 class Seen:
     id: str
-    number: str
-    state: State
-    holder: str | None
-    why: Why | None
+    number: str | None
+    state: Shown
+    holder: str | None = None
+    why: Why | None = None
 
 
 @dataclass(eq=False)
@@ -98,6 +99,12 @@ class Call:
 type News = asyncio.Queue[Seen | None]
 
 
+@dataclass(eq=False)
+class Watcher:
+    news: News = field(default_factory=asyncio.Queue)
+    shown: set[str] = field(default_factory=set)
+
+
 class Desk:
     def __init__(
         self,
@@ -116,7 +123,7 @@ class Desk:
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
         self._orphans: dict[str, asyncio.Event] = {}
-        self._watchers: set[News] = set()
+        self._watchers: set[Watcher] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
 
     async def run(self) -> None:
@@ -203,23 +210,31 @@ class Desk:
             del self._calls[id]
 
     def _publish(self, call: Call) -> None:
-        for news in list(self._watchers):
-            if news.qsize() >= MAX_NEWS:
-                self._watchers.discard(news)
-                news.put_nowait(None)
+        served, seen = self._served(call), self._seen(call)
+        for watcher in list(self._watchers):
+            if not served and call.id not in watcher.shown:
+                continue
+            if served and call.state != "ended":
+                watcher.shown.add(call.id)
             else:
-                news.put_nowait(call.seen())
+                watcher.shown.discard(call.id)
+            if watcher.news.qsize() >= MAX_NEWS:
+                self._watchers.discard(watcher)
+                watcher.news.put_nowait(None)
+            else:
+                watcher.news.put_nowait(seen)
 
     @contextmanager
     def watch(self) -> Generator[News]:
-        news: News = asyncio.Queue()
+        watcher = Watcher()
         for seen in self.now():
-            news.put_nowait(seen)
-        self._watchers.add(news)
+            watcher.shown.add(seen.id)
+            watcher.news.put_nowait(seen)
+        self._watchers.add(watcher)
         try:
-            yield news
+            yield watcher.news
         finally:
-            self._watchers.discard(news)
+            self._watchers.discard(watcher)
 
     def now(self) -> list[Seen]:
         return [
@@ -230,6 +245,9 @@ class Desk:
 
     def _served(self, call: Call) -> bool:
         return call.holder is not None or call.number in self._allowed
+
+    def _seen(self, call: Call) -> Seen:
+        return call.seen() if self._served(call) else Seen(call.id, None, "withdrawn")
 
     def show(self, id: str) -> Seen:
         return self._find(id).seen()
@@ -271,7 +289,7 @@ class Desk:
         self._check(client, call)
         if call.answering is not None and call.state == "ringing":
             await asyncio.shield(call.answering)
-        return call.seen()
+        return self._seen(call)
 
     def _check(self, client: str, call: Call) -> None:
         if call.state == "ended":
@@ -323,7 +341,7 @@ class Desk:
         error = _error(await self._ask(op, id))
         if error is not None:
             raise Declined(error)
-        return call.seen()
+        return self._seen(call)
 
     def hang_up(self, client: str, call: Call) -> None:
         if call.holder == client:

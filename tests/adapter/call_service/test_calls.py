@@ -12,6 +12,15 @@ from puppetroid.adapter.call_service import desk
 NOT_FOUND = (404, {"error": "not_found"})
 
 
+WITHDRAWN = {
+    "id": "c7",
+    "number": None,
+    "state": "withdrawn",
+    "held_by": None,
+    "why": None,
+}
+
+
 def call(
     state: str, held_by: str | None = None, why: str | None = None
 ) -> dict[str, str | None]:
@@ -101,6 +110,36 @@ class Rings(Service):
         self.assertEqual(await self.first.calls(), [])
         self.assertEqual(await self.first.post("/v1/calls/c7/answer"), NOT_FOUND)
         await self.quiet(phone)
+
+    async def test_a_number_that_was_denied_goes_out_no_more(self):
+        phone, events = await self.ringing()
+        self.allowed.deny(NUMBER)
+        late = await self.follow(self.second)
+        phone.call("c7", "active", NUMBER)
+        self.assertEqual(await events.next(), WITHDRAWN)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=5)
+        self.allowed.allow(STRANGER)
+        phone.call("c8", "ringing", STRANGER)
+        for told in (events, late):
+            self.assertEqual((await told.next())["id"], "c8")
+        self.assertEqual(await self.first.get("/v1/calls/c7"), NOT_FOUND)
+
+    async def test_a_decline_of_a_number_denied_meanwhile_does_not_show_it(self):
+        phone, events = await self.ringing()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        request = await self.asked(phone, "end", "c7")
+        self.allowed.deny(NUMBER)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await ending, (200, WITHDRAWN))
+        phone.call("c7", "ended", NUMBER, cause="host", ms=None)
+        self.assertEqual(await events.next(), WITHDRAWN)
+
+    async def test_a_held_call_goes_on_when_its_number_is_denied(self):
+        phone, events = await self.held()
+        self.allowed.deny(NUMBER)
+        self.assertEqual(await self.first.calls(), [call("active", "you")])
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=5)
+        self.assertEqual(await events.next(), call("ended", "you", "remote"))
 
 
 class Answers(Service):

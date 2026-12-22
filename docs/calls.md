@@ -104,8 +104,8 @@ the phone took the request. The change of the call comes as an event.
 | Field | Content |
 | --- | --- |
 | `id` | The name of the call in every request. No later call has it again |
-| `number` | The number as [the list](#numbers) has it |
-| `state` | `ringing`, `active` once the two sides are connected, or `ended` |
+| `number` | The number as [the list](#numbers) has it, or null in the state `withdrawn` |
+| `state` | `ringing`, `active` once the two sides are connected, `ended`, or `withdrawn` when the number was denied and no client held the call |
 | `held_by` | `you`, `another` for another client, or null when no client answered. An `active` call with null was answered by a person at the phone |
 | `why` | Null until the call ended |
 
@@ -136,6 +136,18 @@ begins with the calls that ring or are on, so a client that connects again learn
 what is on now. It does not repeat what the client missed. A client that lost
 its stream during a call reads how the call ended from `GET /v1/calls/<id>`. A
 comment line comes every 15 seconds when nothing else does.
+
+A call whose number was denied while nobody held it is gone for the clients. The
+service reads the list at each request and at each change of a call, so every
+request for that call gets `not_found` at once. A stream that had shown the call
+gets one last event for it at the call's next change:
+
+```json
+{"id": "c7", "number": null, "state": "withdrawn", "held_by": null, "why": null}
+```
+
+It says nothing of the call itself, which may still ring, be on, or be over. Any
+other stream gets no event for the call.
 
 ### The WebSocket
 
