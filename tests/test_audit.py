@@ -737,6 +737,40 @@ class Files(unittest.TestCase):
         )
         self.assertEqual(recorder.verify(), Intact(1, 400, False))
 
+    def test_a_record_that_arrives_during_the_stop_is_written(self):
+        recorder, ledger = self.audit(at(2026, 12, 1))
+        writing, go_on, stopped = (threading.Event() for _ in range(3))
+        write = os.write
+
+        def slow(fd: int, data: bytes) -> int:
+            if threading.current_thread() is late:
+                stopped.wait(0.5)
+            else:
+                writing.set()
+                go_on.wait()
+            return write(fd, data)
+
+        def stop() -> None:
+            recorder.stop()
+            stopped.set()
+
+        stopping = threading.Thread(target=stop)
+        late = threading.Thread(
+            target=lambda: recorder.record(RunRecord("phone", "end"))
+        )
+        with mock.patch.object(audit.os, "write", slow):
+            recorder.record(RunRecord("phone", "start"))
+            writing.wait()
+            stopping.start()
+            while not ledger.closed:
+                time.sleep(0.001)
+            late.start()
+            time.sleep(0.05)
+            go_on.set()
+            stopping.join()
+            late.join()
+        self.assertEqual(recorder.verify(), Intact(1, 2, False))
+
 
 class Verify(Files):
     def months(self, *months: tuple[int, int], count: int = 2) -> Audit:
