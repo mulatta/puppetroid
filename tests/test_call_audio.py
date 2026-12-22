@@ -593,6 +593,9 @@ class Unseen(Linked):
     async def test_a_person_picked_up_a_second_call_in_a_break(self):
         await self.second_call_in_a_break(c7={"answered": True}, c8={"answered": False})
 
+    async def test_a_companion_that_does_not_say_who_has_the_second_call(self):
+        await self.second_call_in_a_break(c7={}, c8={})
+
     async def test_the_audio_link_has_its_time_again_after_a_break(self):
         self.enterContext(mock.patch.object(audio_module, "WAIT", 0.2))
         self.enterContext(mock.patch.object(companion, "CALL_GRACE", 9))

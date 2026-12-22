@@ -620,7 +620,8 @@ class Companion:
             self.line.pause(
                 self.unlisted is not None
                 or any(
-                    c.state == "active" and c.unanswered for c in self.calls.values()
+                    call.state == "active" and call.holder is None and not call.answered
+                    for call in self.calls.values()
                 )
             )
 
