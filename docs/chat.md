@@ -49,10 +49,13 @@ puppetroid.adapter.chat.notification.App(name, title, parse, kind, truncated)
 are stored, the entries that the parser left out by reason, and the files of
 each message, by message ID. The files of a message are a list in the order of
 the message. Each is an `Offered` file that the channel can read, or a
-`NotKept` one with the reason, and either may have a name. Each `Message`
-carries a chat ID, an account ID or none, a message ID, a sender, a sender
-key or none, the text, the time in milliseconds, whether the chat is a group,
-and the chat's name. IDs are strings.
+`NotKept` one with the reason, and either may have a name. A parser that learns
+of a file that its source does not carry gives a `NotKept` with
+`Missing.NOT_CARRIED`. The service writes a log line for each file that it did
+not keep, except for this reason and for a chat or a sender that is not
+allowed. Each `Message` carries a chat ID, an account ID or none, a message
+ID, a sender, a sender key or none, the text, the time in milliseconds,
+whether the chat is a group, and the chat's name. IDs are strings.
 
 The parser decides which fields name the chat, the account, and the
 message. The parts of a `posted` event that puppetroid defines are read by
@@ -528,7 +531,7 @@ message without a file, and it is never null.
 ```json
 "files": [
   {"state": "ready", "id": 41, "name": null, "mime": "image/jpeg", "size": 1024},
-  {"state": "failed", "id": 42, "name": "report.pdf", "mime": null, "size": null, "reason": "unreadable"}
+  {"state": "failed", "id": 42, "name": "report.pdf", "mime": null, "size": null, "reason": "not_carried"}
 ]
 ```
 
@@ -538,7 +541,7 @@ message without a file, and it is never null.
 | `id` | The file's own number, which no other file of the store ever has. `GET /v1/files/<id>` returns a ready one |
 | `name` | The name that the sender's app gave, or null. It is data from a stranger, never a path |
 | `mime`, `size` | The type and the bytes of the file. Both can be null in a failed entry |
-| `reason` | Why the file is not there. Only a failed entry has it |
+| `reason` | Why the file is not there. Only a failed entry has it. `not_carried` means that the message said that a file came, and the channel did not bring it |
 
 A file keeps its `id` for as long as the store keeps its message. A ready file
 that goes over `--max-total-bytes` later becomes a failed entry with the

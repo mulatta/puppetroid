@@ -100,7 +100,7 @@ class Answers(ApiCase):
         self.files.write(kept.sha256, JPEG)
         self.notify(text="invented text")
         self.file_id = self.notify(files=[kept], text=PICTURE)[0].files[0].id
-        self.notify(files=[NotKept(Missing.GONE)], text=PICTURE)
+        self.notify(files=[NotKept(Missing.NOT_CARRIED, name="report.pdf")])
         self.notify(files=[NotKept(Missing.TOO_LARGE, "image/", 99)], text=PICTURE)
         self.notify("2003")
         self.store.set_alias("2002", "invented-alias")

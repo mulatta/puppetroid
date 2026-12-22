@@ -240,7 +240,7 @@
                   "name": "report.pdf",
                   "mime": null,
                   "size": null,
-                  "reason": "unreadable"
+                  "reason": "not_carried"
                 }
               ]
             },

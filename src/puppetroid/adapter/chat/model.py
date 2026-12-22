@@ -40,6 +40,7 @@ class Missing(Enum):
     LOST = "lost"
     EXPIRED = "expired"
     GONE = "gone"
+    NOT_CARRIED = "not_carried"
     MISMATCH = "mismatch"
     TIMEOUT = "timeout"
     UNSUPPORTED_TYPE = "unsupported_type"

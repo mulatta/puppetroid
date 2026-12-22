@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 IDLE_S = 1.0
 WORTH_A_LINE = frozenset(Missing) - {
     Missing.CHAT_NOT_ALLOWED,
+    Missing.NOT_CARRIED,
     Missing.SENDER_NOT_ALLOWED,
 }
 
