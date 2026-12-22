@@ -69,5 +69,14 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify call_service.qnt --main call_service_as_coded --backend tlc \
     --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds aHeldCallIsServed \
     --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds
+  for m in no_comparison only_the_helper_closes any_connection keeps_every_call talk_outlives_the_call waits_for_a_drop designed; do
+    quint test audio_link_test.qnt --main $m
+  done
+  reached audio_link.qnt audio_link_designed
+  quint verify audio_link.qnt --main audio_link_designed --backend tlc \
+    --invariants oneLink noStrangerIsBonded onlyAHeldCallIsHeard audioNeedsTheBond
+  for t in windowCloses linkComesBack noHeldCallStaysQuiet aPersonGetsTheCall; do
+    quint verify audio_link.qnt --main audio_link_designed --backend tlc --temporal $t
+  done
   touch $out
 ''
