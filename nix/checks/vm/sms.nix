@@ -281,6 +281,21 @@ testers.runNixOSTest {
         assert message["message_id"].startswith("sms:"), message
         assert arrived - started < 2, arrived - started
 
+    with subtest("an SMS that comes while only the link is down reaches the adapters without a second one"):
+        links = len(audited("link"))
+        machine.succeed(
+            f"{adb} shell am broadcast -n puppetroid.companion/.TokenReceiver --es token dropped --es address localabstract:nowhere;"
+            f" {adb} emu sms send ${sender} puppetroid-unlinked"
+        )
+        listed = f"{adb} shell \"content query --projection body --uri content://sms\" | grep -q puppetroid-unlinked"
+        held = float(machine.succeed(f"until {listed}; do sleep 0.2; done; date +%s.%N"))
+        inbound = row("inbox", "puppetroid-unlinked")
+        closed, up = audited("link")[links:]
+        assert (closed["event"], up["event"]) == ("closed", "up"), (closed, up)
+        assert up["time"] < inbound["received"], (up, inbound)
+        print(f"in the store {up['time'] - held:.1f} s before the link, at the adapter {inbound['received'] - up['time']:.1f} s after it")
+        streamed("puppetroid-unlinked")
+
     with subtest("a reply through the API is sent and audited with its outbox item"):
         body = json.dumps({"chat_id": "${sender}", "text": "puppetroid-chat-sent", "client_key": "vm-1"})
         item = json.loads(machine.succeed(f"{api}/v1/outbox -H 'Content-Type: application/json' -d '{body}'"))

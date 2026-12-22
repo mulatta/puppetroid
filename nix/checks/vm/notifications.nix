@@ -30,6 +30,10 @@ let
     builtins.readFile ./helpers/test-adapter.py
   );
 
+  reply = writers.writePython3Bin "reply" { libraries = [ puppetroid-adapter ]; } (
+    builtins.readFile ./helpers/reply.py
+  );
+
   opens = writers.writePython3Bin "opens" { } ''
     import socket
     import sys
@@ -150,6 +154,7 @@ testers.runNixOSTest {
         pkgs.android-tools
         pkgs.jq
         opens
+        reply
       ];
 
       systemd.services.emulator = {
@@ -513,6 +518,24 @@ testers.runNixOSTest {
             return Counter(json.loads(line) for line in lines)
 
         check_audit(machine, "adapter:test", called, {"op", "link", "run", "adb"}, ["답장 확인"])
+
+    with subtest("a reply to an acknowledged notification runs after only the owner restarted"):
+        def companion():
+            return machine.succeed(f"{adb} shell pidof puppetroid.companion").strip()
+
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
+        machine.sleep(5)
+        posted = json.loads(machine.succeed(f"jq -sc 'map(select(.event == \"posted\" and .package == \"${testPackage}\")) | last' {events}"))
+        delivered = machine.succeed(f"cat {events}").count(posted["key"])
+        process, start = companion(), cursor()
+        machine.succeed("systemctl restart puppetroid.service")
+        linked(start)
+        assert companion() == process, (process, companion())
+        machine.sleep(5)
+        assert machine.succeed(f"cat {events}").count(posted["key"]) == delivered, "the notification came again"
+        outcome = json.loads(machine.succeed(f"runuser -u test-adapter -- reply {posted['session']} '{posted['key']}' 다시-답장"))
+        assert outcome == {"outcome": "executed"}, outcome
+        machine.wait_until_succeeds(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I | grep -qx 'reply: 다시-답장'", timeout=30)
 
     with subtest("while the audit file cannot be written, the ops that act are refused"):
         audit = "/var/lib/puppetroid/audit"
