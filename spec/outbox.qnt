@@ -326,44 +326,60 @@ module outbox {
   action giveChat(ch: Chat, c: Client): bool =
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }.dropUnserved()
 
-  action flow(c: Client, ch: Chat, k: Key, t: Text, i: int): bool = any {
-    post(c, ch, k, t),
-    read(c, i),
-    watch(c),
-    windowSlides(i),
-    pick,
-    call,
-    all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
-    commit,
-    notify(ch),
-    senderStops,
-    reconnect,
-  }
-
-  action disturb(c: Client, ch: Chat, i: int, restarted: bool): bool = any {
-    lifetimeEnds(i),
-    clockStepsBack(i),
-    timeout,
-    dismiss(ch, restarted),
-    linkDown,
-    linkUpAgain(restarted),
-    socketDrops,
-    crash,
-    allow(ch),
-    deny(ch),
-    giveChat(ch, c),
-    giveChat(ch, NOBODY),
-  }
-
-  action step: bool = {
+  action ask: bool = {
     nondet c = CLIENTS.oneOf()
     nondet ch = CHATS.oneOf()
     nondet k = KEYS.oneOf()
     nondet t = TEXTS.oneOf()
+    post(c, ch, k, t)
+  }
+
+  action hear: bool = {
+    nondet c = CLIENTS.oneOf()
     nondet i = 0.to(MAX_ITEMS - 1).oneOf()
-    nondet restarted = Bool.oneOf()
+    any { read(c, i), watch(c) }
+  }
+
+  action flow: bool = any {
+    ask,
+    hear,
+    { nondet i = 0.to(MAX_ITEMS - 1).oneOf() windowSlides(i) },
+    pick,
+    call,
+    all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
+    commit,
+    { nondet ch = CHATS.oneOf() notify(ch) },
+    senderStops,
+    reconnect,
+  }
+
+  action clock: bool = {
+    nondet i = 0.to(MAX_ITEMS - 1).oneOf()
+    any { lifetimeEnds(i), clockStepsBack(i) }
+  }
+
+  action operate: bool = {
+    nondet ch = CHATS.oneOf()
+    nondet c = CLIENTS.union(Set(NOBODY)).oneOf()
+    any { allow(ch), deny(ch), giveChat(ch, c) }
+  }
+
+  action disturb: bool = any {
+    clock,
+    timeout,
+    { nondet ch = CHATS.oneOf() nondet cancels = Bool.oneOf() dismiss(ch, cancels) },
+    linkDown,
+    { nondet restarted = Bool.oneOf() linkUpAgain(restarted) },
+    socketDrops,
+    crash,
+    operate,
+  }
+
+  action anyStep: bool = any { flow, disturb }
+
+  action step: bool = {
     nondet calm = Bool.oneOf()
-    if (calm) flow(c, ch, k, t, i) else any { flow(c, ch, k, t, i), disturb(c, ch, i, restarted) }
+    if (calm) flow else anyStep
   }
 
   val oncePerClientKey: bool = s.ids().forall(i => s.ids().forall(j =>

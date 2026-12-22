@@ -33,7 +33,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint test outbox_test.qnt --main as_coded
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
     --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo
-  quint verify outbox.qnt --main outbox_tlc --backend tlc \
+  quint verify outbox.qnt --main outbox_tlc --step anyStep --backend tlc \
     --invariants oncePerClientKey itemHoldsItsRequest handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo
   touch $out
 ''
