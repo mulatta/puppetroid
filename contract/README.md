@@ -89,7 +89,8 @@ Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
 version, the peers of each op, and the audit rules of its arguments from
-there.
+there. The adapter package carries it too, for
+[the fake owner](../docs/design.md#testing-an-adapter) of the adapters' tests.
 
 `version` is the protocol of the socket. An adapter names it in `hello`,
 and the CLI sends it as `protocol` with each request. A CLI request without

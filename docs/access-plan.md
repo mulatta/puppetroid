@@ -178,7 +178,7 @@ Files each task may touch:
 | G0 | a new `src/puppetroid/adapter/access.py`, `src/puppetroid/socket.py`, `docs/design.md`, tests |
 | G1 | `nix/modules/default.nix`, `nix/checks/module-eval.nix`, `src/puppetroid/config.py`, `src/puppetroid/adapter/access.py`, `src/puppetroid/socket.py`, `docs/design.md`, tests |
 | G2 | `src/puppetroid/adapter/`, `src/puppetroid/socket.py`, `src/puppetroid/turn.py`, `src/puppetroid/phone.py`, `src/puppetroid/script.py`, `src/puppetroid/audit.py`, `contract/owner.json`, `contract/README.md`, `docs/design.md`, `docs/claim-plan.md`, tests, `nix/checks/vm/lease.nix` |
-| G3 | a new `src/puppetroid/adapter/testing.py`, `src/puppetroid/cli.py`, `nix/modules/commands.json`, `nix/packages/adapter.nix`, tests, a new `docs/adapters.md` |
+| G3 | new `testing.py`, `request.py`, `nodes.py` and `rights.py` in `src/puppetroid/adapter/`, the modules of the owner that their code came from, `src/puppetroid/cli.py`, `contract/owner.json`, `nix/modules/commands.json`, `nix/packages/`, `nix/checks/vm/chat.nix`, `nix/checks/vm/operators.nix`, tests, a new `docs/adapters.md`, `docs/design.md` |
 | G4 | `kakaotalk/puppetroid.toml`, `nix/module.nix`, `nix/module-eval.nix`, `kakaotalk/docs/design.md`, `flake.lock` |
 
 `access.py` is part of the adapter package, so the owner and the fake owner run
@@ -241,20 +241,22 @@ the same decision.
 
 ## G3: tests without a phone, and a view of the rights
 
-- [ ] Builds: `puppetroid.adapter.testing` has a fake owner. It reads
+- [x] Builds: `puppetroid.adapter.testing` has a fake owner. It reads
       `puppetroid.toml`, serves screens that a test gives it, and refuses by
       `decide`. The chat core's own tests move to it, and `fakeowner.py` goes
       away.
-- [ ] Builds: `puppetroid access` prints one line for each adapter and right of
+- [x] Builds: `puppetroid access` prints one line for each adapter and right of
       the running owner. `--config <file>` prints those of a config that is not
-      deployed yet.
-- [ ] Builds: `docs/adapters.md`, the steps from an empty directory to an adapter
-      with one macro and one test.
-- [ ] Unit: a macro that taps an ID missing from its file fails against the fake
-      owner with the owner's own error text.
-- [ ] Live: a person or an agent who follows `docs/adapters.md` in an empty
+      deployed yet. The running owner answers through the new op `access.list`,
+      because its file can be newer than the config that it runs with.
+- [x] Builds: `docs/adapters.md`, the steps from an empty directory to an adapter
+      with one macro and one test. A test runs the files that it shows.
+- [x] Unit: a macro that taps an ID missing from its file fails against the fake
+      owner with the owner's own error text. The fake and an owner over a fake
+      phone give the same answers to the requests of G2's tests.
+- [x] Live: a person or an agent who follows `docs/adapters.md` in an empty
       directory ends with a passing test and reads nothing else.
-- [ ] Performance: none.
+- [x] Performance: none.
 
 ## G4: KakaoTalk's file
 

@@ -978,9 +978,10 @@ The gate is the function `decide` in
 [`access.py`](../src/puppetroid/adapter/access.py) of the adapter package. It
 takes the rules of the file, the peer, the op with its arguments, a lookup of
 the posted notifications, and the macro of the connection's lease, and returns
-an allowance or a refusal with its error. It does no I/O. The package cannot
-read the owner's file, so the owner passes the rules in, and no second list of
-them exists.
+an allowance or a refusal with its error. It does no I/O. The adapter package
+ships the file and the function, because its
+[fake owner](#testing-an-adapter) decides with them too, and no second list of
+the rules exists.
 
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](#adapter-options), may act on it. The ops that act
@@ -1043,6 +1044,7 @@ joins.
 | `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`. See [Phone ops](#phone-ops), [A phone op outside a lease](#a-phone-op-outside-a-lease), and [The screen of a macro](#the-screen-of-a-macro) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
+| `access.list` | Returns the rights of each registered adapter, for the CLI only. See [The rights of the adapters](#the-rights-of-the-adapters) |
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
@@ -1297,6 +1299,22 @@ who asked.
   applies held items, as a run after a reload does. The op's `op` record
   names the run's start in `run`.
 - When the owner stops before the run ends, the op answers with an error.
+
+### The rights of the adapters
+
+`access.list` takes no argument and returns `adapters`, an object with one
+entry for each adapter that the owner runs with. `puppetroid access` prints it.
+
+| Field of an entry | Content |
+| --- | --- |
+| `device` | The device that the adapter may use |
+| `reads` | The channels that it may read: `calls`, `sms`, and `notifications/<package>` |
+| `claims` | The channels that it may act on |
+| `screen` | Whether it has the whole screen |
+| `grants` | For each macro, `app`, `tap` and `text`, with the IDs as [the adapter's file](#the-adapters-file) writes them |
+
+The owner answers from the config that it runs with. The file on the host can
+be newer than that, when the owner refused it at a reload.
 
 ### Phone ops
 
@@ -3320,6 +3338,9 @@ adapter these libraries beside [macros](#a-macro):
 - `puppetroid.adapter.mcp` serves a list of tools over MCP. See
   [the MCP adapter](#the-mcp-adapter).
 
+- `puppetroid.adapter.testing` has a fake owner for the adapter's tests. See
+  [Testing an adapter](#testing-an-adapter).
+
 The libraries know nothing of chats, so an adapter that only records
 notifications uses one alone. An adapter that serves chats can take its
 store, its API, and its CLI from [the chat core](chat.md), which
@@ -3358,6 +3379,31 @@ the owner's error. A write whose outcome is not `done`, and a read that ended
 with `outside_grant`, raise `puppetroid.adapter.screen.Failed`. The functions
 that a grant never covers, such as `d.click(x, y)` and `d.swipe`, are there
 and are refused.
+
+#### Testing an adapter
+
+[adapters.md](adapters.md) leads from an empty directory to an adapter with one
+macro and one test. `FakeOwner` of
+[`adapter/testing.py`](../src/puppetroid/adapter/testing.py) listens on a unix
+socket, so a test runs the adapter as it is, also as a process of its own. It
+reads the adapter's `puppetroid.toml`, and it shares these parts with the owner:
+
+| Part | Module of the adapter package |
+| --- | --- |
+| The decision and its errors | `access.py`, with the peers and claims of `contract/owner.json` |
+| The checks of a request and its arguments, with their errors | `request.py` |
+| The search for a node, and `no_match`, `ambiguous` and `disabled` | `nodes.py` |
+| The rules for a package, a resource ID and a grant | `rights.py` |
+
+The rest is the fake's own: the turn, the timeout of a lease, the rule for the
+app in front, and the screens, which a test writes. `tests/test_adapter_testing.py`
+sends the requests of the grant's tests to the fake and to an owner over a fake
+phone, and compares the answers.
+
+The fake serves an adapter whose rights stand in the file. It has no call ops, no
+whole screen, no `seen`, no popups and no audit. The errors of a companion link
+that is down and of a part that cannot be read have the owner's `reason` and a
+text of their own.
 
 ### The MCP adapter
 
@@ -3797,6 +3843,7 @@ one it does not know.
 | `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
 | `puppetroid apply [<device>]` | Asks the owner for a reconcile run now, waits for it, and prints its findings. Exits 0 when it converged, 2 when findings are left, and 1 on error |
+| `puppetroid access` | Asks the owner for the rights of the adapters and prints one right on each line, such as `messenger on phone1: macro send taps submit_button`. The lines are sorted by adapter, so `diff` compares two outputs. `--config <file>` prints the rights of a `config.json` on this machine, such as one that is not deployed yet, and asks no owner. It reads the rights alone, so the APKs and the credentials that the config names need not exist here. It refuses rights that the owner would refuse |
 | `puppetroid status [<device>]` | Planned with the deferred `status` op of [Open decisions](#open-decisions). Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
 | `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>`, `puppetroid shell [<device>] -i -- <argv> < <input>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. Without a command, `sh` runs standard input as a script, and with `-i` standard input goes to the command. Without `<device>`, the owner picks its only device. See [Maintenance ops](#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
@@ -3835,8 +3882,8 @@ for repairing the owner, so it runs only while the owner is stopped:
 `observe`, `plan`, and `apply` take it only with `--direct`, because the
 owner reads its own.
 
-`observe`, `plan`, `apply`, `shell`, `run`, `audit verify`, and `audit find`
-take `--socket`. When no owner
+`observe`, `plan`, `apply`, `access`, `shell`, `run`, `audit verify`, and
+`audit find` take `--socket`. When no owner
 answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 
@@ -3985,7 +4032,8 @@ The CLI picks where a command runs before anything else:
 3. Without either, or with `--local`, the command runs here, as on the
    phone's host itself.
 
-`serve` and `adapter-cli` always run here. The host's units and the
+`access --config` always runs here, because it reads a file of this machine, and
+it takes no `--host`. `serve` and `adapter-cli` always run here too. The host's units and the
 adapters' wrappers start them, and an operator's `hosts.json` on the host
 must not send them elsewhere.
 

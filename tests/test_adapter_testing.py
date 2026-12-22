@@ -1,5 +1,7 @@
 import asyncio
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -24,7 +26,7 @@ from test_grants import (
     Granted,
 )
 
-from puppetroid.adapter import Connection, Refused, connect
+from puppetroid.adapter import Connection, Refused, connect, testing
 from puppetroid.adapter.access import Adapter as Rights
 from puppetroid.adapter.access import Channel
 from puppetroid.adapter.rights import ConfigError, read_rights
@@ -33,6 +35,8 @@ from puppetroid.adapter.testing import FakeOwner, Screen, View
 from puppetroid.config import parse_config
 
 WAIT = 5
+MAIN = '\n\nif __name__ == "__main__":\n'
+DOCUMENT = Path(__file__).parents[1] / "docs" / "adapters.md"
 APP = "com.example.notes"
 SENDING = f"""
 app = "{PACKAGE}"
@@ -397,6 +401,48 @@ class File(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ConfigError) as refused:
                 self.read(text)
             self.assertIn(where, str(refused.exception))
+
+
+class Document(unittest.TestCase):
+    def test_its_files_pass_and_show_the_refusal_that_it_names(self):
+        text = DOCUMENT.read_text()
+        files = dict(
+            re.findall(r"Write `([\w.]+)`:\n\n```\w+\n(.*?)```", text, re.DOTALL)
+        )
+        self.assertEqual(set(files), {"puppetroid.toml", "notes.py", "test_notes.py"})
+        [refusal] = re.findall(r"```text\n(.*?)\n```", text, re.DOTALL)
+        [(granted, refused)] = re.findall(
+            r"Change `(tap = .*?)` in `puppetroid.toml` to `(.*?)`", text
+        )
+        [more] = re.findall(
+            r"`\[macro.look\]`.*?:\n\n```python\n(.*?)```", text, re.DOTALL
+        )
+        files["puppetroid.toml"] += "\n[macro.look]\n"
+        files["test_notes.py"] = files["test_notes.py"].replace(MAIN, more + MAIN)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, content in files.items():
+            (root / name).write_text(content)
+        said = self.run_in(root)[1]
+        self.assertRegex(said, r"Ran 3 tests in .*\n\nOK\n\Z")
+        (root / "puppetroid.toml").write_text(
+            files["puppetroid.toml"].replace(granted, refused)
+        )
+        status, said = self.run_in(root)
+        self.assertEqual(status, 1)
+        self.assertIn(refusal, said)
+
+    def run_in(self, root: Path) -> tuple[int, str]:
+        source = str(Path(testing.__file__).parents[2])
+        ran = subprocess.run(
+            [sys.executable, "-m", "unittest"],
+            cwd=root,
+            env={"PYTHONPATH": source, "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        return ran.returncode, ran.stderr
 
 
 if __name__ == "__main__":
