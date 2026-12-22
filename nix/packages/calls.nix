@@ -1,0 +1,46 @@
+{
+  lib,
+  formats,
+  python3Packages,
+}:
+let
+  version = "0.1.0";
+
+  pyproject = (formats.toml { }).generate "pyproject.toml" {
+    project = {
+      name = "puppetroid-calls";
+      inherit version;
+      requires-python = ">=3.12";
+      dependencies = [ "aiohttp" ];
+      scripts.puppetroid-calls = "puppetroid.adapter.call_service.cli:main";
+    };
+    build-system = {
+      requires = [ "setuptools" ];
+      build-backend = "setuptools.build_meta";
+    };
+  };
+in
+python3Packages.buildPythonApplication {
+  pname = "puppetroid-calls";
+  inherit version;
+  pyproject = true;
+
+  src = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      ../../src/puppetroid/__init__.py
+      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
+    ];
+  };
+
+  postPatch = ''
+    cp ${pyproject} pyproject.toml
+  '';
+
+  build-system = [ python3Packages.setuptools ];
+  dependencies = [ python3Packages.aiohttp ];
+
+  doCheck = false;
+
+  meta.mainProgram = "puppetroid-calls";
+}

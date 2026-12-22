@@ -1,0 +1,160 @@
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import re
+import signal
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from aiohttp import web
+
+from puppetroid.adapter import COMMAND_FD, SOCKET
+from puppetroid.adapter.clients import declared_client, listen_address
+from puppetroid.adapter.stderr import STDERR
+
+from .api import Api
+from .desk import LONGEST_S, Desk
+from .numbers import COUNTRY, Allowed, written
+
+NAME = "calls"
+
+log = logging.getLogger(__name__)
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog=f"puppetroid-{NAME}")
+    root.add_argument(
+        "--state-dir",
+        type=Path,
+        default=Path(f"/var/lib/puppetroid-{NAME}"),
+        help="the directory of the list of numbers (default: %(default)s)",
+    )
+    commands = root.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser(
+        "serve", help="serve the calls of the phone and their audio to clients"
+    )
+    serve.add_argument(
+        "--listen",
+        type=listen_address,
+        required=True,
+        metavar="HOST:PORT",
+        help="the address of the API, which has no TLS",
+    )
+    serve.add_argument(
+        "--client",
+        action="append",
+        type=declared_client,
+        required=True,
+        dest="clients",
+        metavar="NAME=sha256:HEX",
+        help="a client of the API: its name and the SHA-256 hash of its token."
+        " Give it once for each client",
+    )
+    serve.add_argument(
+        "--longest-call",
+        type=_seconds,
+        default=LONGEST_S,
+        metavar="SECONDS",
+        help="the time after its answer at which a call is ended"
+        " (default: %(default)s)",
+    )
+    serve.add_argument(
+        "--country",
+        type=_country,
+        metavar="+CODE",
+        help="the calling code that a number has when the phone shows it with a"
+        " single leading 0, such as +82",
+    )
+    serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
+    serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
+    for command, does in (
+        ("allow", "let clients see and answer the calls of this number from now on"),
+        ("deny", "keep the next calls of this number from every client"),
+    ):
+        commands.add_parser(command, help=does).add_argument(
+            "number",
+            type=_number,
+            help="the number with its country code, such as +82 10 0000 0001, or a"
+            " number that has none, such as 15880000",
+        )
+    commands.add_parser("list", help="print each allowed number")
+    return root
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    root = parser()
+    args = root.parse_args(argv)
+    if COMMAND_FD in os.environ:
+        os.write(int(os.environ[COMMAND_FD]), args.command.encode())
+    if args.command == "serve":
+        names, hashes = zip(*args.clients, strict=True)
+        if len(set(names)) < len(names):
+            root.error("--client names one client twice")
+        if len(set(hashes)) < len(hashes):
+            root.error("--client gives two clients the same token")
+    with contextlib.closing(Allowed(args.state_dir / "state.db")) as allowed:
+        match args.command:
+            case "serve":
+                logging.basicConfig(
+                    level=logging.INFO,
+                    format="%(levelname)s: %(message)s",
+                    stream=STDERR,
+                )
+                with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
+                    asyncio.run(_serve(args, allowed))
+                log.info("stopped")
+            case "allow":
+                allowed.allow(args.number)
+            case "deny":
+                if not allowed.deny(args.number):
+                    print("this number was not allowed", file=sys.stderr)
+                    return 1
+            case "list":
+                for number in allowed.numbers():
+                    print(number)
+    return 0
+
+
+async def _serve(args: argparse.Namespace, allowed: Allowed) -> None:
+    task = asyncio.current_task()
+    assert task is not None
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+    desk = Desk(allowed, args.country, args.longest_call, args.adapter, args.socket)
+    runner = web.AppRunner(
+        Api(desk, dict(args.clients)).app(), access_log=None, shutdown_timeout=1
+    )
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, *args.listen).start()
+        log.info("the API listens on port %d", runner.addresses[0][1])
+        await desk.run()
+    finally:
+        await runner.cleanup()
+
+
+def _seconds(value: str) -> int:
+    if not value.isascii() or not value.isdigit() or int(value) == 0:
+        raise argparse.ArgumentTypeError("that is no whole number of seconds")
+    return int(value)
+
+
+def _country(value: str) -> str:
+    if not re.fullmatch(COUNTRY, value):
+        raise argparse.ArgumentTypeError(
+            "a country is a + and a calling code, such as +82"
+        )
+    return value
+
+
+def _number(value: str) -> str:
+    try:
+        return written(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

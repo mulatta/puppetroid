@@ -49,6 +49,7 @@
           puppetroid-sms = pkgsFor.${system}.callPackage ./nix/packages/sms.nix {
             inherit puppetroid-adapter;
           };
+          puppetroid-calls = pkgsFor.${system}.callPackage ./nix/packages/calls.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
         }
         // lib.optionalAttrs (lib.elem system apkSystems) {
@@ -97,6 +98,7 @@
           puppetroid = packages.${system}.puppetroid;
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           puppetroid-sms = packages.${system}.puppetroid-sms;
+          puppetroid-calls = packages.${system}.puppetroid-calls;
           calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
           unit = packages.${system}.puppetroid.overridePythonAttrs {
             doCheck = true;
