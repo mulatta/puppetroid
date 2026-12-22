@@ -411,7 +411,7 @@ holds its unit and assertions.
 
 #### The adapter's file
 
-An adapter states its rights in `puppetroid.toml` beside its code, and its
+[The reasons behind it](access-plan.md) stand on a page of their own. An adapter states its rights in `puppetroid.toml` beside its code, and its
 Nix module names the file:
 
 ```nix

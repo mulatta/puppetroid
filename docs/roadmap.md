@@ -7,7 +7,6 @@ checked.
 
 | Track | At the end | Tasks |
 | --- | --- | --- |
-| Access | An adapter is tested without a phone, and KakaoTalk's rights stand in one file | [access-plan.md](access-plan.md), G3 and G4 |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M4 |
 | Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](control-plan.md#tasks) |
 | Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4a, K4b and K6, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
@@ -15,8 +14,6 @@ checked.
 ## Order
 
 ```text
- Access   G3 ─▶ KakaoTalk's screen
-          G4
  MCP      M4
  Calls    K3 ──┐
           K4a ─┴─▶ K4b ─▶ K5 ─▶ K9 ─┬─▶ K7 ─▶ K8
@@ -31,7 +28,6 @@ first, and the parts of K5 and K9 that need no phone can start after K4a.
 
 | Task | What the operator does |
 | --- | --- |
-| G4 | Approves the merge in puppetroid-adapters |
 | M4 | Makes a token for the new client, deploys, and gives the agent its chats |
 | K3 | Opens the pairing window, places the test calls, and decides whether to read the caller's number |
 | K5, K7 | Reviews before the merge. K7 lets a client place calls that cost money |
