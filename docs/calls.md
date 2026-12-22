@@ -205,10 +205,25 @@ No call goes on without someone who attends it:
 | The service dies or hangs | The owner, `unattended` in its audit | 10 seconds without an audio connection |
 | The owner dies | The companion on the phone | 30 seconds |
 | The service lost the owner and finds it again | The service | At once |
+| The service lost the owner and does not find it | The owner, `unattended` in its audit | At most 12 seconds, because the service closes the WebSocket and the audio of the call after 2 |
+| The owner starts anew | The service, or the owner itself when the service is gone too | At once, or after 10 seconds without an audio connection |
+| The phone refuses to hang up, or does not | Whoever wanted the end asks again | Until the call is gone |
 
 A service that starts during a call does not serve that call, because it does not
-know who answered it. The owner starts anew without knowing it either. It does not end
-a call that it finds, and the service ends the ones that it held.
+know who answered it, and the owner ends the call.
+
+An `end` waits for an `answer` of the same client that is still on its way. The
+phone may refuse the answer because a person picked up first. The client then
+holds nothing, and the call of that person goes on.
+
+These rules leave two cases open:
+
+- Without `audioLink` the owner ends no call for want of an audio connection. A
+  service that dies within the 5 seconds after an answer leaves that call to the
+  other party.
+- After `unknown`, or when the service loses the owner while an answer is on its
+  way, nobody can tell the service who picked up. It takes the call for the
+  client's and ends it when the client does not come, also when a person has it.
 
 ## An example client
 
@@ -237,6 +252,31 @@ The code is in `puppetroid.adapter.call_service`:
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
 WebSocket or a timer that ends it.
+
+### The model
+
+[`spec/call_service.qnt`](../spec/call_service.qnt) models two clients, one call,
+the owner and the phone. A client answers, opens a WebSocket, opens a second one
+that takes the place of the first, and hangs up. The answer travels while a
+person picks up, the owner connection breaks and comes back or stays away, the
+service dies and may start again, and the operator denies the number during the
+call. TLC checks in 4397 states, in a second, that:
+
+- one client holds the call, and no other client hears or ends it;
+- the service ends no call that a person answered;
+- a held call without a WebSocket has the timer that ends it;
+- an answered call gets an audio connection or ends;
+- every answered call ends, also when the service or the owner connection is gone
+  for good.
+
+`spec/call_service_test.qnt` shows the trace that breaks one of them for each rule
+that is left out. The model takes the rules of the owner from
+[its own model](design.md#the-write-turn): an answered call without an audio
+connection ends. It assumes that the phone hangs up at some point when it is asked
+without end, and that the device has an `audioLink`. It leaves out the audio, the
+length of each wait, a second call, and the two cases above.
+
+### The audio
 
 The service holds no audio of its own. It passes each message on in both directions
 and counts how much of the client's audio has not left. It reads the client's next
