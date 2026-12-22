@@ -158,7 +158,7 @@ class Call:
     state: CallState | None = None
     holder: str | None = None
     answering: asyncio.Task[Outcome] | None = None
-    answered: bool = False
+    answered: bool | None = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
     hung_up_over: Up | None = None
@@ -166,6 +166,10 @@ class Call:
     @property
     def taken(self) -> bool:
         return self.state == "active" or self.holder is not None
+
+    @property
+    def a_persons(self) -> bool:
+        return self.state == "active" and self.holder is None and self.answered is False
 
 
 def _described(call: Message) -> tuple[str, str | None]:
@@ -566,10 +570,11 @@ class Companion:
                 for id in self.calls.keys() - {id for id, *_ in listed}:
                     self._ended(id, self.calls[id].number, "other", None)
                 for id, number, state, answered in listed:
-                    self._count(self.calls.setdefault(id, Call(number)), answered)
+                    call = self.calls.setdefault(id, Call(number, answered=None))
+                    self._count(call, answered)
                     self._seen(id, state, number)
-                    self._begin_audio(id, self.calls[id])
-                    lost = self.calls[id].audio.lost
+                    self._begin_audio(id, call)
+                    lost = call.audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
             case other:
@@ -614,7 +619,9 @@ class Companion:
     def _count(self, call: Call, answered: bool | None) -> None:
         in_flight = call.answering is not None and not call.answering.done()
         if answered is None:
-            answered = call.holder is not None and not in_flight
+            if call.holder is None:
+                return
+            answered = not in_flight
         if answered:
             call.answered = True
         elif not in_flight:
@@ -814,6 +821,16 @@ class Companion:
             call.answered = True
             self._begin_audio(id, call)
         return outcome
+
+    async def end_for_adapter(self, id: str) -> Outcome:
+        call = self.calls.get(id)
+        if call is not None and call.answering is not None:
+            await asyncio.wait({call.answering})
+        if call is not None and call.a_persons:
+            return NOT_HOLDER
+        if call is not None and call.holder is not None and not call.answered:
+            return NOT_CONNECTED
+        return await self.end_call(id)
 
     async def end_call(self, id: str, by: Ender = "adapter") -> Outcome:
         link, call = self.link, self.calls.get(id)

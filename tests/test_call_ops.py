@@ -337,6 +337,38 @@ class End(OwnerSocket):
         phone.call("c7", "ringing", NUMBER)
         self.assertEqual(await self.end(agent, phone, "c7"), EXECUTED)
 
+    async def test_an_end_spares_a_call_that_a_person_answered(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        phone.call("c7", "ringing", NUMBER)
+        phone.call("c7", "active", NUMBER)
+        await self.events(agent, 2)
+        self.assertEqual(await agent.call("call.end", call="c7"), failed("not_holder"))
+        await self.quiet(phone)
+
+    async def test_an_end_waits_for_an_answer_that_a_person_forestalls(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        phone.call("c7", "ringing", NUMBER)
+        answering = asyncio.create_task(agent.call("call.answer", call="c7"))
+        request = await self.asked(phone, "answer", "c7")
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        phone.call("c7", "active", NUMBER)
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed", reason="no")
+        await answering
+        self.assertEqual(await ending, failed("not_holder"))
+        await self.quiet(phone)
+
+    async def test_an_end_takes_a_call_whose_companion_does_not_say_who_answered(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        phone.send(
+            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
+        )
+        await agent.event()
+        self.assertEqual(await self.end(agent, phone, "c7"), EXECUTED)
+
     async def test_a_repeated_end_ends_nothing(self):
         agent = await self.adapter()
         phone = await self.up()

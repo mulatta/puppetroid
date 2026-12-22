@@ -2157,7 +2157,7 @@ places a call.
 | --- | --- | --- |
 | `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. The calls that are on when the adapter subscribes come first, each as its current state |
 | `call.answer` | `call`: the ID from a `ringing` event | `outcome`, see below. The adapter then holds the call |
-| `call.end` | `call` | `outcome`. On a ringing call it declines the call. On an active call it hangs up |
+| `call.end` | `call` | `outcome`. On a ringing call that nobody answered it declines the call. On a call that an adapter answered it hangs up. The call of a person goes on |
 | `call.audio` | `call` | `outcome`: `executed`, or `failed` with a reason. After `executed` the connection carries frames, see [The audio of a call](#the-audio-of-a-call) |
 
 The events:
@@ -2198,11 +2198,18 @@ next link says who answered it. If a person did, the adapter does not hold the
 call any more, and `call.audio` answers `not_holder`. A companion that stays
 silent for 30 seconds on a link that is up counts as one that took the answer.
 
+`call.end` ends no call that a person answered on the phone. It waits for an
+answer of the same call that is on its way. When the link broke before the
+answer's result, it gets `not_connected` until the next link says who answered.
+A companion with a versionCode below 14 does not say it, so an owner that
+started during a call then ends that call when an adapter asks.
+
 | `reason` | Who decided | What happened |
 | --- | --- | --- |
-| `not_connected` | The owner | No link to the companion was up |
+| `not_connected` | The owner | No link to the companion was up, or the link that is up has not said yet who answered the call |
 | `unknown_call` | The owner | The owner knows no call of that ID, because it never rang or it ended. A repeated `call.end` gets this, so it ends nothing else |
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
+| `not_holder` | The owner | `call.end` named a call that a person answered. The owner sends nothing |
 | `busy` | The owner | `call.answer` named a call while another call of the device is active or another answer is on its way. The owner sends nothing |
 | `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
 

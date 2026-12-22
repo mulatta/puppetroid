@@ -715,13 +715,25 @@ class Listed(Answering):
         agent, link, phone, early = await self.lost_answer()
         self.listed(phone, "active", answered=False)
         self.assertEqual(await self.frames(early, 1), [None])
-        self.assertEqual(await calls.audio(agent, "c7"), Failed("not_holder"))
+        for op in (calls.audio, calls.end):
+            self.assertEqual(await op(agent, "c7"), Failed("not_holder"))
         await asyncio.sleep(0.3)
         link.drop()
         await self.quiet(phone)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=900)
         await self.event(agent)
         self.assertNotIn("audio_in", self.calls()[-1])
+
+    async def test_an_end_waits_until_the_phone_says_who_answered(self):
+        agent, _, phone, _ = await self.lost_answer()
+        self.assertEqual(await calls.end(agent, "c7"), Failed("not_connected"))
+        await self.quiet(phone)
+        self.listed(phone, "active", answered=True)
+        phone.call("c8", "ringing", NUMBER)
+        await self.event(agent)
+        ending = asyncio.create_task(calls.end(agent, "c7"))
+        await self.settle(phone, "end")
+        self.assertEqual(await ending, calls.Executed())
 
     async def test_a_companion_that_does_not_say_who_answered(self):
         agent, link, phone, early = await self.lost_answer()
