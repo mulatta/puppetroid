@@ -4,7 +4,7 @@ from typing import Any
 from unittest import mock
 
 from aiohttp import WSServerHandshakeError
-from bench import NUMBER, STRANGER, WAIT, Phone, Service
+from bench import NUMBER, STRANGER, WAIT, Events, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import desk
@@ -198,6 +198,66 @@ class Ends(Service):
         )
         await self.quiet(phone)
 
+    async def test_a_client_that_declines_too_late_ends_no_call_of_a_person(self):
+        phone, events = await self.ringing()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        request = await self.asked(phone, "end", "c7")
+        phone.call("c7", "active", NUMBER)
+        phone.send(
+            type="result", id=request["id"], outcome="failed", reason="not ringing"
+        )
+        self.assertEqual(await ending, (409, {"error": "not_held"}))
+        self.assertEqual(await events.next(), call("active"))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        self.assertEqual(await events.next(), call("ended", why="remote"))
+        await self.quiet(phone)
+
+    async def lost_answer(self) -> tuple[Phone, Events]:
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.asked(phone, "answer", "c7")
+        phone.call("c7", "active", NUMBER)
+        await events.until("active")
+        phone.close()
+        self.assertEqual(await answering, (504, {"error": "unknown"}))
+        self.assertEqual(await events.next(), call("active", "you"))
+        phone = await self.up()
+        self.listed(phone, "active", answered=False)
+        return phone, events
+
+    async def test_an_answer_that_never_reached_the_phone_declines_no_call(self):
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.asked(phone, "answer", "c7")
+        phone.close()
+        self.assertEqual((await answering)[0], 504)
+        self.assertEqual(await events.next(), call("ringing", "you"))
+        phone = await self.up()
+        self.listed(phone, "ringing", answered=False)
+        self.assertEqual(await events.next(), call("ringing"))
+        await self.quiet(phone)
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+
+    async def test_a_lost_answer_leaves_the_call_to_the_person_who_has_it(self):
+        phone, events = await self.lost_answer()
+        self.assertEqual(await events.next(), call("active"))
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/end"), (409, {"error": "not_held"})
+        )
+        await self.quiet(phone)
+
+    async def test_an_end_after_a_lost_answer_says_that_a_person_has_the_call(self):
+        phone, events = await self.lost_answer()
+        async with asyncio.timeout(WAIT):
+            while (ended := await self.first.post("/v1/calls/c7/end"))[0] == 503:
+                await asyncio.sleep(0.005)
+        self.assertEqual(ended, (409, {"error": "not_held"}))
+        self.assertEqual(await events.next(), call("active"))
+        await asyncio.sleep(self.reopen_s + 0.1)
+        await self.quiet(phone)
+
     async def test_the_holder_ends_the_call(self):
         phone, events = await self.held()
         ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
@@ -327,6 +387,25 @@ class Owner(Service):
             (503, {"error": "not_connected"}),
         )
         self.assertEqual(await self.first.calls(), [call("ringing")])
+
+
+class NotTheirs(Service):
+    longest_s = 0.8
+    reopen_s = 0.2
+
+    async def test_a_call_that_was_let_go_has_no_time_limit_any_more(self):
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.asked(phone, "answer", "c7")
+        phone.close()
+        self.assertEqual((await answering)[0], 504)
+        phone = await self.up()
+        self.listed(phone, "ringing", answered=False)
+        for held_by in ("you", None):
+            self.assertEqual(await events.next(), call("ringing", held_by))
+        await asyncio.sleep(1)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        self.assertEqual(await events.next(), call("ended", why="remote"))
 
 
 class Longest(Service):

@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, calls, connect
 from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
@@ -49,6 +49,10 @@ ERRORS: dict[calls.Reason, Error] = {
     "no_audio_link": "no_audio_link",
     "rejected": "rejected",
 }
+
+
+async def _hang_up(connection: Connection, id: str) -> calls.Outcome:
+    return await calls.end(connection, id, held=True)
 
 
 class Declined(Exception):
@@ -113,7 +117,7 @@ class Desk:
         self._calls: dict[str, Call] = {}
         self._orphans: dict[str, asyncio.Event] = {}
         self._watchers: set[News] = set()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
 
     async def run(self) -> None:
         while True:
@@ -175,10 +179,20 @@ class Desk:
                 else:
                     self._over(call, why)
 
-    def _over(self, call: Call, why: Why) -> None:
+    def _stop_timers(self, call: Call) -> None:
         for timer in (call.vacant, call.longest):
             if timer is not None:
                 timer.cancel()
+        call.vacant = call.longest = None
+
+    def _let_go(self, call: Call) -> None:
+        self._stop_timers(call)
+        call.holder, call.ending, call.cause = None, False, None
+        log.info("no client holds call %s any more", call.id)
+        self._publish(call)
+
+    def _over(self, call: Call, why: Why) -> None:
+        self._stop_timers(call)
         call.state, call.why = "ended", why
         call.over.set()
         log.info("call %s ended: %s", call.id, why)
@@ -241,7 +255,7 @@ class Desk:
             log.warning("the owner refused an op: %s", e)
             raise Declined("rejected") from None
 
-    def _spawn(self, work: Awaitable[None]) -> asyncio.Task[None]:
+    def _spawn[T](self, work: Awaitable[T]) -> asyncio.Task[T]:
         task = asyncio.ensure_future(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -305,7 +319,8 @@ class Desk:
             self._check(client, call)
         if not call.ending:
             call.cause = "client"
-        error = _error(await self._ask(calls.end, id))
+        op = _hang_up if call.holder == client else calls.end
+        error = _error(await self._ask(op, id))
         if error is not None:
             raise Declined(error)
         return call.seen()
@@ -322,19 +337,21 @@ class Desk:
     async def _end_held(self, call: Call, holder: str | None) -> None:
         if call.answering is not None:
             await asyncio.wait({call.answering})
-        if call.holder == holder:
-            await self._end_until(call.id, call.over)
-        else:
+        if call.holder != holder:
             call.ending, call.cause = False, None
+        elif await self._end_until(call.id, call.over) == "not_holder":
+            self._let_go(call)
 
-    async def _end_until(self, id: str, over: asyncio.Event) -> None:
+    async def _end_until(self, id: str, over: asyncio.Event) -> calls.Reason | None:
         owner = self._owner
         while owner is not None and self._owner is owner and not over.is_set():
             with contextlib.suppress(Declined):
-                if await self._ask(calls.end, id) == Failed("unknown_call"):
-                    return
+                match await self._ask(_hang_up, id):
+                    case Failed(reason=("unknown_call" | "not_holder") as reason):
+                        return reason
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(over.wait(), RETRY_S)
+        return None
 
     @asynccontextmanager
     async def attend(
