@@ -193,7 +193,10 @@ pkgs.testers.runNixOSTest {
           };
         }
         // {
-          bluetooth.serviceConfig.WatchdogSec = 10;
+          bluetooth.serviceConfig = {
+            WatchdogSec = 10;
+            Restart = "on-failure";
+          };
           bluealsa = {
             after = [
               "bluetooth.service"
@@ -217,6 +220,7 @@ pkgs.testers.runNixOSTest {
           owner = {
             wantedBy = [ "multi-user.target" ];
             environment.PYTHONPATH = code;
+            path = lib.optional emulator pkgs.android-tools;
             serviceConfig = {
               ExecStart = "${pkgs.python3}/bin/python ${./owner.py} /run/owner/audio.sock";
               RuntimeDirectory = "owner";

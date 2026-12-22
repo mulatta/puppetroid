@@ -1,9 +1,9 @@
 ''
-  import json, time, re
+  import json, re, shlex, time
 
 
   def ask(sock, *op):
-      r = json.loads(host.succeed(f"{ASK} {sock} '{json.dumps(op)}'", timeout=60))
+      r = json.loads(host.succeed(f"{ASK} {sock} {shlex.quote(json.dumps(op))}", timeout=60))
       if "error" in r:
           raise Exception(f"{op}: {r}")
       return r["ok"]
@@ -59,17 +59,26 @@
       return e[-1]["t"] if e else 0
 
 
+  def passkeys(after=0):
+      return [e["passkey"] for e in owner("events") if "passkey" in e][after:]
+
+
+  def bonds():
+      return host.succeed("bluetoothctl devices Bonded").strip()
+
+
   def pair(yes=True, tap=True):
       until("acl down", lambda: not phone("state")["acl"], 30)
       time.sleep(1)
+      p = len(passkeys())
       n = len([e for e in phone("events") if e["what"] in ("paired", "pairing failed")])
       owner("tell", {"window": True})
       time.sleep(0.5)
       phone("pair", addr)
       shown = until("dialog", lambda: phone("screen"))
-      told = until("passkey", lambda: [e for e in owner("events") if "passkey" in e])[-1]["passkey"]
+      told = until("passkey", lambda: passkeys(p))[-1]
       say("phone shows", shown, "host shows", told)
-      owner("tell", {"confirm": shown == told and yes})
+      owner("tell", {"confirm" if shown == told and yes else "refuse": told})
       phone("tap", "yes" if tap else "no")
       r = until(
           "result",
@@ -77,14 +86,53 @@
       )
       say("phone:", r)
       time.sleep(0.5)
-      if r[0]["what"] == "paired":
-          owner("tell", {"trust": True})
       owner("tell", {"window": False})
       time.sleep(1)
-      say("bonds host", host.succeed("bluetoothctl devices Bonded").strip(), "| phone", phone("keys"))
+      say("bonds host", bonds(), "| phone", phone("keys"))
 
 
-  ready = lambda: phone("state")["slc"] and phone("state")["codec"] == 2
+  def is_ready(since):
+      said = [e for e in owner("events") if e["t"] > since and "state" in e]
+      return said and said[-1]["state"] == "ready"
+
+
+  def up():
+      t = now()
+      owner("tell", {"link": "up"})
+      until("ready", lambda: is_ready(t), 60)
+      return t
+
+
+  def down():
+      owner("tell", {"link": "down"})
+      until("down", lambda: not phone("state")["acl"])
+      time.sleep(0.5)
+
+
+  def rec(what, t, src=None):
+      e = [x["t"] - t for x in (src or phone)("events") if x["what"] == what and x["t"] > t]
+      return round(e[0], 2) if e else None
+
+
+  def readied(t):
+      e = [x["t"] - t for x in owner("events") if x.get("state") == "ready" and x["t"] > t]
+      return round(e[0], 2) if e else None
+
+
+  def powered():
+      return "yes" in host.succeed("bluetoothctl show | grep Powered:")
+
+
+  CALL = lambda *how: f"{ASK} /run/phone/phone.sock {shlex.quote(json.dumps(['call', *how]))}"
+  RAW = "import socket; s=socket.socket(31,socket.{},{}); s.settimeout(8); s.connect((\"00:AA:01:01:00:42\",{})); {}"
+  DIAL = RAW.format("SOCK_STREAM", 3, 1, 's.send(b"ATD5550100;\\r"); print(s.recv(99))')
+
+
+  def other(code):
+      return host.execute(
+          f"setpriv --reuid other --clear-groups {PY} -c '{code}' 2>&1 | tail -1"
+      )[1].strip()
+
 
   host.wait_for_unit("multi-user.target")
   host.wait_for_unit("helper.service")
@@ -102,18 +150,165 @@
   part("B the phone says no", lambda: pair(tap=False))
 
 
+  def ask_stranger(*op):
+      return ask("/run/stranger/phone.sock", *op)
+
+
+  def stranger_pairs():
+      try:
+          ask_stranger("pair", addr)
+      except Exception as x:
+          say("the stranger's connection:", x)
+      time.sleep(3)
+
+
+  def late(again):
+      n = len(passkeys())
+      owner("tell", {"window": True})
+      time.sleep(0.5)
+      phone("pair", addr)
+      shown = until("dialog", lambda: phone("screen"))
+      first = until("passkey", lambda: passkeys(n))[0]
+      say("phone shows", shown, "the owner was told", first, "so it decides yes")
+      phone("drop")
+      time.sleep(1)
+      say("after the phone's drop, pairable:", state("Pairable"))
+      if again:
+          owner("tell", {"window": True})
+          time.sleep(0.5)
+      stranger_pairs()
+      say("the stranger shows", ask_stranger("screen"), "the owner was told", passkeys(n))
+      owner("tell", {"confirm": first})
+      if ask_stranger("screen"):
+          ask_stranger("tap", "yes")
+      time.sleep(3)
+      say("bonds of the host:", bonds(), "| the stranger's keys", ask_stranger("keys"))
+      owner("tell", {"window": False})
+      time.sleep(1)
+
+
+  def state(name):
+      return host.succeed(f"bluetoothctl show | grep '{name}:'").split()[-1]
+
+
+  def s1():
+      host.succeed("systemctl start stranger")
+      time.sleep(3)
+      late(False)
+
+
+  part("S1 the phone gives up, a stranger asks, and the owner's yes for the phone comes late", s1)
+  part("S2 the same, and the owner has opened a new window for the stranger", lambda: late(True))
+
+
+  def s3():
+      n = len(passkeys())
+      owner("tell", {"window": True})
+      time.sleep(0.5)
+      phone("pair", addr)
+      shown = until("dialog", lambda: phone("screen"))
+      told = until("passkey", lambda: passkeys(n))[0]
+      stranger_pairs()
+      say("the stranger shows", ask_stranger("screen"), "the owner was told", passkeys(n))
+      owner("tell", {"confirm": "000000"})
+      time.sleep(1)
+      say("after a yes for a passkey that nobody asked about:", bonds(), "keys", phone("keys"))
+      owner("tell", {"confirm" if shown == told else "refuse": told})
+      phone("tap", "yes")
+      time.sleep(2)
+      say("bonds of the host:", bonds(), "| keys phone", phone("keys"), "stranger", ask_stranger("keys"))
+      owner("tell", {"window": False})
+      time.sleep(2)
+
+
+  part("S3 a stranger asks beside the phone in one window", s3)
+  if not bonds():
+      part("the pairing again", pair)
+
+
+  def o():
+      for want in ("down", "up"):
+          up() if want == "up" else down()
+          n = len(passkeys())
+          say("link", want, "radio", powered(), "pairable", state("Pairable"), "connectable", host.execute("btmgmt info | grep -o 'current settings.*'")[1].strip())
+          stranger_pairs()
+          say("passkeys told", len(passkeys(n)), "bonds", bonds(), "stranger", ask_stranger("events")[-2:])
+
+
+  part("O a stranger asks with no window", o)
+
+
   def c():
-      pair()
-      until("ready", ready)
       say("AT", phone("said"))
       say("sdp of the host", host.execute("bluetoothctl show | grep UUID")[1])
+      host.succeed("systemctl stop stranger")
 
 
-  part("C pairing", c)
+  part("C what the phone heard", c)
+
+
+  def p():
+      for how in (["MSBC"], ["MSBC"], ["MSBC"], ["CVSD"], ["CVSD"], ["CVSD"], ["CVSD", "at once"]):
+          down()
+          time.sleep(1)
+          say(how, "seconds from wanting the link", owner("take", CALL(*how)))
+          time.sleep(2)
+          say("after 2 s: bytes at the owner", owner("got"), "seconds of audio at the phone", round(phone("seconds"), 2))
+          phone("hangup")
+          time.sleep(1)
+
+
+  part("P from wanting the link to a call with audio", p)
+
+
+  def u():
+      down()
+      time.sleep(1)
+      say("radio", powered(), "phone", phone("state"))
+      for op in (["connect", addr], ["call", "MSBC"]):
+          try:
+              say(op[0], phone(*op))
+          except Exception as x:
+              say("the phone's", op[0], "with the link down:", str(x)[:300])
+      say("events of audio", [e for e in owner("events")][-3:], "phone", phone("state"))
+
+
+  part("U the phone tries to reach the host while the link is down", u)
+
+
+  def v():
+      t = now()
+      for i in range(15):
+          owner("tell", {"link": "up"})
+          time.sleep(0.05 * (i % 6))
+          owner("tell", {"link": "down"})
+      took = round(now() - t, 1)
+      time.sleep(1)
+      say("30 changes in", took, "s, radio", powered(), phone("state")["acl"])
+      t = up()
+      say("ready after", readied(t))
+
+
+  part("V the wish changes again and again", v)
+
+
+  def x():
+      down()
+      phone("mute", True)
+      owner("tell", {"link": "up"})
+      time.sleep(20)
+      say("a phone that does not answer, 20 s:", phone("state"), [e for e in owner("events") if "state" in e][-1:])
+      down()
+      phone("mute", False)
+      say("ready after", readied(up()))
+
+
+  part("X the phone stops answering in the handshake", x)
 
 
   def w():
-      st = lambda: host.succeed("bluetoothctl show | grep -E 'Discoverable:|Pairable:'").split()
+      down()
+      st = lambda: host.succeed("bluetoothctl show | grep -E 'Powered:|Discoverable:|Pairable:'").split()
       owner("tell", {"window": True})
       time.sleep(1)
       say("open", st())
@@ -131,6 +326,7 @@
       say("no helper, 23 s", st())
       host.succeed("systemctl start helper")
       time.sleep(3)
+      say("the next helper", st())
       owner("tell", {"window": True})
       time.sleep(1)
       say("open", st())
@@ -146,6 +342,7 @@
 
 
   def d():
+      up()
       dev = "/org/bluealsa/hci0/dev_00_AA_01_01_00_42/rfcomm"
       owner(
           "tell",
@@ -194,48 +391,22 @@
               f"systemd-run --wait --pipe -q -p User=helper -p RestrictAddressFamilies=AF_UNIX {PY} -c '{sock}' 2>&1 | tail -1"
           )[1].strip(),
       )
-      say(
-          "another user, no sandbox:",
-          host.execute(f"setpriv --reuid other --clear-groups {PY} -c '{sock}' 2>&1 | tail -1")[
-              1
-          ].strip(),
-      )
-      dial = 'import socket,time; s=socket.socket(31,socket.SOCK_STREAM,3); s.settimeout(5); s.connect(("00:AA:01:01:00:42",1)); s.send(b"ATD5550100;\\r"); print(s.recv(99))'
-      say(
-          "another user dials over a raw socket:",
-          host.execute(f"setpriv --reuid other --clear-groups {PY} -c '{dial}' 2>&1 | tail -1")[
-              1
-          ].strip(),
-          "| phone heard",
-          phone("said")[-1:],
-      )
+      say("link up, another user dials over a raw socket:", other(DIAL), "| phone heard", phone("said")[-1:])
+      say("link up, another user's L2CAP to PSM 3:", other(RAW.format("SOCK_SEQPACKET", 0, 3, "print(chr(111)+chr(107))")))
+      down()
+      t = now()
+      say("link down, another user dials over a raw socket:", other(DIAL), "| phone heard", phone("said")[-1:], "| acl", rec("acl up", t))
+      say("link down, another user's L2CAP to PSM 3:", other(RAW.format("SOCK_SEQPACKET", 0, 3, "print(chr(111)+chr(107))")))
+      say("another user powers the radio:", other("import fcntl, socket; fcntl.ioctl(socket.socket(31,socket.SOCK_RAW,1), 0x400448C9, 0)"), "| radio", powered())
 
 
   part("D who may reach it", d)
 
 
-  def d2():
-      owner("tell", {"link": "down"})
-      until("down", lambda: not phone("state")["slc"] or not phone("state")["acl"])
-      time.sleep(4)
-      dial = 'import socket,time; s=socket.socket(31,socket.SOCK_STREAM,3); s.settimeout(8); s.connect(("00:AA:01:01:00:42",1)); s.send(b"ATD5550100;\\r"); print(s.recv(99))'
-      say(
-          "while the link is down, another user dials over a raw socket:",
-          host.execute(f"setpriv --reuid other --clear-groups {PY} -c '{dial}' 2>&1 | tail -1")[
-              1
-          ].strip(),
-          "| phone heard",
-          phone("said")[-1:],
-      )
-      owner("tell", {"link": "up"})
-      until("ready", ready)
-
-
-  part("D2 a raw socket while the link is down", d2)
-
-
   def e():
-      for codec, rate in (("MSBC", 16000), ("CVSD", 8000)):
+      for codec, rate in (("MSBC", 16000), ("CVSD", 8000)) * 2:
+          down()
+          up()
           owner("play", True)
           phone("call", codec)
           time.sleep(4)
@@ -260,32 +431,32 @@
   part("E how fast silence reaches the phone", e)
 
 
-  def rec(what, t):
-      e = [x["t"] - t for x in phone("events") if x["what"] == what and x["t"] > t]
-      return round(e[0], 2) if e else None
+  def e2():
+      down()
+      up()
+      for codec in ("MSBC", "MSBC", "CVSD", "MSBC", "CVSD", "CVSD"):
+          phone("call", codec)
+          time.sleep(5)
+          say(codec, "seconds of audio at the phone", round(phone("seconds"), 2), "bytes at the owner", owner("got"))
+          phone("hangup")
+          time.sleep(1)
 
 
-  def orec(what, t):
-      e = [x["t"] - t for x in owner("events") if x["what"] == what and x["t"] > t]
-      return round(e[0], 2) if e else None
-
-
-  def back(t, timeout=90):
-      until("rfcomm up", lambda: rec("rfcomm up", t), timeout)
-      until("ready", ready, timeout)
-      return rec("rfcomm up", t)
+  part("E2 calls one after another over one link", e2)
 
 
   def z():
+      down()
+      up()
       use = lambda: [
           int(host.succeed(f"systemctl show -p CPUUsageNSec --value {u}")) / 1e9
           for u in ("helper", "bluealsa")
       ]
       phone("call", "MSBC")
       time.sleep(1)
-      u, g, t0 = use(), owner("got"), now()
+      u, g, p0, t0 = use(), owner("got"), phone("seconds"), now()
       time.sleep(60)
-      v, h, t1 = use(), owner("got"), now()
+      v, h, p1, t1 = use(), owner("got"), phone("seconds"), now()
       phone("hangup")
       time.sleep(1)
       say(
@@ -293,7 +464,9 @@
           round((h - g) / 32000, 2),
           "in",
           round(t1 - t0, 2),
-          "s; cpu seconds helper, bluealsa",
+          "s; seconds of audio at the phone",
+          round(p1 - p0, 2),
+          "; cpu seconds helper, bluealsa",
           [round(b - a, 2) for a, b in zip(u, v)],
           "missing packets",
           host.execute("journalctl -u bluealsa | grep -c Missing")[1].strip(),
@@ -303,9 +476,16 @@
   part("Z a call of 60 s", z)
 
 
-  def f():
+  def calling():
+      down()
+      up()
       phone("call", "MSBC")
       time.sleep(2)
+      return now()
+
+
+  def f():
+      calling()
       a0 = owner("got")
       phone("speak", "off")
       time.sleep(3)
@@ -322,218 +502,103 @@
   part("F the phone's audio goes silent in mid-call", f)
 
 
+  def h():
+      for i in range(4):
+          t = calling()
+          owner("tell", {"link": "down"})
+          time.sleep(3)
+          say(
+              "the owner takes the link down: sco closed after",
+              rec("sco down", t),
+              "owner's stop after",
+              rec("stop", t, owner),
+              "radio",
+              powered(),
+              "phone",
+              phone("state")["acl"],
+          )
+
+
+  part("H the owner takes the link down in a call", h)
+
+
   def g():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      phone("drop")
-      say("link back after", back(t), "owner's stop after", orec("stop", t))
+      for i in range(3):
+          t = calling()
+          phone("drop")
+          time.sleep(3)
+          say("owner's stop after", rec("stop", t, owner), "ready again after", readied(t))
 
 
   part("G the link drops in mid-call", g)
 
 
-  def h():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      owner("tell", {"link": "down"})
-      time.sleep(3)
-      say(
-          "sco closed after",
-          rec("sco down", t),
-          "owner's stop after",
-          orec("stop", t),
-          phone("state"),
-      )
-      time.sleep(5)
-      say("still away", phone("state"))
-      t = now()
-      owner("tell", {"link": "up"})
-      say("link back after", back(t))
-      phone("call", "MSBC")
-      time.sleep(2)
-      say("the next call", phone("state"), owner("got"))
-      phone("hangup")
-      time.sleep(1)
+  def broken(what, unit, signal, wait):
+      for i in range(2):
+          t = calling()
+          host.succeed(f"systemctl kill -s {signal} {unit}")
+          time.sleep(wait)
+          until("ready again", lambda: readied(t), 60)
+          say(
+              what,
+              "sco closed after",
+              rec("sco down", t),
+              "owner sees it after",
+              rec("helper gone", t, owner),
+              "ready again after",
+              readied(t),
+          )
+          say("the next call", owner("got"), end(), owner("take", CALL("MSBC")))
+          phone("hangup")
 
 
-  part("H the helper lets go of a call", h)
+  def end():
+      down()
+      return "link down, then:"
 
 
-  def i():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      host.succeed("systemctl kill -s KILL helper")
-      time.sleep(3)
-      say(
-          "sco closed after",
-          rec("sco down", t),
-          "owner sees it after",
-          orec("helper gone", t),
-          "link back after",
-          back(t),
-      )
-      time.sleep(1)
-
-
-  part("I the helper dies in mid-call", i)
-
-
-  def j():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      host.succeed("systemctl kill -s STOP helper")
-      time.sleep(2)
-      a = owner("got")
-      time.sleep(2)
-      say("audio stands still", a == owner("got"))
-      until("killed", lambda: orec("helper gone", t), 40)
-      time.sleep(1)
-      say(
-          "helper gone after",
-          orec("helper gone", t),
-          "sco closed after",
-          rec("sco down", t),
-          "link back after",
-          back(t),
-      )
-
-
-  part("J the helper hangs in mid-call", j)
-
-
-  def k():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      host.succeed("systemctl kill -s KILL bluealsa")
-      time.sleep(3)
-      say(
-          "sco closed after",
-          rec("sco down", t),
-          "owner sees it after",
-          orec("helper gone", t),
-          "link back after",
-          back(t),
-      )
-
-
-  part("K bluealsa dies in mid-call", k)
-
-
-  def l():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      host.succeed("systemctl kill -s STOP bluealsa")
-      until("noticed", lambda: orec("helper gone", t), 60)
-      say("helper exits after", orec("helper gone", t))
-      say("link back after", back(t, 150), "sco closed after", rec("sco down", t))
-
-
-  part("L bluealsa hangs in mid-call", l)
-
-
-  def m():
-      t = now()
-      host.succeed("systemctl restart bluetooth")
-      say("link back after", back(t))
-      say(host.succeed("bluetoothctl show | grep -E 'Powered|Pairable|Discoverable:'").split())
-
-
-  part("M bluetoothd restarts", m)
-
-
-  def m2():
-      phone("call", "MSBC")
-      time.sleep(2)
-      t = now()
-      host.succeed("systemctl kill -s STOP bluetooth")
-      time.sleep(4)
-      say("audio goes on", phone("state")["sco"])
-      say(
-          host.execute("sleep 14; systemctl show -p NRestarts,ActiveState bluetooth helper bluealsa")[
-              1
-          ].split()
-      )
-      say("link back after", back(t))
-
-
-  part("M2 bluetoothd hangs in mid-call", m2)
+  part("I the helper dies in mid-call", lambda: broken("killed", "helper", "KILL", 3))
+  part("J the helper hangs in mid-call", lambda: broken("stopped", "helper", "STOP", 12))
+  part("K bluealsa dies in mid-call", lambda: broken("killed", "bluealsa", "KILL", 3))
+  part("L bluealsa hangs in mid-call", lambda: broken("stopped", "bluealsa", "STOP", 8))
+  part("M bluetoothd dies in mid-call", lambda: broken("killed", "bluetooth", "KILL", 3))
+  part("M2 bluetoothd hangs in mid-call", lambda: broken("stopped", "bluetooth", "STOP", 14))
 
 
   def n():
-      phone("drop")
+      down()
       host.succeed("systemctl stop phone")
+      time.sleep(1)
+      owner("tell", {"link": "up"})
       time.sleep(12)
+      say("no phone, 12 s:", [e for e in owner("events") if "state" in e][-1:])
+      owner("tell", {"link": "down"})
       host.succeed("systemctl start phone")
       time.sleep(3)
-      t = now() - 3
-      say("link back after", back(t, 120))
+      say("the phone is back, ready after", readied(up()))
 
 
-  part("N the phone restarts", n)
-
-
-  def o():
-      host.succeed("systemctl start stranger")
-      time.sleep(3)
-      s = lambda *op: ask("/run/stranger/phone.sock", *op)
-      n = len([e for e in owner("events") if "passkey" in e])
-      try:
-          s("pair", addr)
-          time.sleep(4)
-          say(s("events"), "dialog", s("screen"))
-      except Exception as x:
-          say("stranger", x)
-      say(
-          "passkeys told",
-          len([e for e in owner("events") if "passkey" in e]) - n,
-          "bonds",
-          host.succeed("bluetoothctl devices Bonded").split("\n"),
-      )
-
-
-  part("O a stranger tries to pair with no window", o)
-
-
-  def q():
-      until("ready", ready, 90)
-      phone("forget")
-      phone("drop")
-      time.sleep(12)
-      say(
-          "the phone forgot the bond:",
-          phone("state"),
-          "host bonds",
-          host.succeed("bluetoothctl devices Bonded").strip(),
-          "| phone's dialog",
-          phone("screen"),
-          "| refused",
-          [e for e in owner("events") if "refused" in e][-1:],
-      )
-
-
-  part("Q the phone forgets the bond", q)
+  part("N the phone is gone while the link is wanted", n)
+  part("N2 again", n)
 
 
   def r():
+      down()
       owner("tell", {"forget": True})
-      time.sleep(4)
+      phone("forget")
+      time.sleep(2)
       for bondable in (False, True):
           ask_phone(bondable)
-      until("ready", ready, 60)
+      say("ready after", readied(up()))
 
 
   def ask_phone(bondable):
       until("acl down", lambda: not phone("state")["acl"], 30)
       phone("visible")
+      p = len(passkeys())
       owner("tell", {"pair": "00:AA:01:01:00:42", "bondable": bondable})
       shown = until("dialog", lambda: phone("screen"))
-      told = [e for e in owner("events") if "passkey" in e][-1]["passkey"]
+      told = until("passkey", lambda: passkeys(p))[-1]
       say(
           "the host asks, bondable",
           bondable,
@@ -543,10 +608,11 @@
           told,
           host.succeed("bluetoothctl show | grep -E 'Pairable|Discoverable:'").split(),
       )
-      owner("tell", {"confirm": True})
+      owner("tell", {"confirm" if shown == told else "refuse": told})
       phone("tap", "yes")
       time.sleep(3)
-      say("bonds", host.succeed("bluetoothctl devices Bonded").strip())
+      say("bonds", bonds())
+      owner("tell", {"window": False})
 
 
   part("R the host asks", r)

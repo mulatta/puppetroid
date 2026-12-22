@@ -43,8 +43,8 @@ class Agent(ServiceInterface):
 
     @dbus_method()
     def AuthorizeService(self, device: DBusObjectPath, uuid: DBusStr):
-        if device != self.helper.device:
-            raise DBusError("org.bluez.Error.Rejected", "not the phone")
+        if not self.helper.wanted or device != self.helper.device:
+            raise DBusError("org.bluez.Error.Rejected", "nobody wants the link")
 
     @dbus_method()
     def RequestAuthorization(self, device: DBusObjectPath):
@@ -64,10 +64,11 @@ class Helper:
         self.device = None
         self.verdict = None
         self.alsa = {}
+        self.ready = False
+        self.passkey = None
         self.pcms = None
         self.wire = None
         self.carrying = False
-        self.arrived = time.monotonic()
         self.changed = asyncio.Event()
 
     async def call(self, dest, path, iface, member, sig="", *body, timeout=30):
@@ -94,19 +95,20 @@ class Helper:
         )
 
     async def compare(self, device, passkey):
-        if not self.open_window:
+        if not self.open_window or self.verdict:
             self.tell({"refused": passkey})
             return False
         self.verdict = asyncio.get_running_loop().create_future()
+        self.passkey = passkey
         self.tell({"passkey": passkey, "device": device})
         try:
-            yes = await asyncio.wait_for(self.verdict, 60)
+            return await asyncio.wait_for(self.verdict, 60)
         except TimeoutError:
-            yes = False
-        return yes
+            return False
 
     def cancelled(self):
         self.tell({"pairing": "cancelled"})
+        asyncio.ensure_future(self.window(False))
 
     def tell(self, what):
         log("tell", json.dumps(what))
@@ -115,6 +117,7 @@ class Helper:
 
     async def bluetooth(self):
         self.adapter = "/org/bluez/hci0"
+        await self.power(False)
         self.bus.export(AGENT, Agent(self))
         await self.call(
             BLUEZ,
@@ -141,26 +144,36 @@ class Helper:
                 .value
             ):
                 self.device = path
-        await self.set(self.adapter, "org.bluez.Adapter1", "Powered", "b", True)
         await self.window(False)
+
+    async def power(self, on):
+        for _ in range(50):
+            try:
+                await self.set(self.adapter, "org.bluez.Adapter1", "Powered", "b", on)
+                log("radio", on)
+                return
+            except DBusError as e:
+                log("radio", on, "failed", e.text)
+                await asyncio.sleep(0.1)
 
     async def window(self, open):
         self.open_window = open
+        if self.verdict and not self.verdict.done():
+            self.verdict.set_result(False)
         if open:
+            self.verdict = None
+            await self.power(True)
+            seconds = int(os.environ.get("WINDOW", "20"))
             for name in ("PairableTimeout", "DiscoverableTimeout"):
-                await self.call(
-                    BLUEZ,
-                    self.adapter,
-                    PROPS,
-                    "Set",
-                    "ssv",
-                    "org.bluez.Adapter1",
-                    name,
-                    Variant("u", int(os.environ.get("WINDOW", "20"))),
-                )
+                await self.set(self.adapter, "org.bluez.Adapter1", name, "u", seconds)
         for name in ("Pairable", "Discoverable"):
-            await self.set(self.adapter, "org.bluez.Adapter1", name, "b", open)
+            try:
+                await self.set(self.adapter, "org.bluez.Adapter1", name, "b", open)
+            except DBusError as e:
+                log(name, open, "failed", e.text)
         log("window", open)
+        if not open and not self.wanted:
+            await self.power(False)
 
     async def device_call(self, member, *args):
         await self.call(
@@ -173,37 +186,34 @@ class Helper:
             timeout=20,
         )
 
+    async def answers(self):
+        path = next(iter(self.alsa)).rsplit("/", 2)[0] + "/rfcomm"
+        reply = await self.call(
+            ALSA, path, PROPS, "Get", "ss", "org.bluealsa.RFCOMM1", "Features"
+        )
+        return bool(reply.body[0].value)
+
     async def connect(self):
-        failed = 0
         while True:
             self.wake.clear()
-            ready = bool(self.alsa) and all(p.get("Codec") for p in self.alsa.values())
+            pause = 1
             try:
-                if not self.device:
+                if not self.wanted or not self.device:
                     pass
-                elif not self.wanted:
-                    if self.alsa:
-                        await self.device_call("DisconnectProfile", AG)
-                        log("profile let go")
                 elif not self.alsa:
                     t = time.monotonic()
                     await self.device_call("ConnectProfile", AG)
                     log(f"connected in {time.monotonic() - t:.2f}")
-                    failed = 0
-                elif not ready and time.monotonic() - self.arrived > 15:
-                    log("the handshake hangs")
-                    await self.device_call("Disconnect")
+                    pause = 0.02
+                elif not self.ready:
+                    self.ready = await self.answers()
+                    pause = 0.02
+                    if self.ready:
+                        self.tell({"state": "ready"})
             except (DBusError, TimeoutError) as e:
-                failed += 1
-                log("connect failed", failed, type(e).__name__, getattr(e, "text", ""))
-                if failed % 3 == 0:
-                    try:
-                        await self.device_call("Disconnect")
-                        log("dropped the device")
-                    except (DBusError, TimeoutError) as e:
-                        log("drop failed", getattr(e, "text", repr(e)))
+                log("connect failed", type(e).__name__, getattr(e, "text", ""))
             try:
-                await asyncio.wait_for(self.wake.wait(), 2)
+                await asyncio.wait_for(self.wake.wait(), pause)
             except TimeoutError:
                 pass
 
@@ -280,7 +290,6 @@ class Helper:
             return
         if m.member == "InterfacesAdded" and "org.bluealsa.PCM1" in m.body[1]:
             self.alsa[m.body[0]] = {}
-            self.arrived = time.monotonic()
             self.saw(m.body[0], m.body[1]["org.bluealsa.PCM1"])
         elif (
             m.member == "NameOwnerChanged"
@@ -292,6 +301,10 @@ class Helper:
         elif m.member == "InterfacesRemoved" and "org.bluealsa.PCM1" in m.body[1]:
             log("pcm gone", m.body[0])
             self.alsa.pop(m.body[0], None)
+            if self.ready:
+                self.tell({"state": "away"})
+            self.ready = False
+            self.wake.set()
             self.changed.set()
         elif m.member == "PropertiesChanged" and m.body[0] == "org.bluez.Adapter1":
             log("adapter", {k: v.value for k, v in m.body[1].items()})
@@ -373,6 +386,7 @@ class Helper:
             )
             if running and self.pcms and not self.carrying:
                 self.carrying = True
+                self.took = time.monotonic()
                 self.heard = bytearray()
                 self.chunk = (
                     sides["source"][1]["Sampling"] * CHUNK_MS // 1000 * frames.SAMPLE
@@ -419,8 +433,11 @@ class Helper:
             if kind == frames.AUDIO and self.pcms and self.carrying:
                 try:
                     os.write(self.pcms["sink"][0], data)
+                    self.took = time.monotonic()
                 except BlockingIOError:
-                    log("sink full")
+                    if time.monotonic() - self.took > 3:
+                        log("bluealsa takes no samples")
+                        os._exit(3)
             elif kind == TELL:
                 await self.told(json.loads(data))
 
@@ -428,14 +445,17 @@ class Helper:
         log("told", what)
         if "window" in what:
             await self.window(what["window"])
-        if "confirm" in what and self.verdict and not self.verdict.done():
-            self.verdict.set_result(what["confirm"])
+        for answer in what.keys() & {"confirm", "refuse"}:
+            if not self.verdict or self.verdict.done() or self.passkey != what[answer]:
+                log("an answer to no question", what)
+            else:
+                self.verdict.set_result(answer == "confirm")
         if "pair" in what:
-            self.open_window = True
+            self.open_window, self.verdict = True, None
+            await self.power(True)
             asyncio.ensure_future(self.ask(what["pair"], what.get("bondable", True)))
-        if "trust" in what:
-            await self.set(self.device, "org.bluez.Device1", "Trusted", "b", True)
         if "forget" in what:
+            await self.power(True)
             await self.call(
                 BLUEZ,
                 self.adapter,
@@ -444,9 +464,11 @@ class Helper:
                 "o",
                 self.device,
             )
+            await self.power(self.wanted or self.open_window)
             self.device = None
         if "link" in what:
             self.wanted = what["link"] == "up"
+            await self.power(self.wanted or self.open_window)
             self.wake.set()
         if "raw" in what:
             for dest, path, iface, member, sig, *body in what["raw"]:
@@ -468,7 +490,7 @@ class Helper:
         self.bus = await MessageBus(
             bus_type=BusType.SYSTEM, negotiate_unix_fd=True
         ).connect()
-        self.open_window, self.wanted, self.wake = False, True, asyncio.Event()
+        self.open_window, self.wanted, self.wake = False, False, asyncio.Event()
         notify("READY=1")
         await self.present(BLUEZ)
         await self.present(ALSA)

@@ -1,6 +1,9 @@
 import asyncio
 
-from bumble.transport import open_transport
+from bumble.transport import android_netsim, open_transport
+
+make_chip = android_netsim.Chip
+android_netsim.Chip = lambda **chip: make_chip(address="00:11:22:33:44:55", **chip)
 
 
 async def main():

@@ -67,6 +67,7 @@ class Phone:
         self.said, self.heard, self.events = [], [], []
         self.speaks = None
         self.stopped_speaking = False
+        self.mute = False
         self.packets = b""
         channel = rfcomm.Server(device).listen(self.on_dlc)
         device.sdp_service_records = {1: hfp.make_ag_sdp_records(1, channel, CONFIG)}
@@ -79,6 +80,9 @@ class Phone:
 
     def on_connection(self, connection):
         self.connection = connection
+        if ME == "stranger":
+            connection.pairing_peer_io_capability = 1
+            connection.pairing_peer_authentication_requirements = 5
         self.note("acl up")
         connection.on("disconnection", self.on_gone)
 
@@ -88,19 +92,22 @@ class Phone:
 
     def on_dlc(self, dlc):
         self.ag = Gateway(dlc, CONFIG)
+        self.negotiated = None
         read = self.ag._read_at
 
         def heard(data):
             for line in bytes(data).split(b"\r"):
                 if line:
                     self.said.append(line.decode())
-            read(data)
+            if not self.mute:
+                read(data)
 
         dlc.sink = heard
         self.ag.on("codec_connection_request", lambda: self.codec(hfp.AudioCodec.MSBC))
         self.note("rfcomm up")
 
     def codec(self, codec):
+        self.negotiated = codec
         asyncio.ensure_future(self.ag.negotiate_codec(codec))
 
     def on_sco(self, link):
@@ -170,8 +177,9 @@ class Phone:
             codec = hfp.AudioCodec[args[0]]
             self.ag.send_ring()
             self.ag.update_ag_indicator(hfp.AgIndicator.CALL, 1)
-            if self.ag.active_codec != codec:
+            if self.negotiated != codec and "at once" not in args:
                 await self.ag.negotiate_codec(codec)
+                self.negotiated = codec
             await self.open_sco()
         elif op == "sco":
             await self.open_sco()
@@ -181,6 +189,8 @@ class Phone:
                 await self.sco.disconnect()
         elif op == "speak":
             self.stopped_speaking = args[0] == "off"
+        elif op == "mute":
+            self.mute = args[0]
         elif op == "drop":
             await self.connection.disconnect()
         elif op == "said":
@@ -195,6 +205,9 @@ class Phone:
             await self.device.keystore.delete_all()
         elif op == "heard":
             return self.write_heard(args[0])
+        elif op == "seconds":
+            wide = self.ag.active_codec == hfp.AudioCodec.MSBC
+            return sum(len(p) for _, p in self.heard) / (8000 if wide else 16000)
         elif op == "state":
             return {
                 "acl": self.connection is not None,
@@ -264,7 +277,7 @@ async def main():
                 reply = {"ok": await asyncio.wait_for(phone.do(*line), 30)}
             except Exception as e:
                 logging.getLogger(ME).exception("op %s", line)
-                reply = {"error": repr(e)}
+                reply = {"error": f"{e!r}: {e}"}
             writer.write(json.dumps(reply).encode() + b"\n")
             await writer.drain()
             writer.close()
