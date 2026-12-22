@@ -312,11 +312,15 @@ def insert_row(box: int) -> None:
     )
 
 
-def insert_sender(row: int) -> None:
+def insert_address(row: int, type: int) -> None:
     shell(
         f"content insert --uri content://mms/{row}/addr --bind address:s:{SENDER}"
-        " --bind type:i:137 --bind charset:i:106"
+        f" --bind type:i:{type} --bind charset:i:106"
     )
+
+
+def insert_sender(row: int) -> None:
+    insert_address(row, 137)
 
 
 def insert_text(row: int, text: str) -> None:
@@ -727,6 +731,17 @@ def main() -> None:
         (nameless + 1, SENDER),
     ], given
     mms = nameless + 1
+
+    print("an MMS that another app sent is announced and reads as sent")
+    shell(
+        "content insert --uri content://mms/sent --bind m_type:i:128"
+        f" --bind date:l:{int(time.time())} --bind thread_id:l:1"
+    )
+    before, mms = mms, peer.new_row("mms", mms)["id"]
+    insert_text(mms, "outbound")
+    insert_address(mms, 151)
+    (row,) = peer.rows("w8", {"sms": two["id"], "mms": before})
+    assert (row["type"], row["address"], row["body"]) == ("sent", SENDER, "outbound")
 
     print("a long text leaves in parts and is executed once every part is")
     sent = peer.ask("t1", type="send", address=SENDER, text=LONG_TEXT)

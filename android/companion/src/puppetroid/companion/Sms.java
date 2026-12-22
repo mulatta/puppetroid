@@ -30,6 +30,8 @@ import org.json.JSONObject;
 
 final class Sms {
     static final String[] TABLES = {"sms", "mms"};
+    // Android announces an MMS that was sent only on content://mms-sms.
+    private static final String[] WATCHED = {"sms", "mms", "mms-sms"};
     private static final int MAX_TEXT = 30000;
     private static final int MAX_ROWS = Link.MAX_LINE - 256;
     private static final String MMS_SHOWN = "msg_box IN (1, 2) AND m_type IN (128, 132)";
@@ -81,8 +83,8 @@ final class Sms {
                 };
                 ContentResolver resolver = context.getContentResolver();
                 try {
-                    for (String table : TABLES) {
-                        resolver.registerContentObserver(Uri.parse("content://" + table), true, observer);
+                    for (String authority : WATCHED) {
+                        resolver.registerContentObserver(Uri.parse("content://" + authority), true, observer);
                     }
                 } catch (SecurityException e) {
                     resolver.unregisterContentObserver(observer);

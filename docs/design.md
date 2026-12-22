@@ -1976,9 +1976,11 @@ while another app was the default SMS app.
 {"event": "row", "table": "sms", "id": 8}
 ```
 
-The companion watches both tables with a content observer, and checks them
-again a second after Android's `SMS_RECEIVED` broadcast. Each time the
-highest id of a table rises, it sends that id. It also sends the highest id of
+The companion watches `content://sms`, `content://mms`, and `content://mms-sms`
+with a content observer, because Android announces an MMS that was sent only on
+the last one. It checks both tables on each change, and again a second after
+Android's `SMS_RECEIVED` broadcast. Each time the highest id of a table rises, it
+sends that id. It also sends the highest id of
 each table when a link comes up, because a row may have come while no link was
 up, or on a link that was already dead. It sends the highest id of the MMS table
 again when an MMS that a read left out can be read. So an event may name a row
