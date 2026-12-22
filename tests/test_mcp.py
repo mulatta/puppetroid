@@ -75,6 +75,7 @@ TOOLS = {
     "wait_idle",
     "nodes",
     "scroll",
+    "swipe",
     "info",
 }
 LIST = {"className": "android.widget.FrameLayout"}
@@ -889,7 +890,15 @@ class Deltas(Served):
                 for tool in tools
                 if "full" in tool["inputSchema"]["properties"]
             },
-            {"click", "long_click", "set_text", "scroll", "press", "app_start"},
+            {
+                "click",
+                "long_click",
+                "set_text",
+                "scroll",
+                "swipe",
+                "press",
+                "app_start",
+            },
         )
 
     async def test_a_write_after_a_read_cut_by_the_budget_shows_the_whole_screen(
@@ -1135,6 +1144,34 @@ class Tools(Served):
             r for r in self.recorded.records("op") if r["op"] == "screen.scroll"
         ]
         self.assertEqual(scroll["args"]["direction"], "horizontal")
+
+    async def test_swipe_goes_across_the_node_of_a_ref_or_a_selector(self):
+        self.phone.answers["swipe"] = True
+        await self.tool("nodes")
+        self.assertEqual(
+            await self.tool("swipe", ref=1, direction="left"),
+            (False, f"done. {SAME}"),
+        )
+        self.assertEqual(
+            await self.tool("swipe", **LIST, direction="up"),
+            (False, f"done. {SAME}"),
+        )
+        swipes = [p for method, p in self.phone.calls if method == "swipe"]
+        self.assertEqual(swipes, [[304, 80, 256, 80, 60], [160, 384, 160, 96, 60]])
+        records = [r for r in self.recorded.records("op") if r["op"] == "input.swipe"]
+        self.assertEqual([r["args"]["direction"] for r in records], ["left", "up"])
+        self.assertTrue(all("seen" in r["args"] for r in records))
+
+    async def test_a_swipe_needs_a_read_and_a_direction(self):
+        self.phone.answers["swipe"] = True
+        error, text = await self.tool("swipe", **LIST, direction="left")
+        self.assertTrue(error)
+        self.assertIn("nodes", text)
+        await self.tool("nodes")
+        error, text = await self.tool("swipe", **LIST)
+        self.assertTrue(error)
+        self.assertIn("direction", text)
+        self.assertEqual([c for c in self.phone.calls if c[0] == "swipe"], [])
 
     async def test_a_scroll_is_a_write_that_asks_for_a_read_and_shows_one(self):
         self.phone.answers["scrollTo"] = True

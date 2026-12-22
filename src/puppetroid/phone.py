@@ -33,6 +33,7 @@ INSTANCE = 0x01000000
 MAX_DEPTH = 1000
 TAP_MS = 100
 LONG_TAP_MS = 1000
+SWIPE_MS = 300
 STEP_MS = 5
 SETTLE_MS = 2000
 QUIET_MS = 1000
@@ -102,6 +103,21 @@ class Until(StrEnum):
 class Axis(StrEnum):
     VERTICAL = "vertical"
     HORIZONTAL = "horizontal"
+
+
+class Direction(StrEnum):
+    LEFT = "left"
+    RIGHT = "right"
+    UP = "up"
+    DOWN = "down"
+
+
+ACROSS: dict[Direction, tuple[tuple[float, float], tuple[float, float]]] = {
+    Direction.LEFT: ((0.8, 0.5), (0.2, 0.5)),
+    Direction.RIGHT: ((0.2, 0.5), (0.8, 0.5)),
+    Direction.UP: ((0.5, 0.8), (0.5, 0.2)),
+    Direction.DOWN: ((0.5, 0.2), (0.5, 0.8)),
+}
 
 
 class Failure(StrEnum):
@@ -319,6 +335,11 @@ def _centre(left: int, top: int, right: int, bottom: int) -> Point:
 
 
 def _target(call: Call, selector: Selector) -> Point | Failed:
+    bounds = _bounds(call, selector)
+    return bounds if isinstance(bounds, Failed) else _centre(*bounds)
+
+
+def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
     match call(
         "objInfoOfAllInstances", [server_selector(selector, True)], CALL_TIMEOUT
     ):
@@ -335,13 +356,13 @@ def _target(call: Call, selector: Selector) -> Point | Failed:
                 },
             }
         ]:
-            return _centre(left, top, right, bottom)
+            return left, top, right, bottom
     node = _resolve(call, selector)
     if isinstance(node, Failed):
         return node
     if not node.enabled:
         return Failed(Failure.DISABLED, nodes=(node,))
-    return _centre(*node.bounds)
+    return node.bounds
 
 
 def _write(
@@ -527,6 +548,19 @@ def scroll(
 
 def press_key(call: Call, key: Key) -> Outcome:
     return _write(call, "pressKeyCode", int(key))
+
+
+def swipe_across(call: Call, selector: Selector, direction: Direction) -> Outcome:
+    call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
+    bounds = _bounds(call, selector)
+    if isinstance(bounds, Failed):
+        return bounds
+    left, top, right, bottom = bounds
+    start, end = (
+        Point(left + round((right - left) * x), top + round((bottom - top) * y))
+        for x, y in ACROSS[direction]
+    )
+    return swipe(call, start, end, SWIPE_MS)
 
 
 def swipe(call: Call, start: Point, end: Point, ms: int) -> Outcome:
