@@ -27,11 +27,9 @@ from .audit import (
 )
 from .companion import (
     MAX_LINE,
-    NOT_CONNECTED,
     Companion,
     Message,
     Unanswered,
-    Unlinked,
     encode,
 )
 from .config import DAY, ConfigError, only_device
@@ -102,11 +100,9 @@ WRITES = frozenset(
 
 
 class RequestError(Exception):
-    pass
-
-
-class NotConnected(RequestError):
-    pass
+    def __init__(self, error: str, reason: str | None = None):
+        super().__init__(error)
+        self.reason = reason
 
 
 class Untrusted(Exception):
@@ -352,10 +348,10 @@ class Connection:
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
             result = await op(self, args)
-        except NotConnected as e:
-            refused = {"id": id, "ok": False, "error": str(e)}
-            return refused | {"reason": NOT_CONNECTED["reason"]}
-        except (RequestError, LeaseError, CommandFailed, OSError) as e:
+        except RequestError as e:
+            named = {} if e.reason is None else {"reason": e.reason}
+            return {"id": id, "ok": False, "error": str(e)} | named
+        except (LeaseError, CommandFailed, OSError) as e:
             return {"id": id, "ok": False, "error": str(e)}
         return {"id": id, "ok": True, "result": result}
 
@@ -656,10 +652,8 @@ async def sms_read(connection: Connection, args: dict[str, Any]) -> Message:
         raise RequestError(f"limit is not between 1 and {MAX_ROWS}")
     try:
         return {"rows": await companion.read_sms(ids, limit)}
-    except Unlinked as e:
-        raise NotConnected(str(e)) from None
     except Unanswered as e:
-        raise RequestError(str(e)) from None
+        raise RequestError(str(e), e.reason) from None
 
 
 async def sms_subscribe(connection: Connection, args: dict[str, Any]) -> Message:

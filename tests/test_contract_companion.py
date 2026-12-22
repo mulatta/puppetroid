@@ -105,6 +105,12 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         sent.append(request)
         phone.send(type="rows", id=request["id"], rows=[])
         await reading
+        opening = asyncio.create_task(self.owner.read_part(11, 0))
+        request = await received(phone)
+        sent.append(request)
+        phone.send(type="part", id=request["id"], reason="gone")
+        with self.assertRaises(companion.Unanswered):
+            await opening
         sending = asyncio.create_task(self.owner.send_sms("5550100", "hi"))
         request = await received(phone)
         sent.append(request)

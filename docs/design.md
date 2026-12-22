@@ -2037,6 +2037,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `result` | `id`, `outcome` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
+| Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Phone to host | `call` | `call`, `state` (`ringing`, `active`, or `ended`), `number` or null, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Call ops](#call-ops) |
@@ -2047,6 +2048,7 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `act` | `id`, `key`, `action` |
 | Host to phone | `limits` | `file`, `total`: the device's `media.maxFileBytes` and `media.maxTotalBytes` |
 | Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
+| Host to phone | `part` | `id`, `part`, `offset`, as `sms.media` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
 | Host to phone | `answer`, `end` | `id`, `call`. The companion answers each with one `result` |
 | Host to phone | `ping` | None. Every 2 seconds |
@@ -2091,7 +2093,9 @@ short for a file:
 - A stream means nothing alone. A later message names it and says what the
   bytes are. For [the media of a message](#media-of-a-message) that is the
   `posted` line, whose entry names the stream in `media.id`. The companion
-  sends the pieces of a notification's files ahead of that line.
+  sends the pieces of a notification's files ahead of that line. For a part of
+  an MMS it is the `part` line. Each `part` request gets a stream of its own,
+  which is one final piece.
 - The receiver joins the pieces and compares the hash. It stops keeping a
   stream that passes its limit for one file, and gives up the oldest stream
   that no message has named yet when those streams pass its total. Neither
@@ -2137,7 +2141,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    adb and removes the reverse then. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 7 within 15
+4. The first line must be `hello` with that token and `version` 8 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that

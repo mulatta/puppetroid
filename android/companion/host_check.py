@@ -32,6 +32,7 @@ LONG_TEXT = "가나다라마바사아자차" * 20
 EVERYTHING = {"sms": 0, "mms": 0}
 CALLER = "5550111"
 DIALER = "android.app.role.DIALER"
+SMS_APP = "android.app.role.SMS"
 GRACE = CONTRACT["call_grace"]
 IDLE, RINGING, OFF_HOOK = range(3)
 SENT: list[dict] = []
@@ -202,7 +203,9 @@ class Peer:
 
     def ask(self, id: str, **request: object) -> dict:
         self.write({"id": id} | request)
-        return self.until(lambda m: m["type"] in ("rows", "sent") and m["id"] == id)
+        return self.until(
+            lambda m: m["type"] in ("rows", "sent", "part") and m["id"] == id
+        )
 
     def rows(self, id: str, after: dict, limit: int = 1000) -> list[dict]:
         answer = self.ask(id, type="read", after=after, limit=limit)
@@ -289,6 +292,38 @@ def pick_up(peer: "Peer", id: str, call: str) -> None:
     active = peer.until(call_line("active"))
     assert (active["call"], active["number"]) == (call, CALLER), active
     assert call_state() == OFF_HOOK, call_state()
+
+
+def read_part(peer: "Peer", id: str, part: int, size: int) -> bytes:
+    data = b""
+    while True:
+        answer = peer.ask(f"{id}-{len(data)}", type="part", part=part, offset=len(data))
+        assert answer.get("size") == size, answer
+        data += peer.streams.pop(answer["id"])
+        if len(data) == size:
+            return data
+
+
+def insert_mms(row: int, box: int, pictures: list[bytes]) -> list[int]:
+    part = f"content://mms/{row}/part"
+    for name in range(len(pictures)):
+        shell(
+            f"content insert --uri {part} --bind seq:i:{name} --bind ct:s:image/jpeg"
+            f" --bind name:s:{name}.jpg --bind cl:s:{name}.jpg"
+        )
+    listed = shell(f"content query --uri {part} --projection _id --sort seq")
+    ids = [int(line.split("_id=")[1]) for line in listed.splitlines()]
+    for id, data in zip(ids, pictures, strict=True):
+        subprocess.run(
+            ["adb", "shell", f"content write --uri content://mms/part/{id}"],
+            check=True,
+            input=data,
+        )
+    shell(
+        f"content insert --uri content://mms --bind msg_box:i:{box} --bind m_type:i:132"
+        f" --bind date:l:{int(time.time())} --bind thread_id:l:1"
+    )
+    return ids
 
 
 def is_test_post(message: dict) -> bool:
@@ -541,6 +576,13 @@ def main() -> None:
     print("a read without READ_SMS says why")
     answer = peer.ask("s0", type="read", after=EVERYTHING, limit=10)
     assert answer == {"type": "rows", "id": "s0", "error": "SecurityException"}, answer
+    answer = peer.ask("p0", type="part", part=1, offset=0)
+    assert answer == {
+        "type": "part",
+        "id": "p0",
+        "reason": "unreadable",
+        "detail": "SecurityException",
+    }, answer
 
     print("with the SMS permissions a read sees the store")
     for permission in SMS_PERMISSIONS:
@@ -602,6 +644,35 @@ def main() -> None:
     }, picture
     assert (media["mime"], media["name"]) == ("image/jpeg", "picture.jpg"), media
     assert isinstance(media["part"], int), media
+
+    print("each picture of an MMS arrives though another app is the SMS app")
+    holder = shell(f"cmd role get-role-holders --user 0 {SMS_APP}").strip()
+    assert holder and holder != COMPANION, holder
+    peer.write(example("owner", "limits"))
+    pictures_sent = [jpeg(2 * PIECE + 1), jpeg(PIECE), jpeg(1000)]
+    ids = insert_mms(mms + 1, 1, pictures_sent)
+    peer.new_row("mms", mms)
+    (row,) = peer.rows("p1", {"sms": two["id"], "mms": mms})
+    assert [(m["part"], m["name"]) for m in row["media"]] == [
+        (id, f"{name}.jpg") for name, id in enumerate(ids)
+    ], row
+    for id, data in zip(ids, pictures_sent, strict=True):
+        assert read_part(peer, f"p{id}", id, len(data)) == data, id
+    answer = peer.ask("p2", type="part", part=ids[2], offset=1000)
+    assert (answer["size"], peer.streams["p2"]) == (1000, b""), answer
+
+    print("a part that is not in the store, or whose row a read leaves out, is gone")
+    (draft,) = insert_mms(mms + 2, 3, [jpeg(1000)])
+    for id, part in (("p3", 99999), ("p4", draft)):
+        answer = peer.ask(id, type="part", part=part, offset=0)
+        assert answer == {"type": "part", "id": id, "reason": "gone"}, answer
+
+    print("a part over the limit of the host is not read")
+    peer.write({"type": "limits", "file": PIECE, "total": 4 * PIECE})
+    answer = peer.ask("p5", type="part", part=ids[0], offset=0)
+    assert answer == {"type": "part", "id": "p5", "reason": "too_large"}, answer
+    assert read_part(peer, "p6", ids[1], PIECE) == pictures_sent[1]
+    assert not peer.arriving and "p5" not in peer.streams
 
     print("a long text leaves in parts and is executed once every part is")
     sent = peer.ask("t1", type="send", address=SENDER, text=LONG_TEXT)

@@ -30,6 +30,7 @@
       "after": { "sms": 0, "mms": 0 },
       "limit": 100
     },
+    { "type": "part", "id": "p1", "part": 11, "offset": 0 },
     { "type": "send", "id": "t1", "address": "5550100", "text": "hi" },
     { "type": "answer", "id": "k1", "call": "c1" },
     { "type": "end", "id": "k2", "call": "c1" },
@@ -40,7 +41,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 7,
+      "version": 8,
       "dropped": 0
     },
     {
@@ -170,6 +171,21 @@
     },
     { "type": "rows", "id": "q2", "error": "SecurityException" },
     { "type": "row", "table": "sms", "id": 8 },
+    {
+      "type": "piece",
+      "stream": "p1",
+      "data": "aGkh",
+      "last": true,
+      "sha256": "c0ddd62c7717180e7ffb8a15bb9674d3ec92592e0b7ac7d1d5289836b4553be2"
+    },
+    { "type": "part", "id": "p1", "size": 3 },
+    { "type": "part", "id": "p2", "reason": "gone" },
+    {
+      "type": "part",
+      "id": "p3",
+      "reason": "unreadable",
+      "detail": "SecurityException"
+    },
     { "type": "sent", "id": "t1", "outcome": "executed" },
     {
       "type": "sent",

@@ -64,6 +64,10 @@ final class Link {
             Log.w(TAG, "dropping a line of " + line.length + " bytes");
             return;
         }
+        send(line);
+    }
+
+    void send(byte[] line) {
         outbox.add(out -> out.write(line));
     }
 
@@ -179,6 +183,18 @@ final class Link {
                         send(Sms.read(context, id, sms, mms, limit));
                     } catch (JSONException e) {
                         Log.w(TAG, "cannot encode the rows of " + id + ": " + e);
+                    }
+                });
+            } else if (type.equals("part")) {
+                String id = message.getString("id");
+                long part = message.getLong("part");
+                long offset = message.getLong("offset");
+                Context context = store.context();
+                Sms.run(() -> {
+                    try {
+                        send(Sms.part(context, this, id, part, offset));
+                    } catch (JSONException e) {
+                        Log.w(TAG, "cannot encode the part of " + id + ": " + e);
                     }
                 });
             } else if (type.equals("send")) {

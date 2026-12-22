@@ -20,7 +20,7 @@ from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 NAME = "puppetroid-"
-VERSION = 7
+VERSION = 8
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -34,6 +34,7 @@ OUTCOMES = ("executed", "failed")
 REMOVAL_REASONS = ("app", "user", "other")
 SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
 TABLES = ("sms", "mms")
+PART_REASONS = ("gone", "too_large", "unreadable")
 WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
 UNKNOWN = {"outcome": "unknown"}
 NOT_CONNECTED = {"outcome": "failed", "reason": "not_connected"}
@@ -70,11 +71,9 @@ class LinkError(Exception):
 
 
 class Unanswered(Exception):
-    pass
-
-
-class Unlinked(Unanswered):
-    pass
+    def __init__(self, error: str, reason: str | None = None):
+        super().__init__(error)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -473,6 +472,15 @@ class Companion:
                 ):
                     raise LinkError("rows: a row is not an object")
                 self._answer(up, message)
+            case "part":
+                if "reason" in message:
+                    reason = _field(message, "reason", str)
+                    if reason not in PART_REASONS:
+                        raise LinkError(f"part: unknown reason {reason!r}")
+                elif _field(message, "size", int) < 0:
+                    raise LinkError(f"part: size {message['size']} is negative")
+                stream = up.streams.pop(_field(message, "id", str), None)
+                self._answer(up, message | {"stream": stream})
             case "row":
                 table = _field(message, "table", str)
                 if table not in TABLES:
@@ -662,18 +670,38 @@ class Companion:
         self.followers.get(adapter, set()).discard(queue)
 
     async def read_sms(self, after: Mapping[str, int], limit: int) -> list[Message]:
-        link = self.link
-        if not isinstance(link, Up):
-            raise Unlinked("the companion link is down")
         request = {"type": "read", "after": dict(after), "limit": limit}
-        answer = await _ask(link, request, "rows", REPLY_TIMEOUT)
-        if answer is None and self.link is not link:
-            raise Unlinked("the companion link closed before the answer")
-        if answer is None:
-            raise Unanswered(f"the companion did not answer within {REPLY_TIMEOUT} s")
+        answer = await self._read(request, "rows")
         if "error" in answer:
             raise Unanswered(f"the companion could not read: {answer['error']}")
         return answer["rows"]
+
+    async def read_part(self, part: int, offset: int) -> tuple[bytes, int]:
+        request = {"type": "part", "part": part, "offset": offset}
+        answer = await self._read(request, "part")
+        match answer:
+            case {"reason": reason}:
+                why = answer.get("detail", reason)
+            case {"stream": Whole(data), "size": size}:
+                return data, size
+            case {"stream": Refused(reason)}:
+                why = reason
+            case _:
+                why = reason = "lost"
+        raise Unanswered(f"the companion could not read part {part}: {why}", reason)
+
+    async def _read(self, request: Message, answer: str) -> Message:
+        link = self.link
+        if not isinstance(link, Up):
+            raise Unanswered("the companion link is down", NOT_CONNECTED["reason"])
+        message = await _ask(link, request, answer, REPLY_TIMEOUT)
+        if message is None and self.link is not link:
+            raise Unanswered(
+                "the companion link closed before the answer", NOT_CONNECTED["reason"]
+            )
+        if message is None:
+            raise Unanswered(f"the companion did not answer within {REPLY_TIMEOUT} s")
+        return message
 
     async def send_sms(self, address: str, text: str) -> Outcome:
         link = self.link

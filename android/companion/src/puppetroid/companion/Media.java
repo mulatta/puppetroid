@@ -15,6 +15,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -119,6 +120,10 @@ final class Media {
                 file.delete();
             }
         }
+        return hex(digest);
+    }
+
+    private static String hex(MessageDigest digest) {
         StringBuilder hex = new StringBuilder();
         for (byte b : digest.digest()) {
             hex.append(String.format("%02x", b));
@@ -143,18 +148,28 @@ final class Media {
                 for (int n = 0; n >= 0 && filled < PIECE; n = in.read(buffer, filled, PIECE - filled)) {
                     filled += n;
                 }
-                StringBuilder line = new StringBuilder(PIECE * 4 / 3 + 256)
-                        .append("{\"type\":\"piece\",\"stream\":")
-                        .append(JSONObject.quote(id))
-                        .append(",\"data\":\"")
-                        .append(Base64.encodeToString(buffer, 0, filled, Base64.NO_WRAP))
-                        .append('"');
-                if (filled < PIECE) {
-                    line.append(",\"last\":true,\"sha256\":\"").append(sha256).append('"');
-                }
-                out.write(line.append("}\n").toString().getBytes(StandardCharsets.US_ASCII));
+                out.write(piece(id, buffer, filled, filled < PIECE ? sha256 : null));
             } while (filled == PIECE);
         } catch (FileNotFoundException deletedSinceQueued) {
         }
+    }
+
+    static byte[] onlyPiece(String stream, byte[] data) throws NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        digest.update(data);
+        return piece(stream, data, data.length, hex(digest));
+    }
+
+    private static byte[] piece(String stream, byte[] data, int length, String sha256) {
+        StringBuilder line = new StringBuilder(PIECE * 4 / 3 + 256)
+                .append("{\"type\":\"piece\",\"stream\":")
+                .append(JSONObject.quote(stream))
+                .append(",\"data\":\"")
+                .append(Base64.encodeToString(data, 0, length, Base64.NO_WRAP))
+                .append('"');
+        if (sha256 != null) {
+            line.append(",\"last\":true,\"sha256\":\"").append(sha256).append('"');
+        }
+        return line.append("}\n").toString().getBytes(StandardCharsets.US_ASCII);
     }
 }

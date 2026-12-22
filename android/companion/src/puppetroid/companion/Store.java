@@ -91,7 +91,7 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 7)
+                .put("version", 8)
                 .put("dropped", dropped));
         sendKeys(opened);
         for (Held entry : held) {

@@ -10,9 +10,14 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.ParcelFileDescriptor;
 import android.telephony.SmsManager;
 import android.util.Log;
+import java.io.DataInputStream;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -24,6 +29,7 @@ final class Sms {
     static final String[] TABLES = {"sms", "mms"};
     private static final int MAX_TEXT = 30000;
     private static final int MAX_ROWS = Link.MAX_LINE - 256;
+    private static final String MMS_SHOWN = "msg_box IN (1, 2) AND m_type IN (128, 132)";
     private static final int MMS_FROM = 137;
     private static final int MMS_TO = 151;
     private static final long HINT_DELAY_MS = 1000;
@@ -120,7 +126,7 @@ final class Sms {
                 Cursor mms = resolver.query(
                         Uri.parse("content://mms"),
                         new String[] {"_id", "thread_id", "date", "msg_box"},
-                        "_id > ? AND msg_box IN (1, 2) AND m_type IN (128, 132)",
+                        "_id > ? AND " + MMS_SHOWN,
                         new String[] {Long.toString(afterMms)},
                         "_id")) {
             boolean moreSms = sms != null && sms.moveToFirst();
@@ -183,6 +189,47 @@ final class Sms {
             }
         }
         return row.put("body", body == null ? JSONObject.NULL : text(body.toString())).put("media", media);
+    }
+
+    static JSONObject part(Context context, Link link, String id, long part, long offset) throws JSONException {
+        JSONObject answer = new JSONObject().put("type", "part").put("id", id);
+        ContentResolver resolver = context.getContentResolver();
+        try {
+            if (!shown(resolver, part)) {
+                return answer.put("reason", "gone");
+            }
+            try (ParcelFileDescriptor file = resolver.openFileDescriptor(Uri.parse("content://mms/part/" + part), "r");
+                    FileInputStream in = new FileInputStream(file.getFileDescriptor())) {
+                long size = file.getStatSize();
+                if (size > Store.INSTANCE.maxFile()) {
+                    return answer.put("reason", "too_large");
+                }
+                byte[] data = new byte[(int) Math.max(0, Math.min(Media.PIECE, size - offset))];
+                in.getChannel().position(offset);
+                new DataInputStream(in).readFully(data);
+                link.send(Media.onlyPiece(id, data));
+                return answer.put("size", size);
+            }
+        } catch (IOException | GeneralSecurityException | RuntimeException e) {
+            return answer.put("reason", "unreadable").put("detail", e.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean shown(ContentResolver resolver, long part) {
+        try (Cursor parts = resolver.query(
+                Uri.parse("content://mms/part/" + part), new String[] {"mid"}, null, null, null)) {
+            if (parts == null || !parts.moveToFirst()) {
+                return false;
+            }
+            try (Cursor mms = resolver.query(
+                    Uri.parse("content://mms"),
+                    new String[] {"_id"},
+                    "_id = ? AND " + MMS_SHOWN,
+                    new String[] {parts.getString(0)},
+                    null)) {
+                return mms != null && mms.moveToFirst();
+            }
+        }
     }
 
     private static Object address(ContentResolver resolver, long id, int box) {
