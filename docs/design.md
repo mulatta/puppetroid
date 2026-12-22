@@ -1827,6 +1827,21 @@ its id, and the last `id` of each table among them is where the next read
 starts. A read returns fewer rows than `limit` when more would not fit on one
 line of the link, so an adapter reads again until a read returns none.
 
+Android writes an MMS in steps. `PduPersister` of Android 14 and of the AOSP
+app Messaging inserts the row, then moves the parts to it in one update, then
+inserts the addresses. The provider tells an observer of the row only. A read
+between two steps would return the MMS without its sender or its parts, and the
+adapter's cursor would then pass it for good. So a read returns an MMS once it
+has its address and a part other than SMIL. Before that it leaves out this row
+and every later MMS, and no SMS. The companion looks at the row again every 250
+milliseconds and sends `row` once the MMS is whole. An MMS may truly have no
+sender or no part, so after 30 seconds the companion gives up: a read then
+returns this row and each MMS that was in the store when the wait began as they
+are. The companion logs the wait with the row's id. An app that writes the
+address before the last part would still get its MMS read too early. None of the
+writers whose source was read does that: the two above, Android's backup agent,
+and the import of Fossify Messages.
+
 A read returns rows of the types inbox and sent only. A draft, a row in the
 outbox or queued to leave, a failed row, and an MMS that the phone has not
 downloaded are left out. Android writes an SMS that `sms.send` sent only after
@@ -1869,8 +1884,9 @@ The companion watches both tables with a content observer, and checks them
 again a second after Android's `SMS_RECEIVED` broadcast. Each time the
 highest id of a table rises, it sends that id. It also sends the highest id of
 each table when a link comes up, because a row may have come while no link was
-up, or on a link that was already dead. So an event may name a row that the
-adapter holds. The event carries no content,
+up, or on a link that was already dead. It sends the highest id of the MMS table
+again when an MMS that a read left out can be read. So an event may name a row
+that the adapter holds. The event carries no content,
 and the adapter reads from its own ids with `sms.read`. An event is not kept,
 so an adapter subscribes first and then reads what it missed. One connection
 holds one SMS subscription, beside its notification subscription.
@@ -2062,7 +2078,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](#sms-ops) |
-| Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link |
+| Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Phone to host | `call` | `call`, `state` (`ringing`, `active`, or `ended`), `number` or null, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Call ops](#call-ops) |
 | Phone to host | `calls` | `calls`: each call that is on, as `call`, `state`, and `number`. Sent once on each link, after the ends that the companion kept while the link was down |

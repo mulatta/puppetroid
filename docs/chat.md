@@ -254,7 +254,9 @@ row. A read that the phone's link does not answer because it closed waits for
 the event that the next link brings, on the same owner connection. When the
 link closes between two pieces of a part, the channel stores neither that row
 nor a later one, opens a new owner connection, and reads the rows again from
-its cursor. A row without an address is counted as `no_chat_id`.
+its cursor. An MMS that Android is still writing comes with a later read, see
+[SMS ops](design.md#sms-ops), and an SMS that arrives meanwhile is stored before
+it. A row that has no address after 30 seconds is counted as `no_chat_id`.
 
 A chat of one number can take a client's reply as soon as it is allowed and
 has a client, also before the number ever wrote:

@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.telephony.SmsManager;
 import android.util.Log;
 import java.io.DataInputStream;
@@ -20,6 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -30,12 +33,17 @@ final class Sms {
     private static final int MAX_TEXT = 30000;
     private static final int MAX_ROWS = Link.MAX_LINE - 256;
     private static final String MMS_SHOWN = "msg_box IN (1, 2) AND m_type IN (128, 132)";
+    private static final String[] MMS_COLUMNS = {"_id", "thread_id", "date", "msg_box"};
     private static final int MMS_FROM = 137;
     private static final int MMS_TO = 151;
     private static final long HINT_DELAY_MS = 1000;
+    private static final long WRITING_CHECK_MS = 250;
+    private static final long WRITING_LIMIT_MS = 30000;
     private static final Handler HANDLER = start();
     private static final AtomicInteger REQUESTS = new AtomicInteger();
     private static final long[] TOLD = {0, 0};
+    private static final Set<Long> WRITING = new HashSet<>();
+    private static long givenUp;
     private static boolean watching;
 
     private Sms() {}
@@ -98,17 +106,60 @@ final class Sms {
                 continue;
             }
             try {
-                if (last > TOLD[i]
-                        && Store.INSTANCE.tell(new JSONObject()
-                                .put("type", "row")
-                                .put("table", TABLES[i])
-                                .put("id", last))) {
+                if (last > TOLD[i] && tell(TABLES[i], last)) {
                     TOLD[i] = last;
                 }
             } catch (JSONException e) {
                 Log.w(Link.TAG, "cannot encode a new row: " + e);
             }
         }
+    }
+
+    private static boolean tell(String table, long id) throws JSONException {
+        return Store.INSTANCE.tell(
+                new JSONObject().put("type", "row").put("table", table).put("id", id));
+    }
+
+    private static void await(Context context, long id, long newest, long since) {
+        HANDLER.postDelayed(
+                () -> {
+                    boolean written = written(context.getContentResolver(), id);
+                    long waited = SystemClock.uptimeMillis() - since;
+                    if (!written && waited < WRITING_LIMIT_MS) {
+                        await(context, id, newest, since);
+                        return;
+                    }
+                    Log.i(Link.TAG, "mms " + id + (written ? " whole" : " not whole") + " after " + waited + " ms");
+                    WRITING.remove(id);
+                    if (!written) {
+                        givenUp = Math.max(givenUp, newest);
+                    }
+                    try {
+                        tell("mms", newest);
+                    } catch (JSONException e) {
+                        Log.w(Link.TAG, "cannot encode a new row: " + e);
+                    }
+                },
+                WRITING_CHECK_MS);
+    }
+
+    private static boolean written(ContentResolver resolver, long id) {
+        try (Cursor mms = resolver.query(
+                Uri.parse("content://mms"),
+                MMS_COLUMNS,
+                "_id = ? AND " + MMS_SHOWN,
+                new String[] {Long.toString(id)},
+                null)) {
+            return mms == null || !mms.moveToFirst() || whole(mmsRow(resolver, mms));
+        } catch (JSONException | RuntimeException e) {
+            Log.w(Link.TAG, "cannot read mms " + id + ": " + e);
+            return false;
+        }
+    }
+
+    private static boolean whole(JSONObject mms) throws JSONException {
+        return !mms.isNull("address")
+                && (!mms.isNull("body") || mms.getJSONArray("media").length() > 0);
     }
 
     static JSONObject read(Context context, String id, long afterSms, long afterMms, int limit)
@@ -125,7 +176,7 @@ final class Sms {
                         "_id");
                 Cursor mms = resolver.query(
                         Uri.parse("content://mms"),
-                        new String[] {"_id", "thread_id", "date", "msg_box"},
+                        MMS_COLUMNS,
                         "_id > ? AND " + MMS_SHOWN,
                         new String[] {Long.toString(afterMms)},
                         "_id")) {
@@ -134,6 +185,15 @@ final class Sms {
             while (rows.length() < limit && (moreSms || moreMms)) {
                 boolean fromSms = moreSms && (!moreMms || sms.getLong(3) <= mms.getLong(2) * 1000);
                 JSONObject row = fromSms ? smsRow(sms) : mmsRow(resolver, mms);
+                if (!fromSms && mms.getLong(0) > givenUp && !whole(row)) {
+                    long unfinished = mms.getLong(0);
+                    mms.moveToLast();
+                    if (WRITING.add(unfinished)) {
+                        await(context, unfinished, mms.getLong(0), SystemClock.uptimeMillis());
+                    }
+                    moreMms = false;
+                    continue;
+                }
                 int bytes = row.toString().getBytes(StandardCharsets.UTF_8).length + 1;
                 if (rows.length() > 0 && size + bytes > MAX_ROWS) {
                     break;
