@@ -50,6 +50,7 @@
             inherit puppetroid-adapter;
           };
           puppetroid-calls = pkgsFor.${system}.callPackage ./nix/packages/calls.nix { };
+          puppetroid-audio = pkgsFor.${system}.callPackage ./nix/packages/audio.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
         }
         // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
@@ -112,7 +113,11 @@
           puppetroid-sms = packages.${system}.puppetroid-sms;
           puppetroid-calls = packages.${system}.puppetroid-calls;
           calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
+          puppetroid-audio = packages.${system}.puppetroid-audio;
           unit = packages.${system}.puppetroid.overridePythonAttrs {
+            doCheck = true;
+          };
+          audio-unit = packages.${system}.puppetroid-audio.overridePythonAttrs {
             doCheck = true;
           };
           adapter-unit = packages.${system}.puppetroid-adapter.overridePythonAttrs {

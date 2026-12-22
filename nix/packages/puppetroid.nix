@@ -32,7 +32,9 @@ python3Packages.buildPythonApplication {
           lib.fileset.unions [
             ../../src/puppetroid/adapter/chat
             ../../src/puppetroid/adapter/call_service
+            ../../src/puppetroid/audio_helper
             ../../tests/adapter
+            ../../tests/audio_helper
           ]
         );
   };

@@ -1,0 +1,423 @@
+import asyncio
+import contextlib
+import itertools
+import os
+import sys
+import unittest
+
+from clock import Clock
+from fakeradio import HOST, OTHER, PHONE, FakeRadio
+
+from puppetroid.adapter.frames import Audio, Frame, Start, Stop, Tell
+from puppetroid.audio_helper.errors import Broken
+from puppetroid.audio_helper.link import Link, Phone, Side
+from puppetroid.tell import (
+    Asked,
+    Confirm,
+    Ends,
+    FromHelper,
+    LinkState,
+    Moved,
+    Pair,
+    Refuse,
+    Want,
+    from_helper,
+)
+
+CHUNK = 640
+AWAY, HANDSHAKE, IDLE = LinkState.AWAY, LinkState.HANDSHAKE, LinkState.IDLE
+DOWN = LinkState.DOWN
+
+
+class Helper(unittest.IsolatedAsyncioTestCase):
+    loop_factory = Clock
+
+    async def start(
+        self,
+        bonded: Phone | None = PHONE,
+        wanted: Want = Want.DOWN,
+        reachable: bool = True,
+    ) -> FakeRadio:
+        self.sent: list[Frame] = []
+        self.radio = FakeRadio()
+        self.radio.reachable = reachable
+        self.link = self.radio.link = Link(self.radio, self.sent.append, HOST, wanted)
+        if bonded is not None:
+            self.link.bonded(bonded)
+        self.running = asyncio.create_task(self.link.run())
+        self.addAsyncCleanup(self.stop)
+        await self.wait()
+        return self.radio
+
+    async def stop(self) -> None:
+        self.running.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Broken):
+            await self.running
+        for far in self.radio.far.values():
+            with contextlib.suppress(OSError):
+                far.close()
+        self.radio.far.clear()
+
+    async def wait(self, seconds: float = 0.1) -> None:
+        await asyncio.sleep(seconds)
+
+    async def want(self, wanted: Want) -> None:
+        self.link.told(wanted)
+        await self.wait()
+
+    def said(self) -> list[FromHelper]:
+        return [from_helper(frame) for frame in self.sent if isinstance(frame, Tell)]
+
+    def states(self) -> list[LinkState]:
+        return [said.state for said in self.said() if isinstance(said, Moved)]
+
+    def last(self) -> Moved:
+        return [said for said in self.said() if isinstance(said, Moved)][-1]
+
+    def frames(self) -> list[Frame]:
+        return [frame for frame in self.sent if not isinstance(frame, Tell)]
+
+    async def broke(self) -> str:
+        with self.assertRaises(Broken) as broken:
+            await asyncio.wait_for(asyncio.shield(self.running), 60)
+        return str(broken.exception)
+
+
+class Unwanted(Helper):
+    async def test_the_radio_of_a_bonded_phone_is_off_until_the_owner_wants_the_link(
+        self,
+    ):
+        radio = await self.start()
+        await self.wait(400)
+        self.assertEqual(self.said(), [Ends(HOST, PHONE.address), Moved(DOWN)])
+        self.assertEqual([what for _, what in radio.did], ["close"])
+        await self.want(Want.UP)
+        self.assertEqual(self.states()[1:], [AWAY, HANDSHAKE, IDLE])
+        self.assertTrue(radio.on)
+
+    async def test_the_link_goes_in_a_call_and_comes_back_when_wanted(self):
+        radio = await self.start(wanted=Want.UP)
+        radio.pcms(running=True)
+        await self.wait()
+        await self.want(Want.DOWN)
+        self.assertEqual(self.last().state, DOWN)
+        self.assertFalse(radio.on)
+        self.assertEqual(self.frames(), [Start(16000), Stop()])
+        tried = len(radio.times("connect"))
+        await self.wait(300)
+        self.assertEqual(len(radio.times("connect")), tried)
+        await self.want(Want.UP)
+        self.assertEqual(
+            [said for said in self.said() if isinstance(said, Moved)][-3:],
+            [Moved(AWAY), Moved(HANDSHAKE), Moved(IDLE)],
+        )
+
+    async def test_a_link_of_the_last_time_does_not_count(self):
+        radio = await self.start()
+        radio.pcms(running=True)
+        radio.reachable = False
+        await self.want(Want.UP)
+        self.assertEqual(self.states(), [DOWN, AWAY])
+
+    async def test_only_a_wanted_phone_may_connect(self):
+        await self.start()
+        self.assertFalse(self.link.admits(PHONE.path))
+        await self.want(Want.UP)
+        self.assertTrue(self.link.admits(PHONE.path))
+        self.assertFalse(self.link.admits(OTHER.path))
+
+
+class Wanted(Helper):
+    async def test_without_a_bond_the_radio_is_off(self):
+        radio = await self.start(bonded=None, wanted=Want.UP)
+        await self.wait(200)
+        self.assertEqual(self.said(), [Ends(HOST, None), Moved(LinkState.UNBONDED)])
+        self.assertEqual([what for _, what in radio.did], ["close"])
+
+    async def test_with_two_bonds_it_takes_neither(self):
+        radio = await self.start()
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.assertEqual(self.last(), Moved(LinkState.UNBONDED, "2 devices are bonded"))
+        self.link.told(Pair(120))
+        await self.wait()
+        self.assertEqual(self.link.bonds, {})
+        self.assertEqual(radio.window, 120)
+
+    async def test_a_phone_out_of_reach_is_tried_each_second(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        await self.wait(9.5)
+        at = radio.times("connect")
+        self.assertEqual(len(at), 10)
+        self.assertLess(at[0], 0.01)
+        self.assertEqual({round(b - a, 1) for a, b in itertools.pairwise(at)}, {1.0})
+        self.assertEqual(self.states(), [AWAY])
+
+    async def test_an_answer_that_brings_no_link_counts_as_a_failed_try(self):
+        radio = await self.start()
+        radio.silent = True
+        await self.want(Want.UP)
+        await self.wait(5)
+        self.assertEqual(self.last().state, AWAY)
+        self.assertEqual(len(radio.times("connect")), 6)
+
+    async def test_the_link_is_idle_when_the_phone_answers_and_before_a_codec(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(9)
+        self.assertEqual(self.last().state, HANDSHAKE)
+        radio.deaf = False
+        await self.wait(0.03)
+        self.assertEqual(self.last().state, IDLE)
+        self.assertTrue(all(pcm.rate is None for pcm in self.link.pcms.values()))
+
+    async def test_a_phone_that_connects_by_itself_is_taken(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        radio.pcms()
+        await self.wait()
+        self.assertEqual(self.last(), Moved(IDLE))
+
+    async def test_another_device_that_connects_changes_nothing(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        for side in Side:
+            radio.pcm(side, running=True, phone=OTHER)
+        await self.wait()
+        self.assertEqual(self.states(), [AWAY])
+        self.assertEqual(self.frames(), [])
+
+    async def test_a_lost_bond_is_told(self):
+        await self.start()
+        self.link.unbonded(PHONE.path)
+        await self.wait()
+        self.assertEqual(
+            self.said()[-2:],
+            [Ends(HOST, None), Moved(LinkState.UNBONDED, "the bond is gone")],
+        )
+
+
+class PairingWindow(Helper):
+    async def ask(
+        self, passkey: str = "012345", phone: Phone = PHONE
+    ) -> asyncio.Task[bool]:
+        question = asyncio.create_task(self.link.confirm(phone.path, passkey))
+        await self.wait()
+        return question
+
+    async def test_a_pairing_with_the_right_passkey_makes_the_bond(self):
+        radio = await self.start()
+        self.link.told(Pair(120))
+        await self.wait()
+        self.assertEqual((self.link.bonds, radio.window), ({}, 120))
+        self.assertTrue(radio.on)
+        self.assertEqual(self.said()[-1], Ends(HOST, None))
+        question = await self.ask()
+        self.assertEqual(self.said()[-1], Asked("012345"))
+        self.link.told(Confirm("012345"))
+        self.assertTrue(await question)
+        await self.wait()
+        self.assertIsNone(radio.window)
+        self.link.bonded(PHONE)
+        await self.wait()
+        self.assertEqual(self.last(), Moved(DOWN))
+        self.assertFalse(radio.on)
+
+    async def test_a_refused_passkey_closes_the_window_and_bonds_nobody(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        self.link.told(Refuse("012345"))
+        self.assertFalse(await question)
+        await self.wait()
+        self.assertIsNone(radio.window)
+        self.assertEqual(
+            self.last(), Moved(LinkState.UNBONDED, "the owner refused the passkey")
+        )
+
+    async def test_no_passkey_is_asked_without_a_window(self):
+        await self.start()
+        self.assertFalse(await self.link.confirm(OTHER.path, "012345"))
+        self.assertNotIn(Asked("012345"), self.said())
+
+    async def test_a_window_serves_one_question(self):
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        first = await self.ask()
+        self.assertFalse(await self.link.confirm(OTHER.path, "543210"))
+        self.link.told(Confirm("543210"))
+        self.link.told(Refuse("543210"))
+        await self.wait()
+        self.assertEqual(self.last(), Moved(LinkState.PAIRING))
+        self.assertFalse(first.done())
+        self.assertNotIn(Asked("543210"), self.said())
+
+    async def test_a_yes_that_comes_after_a_cancel_confirms_nobody(self):
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        first = await self.ask()
+        self.link.cancelled()
+        self.assertFalse(await first)
+        self.link.told(Confirm("012345"))
+        self.assertFalse(await self.link.confirm(OTHER.path, "543210"))
+        self.link.told(Pair(120))
+        second = await self.ask("543210", OTHER)
+        self.link.told(Confirm("012345"))
+        await self.wait()
+        self.assertFalse(second.done())
+
+    async def test_a_window_ends_by_itself(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        await self.wait(119)
+        self.assertEqual(radio.window, 120)
+        await self.wait(1)
+        self.assertIsNone(radio.window)
+        self.assertFalse(await question)
+        self.assertEqual(
+            self.last(), Moved(LinkState.UNBONDED, "nobody paired in time")
+        )
+
+    async def test_what_the_old_bond_still_says_does_not_end_the_window(self):
+        radio = await self.start()
+        self.link.told(Pair(120))
+        self.link.bonded(PHONE)
+        await self.wait()
+        self.assertEqual(self.last(), Moved(LinkState.PAIRING))
+        self.assertEqual((self.link.bonds, radio.window), ({}, 120))
+
+    async def test_a_phone_that_leaves_ends_its_pairing_and_no_other(self):
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        self.link.disconnected(OTHER.path)
+        self.link.told(Confirm("012345"))
+        self.assertTrue(await question)
+        await self.wait()
+        self.assertEqual(self.last(), Moved(LinkState.PAIRING))
+        self.link.disconnected(PHONE.path)
+        await self.wait()
+        self.assertEqual(
+            self.last(), Moved(LinkState.UNBONDED, "the phone ended the pairing")
+        )
+
+    async def test_a_confirmed_pairing_that_makes_no_bond_ends(self):
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        self.link.told(Confirm("012345"))
+        self.assertTrue(await question)
+        await self.wait(31)
+        self.assertEqual(
+            self.last(),
+            Moved(LinkState.UNBONDED, "the phone did not finish the pairing"),
+        )
+
+    async def test_a_second_request_opens_a_whole_window_again(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        await self.wait(100)
+        self.link.told(Pair(120))
+        await self.wait(100)
+        self.assertEqual(radio.window, 120)
+        self.assertEqual(len(radio.times("open")), 2)
+
+
+class Calls(Helper):
+    async def carrying(self, rate: int = 16000) -> FakeRadio:
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        radio.pcms(rate, running=True)
+        await self.wait()
+        self.assertEqual(self.frames(), [Start(rate)])
+        return radio
+
+    def left(self) -> bytes:
+        return os.read(self.radio.far[Side.SPOKEN].samples, 1 << 16)
+
+    async def test_samples_go_both_ways_in_chunks_of_20_ms(self):
+        for rate, chunk in ((16000, 640), (8000, 320)):
+            with self.subTest(rate=rate):
+                radio = await self.carrying(rate)
+                said = os.urandom(chunk * 3)
+                for at in range(0, len(said), chunk // 4):
+                    os.write(radio.far[Side.HEARD].samples, said[at : at + chunk // 4])
+                    await self.wait(0.005)
+                self.assertEqual(
+                    self.frames()[1:],
+                    [Audio(said[at : at + chunk]) for at in range(0, chunk * 3, chunk)],
+                )
+                self.link.play(Audio(said))
+                self.assertEqual(self.left(), said)
+                await self.stop()
+
+    @unittest.skipUnless(
+        sys.platform == "linux", "only Linux counts what waits at the writing end"
+    )
+    async def test_what_does_not_leave_is_dropped_and_does_not_pile_up(self):
+        await self.carrying()
+        for n in range(50):
+            self.link.play(Audio(bytes([n]) * CHUNK))
+        self.assertEqual(self.left(), b"".join(bytes([n]) * CHUNK for n in range(4)))
+        self.link.play(Audio(b"\x07" * CHUNK))
+        self.assertEqual(self.left(), b"\x07" * CHUNK)
+
+    @unittest.skipUnless(
+        sys.platform == "linux", "only Linux counts what waits at the writing end"
+    )
+    async def test_a_side_that_takes_no_samples_for_3_seconds_ends_the_helper(self):
+        await self.carrying()
+        for _ in range(140):
+            self.link.play(Audio(bytes(CHUNK)))
+            await self.wait(0.02)
+        self.left()
+        for _ in range(150):
+            self.link.play(Audio(bytes(CHUNK)))
+            await self.wait(0.02)
+        self.assertFalse(self.running.done())
+        for _ in range(20):
+            self.link.play(Audio(bytes(CHUNK)))
+            await self.wait(0.02)
+        self.assertIn("takes no samples", await self.broke())
+
+    async def test_nothing_of_a_call_reaches_the_next_one(self):
+        radio = await self.carrying()
+        os.write(radio.far[Side.HEARD].samples, b"\x01" * 100)
+        self.link.play(Audio(b"\x01" * CHUNK))
+        await self.wait()
+        first = radio.far.copy()
+        radio.pcms(running=False)
+        await self.wait()
+        self.assertEqual(self.frames(), [Start(16000), Stop()])
+        self.link.play(Audio(b"\x01" * CHUNK))
+        radio.pcms(8000, running=True)
+        await self.wait()
+        self.assertEqual(self.frames()[2:], [Start(8000)])
+        os.write(radio.far[Side.HEARD].samples, b"\x02" * 320)
+        self.link.play(Audio(b"\x02" * 320))
+        await self.wait()
+        self.assertEqual(self.frames()[3:], [Audio(b"\x02" * 320)])
+        self.assertEqual(self.left(), b"\x02" * 320)
+        for far in first.values():
+            far.close()
+
+    async def test_a_phone_that_leaves_stops_the_audio(self):
+        radio = await self.carrying()
+        radio.far.pop(Side.HEARD).close()
+        radio.leave()
+        await self.wait()
+        self.assertEqual(self.frames(), [Start(16000), Stop()])
+        self.assertEqual(self.last(), Moved(AWAY, "the phone is not connected"))
+
+    async def test_a_pipe_that_closes_in_a_call_ends_the_helper(self):
+        for side in Side:
+            with self.subTest(side=side):
+                radio = await self.carrying()
+                radio.far.pop(side).close()
+                self.link.play(Audio(bytes(CHUNK)))
+                self.assertIn("closed the pipe", await self.broke())
+                self.assertEqual(self.frames()[-1], Stop())
+                await self.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

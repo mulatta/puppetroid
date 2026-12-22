@@ -1,0 +1,56 @@
+{
+  lib,
+  formats,
+  python3Packages,
+}:
+let
+  version = "0.1.0";
+
+  pyproject = (formats.toml { }).generate "pyproject.toml" {
+    project = {
+      name = "puppetroid-audio";
+      inherit version;
+      requires-python = ">=3.12";
+      dependencies = [ "dbus-fast" ];
+      scripts.puppetroid-audio = "puppetroid.audio_helper.main:main";
+    };
+    build-system = {
+      requires = [ "setuptools" ];
+      build-backend = "setuptools.build_meta";
+    };
+  };
+in
+python3Packages.buildPythonApplication {
+  pname = "puppetroid-audio";
+  inherit version;
+  pyproject = true;
+
+  src = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      ../../src/puppetroid/__init__.py
+      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
+      ../../src/puppetroid/audio_helper
+      ../../src/puppetroid/tell.py
+      ../../tests/audio_helper
+    ];
+  };
+
+  postPatch = ''
+    cp ${pyproject} pyproject.toml
+  '';
+
+  build-system = [ python3Packages.setuptools ];
+  dependencies = [ python3Packages.dbus-fast ];
+
+  doCheck = false;
+  nativeCheckInputs = [ python3Packages.unittestCheckHook ];
+  unittestFlags = [
+    "-s"
+    "tests/audio_helper"
+  ];
+
+  pythonImportsCheck = [ "puppetroid.audio_helper.main" ];
+
+  meta.mainProgram = "puppetroid-audio";
+}
