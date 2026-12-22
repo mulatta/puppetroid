@@ -177,6 +177,12 @@ class Line:
     def __init__(self) -> None:
         self.link: Link | None = None
         self.live: Live | None = None
+        self.paused = False
+
+    def pause(self, paused: bool) -> None:
+        if self.paused and not paused and self.live is not None:
+            self.live.heard = asyncio.get_running_loop().time()
+        self.paused = paused
 
     def plug(self, end: End) -> Link | None:
         if self.link is not None:
@@ -212,7 +218,7 @@ class Line:
     def _exchange(self, end: End, rate: int, samples: bytes) -> None:
         size = len(samples)
         live = self.live
-        if live is None:
+        if live is None or self.paused:
             end.send(Audio(bytes(size)))
             return
         call = live.call
@@ -247,7 +253,7 @@ class Line:
         if live is None:
             return
         loop = asyncio.get_running_loop()
-        left = live.heard + WAIT - loop.time()
+        left = WAIT if self.paused else live.heard + WAIT - loop.time()
         if left > 0:
             live.silent = loop.call_later(left, self._check_silence)
         else:

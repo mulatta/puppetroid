@@ -179,6 +179,14 @@ message is JSON with a `type`.
 - The service pings every 5 seconds, and closes when no answer comes in 2.5. Most
   libraries answer a ping by themselves while the program reads.
 
+While a person at the phone talks in a second call, the held call is on hold, and
+nothing of the second call reaches the client. The WebSocket stays open and
+brings no audio, and what the client sends waits, with its marks. The audio goes
+on after the second call. `longestCall` counts on, and the call ends as
+`audio_link` when the Bluetooth link drops, or brings no audio for 10 seconds
+after the second call. The client gets events of the second call only when its
+number is allowed.
+
 The service closes the WebSocket with one of these codes when something is wrong.
 The call stays the client's for 5 seconds:
 

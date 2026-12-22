@@ -2357,6 +2357,17 @@ is a fault and no pause of a speaker. The limit is the one for the start of a
 call: it leaves the link time to come back by itself, and the other party hears
 nothing for no longer than after an adapter died.
 
+A person may pick up a second call on the phone while an adapter holds one. The
+phone then sends the audio of that call over the same link. The owner carries no
+audio of the held call as long as a call that a person answered is active: the
+holder hears nothing, the link gets silence, and what the adapter sent waits with
+its marks. The silence of the link does not count in that time. Once the call of
+the person is over, the held call goes on, and the link has 10 seconds again to
+bring audio. A link that drops still ends the held call, also during the call of
+the person, and so does the lack of an audio connection. The owner asks Android
+for nothing here. Android puts the first call on hold when a person picks up the
+second, and it is not tried whether it takes the first one back by itself.
+
 At most one `end` of a call is on its way. A `call.end` of the adapter and the
 owner's own end share it while it runs, and for 5 seconds after it was sent when
 the phone `executed` it. An `end` may also be refused, get no answer, or be

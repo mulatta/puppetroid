@@ -606,7 +606,13 @@ class Companion:
                 CallRecord(self.name, "answered", id, self._hashed(call.number), holder)
             )
         self._tell(_told(id, call))
+        self._share_line()
         self._begin_audio(id, call)
+
+    def _share_line(self) -> None:
+        if self.line is not None:
+            live = self.calls.values()
+            self.line.pause(any(c.state == "active" and c.unanswered for c in live))
 
     def _begin_audio(self, id: str, call: Call) -> None:
         if (
@@ -660,6 +666,7 @@ class Companion:
         if self.line is not None:
             self.line.close()
         self.line = Line() if declared else None
+        self._share_line()
         for id, call in self.calls.items():
             call.audio.release()
             self._begin_audio(id, call)
@@ -694,6 +701,7 @@ class Companion:
         call = self.calls.pop(id, None) or Call(number)
         if self.line is not None:
             self.line.finished(call.audio)
+        self._share_line()
         holder = None if call.holder is None else label(AdapterUser(call.holder))
         self._record(
             CallRecord(
