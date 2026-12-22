@@ -9,8 +9,9 @@
    operation on the phone starts on the host and travels over USB. Call
    audio alone travels over a Bluetooth link that the owner holds, declares
    and audits, and no operation is sent over it. That link, the audio link,
-   is planned in [call-plan.md](call-plan.md). The owner's end of it is
-   built, and nothing that reaches the phone over Bluetooth is.
+   is planned in [call-plan.md](call-plan.md) and designed in
+   [audio-link.md](audio-link.md). The owner's end of it is built, and nothing
+   that reaches the phone over Bluetooth is.
 3. There is no fallback path. A fallback acts when nobody expects it to, so
    a path that fails stays failed until the host is repaired. The trust
    boundary is what the host does to the phone.
@@ -174,28 +175,28 @@ The audio link is a Bluetooth hands-free link. Whoever holds a hands-free
 link to a phone can place a call, answer one, and end one, each with one AT
 command. The phone does not know which process sent the command. No such
 command is an op of the owner, and none reaches the audit.
-[call-plan.md](call-plan.md) plans to keep the adapters' units and the other
-users of BlueZ away from the link. The items below stay open after that.
+[audio-link.md](audio-link.md#who-can-reach-the-link) plans to keep the adapters'
+units and the other users of BlueZ away from the link. The items below stay open
+after that.
 
 - **Root on the host.** Root can open a Bluetooth socket to the phone, as it
   can reach the adb server.
 - **A local user outside a sandboxed unit.** The kernel creates a Bluetooth
   socket for any user and asks for no capability. The planned sandbox covers
-  the adapters' units, so a user such as an operator can still open one.
+  the adapters' units, so a user such as an operator can still open one. In a VM
+  such a user dialed the bonded fake phone while the audio link was down. While
+  the link was up, the kernel answered that the device is busy.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may
   bond first while a pairing window is open. The plan keeps the host not
-  pairable and not discoverable outside a window that an operator opens for
-  a limited time. Attacks that weaken the session key of classic Bluetooth
-  are published. Whether the phone and the chip's firmware are patched
-  against them is unverified.
+  pairable and not discoverable outside a window that the owner opens for a
+  limited time when the declared bond is missing. Attacks that weaken the
+  session key of classic Bluetooth are published. Whether the phone and the
+  chip's firmware are patched against them is unverified.
 - **Another hands-free device bonded to the phone.** It has the same
-  commands. Whether reconcile can read the phone's list of bonds is
-  unverified.
-- **A second hands-free connection.** Whether the phone accepts one while
-  the owner holds the audio link is unverified. While the audio link is
-  down, another process on the host could connect first. Inferred.
+  commands. The planned reconcile reads the phone's list of bonds and reports
+  each other device. It removes none.
 
 ### People and content
 

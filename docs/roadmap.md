@@ -9,7 +9,7 @@ checked.
 | --- | --- | --- |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M4 |
 | Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](control-plan.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4a, K4b and K6, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4b and K6, [audio-link.md](audio-link.md) for K4b, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
 
 ## Order
 

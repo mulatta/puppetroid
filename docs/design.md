@@ -2346,7 +2346,8 @@ bytes of frames unread, loses its connection, which drops the link. A reload
 that names another user or none drops it too.
 [`helper.py`](../src/puppetroid/helper.py) holds the socket and the check, and
 the rest of the owner sees a link that takes and gives frames. No helper is
-built yet. K4b of [call-plan.md](call-plan.md) builds it.
+built yet. [audio-link.md](audio-link.md) designs it, with the Bluetooth stack
+behind it and the bond.
 
 A link drops when it sends `stop` or closes. The owner then closes the audio
 connection and ends the call through the companion, as `call.end` does. It does
@@ -3072,6 +3073,10 @@ process Android kills during the call: it then forgets that it answered.
 
 `spec/call_service.qnt` models [the call service](calls.md#the-model) on top of
 these rules.
+
+`spec/audio_link.qnt` models the planned audio link from the helper to the phone:
+the bond, the pairing window, and the link that comes back.
+[The model](audio-link.md#the-model) has its properties and what they assume.
 
 ### Several phones
 
