@@ -2,6 +2,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Literal
 
 ALIAS = re.compile("[a-z][a-z0-9-]{0,31}")
 CHAT_ID = re.compile(r"\+?[0-9]+(?:,\+?[0-9]+)*")
@@ -175,6 +176,26 @@ class ChatClients:
 
     def names(self) -> frozenset[str]:
         return self.readers if self.answers is None else self.readers | {self.answers}
+
+
+@dataclass(frozen=True, slots=True)
+class Rules:
+    alias: str | None
+    senders: Literal["everyone"] | frozenset[str]
+    clients: ChatClients
+
+
+@dataclass(frozen=True, slots=True)
+class Known:
+    name: str
+    is_group: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RuledChat:
+    chat_id: str
+    known: Known | None
+    rules: Rules
 
 
 @dataclass(frozen=True, slots=True)

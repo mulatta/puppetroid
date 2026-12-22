@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import secrets
 import signal
 import sys
@@ -31,8 +32,11 @@ from puppetroid.adapter.chat.model import (
     ChatClients,
     ChatSender,
     Item,
+    Known,
     Operator,
     Query,
+    RuledChat,
+    Rules,
     StoredMessage,
 )
 from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, enqueue, held
@@ -46,6 +50,7 @@ log = logging.getLogger(__name__)
 KEY_START = 8
 WATCH_S = 0.5
 INTERRUPTED = 130
+KEY = re.compile(".+", re.DOTALL)
 ESCAPES = {code: f"\\x{code:02x}" for code in (*range(32), *range(127, 160))} | {
     ord("\t"): "\\t",
     ord("\n"): "\\n",
@@ -246,6 +251,17 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     named.add_argument(
         "--clear", action="store_true", help="take the alias away from the chat"
     )
+    chats.add_parser(
+        "export",
+        help="print the allowed chats and senders, the aliases and the clients as"
+        " JSON for `chats import`. It names people and their chats, so keep it"
+        " private",
+    )
+    chats.add_parser(
+        "import",
+        help="read what `chats export` printed from standard input and serve its"
+        " chats from now on. It changes no chat that this store has rules for",
+    )
     messages = commands.add_parser(
         "messages",
         help="print the messages that the store holds: the time, the chat, the"
@@ -398,6 +414,10 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                 return _deny(store, args.chat_id, args.senders)
             case "alias":
                 return _name(store, args.chat_id, args.alias)
+            case "export":
+                _export(store)
+            case "import":
+                return _import(store)
             case "show":
                 return _show(store, args.item_id)
     finally:
@@ -406,16 +426,8 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
 
 
 def _allow(store: Store, args: argparse.Namespace) -> int:
-    named = [*args.readers, *([] if args.client is None else [args.client])]
-    if not _declared_all(store, named):
-        return 1
-    if args.client is not None and not store.declared()[args.client]:
-        print(
-            f"the service lets {args.client} only read, so it cannot answer in a"
-            f" chat. `chats allow {args.chat_id} --reader {args.client}` lets it"
-            " read this one.",
-            file=sys.stderr,
-        )
+    named = ChatClients(args.client, frozenset(args.readers))
+    if not _fit(store, args.chat_id, named):
         return 1
     sender_keys = _sender_keys(store, args.chat_id, args.senders)
     if sender_keys is None:
@@ -423,7 +435,7 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     if args.alias is not None and _name(store, args.chat_id, args.alias) != 0:
         return 1
     if not store.allowed(args.chat_id):
-        _tell_of_kept(store, args.chat_id, named)
+        _tell_of_kept(store, args.chat_id, named.names())
     _open(store, args.chat_id, sender_keys, args.everyone)
     if args.client is not None:
         former = store.assign(args.chat_id, args.client)
@@ -442,9 +454,9 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
-def _declared_all(store: Store, clients: Iterable[str]) -> bool:
+def _fit(store: Store, chat_id: str, clients: ChatClients) -> bool:
     declared = store.declared()
-    for client in clients:
+    for client in sorted(clients.names()):
         if client not in declared:
             print(
                 f"the service declared no client {client} at its last start. It"
@@ -453,12 +465,20 @@ def _declared_all(store: Store, clients: Iterable[str]) -> bool:
                 file=sys.stderr,
             )
             return False
+    if clients.answers is not None and not declared[clients.answers]:
+        print(
+            f"the service lets {clients.answers} only read, so it cannot answer in"
+            f" a chat. `chats allow {chat_id} --reader {clients.answers}` lets it"
+            " read this one.",
+            file=sys.stderr,
+        )
+        return False
     return True
 
 
-def _tell_of_kept(store: Store, chat_id: str, named: Collection[str]) -> None:
+def _tell_of_kept(store: Store, chat_id: str, named: frozenset[str]) -> None:
     kept = store.assigned().get(chat_id, ChatClients())
-    others = sorted(kept.names() - set(named))
+    others = sorted(kept.names() - named)
     if others:
         print(
             f"this chat was closed and kept its clients, so {', '.join(others)}"
@@ -866,6 +886,115 @@ def _list(store: Store) -> None:
             f" API serves no chat to {client}.",
             file=sys.stderr,
         )
+
+
+def _export(store: Store) -> None:
+    chats = []
+    for chat in sorted(store.ruled(), key=lambda chat: _order(chat.chat_id)):
+        known, rules = chat.known, chat.rules
+        chats.append(
+            {
+                "chat_id": chat.chat_id,
+                "name": None if known is None else known.name,
+                "kind": None if known is None else api.kind(known.is_group),
+                "alias": rules.alias,
+                "senders": "everyone"
+                if rules.senders == "everyone"
+                else sorted(rules.senders),
+                "client": rules.clients.answers,
+                "readers": sorted(rules.clients.readers),
+            }
+        )
+    print(json.dumps({"chats": chats}, ensure_ascii=False, indent=2))
+
+
+def _import(store: Store) -> int:
+    if COMMAND_FD in os.environ:
+        print(
+            "import reads standard input, and the CLI socket hands over none. Run"
+            " import as root or as the adapter's user.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        found = json.load(sys.stdin)
+        json.dumps(found, ensure_ascii=False).encode()
+        chats = _exported(found)
+    except (ValueError, RecursionError) as error:
+        print(
+            f"standard input is not what `chats export` prints: {error}",
+            file=sys.stderr,
+        )
+        return 1
+    if not all(_fit(store, chat.chat_id, chat.rules.clients) for chat in chats):
+        return 1
+    restored = store.restore(chats)
+    if restored.refused:
+        print(
+            "nothing was imported, because this store has other rules for these"
+            f" chats or gives their alias to another: {', '.join(restored.refused)}."
+            " `chats deny` and `chats alias --clear` take the rules of a chat away.",
+            file=sys.stderr,
+        )
+        return 1
+    if restored.new:
+        print(*restored.new, sep="\n")
+        print(
+            "these chats have the rules of the file from now on.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _exported(found: object) -> list[RuledChat]:
+    match found:
+        case {"chats": list(entries), **rest} if not rest:
+            pass
+        case _:
+            raise ValueError("it has no list of chats")
+    chats = [_ruled(entry) for entry in entries]
+    aliases = [chat.rules.alias for chat in chats if chat.rules.alias is not None]
+    for name, values in (("chat", [c.chat_id for c in chats]), ("alias", aliases)):
+        if len(set(values)) < len(values):
+            raise ValueError(f"it names one {name} twice")
+    return chats
+
+
+def _ruled(entry: object) -> RuledChat:
+    match entry:
+        case {
+            "chat_id": str(chat_id),
+            "name": str() | None as name,
+            "kind": "direct" | "group" | None as kind,
+            "alias": str() | None as alias,
+            "senders": senders,
+            "client": str() | None as client,
+            "readers": readers,
+            **rest,
+        } if (
+            not rest
+            and CHAT_ID.fullmatch(chat_id)
+            and (name is None) == (kind is None)
+            and (alias is None or ALIAS.fullmatch(alias))
+            and (client is None or CLIENT.fullmatch(client))
+        ):
+            allowed = "everyone" if senders == "everyone" else _names(senders, KEY)
+            clients = ChatClients(client, _names(readers, CLIENT))
+            known = None if name is None else Known(name, kind == "group")
+            storable = known is not None or (
+                alias is None and (allowed == "everyone" or not allowed)
+            )
+            if storable and client not in clients.readers:
+                return RuledChat(chat_id, known, Rules(alias, allowed, clients))
+    raise ValueError("a chat in it is not one that the command wrote")
+
+
+def _names(found: object, form: re.Pattern[str]) -> frozenset[str]:
+    if isinstance(found, list):
+        names = {name for name in found if isinstance(name, str)}
+        if len(names) == len(found) and all(map(form.fullmatch, names)):
+            return frozenset(names)
+    raise ValueError("a chat in it has something else than a list of names")
 
 
 def _show(store: Store, item_id: int) -> int:

@@ -29,6 +29,7 @@ from puppetroid.adapter.chat.model import (
     Client,
     File,
     Kept,
+    Known,
     Message,
     Missing,
     Newest,
@@ -38,6 +39,8 @@ from puppetroid.adapter.chat.model import (
     Parsed,
     ParseFailure,
     Query,
+    RuledChat,
+    Rules,
     Scope,
     State,
     Stored,
@@ -337,6 +340,12 @@ class FileCounts:
     kept: int
     bytes: int
     failed: Mapping[Missing, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Restored:
+    new: tuple[str, ...] = ()
+    refused: tuple[str, ...] = ()
 
 
 class UnknownVersion(Exception):
@@ -725,6 +734,48 @@ class Store:
             fail_unserved(db)
             return taken == 1
 
+    def ruled(self) -> list[RuledChat]:
+        with self.snapshot():
+            return self._ruled()
+
+    def _ruled(self) -> list[RuledChat]:
+        chats = {chat.chat_id: chat for chat in self.chats()}
+        everyone = {row[0] for row in self.db.execute("SELECT chat_id FROM allowlist")}
+        senders: dict[str, set[str]] = {}
+        for row in self.db.execute("SELECT chat_id, sender_key FROM allowed_senders"):
+            senders.setdefault(row["chat_id"], set()).add(row["sender_key"])
+        assigned = self.assigned()
+        named = {chat.chat_id for chat in chats.values() if chat.alias is not None}
+        found = []
+        for chat_id in everyone | senders.keys() | assigned.keys() | named:
+            chat = chats.get(chat_id)
+            rules = Rules(
+                None if chat is None else chat.alias,
+                "everyone"
+                if chat_id in everyone
+                else frozenset(senders.get(chat_id, ())),
+                assigned.get(chat_id, ChatClients()),
+            )
+            known = None if chat is None else Known(chat.name, chat.is_group)
+            found.append(RuledChat(chat_id, known, rules))
+        return found
+
+    def restore(self, chats: Iterable[RuledChat]) -> Restored:
+        with self.transaction() as db:
+            held = {chat.chat_id: chat.rules for chat in self._ruled()}
+            aliases = {rules.alias for rules in held.values()} - {None}
+            new = [chat for chat in chats if held.get(chat.chat_id) != chat.rules]
+            refused = tuple(
+                chat.chat_id
+                for chat in new
+                if chat.chat_id in held or chat.rules.alias in aliases
+            )
+            if refused:
+                return Restored(refused=refused)
+            for chat in new:
+                _restore(db, chat)
+        return Restored(tuple(chat.chat_id for chat in new))
+
     def reset(self) -> None:
         with self.transaction() as db:
             for table in (
@@ -793,6 +844,35 @@ def _read_from_now(db: sqlite3.Connection, chat_id: str, client: str) -> None:
         "INSERT OR IGNORE INTO chat_clients (chat_id, client, since_seq)"
         " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
         (chat_id, client),
+    )
+
+
+def _restore(db: sqlite3.Connection, chat: RuledChat) -> None:
+    if chat.known is not None:
+        db.execute(
+            "INSERT OR IGNORE INTO chats (chat_id, name, is_group) VALUES (?, ?, ?)",
+            (chat.chat_id, chat.known.name, chat.known.is_group),
+        )
+        db.execute(
+            "UPDATE chats SET alias = ? WHERE chat_id = ?",
+            (chat.rules.alias, chat.chat_id),
+        )
+    now = db.execute("SELECT coalesce(max(seq), 0) FROM messages").fetchone()[0]
+    if chat.rules.senders == "everyone":
+        db.execute("INSERT INTO allowlist VALUES (?, ?)", (chat.chat_id, now))
+    else:
+        db.executemany(
+            "INSERT INTO allowed_senders VALUES (?, ?, ?)",
+            [(chat.chat_id, sender_key, now) for sender_key in chat.rules.senders],
+        )
+    clients = chat.rules.clients
+    db.executemany(
+        "INSERT INTO chat_clients (client, chat_id, since_seq, answers)"
+        " VALUES (?, ?, ?, ?)",
+        [
+            (client, chat.chat_id, now, client == clients.answers)
+            for client in clients.names()
+        ],
     )
 
 

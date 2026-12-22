@@ -362,7 +362,7 @@ def list_chats(handler: Handler) -> None:
             "chat_id": chat.chat_id,
             "alias": chat.alias,
             "name": chat.name,
-            "chat_kind": _kind(chat.is_group),
+            "chat_kind": kind(chat.is_group),
             "can_reply": chat.can_reply,
             "restricted": chat.restricted,
             "last_message_ms": chat.last_message_ms,
@@ -382,7 +382,7 @@ def show_chat(handler: Handler, named: str) -> None:
             "chat_id": chat.chat_id,
             "alias": chat.alias,
             "name": chat.name,
-            "chat_kind": _kind(chat.is_group),
+            "chat_kind": kind(chat.is_group),
             "restricted": chat.access is Access.RESTRICTED,
         },
     )
@@ -485,7 +485,7 @@ def _cursor(sealed: str) -> Cursor:
     return Cursor(*place)
 
 
-def _kind(is_group: bool) -> str:
+def kind(is_group: bool) -> str:
     return "group" if is_group else "direct"
 
 
@@ -525,7 +525,7 @@ def message(app: Adapter, stored: StoredMessage) -> Body:
         "chat_id": said.chat_id,
         "chat_alias": stored.chat_alias,
         "chat_name": said.chat_name,
-        "chat_kind": _kind(said.is_group),
+        "chat_kind": kind(said.is_group),
         "message_id": said.message_id,
         "sender": said.sender,
         "sender_key": said.sender_key,

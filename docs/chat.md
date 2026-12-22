@@ -316,6 +316,8 @@ The `chats` command on the host decides what the API serves.
 | `chats deny <chat> --sender <key>` | Takes one allowed sender away |
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
+| `chats export` | Prints the allowed chats and senders, the aliases and the clients as JSON |
+| `chats import` | Reads that JSON from standard input. See [Moving the rules to another store](#moving-the-rules-to-another-store) |
 | `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
 | `watch [--chat <chat>] [--sender <key>] [--json]` | Prints each message as the store takes it, until interrupted |
 | `send --chat <chat> [<text>]` | Queues a text for the chat in the outbox and prints the item's ID and state. Without `<text>`, standard input is the text |
@@ -358,6 +360,58 @@ The rule binds clients only. `messages` and `watch` read every chat and all
 its history, and `send` reaches a chat that has no client and is not
 allowed. The allowlist bounds what a client may see, and the operator owns
 the phone.
+
+## Moving the rules to another store
+
+`chats export` prints what the operator decided about each chat, and
+`chats import` gives it to a store that lost it or to a new one:
+
+```sh
+(umask 077 && puppetroid-example chats export > rules.json)
+puppetroid-example chats import < rules.json
+```
+
+**The file is private.** It holds chat IDs, which can be phone numbers, the
+names of chats, aliases, and sender keys. Keep it out of a repository and out of
+the host's configuration.
+
+```json
+{"chats": [
+  {
+    "chat_id": "2002",
+    "name": "Invented Chat",
+    "kind": "direct",
+    "alias": "family",
+    "senders": "everyone",
+    "client": "first",
+    "readers": ["second"]
+  }
+]}
+```
+
+`senders` is `everyone`, or the sender keys of a restricted chat, or an empty
+list for a chat that is not allowed. `client` answers in the chat, and `readers`
+only read it. `name` and `kind` are null for a chat that was allowed before its
+first message. The file holds no message, no `seq` and no token.
+
+- An import serves each chat from the import on, and never a message that the
+  store took before it.
+- A chat that the store does not know yet gets its name and its kind from the
+  file, because an alias and an allowed sender need them. The chat's next
+  message replaces both. The store keeps the name of a chat that it knows.
+- An import adds chats and changes none. When the store has rules for a chat of
+  the file and they differ in the alias, the senders or a client, the import
+  names the chat and changes nothing at all. So does an alias that another chat
+  of the store has. `chats deny` and `chats alias --clear` take the rules of a
+  chat away.
+- A chat whose rules are the same is left as it is, so a second import of one
+  file changes nothing.
+- The import refuses a file that names a client which the service did not
+  declare at its last start, or one that answers and that the host does not let
+  send. Start the service with its clients once before the import.
+- The import prints the ID of each chat that it added.
+- [The CLI socket](design.md#adapter-options) hands over no standard input, so
+  `chats import` runs as root or as the adapter's user.
 
 ## Reading and sending on the host
 

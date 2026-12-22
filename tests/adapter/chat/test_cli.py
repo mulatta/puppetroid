@@ -2,7 +2,9 @@ import argparse
 import contextlib
 import io
 import itertools
+import json
 import os
+import sys
 import tempfile
 import unittest
 from datetime import datetime
@@ -374,6 +376,213 @@ class Clients(ChatsCase):
         with self.assertRaises(SystemExit) as exit:
             self.run_chats("deny", "2003", "--client", "first", "--sender", "ab")
         self.assertEqual(exit.exception.code, 2)
+
+
+class Transfer(ChatsCase):
+    def setUp(self):
+        super().setUp()
+        self.notify()
+        self.declare("first", "second")
+        self.run_chats(
+            *("allow", "2002", "--client", "first", "--reader", "second"),
+            *("--alias", "invented-alias"),
+        )
+        self.run_chats("allow", "2003", "--sender", "inv", "--reader", "second")
+        self.run_chats("allow", "2004", "--client", "second")
+
+    def moved_to_an_empty_store(self):
+        file = self.run_chats("export")[1]
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.declare("first", "second")
+        return file
+
+    def take(self, file):
+        with mock.patch.object(sys, "stdin", io.StringIO(file)):
+            return self.run_chats("import")
+
+    def assert_refused(self, file, said):
+        before = self.run_chats("export")
+        code, out, err = self.take(file)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn(said, err)
+        self.assertEqual(self.run_chats("export"), before)
+
+    def test_export_holds_what_the_operator_decided(self):
+        code, out, err = self.run_chats("export")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            json.loads(out),
+            {
+                "chats": [
+                    {
+                        "chat_id": "2002",
+                        "name": "Invented Chat 2002",
+                        "kind": "direct",
+                        "alias": "invented-alias",
+                        "senders": "everyone",
+                        "client": "first",
+                        "readers": ["second"],
+                    },
+                    {
+                        "chat_id": "2003",
+                        "name": "Invented Chat 2003",
+                        "kind": "group",
+                        "alias": None,
+                        "senders": ["invented-sender"],
+                        "client": None,
+                        "readers": ["second"],
+                    },
+                    {
+                        "chat_id": "2004",
+                        "name": None,
+                        "kind": None,
+                        "alias": None,
+                        "senders": "everyone",
+                        "client": "second",
+                        "readers": [],
+                    },
+                ]
+            },
+        )
+
+    def test_chat_without_a_decision_is_not_exported(self):
+        self.run_chats("deny", "2003")
+        self.run_chats("deny", "2002")
+        exported = json.loads(self.run_chats("export")[1])["chats"]
+        self.assertEqual(
+            [(chat["chat_id"], chat["senders"]) for chat in exported],
+            [("2002", []), ("2004", "everyone")],
+        )
+
+    def test_import_into_an_empty_store_restores_every_decision(self):
+        listed = self.rows()
+        file = self.moved_to_an_empty_store()
+        self.assertEqual(self.rows(), [])
+        code, out, _ = self.take(file)
+        self.assertEqual((code, out), (0, "2002\n2003\n2004\n"))
+        self.assertEqual(self.rows(), listed)
+        self.assertEqual(self.run_chats("export"), (0, file, ""))
+
+    def test_imported_chat_is_served_from_the_import_on(self):
+        file = self.moved_to_an_empty_store()
+        store = Store(database(self.state), SCHEMA)
+        self.addCleanup(store.close)
+        ingest(store, posted(1, 3001, "2002"))
+        ingest(store, posted(9, 3009, "2003", is_group=True))
+        self.take(file)
+        self.assertEqual(arrived(store, "first"), [])
+        self.assertEqual(arrived(store, "second"), [])
+        ingest(store, posted(2, 3002, "2002"))
+        ingest(store, posted(3, 3003, "2003", is_group=True, sender_key="other"))
+        ingest(store, posted(4, 3004, "2003", is_group=True))
+        ingest(store, posted(5, 3005, "2004"))
+        self.assertEqual(
+            [
+                [stored.message.message_id for stored in arrived(store, client)]
+                for client in ("first", "second")
+            ],
+            [["3002"], ["3002", "3004", "3005"]],
+        )
+
+    def test_import_of_what_the_store_holds_changes_nothing(self):
+        file = self.run_chats("export")[1]
+        self.assertEqual(self.take(file)[:2], (0, ""))
+        self.assertEqual(self.run_chats("export")[1], file)
+
+    def test_import_adds_beside_the_chats_that_the_store_decided_on(self):
+        file = self.run_chats("export")[1]
+        self.run_chats("deny", "2003")
+        self.run_chats("allow", "2009", "--reader", "first")
+        self.assertEqual(self.take(file)[:2], (0, "2003\n"))
+        self.assertEqual(
+            [row[0] for row in self.rows()], ["2002", "2003", "2004", "2009"]
+        )
+
+    def test_import_is_refused_whole_for_a_chat_with_other_rules(self):
+        file = self.run_chats("export")[1]
+        for words in (
+            ("allow", "2002", "--reader", "first"),
+            ("deny", "2002", "--client", "second"),
+            ("allow", "2002", "--sender", "inv"),
+            ("alias", "2002", "--clear"),
+        ):
+            with self.subTest(words=words):
+                self.run_chats("deny", "2003")
+                self.run_chats(*words)
+                self.assert_refused(file, "2002")
+                self.run_chats("deny", "2002")
+                self.run_chats("alias", "2002", "--clear")
+                self.assertEqual(self.take(file)[0], 0)
+
+    def test_import_is_refused_for_an_alias_that_another_chat_has(self):
+        file = self.run_chats("export")[1]
+        self.run_chats("deny", "2002")
+        self.run_chats("alias", "2002", "--clear")
+        self.run_chats("alias", "2003", "invented-alias")
+        self.run_chats("deny", "2003")
+        chats = [chat for chat in json.loads(file)["chats"] if chat["alias"]]
+        self.assert_refused(json.dumps({"chats": chats}), "2002")
+
+    def test_import_is_refused_for_a_client_that_the_service_does_not_declare(self):
+        file = self.moved_to_an_empty_store()
+        self.declare("first")
+        self.assert_refused(file, "no client second")
+
+    def test_import_makes_no_client_answer_that_the_host_lets_only_read(self):
+        file = self.moved_to_an_empty_store()
+        self.declare("second", readers=["first"])
+        self.assert_refused(file, "only read")
+
+    def test_import_of_something_else_is_refused(self):
+        whole = json.loads(self.run_chats("export")[1])
+        known, group, unknown = whole["chats"]
+        files = {
+            "no JSON": "2002",
+            "nothing": "",
+            "no chats": json.dumps({}),
+            "half a character": json.dumps({"chats": [known | {"name": "\ud800"}]}),
+            "lists in lists": "[" * 200_000,
+            "a chat twice": json.dumps({"chats": [known, known]}),
+            "an alias twice": json.dumps(
+                {"chats": [known, group | {"alias": known["alias"]}]}
+            ),
+        }
+        for changed in (
+            {"chat_id": "Invented"},
+            {"chat_id": 2002},
+            {"name": None},
+            {"kind": "invented"},
+            {"alias": "2002"},
+            {"senders": None},
+            {"senders": "inv"},
+            {"senders": [""]},
+            {"client": "First"},
+            {"client": "second"},
+            {"readers": "second"},
+            {"readers": ["second", "second"]},
+            {"invented": 1},
+        ):
+            files[f"with {changed}"] = json.dumps({"chats": [known | changed]})
+        for missing in known:
+            files[f"without {missing}"] = json.dumps(
+                {"chats": [{k: v for k, v in known.items() if k != missing}]}
+            )
+        for changed in ({"alias": "invented"}, {"senders": ["inv"]}):
+            files[f"unknown with {changed}"] = json.dumps(
+                {"chats": [unknown | changed]}
+            )
+        for name, file in files.items():
+            with self.subTest(name):
+                self.assert_refused(file, "chats export")
+
+    def test_import_through_the_cli_socket_is_refused(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        with mock.patch.dict(os.environ, {COMMAND_FD: str(write)}):
+            code, _, err = self.run_chats("import")
+        self.assertEqual(code, 1)
+        self.assertIn("as root", err)
 
 
 KEY_A = "a" * 64
