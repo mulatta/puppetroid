@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "frames": { "start": 1, "audio": 2, "mark": 3, "clear": 4, "stop": 5 },
   "ops": {
     "hello": {
       "peers": ["hello"],

@@ -23,6 +23,7 @@ from recorded import Recorded
 
 from puppetroid import adapter, cli, companion
 from puppetroid import socket as socket_module
+from puppetroid.adapter import frames
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -400,6 +401,19 @@ class Contract(Owned):
     def test_the_owner_serves_the_ops_the_contract_lists(self):
         self.assertEqual(set(socket_module.OPS), set(OPS))
         self.assertEqual(set(EXAMPLES), set(OPS))
+
+    def test_a_frame_has_the_kind_that_the_contract_gives_it(self):
+        made = {
+            "start": frames.Start(8000),
+            "audio": frames.Audio(bytes(2)),
+            "mark": frames.Mark("m"),
+            "clear": frames.Clear(),
+            "stop": frames.Stop(),
+        }
+        self.assertEqual(
+            {name: frames.encode(frame)[0] for name, frame in made.items()},
+            CONTRACT["frames"],
+        )
 
     def test_the_model_gives_the_turn_to_the_ops_that_take_it_here(self):
         model = (ROOT / "spec" / "owner.qnt").read_text()

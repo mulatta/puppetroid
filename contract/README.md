@@ -116,6 +116,12 @@ result, and the reason `outside_grant` keep it too. Only an adapter with
 `grants` in the host's config sends or reads them, and the owner refused each
 op on the screen to such an adapter before.
 
+`frames` gives the byte that names each kind of frame. A frame is that byte,
+two bytes of the payload's length in network order, and the payload.
+[The audio of a call](../docs/design.md#the-audio-of-a-call) says what each
+kind holds and who sends it. The owner's test compares the codec of the
+adapter library, which the owner uses too, with this list.
+
 `ops` holds one entry per op. `peers` lists who may call it:
 
 | Peer | Who |

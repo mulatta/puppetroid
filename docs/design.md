@@ -2163,6 +2163,23 @@ that the adapter answered ended 30.8 seconds after the owner began to stop,
 and its record says `link`. The real phone's vendor build is not checked,
 and neither is what number a call that the carrier forwarded shows.
 
+### The audio of a call
+
+The audio of a call crosses connections as frames. A frame is one byte of
+kind, two bytes of length in network order, and the payload:
+
+| Kind | Byte | Payload |
+| --- | --- | --- |
+| `start` | 1 | The rate as JSON, `{"rate": 8000}`, at most 48000. The audio link carries audio from now on |
+| `audio` | 2 | 1 to 32767 samples, 16-bit little-endian, one channel |
+| `mark` | 3 | A name of at most 64 bytes of UTF-8 |
+| `clear` | 4 | Empty |
+| `stop` | 5 | Empty. The audio link carries no audio any more |
+
+`puppetroid.adapter.frames` holds the codec. A frame that breaks this table
+ends the connection that carried it, and the error names no byte of its
+payload.
+
 ### Files and shares
 
 Some apps take a file only through Android's share, and a share to one
