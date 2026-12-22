@@ -26,7 +26,9 @@ FIRST = "+821000000001"
 SECOND = "+821000000002"
 NEVER_WROTE = "+821000000009"
 GROUP = f"{FIRST},{SECOND}"
-PICTURE = {"part": 11, "mime": "image/jpeg", "name": None}
+PICTURE = {"part": 11, "mime": "image/jpeg", "name": "invented.jpg"}
+REPORT = {"part": 12, "mime": "application/pdf", "name": "보고서.pdf"}
+UNTYPED = {"part": 13, "mime": None, "name": None}
 
 
 def row(table, id, address, type="inbox", body="invented text", media=()):
@@ -207,7 +209,7 @@ class Backfill(SmsCase):
         self.owner.rows += [
             row("sms", 1, "010-0000-0001", body="invented first"),
             row("sms", 2, FIRST, type="sent", body="invented reply"),
-            row("mms", 1, "01000000001", body=None, media=[PICTURE]),
+            row("mms", 1, "01000000001", body=None, media=[PICTURE, REPORT, UNTYPED]),
         ]
         self.allow(FIRST)
         await self.start()
@@ -233,12 +235,17 @@ class Backfill(SmsCase):
             [
                 {
                     "state": "failed",
-                    "id": 1,
-                    "name": None,
-                    "mime": "image/jpeg",
+                    "id": file_id,
+                    "name": name,
+                    "mime": mime,
                     "size": None,
                     "reason": "unreadable",
                 }
+                for file_id, name, mime in (
+                    (1, "invented.jpg", "image/jpeg"),
+                    (2, "보고서.pdf", "application/pdf"),
+                    (3, None, None),
+                )
             ],
         )
 

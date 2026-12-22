@@ -212,7 +212,10 @@ class SmsChannel:
         return Parsed(
             messages=tuple(_message(chat_id, row) for row in rows),
             files={
-                _message_id(row): (NotKept(Missing.UNREADABLE, row.media[0].mime),)
+                _message_id(row): tuple(
+                    NotKept(Missing.UNREADABLE, part.mime, name=part.name)
+                    for part in row.media
+                )
                 for row in rows
                 if row.media
             },

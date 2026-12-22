@@ -221,7 +221,7 @@ package `puppetroid-sms`. Its API and CLI are the ones above.
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
 | Chat name | The chat ID; the channel reads no contacts |
-| File | The first media part of an MMS, as `failed` with the reason `unreadable` and its MIME type. No op reads its bytes yet |
+| Files | Each part of an MMS other than text and SMIL, as `failed` with the reason `unreadable`, its MIME type and its name. No op reads its bytes yet |
 
 The store's `thread_id` names no chat, because Android changes it when a
 thread is deleted and has none before a first message. A national number
