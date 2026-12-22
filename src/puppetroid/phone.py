@@ -503,11 +503,13 @@ def shown(call: Call, popups: Sequence[Popup]) -> Popup | None:
     return None
 
 
-def close_popup(call: Call, popup: Popup) -> Outcome:
-    outcome = tap(call, popup.tap, False)
-    if isinstance(outcome, Done) and _gone(call, popup):
+def tap_popup(call: Call, popup: Popup) -> Outcome:
+    return tap(call, popup.tap, False)
+
+
+def await_closed(call: Call, popup: Popup) -> None:
+    if _gone(call, popup):
         call("waitForIdle", [SETTLE_MS], CALL_TIMEOUT)
-    return outcome
 
 
 def _gone(call: Call, popup: Popup) -> bool:

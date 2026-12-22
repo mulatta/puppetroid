@@ -50,10 +50,11 @@ from .phone import (
     Popup,
     Unknown,
     View,
-    close_popup,
+    await_closed,
     open_url,
     shown,
     start_app,
+    tap_popup,
 )
 from .reconcile import (
     CommandFailed,
@@ -580,7 +581,7 @@ class Owner:
             left.remove(popup)
             started = time.monotonic()
             turn.version += 1
-            outcome = await self._write(close_popup, server.call, popup)
+            outcome = await self._write(tap_popup, server.call, popup)
             ms = round((time.monotonic() - started) * 1000)
             self.audit.record(
                 PopupRecord(name, popup.app, popup.name, _result(outcome), ms)
@@ -588,6 +589,7 @@ class Owner:
             closed, answered = popup, not isinstance(outcome, Unknown)
             if not isinstance(outcome, Done):
                 break
+            await self._write(await_closed, server.call, popup)
         return closed, answered
 
     async def alone[T](

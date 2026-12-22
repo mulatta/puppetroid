@@ -1669,10 +1669,13 @@ was already at rest, so it returns at once when the app has not handled the
 touch yet. One false is not enough either. The server reads the window node
 by node, and a window that closes in the middle of that lacks the `when`
 while it is still the window in front. A later read of a closed window gets
-no root, and the server then waits for the next window. The owner asks for
-at most 5 seconds, every 0.1 seconds while the popup is there. A popup that
-stays costs a write those 5 seconds. The write then runs on the screen as it
-is and answers what it finds, such as `no_match`.
+no root, and the server then waits for the next window. The owner stops
+asking at the first answer after 5 seconds that still shows the popup, and
+asks every 0.1 seconds until then. A popup that stays costs a write those 5
+seconds, and more on a screen that never comes to rest, where the server is
+slow to answer. The write then runs on the screen as it is and answers what it
+finds, such as `no_match`. The `popup` record is written after the tap and
+before this wait, so it stands also when the wait fails.
 
 A tap on the popup that gets no answer may still run on the phone, so the
 owner treats it like any write without an answer: it sends the server
