@@ -91,6 +91,7 @@ class Service:
         self, store: Store, channel: Channel, received: AsyncGenerator[News]
     ) -> None:
         sending = None
+        gap = False
         reported: list[Finding] = []
         try:
             while True:
@@ -106,6 +107,7 @@ class Service:
                     raise
                 match news:
                     case Connected():
+                        gap = False
                         self._post(owner=Up(clock_ms()))
                     case Ready():
                         owner = self.board.read().owner
@@ -119,10 +121,13 @@ class Service:
                         await self._stop(sending)
                         sending = None
                         self._post(owner=Down(clock_ms()))
+                    case Batch() if gap:
+                        pass
                     case Batch() | Changed() | Lost():
                         try:
                             status = await self._take(store, news)
                         except ConnectionError:
+                            gap = True
                             continue
                         self.board.post(status)
                         await channel.committed(store)

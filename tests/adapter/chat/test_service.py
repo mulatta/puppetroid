@@ -409,6 +409,29 @@ class Pictures(ServiceCase):
         self.assertEqual(self.on_disk(), {kept.sha256: large})
         self.assertEqual([s.seq for s in self.store.messages("2002")], [1])
 
+    async def test_event_after_a_lost_read_waits_for_the_next_link_too(self):
+        self.serve()
+        await self.live()
+        data = picture()
+        first = posted(2, 3002, media=ready("invented-media", data))
+        second = posted(3, 3003)
+        lost = {"event": "dropped", "session": SESSION, "seq": 2, "count": 1}
+        self.owner.hold(first, {"invented-media": data})
+        self.owner.unacknowledged += [lost, first, second]
+
+        def cut(media, offset):
+            self.owner.on_read = lambda media, offset: None
+            self.owner.hang_up()
+
+        self.owner.on_read = cut
+        self.owner.tell(first)
+        self.owner.tell(second)
+        await self.eventually(lambda: (SESSION, 3) in self.owner.acks)
+        await self.eventually(lambda: len(self.message_ids()) == 3)
+        self.assertEqual(self.stored()["3002"], self.kept(data))
+        acked = list(dict.fromkeys(seq for _, seq in self.owner.acks))
+        self.assertEqual(acked, [1, 2, 3])
+
     async def test_read_without_an_answer_ends_and_the_message_is_stored(self):
         self.owner.answers_reads = False
         self.serve(limits=Limits(read_s=0.05))
