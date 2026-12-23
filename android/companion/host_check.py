@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -360,6 +361,10 @@ def without_dialer_role(peer: Peer) -> None:
 
 
 def call_compatibility(api: int) -> None:
+    from puppetroid.adb import Adb
+    from puppetroid.reconcile import read_dialers
+
+    phone = Adb("phone", os.environ["ANDROID_SERIAL"])
     assert int(shell("getprop ro.build.version.sdk")) == api
     host = Host()
     peer, _ = host.connect()
@@ -369,10 +374,14 @@ def call_compatibility(api: int) -> None:
     assert chat["messages"][-1]["text"] == "알겠어요", chat
     shortcut = (None, None) if api == 30 else (SHORTCUT, "친구")
     assert (chat["shortcut_id"], chat["shortcut_label"]) == shortcut, chat
+
+    original = read_dialers(phone)
+    assert original == {shell("telecom get-default-dialer").strip()}
+    assert COMPANION not in original
     without_dialer_role(peer)
 
     shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
-    assert shell("telecom get-default-dialer").strip() == COMPANION
+    assert read_dialers(phone) == {COMPANION}
     peer, _ = host.connect()
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
     call = ring(peer)
@@ -399,7 +408,7 @@ def call_compatibility(api: int) -> None:
     hang_up(peer, "end", call)
 
     shell(f"cmd role remove-role-holder --user 0 {DIALER} {COMPANION}")
-    assert shell("telecom get-default-dialer").strip() != COMPANION
+    assert read_dialers(phone) == original
     peer, _ = host.connect()
     without_dialer_role(peer)
 

@@ -7,7 +7,7 @@ from fakephone import FakeApp, FakePhone
 
 from puppetroid.config import ConfigError, parse_config
 from puppetroid.model import COMPANION, Apk, AppSpec, Desired, Reason, paths
-from puppetroid.reconcile import plan, reconcile
+from puppetroid.reconcile import CommandFailed, RunFailed, plan, reconcile
 
 ROLE = "android.app.role.DIALER"
 ITEM = f"roles.{ROLE}"
@@ -19,6 +19,20 @@ SMS = tuple(
 
 def companion() -> FakeApp:
     return FakeApp(7, runtime=dict.fromkeys(SMS, False))
+
+
+class TelecomPhone(FakePhone):
+    role_error = "Unknown command: get-role-holders"
+    user = "0"
+
+    def shell(self, *args: str) -> str:
+        if args == ("cmd", "role", "get-role-holders", "--user", "0", ROLE):
+            raise CommandFailed(self.role_error)
+        if args == ("am", "get-current-user"):
+            return self.user + "\n"
+        if args == ("telecom", "get-default-dialer"):
+            return self.dialer + "\n"
+        return super().shell(*args)
 
 
 class ParseConfig(unittest.TestCase):
@@ -104,13 +118,36 @@ class Reconcile(unittest.TestCase):
         return parse_config(config).devices["p"]
 
     def test_calls_gives_the_companion_the_dialer_role(self):
-        phone = FakePhone(apps={COMPANION: companion()})
         desired = self.desired({"calls": True})
-        self.assertEqual(reconcile(phone, desired), [])
-        self.assertEqual(phone.dialer, COMPANION)
-        phone.writes.clear()
-        self.assertEqual(reconcile(phone, desired), [])
+        for kind in (FakePhone, TelecomPhone):
+            with self.subTest(phone=kind.__name__):
+                phone = kind(apps={COMPANION: companion()})
+                self.assertEqual(reconcile(phone, desired), [])
+                self.assertEqual(phone.dialer, COMPANION)
+                phone.writes.clear()
+                self.assertEqual(reconcile(phone, desired), [])
+                self.assertEqual(phone.writes, [])
+
+    def test_telecom_reports_no_default_dialer(self):
+        phone = TelecomPhone(apps={COMPANION: companion()}, dialer="null")
+        actions = plan(phone, self.desired({"calls": True}))["actions"]
+        self.assertEqual(actions[0]["current"], "")
+
+    def test_a_role_read_error_does_not_change_the_dialer(self):
+        phone = TelecomPhone(apps={COMPANION: companion()})
+        phone.role_error = "permission denied"
+        with self.assertRaises(RunFailed):
+            reconcile(phone, self.desired({"calls": True}))
         self.assertEqual(phone.writes, [])
+
+    def test_another_user_or_unreadable_dialer_prevents_a_role_change(self):
+        for user, dialer in (("10", VENDOR), ("0", ""), ("0", "read failed")):
+            with self.subTest(user=user, dialer=dialer):
+                phone = TelecomPhone(apps={COMPANION: companion()}, dialer=dialer)
+                phone.user = user
+                with self.assertRaises(RunFailed):
+                    reconcile(phone, self.desired({"calls": True}))
+                self.assertEqual(phone.writes, [])
 
     def test_calls_gives_the_role_to_a_companion_it_installs(self):
         phone = FakePhone(apks={self.apk: (COMPANION, companion())})

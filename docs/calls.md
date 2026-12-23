@@ -398,14 +398,16 @@ nix build --no-link --impure --expr '
   in map (level: test.override { callApiLevel = level; }) [ 30 31 34 ]'
 ```
 
-The check grants the dialer role directly and reads it with
-`telecom get-default-dialer`. The companion must report incoming calls only
-while it holds the role. The check compares the companion's call state with
-Android Telecom while an app call is active and after it ends.
+The check uses the owner's dialer query before it grants the role, after
+the grant, and after it removes the role. Only the holder receives incoming
+calls. The check compares the companion's call state with Android Telecom
+while an app call is active and after it ends.
 
-On the API 30 and 31 images, the owner's dialer query
-`cmd role get-role-holders --user 0 android.app.role.DIALER` exited with
-status 255.
+On the API 30 and 31 images, `cmd role` lacks `get-role-holders`. When
+Android reports that command as unknown, the owner checks that user 0
+is active and reads `telecom get-default-dialer`. Telecom reports the
+active user's dialer. If another user is active or the query fails, the
+owner stops before it changes the role.
 
 The check posts a chat notification before the first call. On API 30,
 the companion sends the messages with `shortcut_id` and `shortcut_label`
