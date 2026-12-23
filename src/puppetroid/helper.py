@@ -106,6 +106,9 @@ class AudioLink:
         ends = self.ends
         return self.bonds is not None and ends is not None and self.bonds.matches(ends)
 
+    def may_come_up(self) -> bool:
+        return self.bonded() or (self.bonds is not None and self.ends is None)
+
     def plug(self, end: End) -> None:
         self.audit.record(AudioLinkRecord(self.name, "connected"))
         self.helper = Helper(end, Moved(LinkState.STARTING))

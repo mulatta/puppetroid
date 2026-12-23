@@ -717,6 +717,8 @@ class Companion:
         pending = self.pending
         if pending is not None:
             refused = self._refusal(pending.id)
+            if refused is None and not link.may_come_up():
+                refused = NO_AUDIO_LINK
             if refused:
                 pending.withdraw(refused)
                 self.pending = None
@@ -1000,8 +1002,6 @@ class Companion:
             return NOT_RINGING
         if call.ours:
             return BUSY
-        if self.audio_link and not self.audio_link.bonded():
-            return NO_AUDIO_LINK
         return None
 
     async def answer_call(self, adapter: str, id: str) -> Outcome:
@@ -1014,6 +1014,8 @@ class Companion:
         call = self.calls[id]
         audio = self.audio_link
         if audio is not None:
+            if not audio.bonded():
+                return NO_AUDIO_LINK
             self.pending = pending = Reservation(id)
             self.refresh_link()
             try:

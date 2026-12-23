@@ -817,6 +817,13 @@ let
             show("a phone that left early: seconds from up to idle", took)
             assert took < 3 and not restarted, (took, restarted)
 
+    with subtest("a call that rings while BlueZ is stuck is answered once BlueZ is back"):
+        lose_the_phone_in_a_search(of_a_wish=True)
+        bluez = unit("MainPID", "bluetooth")
+        call()
+        assert bluez != unit("MainPID", "bluetooth")
+        hang_up()
+
     with subtest("BlueZ searches nothing on a phone whose link came up, so no link that ends early cuts a search"):
         fresh_bond()
         for _ in range(2):

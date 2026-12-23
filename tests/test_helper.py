@@ -509,11 +509,41 @@ class Socket(Linked):
         self.assertEqual(await (await self.helper()).told(), Want.DOWN)
         await self.quiet(phone)
 
-    async def test_a_helper_that_leaves_cancels_the_reservation(self):
+    async def test_an_answer_waits_for_the_next_helper(self):
         _, phone, connected, answering = await self.waiting()
         connected.writer.close()
+        await self.logged("audio helper left")
+        again = await self.helper()
+        self.assertEqual(await again.told(), Want.DOWN)
+        await self.quiet(phone)
+        again.tell(ENDS)
+        self.assertEqual(await again.told(), Want.UP)
+        again.tell(Moved(LinkState.IDLE))
+        await self.settle(phone, "answer")
+        self.assertEqual(await answering, calls.Executed())
+
+    async def test_an_answer_whose_helper_stays_away_fails_in_time(self):
+        with mock.patch.object(companion_module, "LINK_WAIT", 0.2):
+            _, phone, connected, answering = await self.waiting()
+            connected.writer.close()
+            self.assertEqual(await answering, Failed("no_audio_link"))
+        await self.quiet(phone)
+
+    async def test_the_next_helper_without_the_bond_refuses_the_answer(self):
+        _, phone, connected, answering = await self.waiting()
+        connected.writer.close()
+        await self.logged("audio helper left")
+        again = await self.helper()
+        again.tell(Ends(HOST, None))
         self.assertEqual(await answering, Failed("no_audio_link"))
         await self.quiet(phone)
+
+    async def test_the_caller_gives_up_while_no_helper_is_there(self):
+        _, phone, connected, answering = await self.waiting()
+        connected.writer.close()
+        await self.logged("audio helper left")
+        phone.call("c7", "ended", cause="remote")
+        self.assertEqual(await answering, Failed("unknown_call"))
 
     async def test_no_answer_before_the_first_list(self):
         connected = await self.bonded()

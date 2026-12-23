@@ -107,6 +107,7 @@ start of the radio begins without a stuck attempt of the last one.
 | A person picks up | `not_ringing` | Down |
 | The caller gives up | `unknown_call` | Down |
 | USB is lost | `not_connected` | Down |
+| The helper leaves | Waits on for the next helper, within the same 10 seconds. `no_audio_link` if that one reports no matching bond | Up again once the next helper reports the bond |
 | A person takes or dials another call | `busy` | Down |
 | The adapter closes its connection | Withdrawn. The phone got no answer | Down |
 | The adapter sends `call.end` for it with `held` | Withdrawn. The call rings on | Down |
@@ -565,7 +566,9 @@ late, once by a wish and once by the phone, and the link was up after 4.1 second
 That timing assumes immediate `busy` replies. In a separate VM trial after
 20 quick changes of the request, a pending `ConnectProfile` hit its 30-second
 timeout. The link took about 24 seconds to come up after the phone returned.
-An answer that waits 10 seconds gives up first and leaves the phone ringing.
+An answer that waits 10 seconds gives up first and leaves the phone ringing. One
+that waits when the helper exits is answered through the next helper, if the link
+is up in time.
 
 ## The declaration
 
