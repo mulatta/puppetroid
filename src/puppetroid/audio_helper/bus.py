@@ -139,6 +139,9 @@ class Bus:
         return self.objects[self.adapter, ADAPTER]["Address"]
 
     async def serve(self, link: Link) -> None:
+        for (path, kind), known in self.objects.items():
+            if kind == DEVICE and self._ours(known) and known["Bonded"]:
+                link.found(Phone(path, known["Address"]))
         self.link = link
         for path, kind in self.objects:
             self._tell(path, kind)
@@ -174,6 +177,14 @@ class Bus:
         if self.objects[self.adapter, ADAPTER]["Powered"] is not on:
             await self._set("Powered", "b", on, timeout=START)
         self.powered = on
+
+    async def present(self) -> None:
+        try:
+            await self._call(
+                BLUEZ, self.adapter, PROPERTIES, "Get", "ss", ADAPTER, "Address"
+            )
+        except Refused:
+            raise Broken("the bluetooth controller went away") from None
 
     async def forget(self, phone: Phone) -> None:
         await self._call(BLUEZ, self.adapter, ADAPTER, "RemoveDevice", "o", phone.path)
@@ -329,12 +340,16 @@ class Bus:
         self.objects[path, kind] |= {name: v.value for name, v in changed.items()}
         self._tell(path, kind)
 
+    def _ours(self, device: Properties) -> bool:
+        return device["Adapter"] == self.adapter
+
     def _removed(self, path: str, kind: str) -> None:
-        if self.objects.pop((path, kind), None) is None or self.link is None:
+        known = self.objects.pop((path, kind), None)
+        if known is None or self.link is None:
             return
         if kind == PCM:
             self.link.lost(path)
-        elif kind == DEVICE:
+        elif kind == DEVICE and self._ours(known):
             self.link.unbonded(path)
             self.link.disconnected(path)
         elif path == self.adapter:
@@ -354,7 +369,7 @@ class Bus:
                     known["Running"],
                 )
             )
-        elif kind == DEVICE:
+        elif kind == DEVICE and self._ours(known):
             if known["Bonded"]:
                 self.link.bonded(Phone(path, known["Address"]))
             else:

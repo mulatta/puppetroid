@@ -3,7 +3,7 @@ import os
 import socket
 from dataclasses import dataclass
 
-from puppetroid.audio_helper.errors import Refused
+from puppetroid.audio_helper.errors import Broken, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Phone, Side
 from puppetroid.audio_helper.samples import Pipe
 
@@ -28,6 +28,7 @@ class FakeRadio:
         self.did: list[tuple[float, str]] = []
         self.on = False
         self.reachable = True
+        self.there = True
         self.silent = False
         self.deaf = False
         self.window: int | None = 7
@@ -68,7 +69,13 @@ class FakeRadio:
             if not on:
                 self.leave()
 
+    async def present(self) -> None:
+        if not self.there:
+            raise Broken("the bluetooth controller went away")
+
     async def forget(self, phone: Phone) -> None:
+        if not self.on:
+            raise Refused("BlueZ refused RemoveDevice: org.bluez.Error.NotReady")
         self.note(f"forget {phone.path}")
         self.seen().unbonded(phone.path)
 

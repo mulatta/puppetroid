@@ -38,18 +38,25 @@ class Helper(unittest.IsolatedAsyncioTestCase):
         wanted: Want = Want.DOWN,
         reachable: bool = True,
     ) -> FakeRadio:
+        return await self.begin([bonded] if bonded else [], wanted, reachable)
+
+    async def begin(
+        self, on_disk: list[Phone], wanted: Want = Want.DOWN, reachable: bool = True
+    ) -> FakeRadio:
         self.sent: list[Frame] = []
         self.radio = FakeRadio()
         self.radio.reachable = reachable
         self.link = self.radio.link = Link(self.radio, self.sent.append, HOST, wanted)
-        if bonded is not None:
-            self.link.bonded(bonded)
+        for phone in on_disk:
+            self.link.found(phone)
         self.running = asyncio.create_task(self.link.run())
+        self.expelling = asyncio.create_task(self.link.expel())
         self.addAsyncCleanup(self.stop)
         await self.wait()
         return self.radio
 
     async def stop(self) -> None:
+        self.expelling.cancel()
         self.running.cancel()
         with contextlib.suppress(asyncio.CancelledError, Broken):
             await self.running
@@ -134,15 +141,27 @@ class Wanted(Helper):
         self.assertEqual(self.said(), [Ends(HOST, None), Moved(LinkState.UNBONDED)])
         self.assertEqual([what for _, what in radio.did], ["close"])
 
-    async def test_with_two_bonds_it_takes_neither(self):
-        radio = await self.start()
-        self.link.bonded(OTHER)
-        await self.wait()
-        self.assertEqual(self.last(), Moved(LinkState.UNBONDED, "2 devices are bonded"))
+    async def test_with_two_bonds_at_the_start_it_takes_neither(self):
+        radio = await self.begin([PHONE, OTHER], wanted=Want.UP)
+        self.assertEqual(
+            self.said(),
+            [Ends(HOST, None), Moved(LinkState.UNBONDED, "2 devices are bonded")],
+        )
+        self.assertFalse(radio.on)
         self.link.told(Pair(120))
         await self.wait()
-        self.assertEqual(self.link.bonds, {})
+        self.assertEqual((self.link.bonds, self.link.strangers), ({}, {}))
+        for phone in (PHONE, OTHER):
+            self.assertEqual(len(radio.times(f"forget {phone.path}")), 1)
         self.assertEqual(radio.window, 120)
+
+    async def test_a_controller_that_went_away_is_no_lost_bond(self):
+        radio = await self.start()
+        told = self.said()
+        radio.there = False
+        self.link.unbonded(PHONE.path)
+        self.assertIn("controller went away", await self.broke())
+        self.assertEqual(self.said(), told)
 
     async def test_a_phone_out_of_reach_is_tried_each_second(self):
         radio = await self.start(wanted=Want.UP, reachable=False)
@@ -218,9 +237,10 @@ class PairingWindow(Helper):
         radio = await self.start()
         self.link.told(Pair(120))
         await self.wait()
-        self.assertEqual((self.link.bonds, radio.window), ({}, 120))
+        self.assertEqual((self.link.strangers, radio.window), ({}, 120))
+        self.assertEqual(len(radio.times(f"forget {PHONE.path}")), 1)
         self.assertTrue(radio.on)
-        self.assertEqual(self.said()[-1], Ends(HOST, None))
+        self.assertEqual(self.said()[-2:], [Ends(HOST, None), Moved(LinkState.PAIRING)])
         question = await self.ask()
         self.assertEqual(self.said()[-1], Asked("012345"))
         self.link.told(Confirm("012345"))
@@ -231,6 +251,86 @@ class PairingWindow(Helper):
         await self.wait()
         self.assertEqual(self.last(), Moved(DOWN))
         self.assertFalse(radio.on)
+
+    async def paired(self) -> None:
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        self.link.told(Confirm("012345"))
+        self.assertTrue(await question)
+        self.link.bonded(PHONE)
+        await self.wait()
+
+    def nobody(self, radio: FakeRadio, stranger: Phone, told: int = 0) -> None:
+        self.assertEqual(len(radio.times(f"forget {stranger.path}")), 1)
+        self.assertEqual(self.link.bonds, {})
+        self.assertEqual(self.link.strangers, {})
+        self.assertNotIn(Ends(HOST, stranger.address), self.said()[told:])
+
+    async def test_a_bond_without_a_question_goes_and_the_window_stays_for_the_phone(
+        self,
+    ):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        await self.wait()
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.nobody(radio, OTHER)
+        self.assertEqual((self.last(), radio.window), (Moved(LinkState.PAIRING), 120))
+        question = await self.ask()
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.assertFalse(question.done())
+        self.link.told(Confirm("012345"))
+        self.assertTrue(await question)
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.assertEqual(len(radio.times(f"forget {OTHER.path}")), 3)
+        self.link.bonded(PHONE)
+        await self.wait()
+        self.assertEqual(self.last(), Moved(DOWN))
+        self.assertEqual(self.link.bonds, {PHONE.path: PHONE})
+
+    async def test_a_bond_before_the_answer_to_its_question_goes(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask(phone=OTHER)
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.nobody(radio, OTHER)
+        self.link.told(Refuse("012345"))
+        self.assertFalse(await question)
+
+    async def test_a_bond_that_comes_after_its_window_goes(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        await self.ask()
+        self.link.told(Confirm("012345"))
+        await self.wait(31)
+        self.link.bonded(PHONE)
+        await self.wait()
+        self.nobody(radio, PHONE)
+        self.assertFalse(radio.on)
+
+    async def test_after_a_lost_bond_only_a_new_question_makes_one(self):
+        await self.paired()
+        self.link.unbonded(PHONE.path)
+        await self.wait()
+        told = len(self.said())
+        self.link.bonded(PHONE)
+        await self.wait()
+        self.nobody(self.radio, PHONE, told)
+        self.assertFalse(self.radio.on)
+
+    async def test_a_bond_of_a_stranger_does_not_touch_the_call_of_the_phone(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        radio.pcms(running=True)
+        await self.wait()
+        self.link.bonded(OTHER)
+        await self.wait()
+        self.assertEqual(len(radio.times(f"forget {OTHER.path}")), 1)
+        self.assertEqual(self.link.bonds, {PHONE.path: PHONE})
+        self.assertEqual(self.frames(), [Start(16000)])
 
     async def test_a_refused_passkey_closes_the_window_and_bonds_nobody(self):
         radio = await self.start(bonded=None)
@@ -294,7 +394,8 @@ class PairingWindow(Helper):
         self.link.bonded(PHONE)
         await self.wait()
         self.assertEqual(self.last(), Moved(LinkState.PAIRING))
-        self.assertEqual((self.link.bonds, radio.window), ({}, 120))
+        self.assertEqual(self.link.bonds, {})
+        self.assertEqual((self.link.strangers, radio.window), ({}, 120))
 
     async def test_a_phone_that_leaves_ends_its_pairing_and_no_other(self):
         await self.start(bonded=None)

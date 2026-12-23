@@ -109,6 +109,7 @@ async def carry(path: Path) -> None:
         link = Link(bus, owner.send, bus.host, wanted)
         await bus.serve(link)
         tasks.create_task(link.run())
+        tasks.create_task(link.expel())
         tasks.create_task(bus.watch())
         tasks.create_task(owner.serve(link))
 

@@ -51,6 +51,8 @@ class Pcm:
 class Radio(Protocol):
     async def power(self, on: bool) -> None: ...
 
+    async def present(self) -> None: ...
+
     async def forget(self, phone: Phone) -> None: ...
 
     async def open_window(self, seconds: int) -> None: ...
@@ -75,6 +77,7 @@ class Question:
 class Window:
     seconds: int
     question: Question | None = None
+    confirmed: str | None = None
 
     def close(self) -> None:
         if self.question is not None and not self.question.answer.done():
@@ -83,18 +86,19 @@ class Window:
 
 @dataclass(frozen=True)
 class Unbonded:
-    pass
+    strangers: frozenset[Phone]
 
 
 @dataclass(frozen=True)
 class Pairing:
     window: Window
-    confirmed: bool
+    confirmed: str | None
 
 
 @dataclass(frozen=True)
 class Down:
     phone: Phone
+    strangers: frozenset[Phone]
 
 
 @dataclass(frozen=True)
@@ -139,10 +143,13 @@ class Link:
     ):
         self.radio = radio
         self.send = send
-        self.host = host
         self.wanted = wanted
+        self.host = host
         self.on = False
         self.bonds: dict[str, Phone] = {}
+        self.strangers: dict[str, Phone] = {}
+        self.strange = asyncio.Event()
+        self.expelling = asyncio.Lock()
         self.pcms: dict[str, Pcm] = {}
         self.answered: str | None = None
         self.window: Window | None = None
@@ -152,13 +159,26 @@ class Link:
         self.moved = asyncio.Event()
         self.moved.set()
 
+    def found(self, phone: Phone) -> None:
+        self.bonds[phone.path] = phone
+        self._move()
+
     def bonded(self, phone: Phone) -> None:
-        if phone.path not in self.bonds:
+        if phone.path in self.bonds or phone.path in self.strangers:
+            return
+        if self.window is not None and self.window.confirmed == phone.path:
             self.bonds[phone.path] = phone
             self._end_window(None)
+            return
+        log("a bond that the owner did not confirm is removed")
+        self.strangers[phone.path] = phone
+        self.strange.set()
+        self._move()
 
     def unbonded(self, device: str) -> None:
-        if self.bonds.pop(device, None) is not None:
+        if self.strangers.pop(device, None) is not None:
+            self._move()
+        elif self.bonds.pop(device, None) is not None:
             self._move("the bond is gone")
 
     def saw(self, pcm: Pcm) -> None:
@@ -178,9 +198,14 @@ class Link:
                 self.wanted = message
                 self._move()
             case Pair(seconds):
+                self.strangers |= self.bonds
+                self.bonds = {}
                 self._end_window(None)
                 self.window = Window(seconds)
-            case Confirm(passkey) if question := self._pending(passkey):
+            case Confirm(passkey) if self.window and (
+                question := self._pending(passkey)
+            ):
+                self.window.confirmed = question.device
                 question.answer.set_result(True)
                 self._move()
             case Refuse(passkey) if self._pending(passkey):
@@ -236,14 +261,12 @@ class Link:
 
     def state(self) -> State:
         if self.window is not None:
-            question = self.window.question
-            answered = question is not None and question.answer.done()
-            return Pairing(self.window, answered)
-        phone = self._phone()
+            return Pairing(self.window, self.window.confirmed)
+        phone, strangers = self._phone(), frozenset(self.strangers.values())
         if phone is None:
-            return Unbonded()
+            return Unbonded(strangers)
         if self.wanted is Want.DOWN:
-            return Down(phone)
+            return Down(phone, strangers)
         sides = {
             pcm.side: pcm for pcm in self.pcms.values() if pcm.device == phone.path
         }
@@ -273,6 +296,10 @@ class Link:
                 if work is not None and work.done():
                     work.result()
                 phone = self._phone()
+                if phone is None and ends is not None and ends.phone is not None:
+                    # BlueZ drops the devices of a controller that went away before the controller.
+                    await self.radio.present()
+                    phone = self._phone()
                 now = Ends(self.host, phone.address if phone else None)
                 if now != ends:
                     ends = now
@@ -296,13 +323,33 @@ class Link:
             if work is not None:
                 await _stop(work)
 
+    async def expel(self) -> None:
+        while True:
+            await self.strange.wait()
+            self.strange.clear()
+            if self.on:
+                await self._expel()
+
+    async def _expel(self) -> None:
+        async with self.expelling:
+            for stranger in list(self.strangers.values()):
+                try:
+                    await self.radio.forget(stranger)
+                except Refused:
+                    await asyncio.sleep(RETRY)
+                    if self.on and stranger.path in self.strangers:
+                        raise
+
     async def _work(self, state: State) -> None:
         try:
             match state:
                 case Pairing(window, confirmed):
                     await self._pair(window, confirmed)
-                case Unbonded() | Down():
+                case Unbonded(strangers) | Down(_, strangers):
                     await self._close_window()
+                    # BlueZ removes no bond while the radio is off.
+                    if strangers:
+                        await self._power(True)
                     await self._power(False)
                 case Away(phone):
                     await self._close_window()
@@ -332,16 +379,16 @@ class Link:
         await self.radio.power(on)
         self.on = on
         self._move()
+        if on:
+            await self._expel()
 
-    async def _pair(self, window: Window, confirmed: bool) -> None:
-        if confirmed:
+    async def _pair(self, window: Window, confirmed: str | None) -> None:
+        if confirmed is not None:
             await self._close_window()
             await asyncio.sleep(FINISH)
             self._end_window("the phone did not finish the pairing")
             return
         await self._power(True)
-        for phone in list(self.bonds.values()):
-            await self.radio.forget(phone)
         self.exposed = True
         await self.radio.open_window(window.seconds)
         await asyncio.sleep(window.seconds)

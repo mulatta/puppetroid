@@ -25,7 +25,7 @@ class AnOwnerThatHangs(unittest.IsolatedAsyncioTestCase):
         radio = FakeRadio()
         radio.reachable = False
         link = radio.link = Link(radio, owner.send, HOST, Want.UP)
-        link.bonded(PHONE)
+        link.found(PHONE)
         failed: list[object] = []
         asyncio.get_running_loop().set_exception_handler(
             lambda _, context: failed.append(context)
