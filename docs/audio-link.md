@@ -555,7 +555,8 @@ goes on, by its source. The host's device tree sets the routing, so nothing is
 lost. The VM's controller is no Broadcom chip, so the first run on the host
 checks it, also after the controller was off and on again.
 
-Neither unit writes a core dump, because it could hold the samples of a call.
+Neither unit writes a core dump, because it could hold the samples of a call. BlueZ's
+unit writes none either, because it could hold the key of the bond.
 BlueALSA crashed once in a quick change of the wish. The journal still says that it
 did.
 

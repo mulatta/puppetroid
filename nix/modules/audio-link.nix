@@ -151,6 +151,7 @@ in
       bluetooth.serviceConfig = {
         # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
         ExecStopPost = turnOff;
+        LimitCORE = 0;
         Restart = "on-failure";
         TimeoutStopSec = 5;
         WatchdogSec = 10;
