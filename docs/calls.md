@@ -251,8 +251,14 @@ moment he dials it, and one that he takes in an app such as a messenger. A call 
 only rings changes nothing.
 
 The audio resumes when the call comes off hold and Bluetooth reconnects.
-The companion waits 2 seconds before it takes a call off hold after an app
-call. If Android reports a [change of audio mode](audio-link.md#a-call-on-hold)
+On API 30, the companion leaves the call on hold after an app call.
+Android 11 cannot report changes in audio mode to the companion.
+
+On API 31 and later, the companion can resume a call it answered. It must
+have seen another call dialing or active within 2 seconds of the hold.
+Once only the held call remains and no app plays voice audio, the companion
+waits 2 seconds before it resumes the call.
+If Android reports a [change of audio mode](audio-link.md#a-call-on-hold)
 after the app call ends, the companion leaves the call on hold because a
 second app may be using the phone. The call ends as `audio_link` after 10
 seconds on hold without another known call or an app's voice to explain it,
@@ -379,6 +385,28 @@ The code is in `puppetroid.adapter.call_service`:
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
 WebSocket or a timer that ends it.
+
+### Android versions
+
+The default `companion` check runs the full suite on API 34. To test the
+dialer alone on the three emulator images, run this from the repository root.
+
+```sh
+nix build --no-link --impure --expr '
+  let test = (builtins.getFlake (toString ./.)).checks.x86_64-linux.companion;
+  in map (level: test.override { callApiLevel = level; }) [ 30 31 34 ]'
+```
+
+The check grants the dialer role directly and reads it with
+`telecom get-default-dialer`. The companion must report incoming calls only
+while it holds the role. The check compares the companion's call state with
+Android Telecom while an app call is active and after it ends.
+
+On the API 30 and 31 images, the owner's dialer query
+`cmd role get-role-holders --user 0 android.app.role.DIALER` exited with
+status 255. The dialer check leaves notification access off.
+On API 30, the notification listener crashes on an incoming call because
+`Ranking.getConversationShortcutInfo()` is missing.
 
 ### The model
 

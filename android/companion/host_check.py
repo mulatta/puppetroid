@@ -348,6 +348,56 @@ def held_by_an_app(peer: "Peer", call: str) -> str:
     return active["call"]
 
 
+def without_dialer_role(peer: Peer) -> None:
+    print("without the dialer role a call reaches no line")
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_state(RINGING)
+    assert not [m for m in peer.drain(3) if m["type"] == "call"]
+    adb("emu", "gsm", "cancel", CALLER)
+    wait_for_call_state(IDLE)
+    # Telecom keeps the dialer of the last call bound for 2 s after the call.
+    time.sleep(5)
+
+
+def call_compatibility(api: int) -> None:
+    assert int(shell("getprop ro.build.version.sdk")) == api
+    host = Host()
+    peer, _ = host.connect()
+    without_dialer_role(peer)
+
+    shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
+    assert shell("telecom get-default-dialer").strip() == COMPANION
+    peer, _ = host.connect()
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    call = ring(peer)
+    pick_up(peer, "answer", call)
+
+    print(f"API {api} keeps the phone call on hold while the app call is active")
+    theirs = held_by_an_app(peer, call)
+    during = calls_told(peer.drain(SETTLED + 1))
+    assert (call, "active") not in during, during
+    assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+
+    voip("end")
+    ended = peer.until(lambda m: m["type"] == "call" and m["call"] in (theirs, call))
+    assert (ended["call"], ended["state"]) == (theirs, "ended"), ended
+    after = peer.drain(2 * SETTLED + 1)
+    states = [m["state"] for m in after if m.get("call") == call]
+    print(f"API {api} reported {states} for the phone call after the app call ended")
+    if api == 30:
+        assert states == ["held"], after
+        assert telecom_calls() == ["ON_HOLD"], telecom_calls()
+    else:
+        assert states == ["held", "active"], after
+        assert telecom_calls() == ["ACTIVE"], telecom_calls()
+    hang_up(peer, "end", call)
+
+    shell(f"cmd role remove-role-holder --user 0 {DIALER} {COMPANION}")
+    assert shell("telecom get-default-dialer").strip() != COMPANION
+    peer, _ = host.connect()
+    without_dialer_role(peer)
+
+
 def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     print("a call that a person dials is told before it is active")
     call = ring(peer)
@@ -1178,14 +1228,7 @@ def main() -> None:
     peer, _ = host.connect()
     peer.new_row("sms", newest)
 
-    print("without the dialer role a call reaches no line")
-    adb("emu", "gsm", "call", CALLER)
-    wait_for_call_state(RINGING)
-    assert not [m for m in peer.drain(3) if m["type"] == "call"]
-    adb("emu", "gsm", "cancel", CALLER)
-    wait_for_call_state(IDLE)
-    # Telecom keeps the dialer of the last call bound for 2 s after the call.
-    time.sleep(5)
+    without_dialer_role(peer)
 
     print("with the dialer role a call arrives as ringing with its number")
     shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
@@ -1316,4 +1359,7 @@ def main() -> None:
     )
 
 
-main()
+if len(sys.argv) == 2:
+    main()
+else:
+    call_compatibility(int(sys.argv[2]))
