@@ -1,0 +1,177 @@
+import json
+import unittest
+
+from fakephone import FakePhone
+
+from puppetroid.config import parse_config
+from puppetroid.model import Desired, Finding, Reason
+from puppetroid.reconcile import CommandFailed, plan, reconcile
+from puppetroid.tell import Ends
+
+HOST = "02:00:00:00:00:A1"
+PHONE = "02:00:00:00:00:B2"
+OTHER = "02:00:00:00:00:C3"
+ENDS = Ends(HOST, PHONE)
+ON = ("settings", "get", "global", "bluetooth_on")
+ADDRESS = ("settings", "get", "secure", "bluetooth_address")
+DUMP = ("dumpsys", "bluetooth_manager")
+ENABLE = ("cmd", "bluetooth_manager", "enable")
+
+
+def devices(*addresses: str) -> str:
+    rows = "".join(f"    {address} [ DUAL ] \u200ename\n" for address in addresses)
+    return f"  Bonded devices:\n{rows}\n  Scan Mode Changes:\n"
+
+
+class Radio(FakePhone):
+    def __init__(self):
+        super().__init__()
+        self.answers: dict[tuple[str, ...], str] = {
+            ON: "1\n",
+            ADDRESS: PHONE,
+            DUMP: devices(HOST),
+        }
+        self.fail: tuple[str, ...] = ()
+
+    def shell(self, *args: str) -> str:
+        if args == self.fail:
+            raise CommandFailed(f"failed {PHONE} 123456")
+        if args in self.answers:
+            self.reads.append(args)
+            return self.answers[args]
+        if args == ENABLE:
+            self.writes.append(args)
+            self.answers[ON] = "1"
+            return ""
+        return super().shell(*args)
+
+
+class Bond(unittest.TestCase):
+    def setUp(self):
+        self.phone = Radio()
+        self.desired = Desired(audio_link=True)
+
+    def findings(self, ends: Ends | None = ENDS) -> list[Finding]:
+        return reconcile(self.phone, self.desired, ends)
+
+    def test_only_a_declared_link_needs_bluetooth(self):
+        config = parse_config(
+            {
+                "version": 1,
+                "devices": {
+                    "a": {"calls": True, "audioLink": "helper"},
+                    "b": {"calls": True},
+                },
+            }
+        )
+        self.assertTrue(config.devices["a"].audio_link)
+        self.assertFalse(config.devices["b"].audio_link)
+        self.assertEqual(reconcile(self.phone, Desired()), [])
+        self.assertTrue(self.phone.answers.keys().isdisjoint(self.phone.reads))
+
+    def test_a_run_turns_bluetooth_on_and_the_next_one_reads_the_bonds(self):
+        self.phone.answers[ON] = "0"
+        self.assertEqual(
+            plan(self.phone, self.desired, ENDS)["actions"],
+            [
+                {
+                    "action": "enable_bluetooth",
+                    "path": "audioLink.bluetooth",
+                    "current": "off",
+                    "desired": "on",
+                }
+            ],
+        )
+        self.assertEqual(self.phone.writes, [])
+        self.assertEqual(self.findings(), [])
+        self.assertNotIn(DUMP, self.phone.reads)
+        self.assertEqual(self.findings(), [])
+        self.assertIn(DUMP, self.phone.reads)
+        self.assertEqual(self.phone.writes, [ENABLE])
+
+    def test_a_failed_read_or_write_discloses_no_command_output(self):
+        for command in (ON, ADDRESS, DUMP, ENABLE):
+            with self.subTest(command=command):
+                self.phone.answers[ON] = "0" if command == ENABLE else "1"
+                self.phone.fail = command
+                (finding,) = self.findings()
+                self.assertEqual(finding.reason, Reason.COMMAND_FAILED)
+                for secret in (PHONE, "123456"):
+                    self.assertNotIn(secret, str(finding))
+
+    def test_no_helper_means_no_controller_to_check(self):
+        self.assertEqual(
+            [f.reason for f in self.findings(None)],
+            [Reason.COMMAND_FAILED, Reason.NO_LINK],
+        )
+        self.assertEqual(self.phone.writes, [])
+
+    def test_a_missing_or_one_sided_bond_is_reported_once(self):
+        for host, phone in ((None, None), (HOST, None), (HOST, OTHER), (None, PHONE)):
+            with self.subTest(host=host, phone=phone):
+                self.phone.answers[DUMP] = devices(host) if host else devices()
+                self.assertEqual(
+                    self.findings(Ends(HOST, phone)),
+                    [Finding("audioLink.bond", Reason.DIFFERS, "missing", "present")],
+                )
+        self.assertEqual(self.phone.writes, [])
+
+    def test_an_unreadable_bond_is_not_a_missing_bond(self):
+        for key, values in (
+            (ON, ["null", ""]),
+            (ADDRESS, ["", "null", "02:00:00:00:00:00", PHONE + "x"]),
+            (DUMP, ["", "No bonds", devices(HOST, "bad"), devices("bad " + HOST)]),
+        ):
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.phone = Radio()
+                    self.phone.answers[key] = value
+                    (finding,) = self.findings()
+                    self.assertEqual(finding.reason, Reason.COMMAND_FAILED)
+                    self.assertEqual(self.phone.writes, [])
+
+    def test_other_bonds_are_counted_and_kept(self):
+        self.phone.answers[DUMP] = devices(HOST.lower(), OTHER, "02:00:00:00:00:D4")
+        self.phone.answers[ADDRESS] = PHONE.lower()
+        self.assertEqual(
+            self.findings(), [Finding("audioLink.others", Reason.OTHER_BOND, "2", "0")]
+        )
+        self.assertEqual(self.phone.writes, [])
+
+    def test_only_the_hosts_contact_and_message_access_is_reported(self):
+        for address, policy, expected in (
+            (HOST, "PBAP=100|MAP=-1", True),
+            ("XX:XX:XX:XX:00:A1", "PBAP=0|MAP=100", True),
+            (OTHER, "PBAP=100|MAP=100", False),
+            (HOST, "PBAP=-1|MAP=0|MAP_CLIENT=100|PBAP_CLIENT=100", False),
+        ):
+            with self.subTest(address=address, policy=policy):
+                self.phone.answers[DUMP] = devices(HOST) + (
+                    f"Metadata:\n    {address} last_active_time=0 "
+                    f"{{profile connection policy({policy})}}\n"
+                )
+                findings = plan(self.phone, self.desired, ENDS)["findings"]
+                self.assertEqual(
+                    [f["reason"] for f in findings], [Reason.ACCESS] if expected else []
+                )
+                self.assertNotIn(address, json.dumps(findings))
+
+    def test_a_device_name_is_not_a_profile_policy(self):
+        self.phone.answers[DUMP] = devices(
+            HOST + " {profile connection policy(MAP=100)}"
+        )
+        self.assertEqual(self.findings(), [])
+
+    def test_a_masked_address_that_fits_two_bonds_identifies_neither(self):
+        self.phone.answers[DUMP] = devices(HOST, "02:00:00:01:00:A1") + (
+            "Metadata:\n    XX:XX:XX:XX:00:A1 last_active_time=0 "
+            "{profile connection policy(PBAP=100)}\n"
+        )
+        self.assertCountEqual(
+            [f.reason for f in self.findings()],
+            [Reason.OTHER_BOND, Reason.COMMAND_FAILED],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

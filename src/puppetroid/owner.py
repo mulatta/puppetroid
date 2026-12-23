@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from . import credential, helper
+from . import bond, credential, helper
 from .adapter.request import CLOSED, TIMED_OUT, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
@@ -67,6 +67,7 @@ from .reconcile import (
     snapshot,
 )
 from .socket import Untrusted, listen
+from .tell import Ends
 from .turn import (
     RECONCILE,
     DeviceTurn,
@@ -170,9 +171,9 @@ def observe_device(name: str, packages: Sequence[Package]) -> dict[str, Any]:
         return snapshot(phone, packages)
 
 
-def plan_device(name: str, desired: Desired) -> dict[str, Any]:
+def plan_device(name: str, desired: Desired, ends: Ends | None) -> dict[str, Any]:
     with reached(name) as phone:
-        return plan(phone, desired)
+        return plan(phone, desired, ends)
 
 
 def adb_shell(
@@ -706,7 +707,9 @@ class Owner:
         return await self._write(observe_device, name, packages)
 
     async def plan(self, name: str) -> dict[str, Any]:
-        return await self._write(plan_device, name, self.devices[name])
+        link = self.audio_links.get(name)
+        ends = link.ends if link is not None else None
+        return await self._write(plan_device, name, self.devices[name], ends)
 
     async def reconcile_now(self, name: str) -> Asked:
         if self.stopping:
@@ -793,6 +796,8 @@ class Owner:
         names = self._match_phones()
         for name in before - self.connected:
             self.turns[name].disconnected()
+            if name in self.audio_links:
+                self.audio_links[name].bonds = None
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")
@@ -859,6 +864,7 @@ class Owner:
 
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
         config_hash = self.config_hash
+        connection = self.turns[name].connection
         try:
             await self._write(self.boot, name)
             await self._confirm_stop(name)
@@ -880,6 +886,11 @@ class Owner:
                 observed=False,
             )
         findings = outcome.findings
+        link = self.audio_links.get(name)
+        if link is not None and connection == self.turns[name].connection:
+            link.bonds = outcome.bonds
+            if outcome.observed:
+                findings = findings + bond.findings(link.bonds, link.ends)
         reverts = self.reverts.setdefault(name, Reverts())
         reverts.update(outcome)
         log(f"{name}: run ended with {len(findings)} finding(s)")

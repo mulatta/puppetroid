@@ -607,7 +607,7 @@ U4 to U6 give the link to the owner.
       `call.end` that withdraws it, the test of the link, and the records of the audio
       link and its audio. A host gets U4b only together with U5. Unit tests check
       each, and `spec/call.qnt` gains the wait.
-- [ ] U5, the declaration: a device that declares the audio link has Bluetooth on
+- [x] U5, the declaration: a device that declares the audio link has Bluetooth on
       and is bonded to its host. The declaration says that a bond exists and never
       holds its key. Both sides make the key when they pair, and the phone takes
       none from outside without root. The key stays in BlueZ's state on the host.

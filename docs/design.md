@@ -813,6 +813,9 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SECRET` | A credential that an item needs, such as a Wi-Fi SSID or passphrase, is missing or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
 | `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications` and for `lockOnUnplug`, the companion is not on the phone and this run does not install it |
+| `OTHER_BOND` | A phone with an audio link has bonds with other devices. The current value counts them |
+| `ACCESS` | The phone's profile policy allows the host to read contacts or messages |
+| `NO_LINK` | The owner has no controller report from the audio helper |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -2351,10 +2354,19 @@ the rest of the owner sees a link that takes and gives frames.
 [audio-link.md](audio-link.md) describes the helper, with the Bluetooth stack
 behind it and the bond.
 
+A run turns on Bluetooth for a phone with an audio link. With Bluetooth already
+on, it reads the phone's address and bonds. The owner compares them with the
+current helper's report each time it checks the bond. It needs the host in the
+phone's list and the phone's own address in the report. A missing bond gives
+`DIFFERS`. A list or an address that the owner cannot read gives
+`COMMAND_FAILED`. A run makes no pairing yet.
+
 The owner and the helper have one more frame, which no adapter sends or gets:
 `tell`, byte 6, with a JSON object of at most 1024 bytes. The helper tells the
-state of the link with it, the two addresses, and the passkey of a pairing. The
-owner tells which link it wants, and answers a passkey. It repeats the wish for a
+state of the link with it, the two addresses, and the passkey of a pairing.
+It reports each unconfirmed bond that BlueZ removes. The owner records
+`stranger removed` in the audit without the addresses or passkey.
+The owner tells which link it wants, and answers a passkey. It repeats the wish for a
 link every 3 seconds, and the helper takes the link down after 10 seconds without
 one, so an owner that hangs leaves no radio on.
 [`tell.py`](../src/puppetroid/tell.py) holds each object. The owner wants the link

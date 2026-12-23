@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol, assert_never
 
+from . import bond
 from .model import (
     ADMIN,
     COMPANION,
@@ -24,6 +25,7 @@ from .model import (
     Desired,
     Disable,
     Enable,
+    EnableBluetooth,
     Finding,
     Grant,
     Install,
@@ -63,6 +65,7 @@ from .parse import (
     parse_suggestions,
     parse_zen_mode,
 )
+from .tell import Ends
 
 USER = "0"
 NOBODY_UID = "9999"
@@ -90,6 +93,7 @@ class Outcome:
     differed: frozenset[str] = frozenset()
     fixed: frozenset[str] = frozenset()
     observed: bool = True
+    bonds: bond.Bonds | None = None
 
 
 class Phone(Protocol):
@@ -158,6 +162,27 @@ def read_dnd(phone: Phone) -> ZenState:
     return parse_zen_mode(phone.shell("settings", "--user", USER, "get", *ZEN_MODE))
 
 
+def read_bluetooth(phone: Phone) -> bool | None:
+    try:
+        value = phone.shell("settings", "get", "global", "bluetooth_on").strip()
+    except (CommandFailed, ValueError, OSError):
+        return None
+    return {"1": True, "0": False}.get(value)
+
+
+def read_bonds(
+    phone: Phone, observed: Observed, failed: list[Finding]
+) -> bond.Bonds | None:
+    if not observed.bluetooth:
+        return None
+    try:
+        address = phone.shell("settings", "get", "secure", "bluetooth_address")
+        return bond.parse_bonds(address, phone.shell("dumpsys", "bluetooth_manager"))
+    except (CommandFailed, ValueError, OSError):
+        failed.append(Finding("audioLink.bond", Reason.COMMAND_FAILED))
+        return None
+
+
 def read_suggestions(phone: Phone) -> frozenset[str]:
     return frozenset(parse_suggestions(phone.shell("cmd", "wifi", "list-suggestions")))
 
@@ -217,6 +242,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         dnd=read_dnd(phone) if desired.dnd else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
         listeners=read_listeners(phone) if desired.listener else frozenset(),
+        bluetooth=read_bluetooth(phone) if desired.audio_link else None,
         admin_active=read_admin(phone),
         dialers=read_dialers(phone)
         if desired.calls or COMPANION in apps
@@ -254,8 +280,14 @@ def snapshot(phone: Phone, packages: Iterable[Package]) -> dict[str, Any]:
     }
 
 
-def plan(phone: Phone, desired: Desired) -> dict[str, list[dict[str, Any]]]:
-    actions, findings = diff(desired, observe(phone, desired))
+def plan(
+    phone: Phone, desired: Desired, ends: Ends | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    observed = observe(phone, desired)
+    actions, findings = diff(desired, observed)
+    if desired.audio_link:
+        bonds = read_bonds(phone, observed, findings)
+        findings += bond.findings(bonds, ends)
     return {
         "actions": [
             {
@@ -323,6 +355,8 @@ def apply(phone: Phone, action: Action) -> None:
             phone.shell("cmd", "notification", "set_dnd", state)
         case SetPanel(state):
             phone.set_panel(state == "on")
+        case EnableBluetooth():
+            phone.shell("cmd", "bluetooth_manager", "enable")
         case AddWifi(network=network):
             psk = [network.psk] if network.psk else []
             phone.shell_stdin(
@@ -357,14 +391,19 @@ def _apply_all(phone: Phone, actions: list[Action]) -> list[Finding]:
                     Reason.COMMAND_FAILED,
                     action.current,
                     action.desired,
-                    str(e),
+                    None if isinstance(action, EnableBluetooth) else str(e),
                 )
             )
     return failed
 
 
-def reconcile(phone: Phone, desired: Desired) -> list[Finding]:
-    return reconcile_run(phone, desired).findings
+def reconcile(
+    phone: Phone, desired: Desired, ends: Ends | None = None
+) -> list[Finding]:
+    outcome = reconcile_run(phone, desired)
+    if desired.audio_link:
+        return outcome.findings + bond.findings(outcome.bonds, ends)
+    return outcome.findings
 
 
 def _panel(phone: Phone, desired: Desired, skip: AbstractSet[str]) -> list[Action]:
@@ -390,7 +429,8 @@ def _run(
     early = _panel(phone, desired, hold)
     failed += _apply_all(phone, early)
     skip = hold | {f.path for f in failed}
-    actions, findings = diff(desired, observe(phone, desired))
+    observed = observe(phone, desired)
+    actions, findings = diff(desired, observed)
     applied = {a.path for a in early}
     differed = frozenset(applied | {a.path for a in actions})
     held = [
@@ -400,7 +440,10 @@ def _run(
     ]
     actions = [a for a in actions if a.path not in skip]
     if not actions:
-        return Outcome(held + failed + findings, differed, frozenset(applied - skip))
+        bonds = read_bonds(phone, observed, failed)
+        return Outcome(
+            held + failed + findings, differed, frozenset(applied - skip), bonds=bonds
+        )
     for phase in Phase:
         todo = [a for a in actions if a.phase is phase]
         if phase is Phase.PANEL:
@@ -410,7 +453,11 @@ def _run(
         if todo and phase in (Phase.APPS, Phase.ROLES):
             actions, _ = diff(desired, observe(phone, desired))
             actions = [a for a in actions if a.path not in hold]
-    actions, findings = diff(desired, observe(phone, desired))
+    final = observe(phone, desired)
+    actions, findings = diff(desired, final)
+    bonds = (
+        None if EnableBluetooth.path in applied else read_bonds(phone, final, failed)
+    )
     actions = [a for a in actions if a.path not in hold]
     failed_paths = {f.path for f in failed}
     remaining = {a.path for a in actions} | failed_paths
@@ -425,4 +472,5 @@ def _run(
         ],
         differed,
         frozenset(applied - remaining),
+        bonds=bonds,
     )

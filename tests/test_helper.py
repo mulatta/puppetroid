@@ -1,11 +1,15 @@
 import asyncio
 import json
+import subprocess
 import unittest
 from typing import Any
 from unittest import mock
 
+from fakeadb import FakeAdb
 from fakecompanion import WAIT, Phone
+from test_bond import ADDRESS, DUMP, ENDS, HOST, OTHER, PHONE, Radio, devices
 from test_call_audio import CHUNK, LINKED, RATE, Linked, tone
+from test_calls import companion
 
 from puppetroid import helper
 from puppetroid.adapter import Connection, calls, frames
@@ -13,6 +17,8 @@ from puppetroid.adapter.calls import Failed
 from puppetroid.adapter.frames import Audio, Frame, Start, Tell
 from puppetroid.config import ConfigError
 from puppetroid.helper import Helper
+from puppetroid.model import COMPANION, Reason
+from puppetroid.owner import run_device
 from puppetroid.peer import Peers
 from puppetroid.tell import (
     Asked,
@@ -213,6 +219,72 @@ class Socket(Linked):
             ):
                 await asyncio.sleep(0.001)
         return link.helper
+
+    async def radio(self) -> Radio:
+        await self.owner.settle()
+        radio = Radio()
+        radio.apps[COMPANION] = companion()
+        radio.dialer = COMPANION
+        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(radio)))
+        self.owner.run = run_device
+        return radio
+
+    async def test_the_bond_follows_the_current_helper_and_both_ends(self):
+        link = self.owner.audio_links["phone"]
+        await self.radio()
+        self.assertFalse(link.bonded())
+        connected = await self.helper()
+        connected.tell(ENDS)
+        await self.reported(ENDS)
+        self.assertEqual((await self.owner.plan("phone"))["findings"], [])
+        self.assertFalse(link.bonded())
+        _, findings = await self.owner.reconcile_now("phone")
+        self.assertEqual(findings, [])
+        self.assertTrue(link.bonded())
+        for ends in (Ends(HOST, OTHER), Ends(OTHER, PHONE), Ends(HOST, None)):
+            connected.tell(ends)
+            await self.reported(ends)
+            self.assertFalse(link.bonded())
+        connected.writer.close()
+        await self.logged("audio helper left")
+        self.assertFalse(link.bonded())
+        again = await self.helper()
+        self.assertFalse(link.bonded())
+        again.tell(ENDS)
+        await self.reported(ENDS)
+        self.assertTrue(link.bonded())
+        self.owner.on_devices({})
+        self.assertFalse(link.bonded())
+
+    async def test_a_failed_or_changed_observation_replaces_the_previous_bond(self):
+        radio = await self.radio()
+        connected = await self.helper()
+        connected.tell(ENDS)
+        await self.reported(ENDS)
+        link = self.owner.audio_links["phone"]
+        for key, value, reason in (
+            (ADDRESS, "null", Reason.COMMAND_FAILED),
+            (DUMP, "unknown", Reason.COMMAND_FAILED),
+            (DUMP, devices(), Reason.DIFFERS),
+        ):
+            await self.owner.reconcile_now("phone")
+            self.assertTrue(link.bonded())
+            original = radio.answers[key]
+            radio.answers[key] = value
+            _, findings = await self.owner.reconcile_now("phone")
+            self.assertFalse(link.bonded())
+            self.assertIn(
+                reason, [f.reason for f in findings if f.path == "audioLink.bond"]
+            )
+            radio.answers[key] = original
+        radio.fail = DUMP
+        await self.owner.reconcile_now("phone")
+        status = (self.owner.state / "phone" / "status.json").read_text()
+        written = self.written()
+        for secret in (HOST, PHONE, "123456"):
+            self.assertNotIn(secret, status)
+            self.assertNotIn(secret, self.stderr.getvalue())
+            self.assertNotIn(f'"{secret}"'.encode(), written)
 
     async def test_the_owner_says_first_which_link_it_wants(self):
         connected = await self.helper()

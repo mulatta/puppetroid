@@ -97,6 +97,7 @@ class Desired:
     idle_screen: IdleScreen | None = None
     sms: bool = False
     calls: bool = False
+    audio_link: bool = False
     screen: bool = False
 
     @property
@@ -118,6 +119,7 @@ class Observed:
     wifi: AbstractSet[str] = frozenset()
     listeners: AbstractSet[str] = frozenset()
     admin_active: bool = False
+    bluetooth: bool | None = None
     dialers: AbstractSet[Package] = frozenset()
 
 
@@ -363,6 +365,15 @@ class SetDnd:
 
 
 @dataclass(frozen=True)
+class EnableBluetooth:
+    phase: ClassVar[Phase] = Phase.NETWORK
+    verb: ClassVar[str] = "enable_bluetooth"
+    path: ClassVar[str] = "audioLink.bluetooth"
+    current: ClassVar[str] = "off"
+    desired: ClassVar[str] = "on"
+
+
+@dataclass(frozen=True)
 class AddWifi:
     phase: ClassVar[Phase] = Phase.NETWORK
     verb: ClassVar[str] = "add_wifi"
@@ -403,6 +414,7 @@ type Action = (
     | PutSetting
     | SetDnd
     | SetPanel
+    | EnableBluetooth
     | AddWifi
     | RemoveWifi
 )
@@ -420,6 +432,9 @@ class Reason(StrEnum):
     NO_SECRET = "NO_SECRET"
     REVERTED = "REVERTED"
     UNHEALTHY = "UNHEALTHY"
+    ACCESS = "ACCESS"
+    NO_LINK = "NO_LINK"
+    OTHER_BOND = "OTHER_BOND"
 
 
 @dataclass(frozen=True)
@@ -502,6 +517,11 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
     ]
     if desired.dnd and desired.dnd != observed.dnd:
         actions.append(SetDnd(desired.dnd, observed.dnd))
+    if desired.audio_link:
+        if observed.bluetooth is None:
+            findings.append(Finding(EnableBluetooth.path, Reason.COMMAND_FAILED))
+        elif not observed.bluetooth:
+            actions.append(EnableBluetooth())
     if desired.wifi:
         wifi_actions, wifi_findings = _wifi(desired.wifi, observed.wifi)
         actions += wifi_actions
@@ -538,6 +558,7 @@ def paths(desired: Desired) -> frozenset[str]:
     if desired.sms:
         items |= {f"permissions.{COMPANION}.{p}" for p in SMS_PERMISSIONS}
     for path, declared in (
+        (EnableBluetooth.path, desired.audio_link),
         ("wifi", desired.wifi),
         ("inputMethod", desired.input_method),
         ("panel", desired.panel),

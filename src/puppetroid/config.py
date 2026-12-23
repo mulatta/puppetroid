@@ -410,6 +410,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         desired = _device(fields, where, name, environ, apk)
         devices[name] = replace(
             desired,
+            audio_link=audio_link is not None,
             keep_apps=_keep_apps(keep_apps, f"{where}.keepApps", desired.unlisted),
         )
         if audio_link is not None:

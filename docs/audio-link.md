@@ -59,6 +59,8 @@ other command. Read in its source.
 
 The owner wants the link up when all of these hold:
 
+- The helper reports the phone's own address, and the phone lists the helper's
+  controller among its bonds.
 - The companion's link is up and has listed the calls.
 - No call belongs to a person. A call belongs to one when he dials it, when it is
   an app's and does not ring any more, or when it does not ring any more and the
@@ -346,7 +348,7 @@ phone. Each run of a device with an audio link reads:
 | --- | --- |
 | Bluetooth is off | Action: `cmd bluetooth_manager enable`. The next run reads the bonds |
 | The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. Without the phone's own address it also wants no link |
-| Both sides were read, and the phone and the host are not bonded to each other | Action: pair |
+| Both sides were read, and the phone and the host are not bonded to each other | Finding `DIFFERS` on `audioLink.bond`. U6 will pair them |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
 | The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
 | The phone allows the host contacts or messages | Finding `ACCESS` |
@@ -364,9 +366,12 @@ controller that went away, so the helper asks BlueZ for the controller before it
 reports that a bond is gone.
 
 The host offers the hands-free service only, so the phone has nothing to connect
-contacts or messages to. `dumpsys` shows a policy for each profile, `PBAP` and
-`MAP` among them. Whether the switches on the phone's details screen change these
-values is not checked, so K4b reads the screen once after the pairing.
+contacts or messages to. The owner reports `ACCESS` when the host has
+`PBAP=100` or `MAP=100` in the `Metadata:` section of `dumpsys`. Android 14
+shows only the last two bytes of each address there, read in the source. If
+another bond matches the same bytes, the owner reports `COMMAND_FAILED` for
+access. Whether the switches on the phone's details screen change these values
+is not checked, so K4b reads the screen once after the pairing.
 
 ### Pairing
 

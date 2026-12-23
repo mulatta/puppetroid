@@ -10,6 +10,7 @@ from .adapter.frames import Frame, Tell
 from .adapter.stderr import log
 from .audio import End
 from .audit import Audit, PairingRecord
+from .bond import Bonds
 from .config import ConfigError
 from .peer import Lookup, Peers, label, uid_of
 from .tell import (
@@ -68,7 +69,16 @@ class AudioLink:
         self.audit = audit
         self.wanted = Want.DOWN
         self.helper: Helper | None = None
+        self.bonds: Bonds | None = None
         self.again: asyncio.TimerHandle | None = None
+
+    @property
+    def ends(self) -> Ends | None:
+        return self.helper.ends if self.helper is not None else None
+
+    def bonded(self) -> bool:
+        ends = self.ends
+        return self.bonds is not None and ends is not None and self.bonds.matches(ends)
 
     def plug(self, end: End) -> None:
         self.helper = Helper(end, Moved(LinkState.STARTING))
