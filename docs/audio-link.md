@@ -6,7 +6,7 @@ over Bluetooth. This document is the design for K4b of
 the units. The owner, module and helper implement
 [the audio path](design.md#the-audio-of-a-call). The companion
 [reports calls](#what-the-companion-reports). The owner decides when to bring
-up the link. Automatic pairing is still planned.
+up the link and [pairs the phone](#pairing) when the bond is missing.
 
 A device declares the link. The owner then keeps the phone's Bluetooth on and
 keeps the phone bonded to its host. The link itself is down. The owner brings it
@@ -355,7 +355,7 @@ phone. Each run of a device with an audio link reads:
 | --- | --- |
 | Bluetooth is off | Action: `cmd bluetooth_manager enable`. The next run reads the bonds |
 | The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. Without the phone's own address it also wants no link |
-| Both sides were read, and the phone and the host are not bonded to each other | Finding `DIFFERS` on `audioLink.bond`. U6 will pair them |
+| Both sides were read, and the phone and the host are not bonded to each other | The owner [pairs the phone](#pairing). A missing bond that the run leaves in place gives `DIFFERS` on `audioLink.bond` |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
 | The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
 | The phone allows the host contacts or messages | Finding `ACCESS` |
@@ -384,8 +384,13 @@ is not checked, so K4b reads the screen once after the pairing.
 
 Pairing is the last action of a run and stays in the run's write turn. It drives
 the screen, so it runs after the others are applied, with the uiautomator server
-that a lease uses, and stops the server before the turn ends. It does not start
-while a call is known.
+that a lease uses, and stops the server before the turn ends.
+
+The owner needs the helper's report, a readable list of bonds on the phone,
+and an empty call list from the companion. If any is missing, a call is in
+progress, or this run just enabled Bluetooth, the next run checks again.
+Scheduled runs are 300 seconds apart by default. `puppetroid apply` asks for
+a run now. The phone must be unlocked.
 
 1. The owner sends `{"pair": 120}`. The helper turns the controller on, because
    BlueZ removes no bond while it is off, and removes the host's old bond. It sets
@@ -402,14 +407,19 @@ while a call is known.
    `com.android.settings:id/pairing_subhead`, and its whole text is six digits.
    The title is the build's sentence with exactly the host's radio name in it.
    Each part that the owner reads or taps belongs to `com.android.settings`.
-5. When the two passkeys are equal and the box for contacts is off, the owner
-   reads the dialog a second time. When it still shows the same, the owner sends
-   `confirm` with this passkey and at once taps the button that confirms. Otherwise
-   it sends `refuse` and taps the button that cancels.
+5. The owner reads the dialog again. Both reads must show the helper's six
+   digits, the same buttons in the same places, and contact sharing off.
+   The owner then sends `confirm` with those digits and taps the confirmation
+   button. Otherwise it sends `refuse`. It taps cancel only if it recognizes
+   the dialog and the cancel button on the second read.
 6. The helper closes the window in either case. A confirmed phone has 30 seconds
    to finish the bond.
-7. The owner presses home and reads the bonds again. A test of the link is then
-   due.
+7. The owner presses home, stops the server, and reads the bonds again.
+   When both ends report the expected bond, a test of the link is due.
+
+If the helper leaves, the phone disconnects, the config changes, or a call
+arrives during pairing, the owner stops. It closes the window even if BlueZ
+has yet to ask a question. A new helper gets no answer to an old question.
 
 - **A radio name is a text that a stranger picks.** One with the passkey in his
   name asked the host, and paired with the phone without a passkey. A dialog of
@@ -439,11 +449,10 @@ while a call is known.
   and when it stops, and that ends the discovery too.
 - **The buttons are found by ID**, `android:id/button1` and `android:id/button2`,
   with the package of the ID, because AOSP's page for a bonded device has a button
-  `button1` that forgets it. The texts of a page before the dialog belong to a
-  build, and the owner knows those of AOSP and of One UI. A screen that shows
-  anything else, or two buttons where it expects one, is the finding
-  `UNKNOWN_SCREEN` with what was expected, and the owner taps nothing on it.
-  Whether One UI uses the three IDs and `com.android.settings` is not checked.
+  `button1` that forgets it. The owner recognizes the English Settings pages
+  of AOSP Android 14. One UI is unverified. A different page, or two buttons
+  where the owner expects one, gives `UNKNOWN_SCREEN` with the expected page.
+  The owner taps nothing on that screen.
 - **A failed pairing is tried again** at the next run, at most three times in a
   row. The second tap for an old bond of the phone is part of the same try. After
   that the item is held like any other [revert](design.md#reverts), so the phone's
@@ -633,7 +642,7 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 | --- | --- | --- |
 | `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`: `answer`, `test`, `call over`, `person`, `unknown calls`, `wish expired`, or what failed |
 | `audio_link` with `event` `audio` | SCO starts and stops | The rate, the milliseconds, the bytes each way, and the ID of the call or null |
-| `pairing` | A pairing starts and ends | `outcome`: `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. The owner records `stranger removed` each time the helper reports such a removal |
+| `pairing` | A pairing starts and ends | `outcome`: `started`, `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. The owner records `stranger removed` each time the helper reports such a removal |
 
 - No record, log line or `status.json` holds a passkey, a Bluetooth address, or
   audio. The adb commands of a run are recorded already, and the owner cuts the

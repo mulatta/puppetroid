@@ -806,13 +806,15 @@ def apply(device: Device, action: Action) -> None: ...
 | `DIFFERS` | The value differs, and this run did not fix it |
 | `NOT_INSTALLABLE` | An `installed` app without `apk` is not on the phone |
 | `COMMAND_FAILED` | An adb command exited with an error or ran out of time, the host refused something the command needs, such as a process or a temporary file, or the phone's answer was not readable |
-| `REVERTED` | The item differed again on consecutive runs after a successful apply |
+| `REVERTED` | The item differed again on consecutive runs after a successful apply, or three consecutive pairing attempts failed |
 | `UNAUTHORIZED` | The phone has not authorized USB debugging for this host |
 | `DEVICE_GONE` | The phone is not connected |
 | `NO_SERIAL` | The credential `serial-<name>` is missing or empty |
 | `NO_SECRET` | A credential that an item needs, such as a Wi-Fi SSID or passphrase, is missing or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
 | `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications` and for `lockOnUnplug`, the companion is not on the phone and this run does not install it |
+| `LOCKED` | The keyguard blocks pairing. The owner leaves the phone locked |
+| `UNKNOWN_SCREEN` | The owner could not identify the expected Bluetooth page or dialog and tapped nothing on it |
 | `OTHER_BOND` | A phone with an audio link has bonds with other devices. The current value counts them |
 | `ACCESS` | The phone's profile policy allows the host to read contacts or messages |
 | `NO_LINK` | The audio helper has not reported a controller or the last link test failed |
@@ -835,12 +837,14 @@ def apply(device: Device, action: Action) -> None: ...
 4. If the device declares a panel, read the panel. If it differs, set the
    panel.
 5. Read the state.
-6. Compute `diff`. If there are no actions, record the result and stop.
+6. Compute `diff`. If there are no actions, skip to step 9.
 7. Apply the actions in order. Record a failed action as `COMMAND_FAILED`,
    whether the phone or the host made it fail, and go on to the next action.
    After a failed `AddWifi`, skip every `RemoveWifi` of the run, so that the
    phone keeps the network it has.
-8. Read the state again and compute `diff` again. Record what still differs.
+8. Read the state again and compute `diff` again.
+9. For a device with an audio link, [check the bond](audio-link.md#the-bond)
+   and pair the phone if needed. Record what still differs.
 
 A phone that connects while its lease is open keeps its panel lit until the
 lease ends, because setting the panel is a write like any other. Its
@@ -893,6 +897,8 @@ counts consecutive reverts for each item of each device:
   applies every item, so a held item gets one more try at those moments.
 - A config that loads clears every count, because the declaration changed.
 - The counts live in the owner's memory, so a restart clears them.
+- For `audioLink.bond`, each failed attempt to pair adds one. A run that
+  finds or makes a matching bond clears the count.
 - The panel is never counted. The phone turns it on whenever it wakes, which
   is not an app fighting the declaration, and holding it would leave the
   panel lit.
@@ -2355,7 +2361,8 @@ The audio of a call is in one of three states, which
 
 The other end of the audio link is a helper, a process of its own that connects
 to `/run/puppetroid/audio.sock`. In the owner's config file `audioLink` names
-its user, `puppetroid-audio`. The owner compares the peer's uid with that user
+its user, `puppetroid-audio`, and `radioName` names the host in Settings.
+The owner compares the peer's uid with that user
 when the helper connects, and closes a connection of any other user, and a
 second one of the helper. A helper that breaks the rules of the frames, or that
 leaves more than 160000 bytes of frames unread, loses its connection, which
@@ -2368,9 +2375,11 @@ behind it and the bond.
 A run turns on Bluetooth for a phone with an audio link. With Bluetooth already
 on, it reads the phone's address and bonds. The owner compares them with the
 current helper's report each time it checks the bond. It needs the host in the
-phone's list and the phone's own address in the report. A missing bond gives
-`DIFFERS`. A list or an address that the owner cannot read gives
-`COMMAND_FAILED`. A run makes no pairing yet.
+phone's list and the phone's own address in the report. A list or an address
+that the owner cannot read gives `COMMAND_FAILED`. When a bond is missing and
+the companion has listed no calls, [pairing](audio-link.md#pairing) is the
+last action in the write turn. If the companion has yet to list calls or a
+call is present, the next run checks again.
 
 After it returns the write turn, a run [tests a link that is due](audio-link.md#testing-the-link)
 when the companion has listed no calls. A call interrupts the test. The run
