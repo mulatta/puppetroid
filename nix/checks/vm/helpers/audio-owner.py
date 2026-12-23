@@ -6,10 +6,11 @@ import sys
 import time
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from puppetroid import companion, owner
-from puppetroid.bond import Bonds
+from puppetroid.bond import Bonds, Policy
 from puppetroid.reconcile import Outcome
 from puppetroid.tell import Confirm, Pair, Refuse, Want, tell
 
@@ -38,7 +39,8 @@ def observe(*_: object) -> Outcome:
     if not Path(PHONE).exists():
         return Outcome([])
     address, devices = asyncio.run(phone("bonds"))["ok"]
-    return Outcome([], bonds=Bonds(address, frozenset(devices), frozenset()))
+    policies = MappingProxyType(dict.fromkeys(devices, Policy.FORBIDDEN))
+    return Outcome([], bonds=Bonds(address, frozenset(devices), policies))
 
 
 class NoUi(owner.Uiautomator):

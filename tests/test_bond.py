@@ -16,6 +16,8 @@ ON = ("settings", "get", "global", "bluetooth_on")
 ADDRESS = ("settings", "get", "secure", "bluetooth_address")
 DUMP = ("dumpsys", "bluetooth_manager")
 ENABLE = ("cmd", "bluetooth_manager", "enable")
+UNKNOWN = Finding("audioLink.access", Reason.COMMAND_FAILED)
+OFF = f"Metadata:\n    {HOST} {{profile connection policy(PBAP=0|MAP=0)}}\n"
 
 
 def devices(*addresses: str) -> str:
@@ -29,7 +31,7 @@ class Radio(FakePhone):
         self.answers: dict[tuple[str, ...], str] = {
             ON: "1\n",
             ADDRESS: PHONE,
-            DUMP: devices(HOST),
+            DUMP: devices(HOST) + OFF,
         }
         self.fail: tuple[str, ...] = ()
 
@@ -109,7 +111,7 @@ class Bond(unittest.TestCase):
     def test_a_missing_or_one_sided_bond_is_reported_once(self):
         for host, phone in ((None, None), (HOST, None), (HOST, OTHER), (None, PHONE)):
             with self.subTest(host=host, phone=phone):
-                self.phone.answers[DUMP] = devices(host) if host else devices()
+                self.phone.answers[DUMP] = devices(host) + OFF if host else devices()
                 self.assertEqual(
                     self.findings(Ends(HOST, phone)),
                     [Finding("audioLink.bond", Reason.DIFFERS, "missing", "present")],
@@ -132,7 +134,7 @@ class Bond(unittest.TestCase):
 
     def test_a_blank_line_can_end_the_dump(self):
         self.phone.answers[DUMP] = f"Bonded devices:\n  {HOST} Audio\n\n"
-        self.assertEqual(self.findings(), [])
+        self.assertEqual(self.findings(), [UNKNOWN])
 
     def test_an_incomplete_list_does_not_prove_a_bond_is_missing(self):
         for dump in (
@@ -148,7 +150,9 @@ class Bond(unittest.TestCase):
                 )
 
     def test_other_bonds_are_counted_and_kept(self):
-        self.phone.answers[DUMP] = devices(HOST.lower(), OTHER, "02:00:00:00:00:D4")
+        self.phone.answers[DUMP] = (
+            devices(HOST.lower(), OTHER, "02:00:00:00:00:D4") + OFF
+        )
         self.phone.answers[ADDRESS] = PHONE.lower()
         self.assertEqual(
             self.findings(), [Finding("audioLink.others", Reason.OTHER_BOND, "2", "0")]
@@ -157,10 +161,21 @@ class Bond(unittest.TestCase):
 
     def test_only_the_hosts_contact_and_message_access_is_reported(self):
         for address, policy, expected in (
-            (HOST, "PBAP=100|MAP=-1", True),
-            ("XX:XX:XX:XX:00:A1", "PBAP=0|MAP=100", True),
-            (OTHER, "PBAP=100|MAP=100", False),
-            (HOST, "PBAP=-1|MAP=0|MAP_CLIENT=100|PBAP_CLIENT=100", False),
+            (HOST, "PBAP=100|MAP=-1", [Reason.ACCESS]),
+            ("XX:XX:XX:XX:00:A1", "MAP=100", [Reason.ACCESS]),
+            (HOST, "PBAP=0|MAP=0|MAP_CLIENT=100|PBAP_CLIENT=100", []),
+            ("XX:XX:XX:XX:00:A1", "PBAP=0|MAP=0", []),
+            (OTHER, "PBAP=100|MAP=100", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=-1|MAP=0", []),
+            (HOST, "PBAP=0|MAP=-1", []),
+            ("XX:XX:XX:XX:00:A1", "PBAP=-1|MAP=-1", []),
+            (HOST, "PBAP=1|MAP=-1", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=-1|MAP=unknown", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=-1|MAP=-1|MAP=-1", [Reason.COMMAND_FAILED]),
+            (HOST, "MAP=0", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=0", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=0|PBAP=-1|MAP=0", [Reason.COMMAND_FAILED]),
+            (HOST, "PBAP=0|MAP=100|MAP=0", [Reason.ACCESS]),
         ):
             with self.subTest(address=address, policy=policy):
                 self.phone.answers[DUMP] = devices(HOST) + (
@@ -168,26 +183,67 @@ class Bond(unittest.TestCase):
                     f"{{profile connection policy({policy})}}\n"
                 )
                 findings = plan(self.phone, self.desired, ENDS)["findings"]
-                self.assertEqual(
-                    [f["reason"] for f in findings], [Reason.ACCESS] if expected else []
-                )
+                self.assertEqual([f["reason"] for f in findings], expected)
                 self.assertNotIn(address, json.dumps(findings))
+
+    def test_duplicate_policy_rows_require_a_finding(self):
+        allowed = Finding("audioLink.access", Reason.ACCESS, "allowed", "off")
+        for address in (HOST, "XX:XX:XX:XX:00:A1"):
+            for policy, expected in (
+                ("MAP=-1", UNKNOWN),
+                ("MAP=-1|PBAP=-1", UNKNOWN),
+                ("MAP=100", allowed),
+            ):
+                row = f"  {address} {{profile connection policy({policy})}}\n"
+                off = f"  {HOST} {{profile connection policy(PBAP=0|MAP=0)}}\n"
+                for rows in (off + row, row + off):
+                    with self.subTest(rows=rows):
+                        self.phone.answers[DUMP] = devices(HOST) + "Metadata:\n" + rows
+                        self.assertEqual(self.findings(), [expected])
+
+    def test_ambiguous_policy_preserves_only_a_grant(self):
+        other = Finding("audioLink.others", Reason.OTHER_BOND, "1", "0")
+        allowed = Finding("audioLink.access", Reason.ACCESS, "allowed", "off")
+        dump = devices(HOST, "02:00:00:01:00:A1") + "Metadata:\n"
+        masked = "  XX:XX:XX:XX:00:A1 {profile connection policy(MAP=100)}\n"
+        for policy, expected in (
+            ("PBAP=0|MAP=0", UNKNOWN),
+            ("PBAP=-1|MAP=-1", UNKNOWN),
+            ("PBAP=100", allowed),
+        ):
+            full = f"  {HOST} {{profile connection policy({policy})}}\n"
+            for rows in (full + masked, masked + full):
+                with self.subTest(rows=rows):
+                    self.phone.answers[DUMP] = dump + rows
+                    self.assertCountEqual(self.findings(), [other, expected])
+
+    def test_unreadable_access_is_not_off(self):
+        for metadata in (
+            "",
+            f"Metadata:\n  {HOST} {{policy(PBAP=0|MAP=0)}}",
+            f"Metadata:\n  {HOST} {{profile connection policy(PBAP=0|MAP=0",
+        ):
+            with self.subTest(metadata=metadata):
+                self.phone.answers[DUMP] = devices(HOST) + metadata
+                self.assertEqual(self.findings(), [UNKNOWN])
 
     def test_a_device_name_is_not_a_profile_policy(self):
         self.phone.answers[DUMP] = devices(
             HOST + " {profile connection policy(MAP=100)}"
         )
-        self.assertEqual(self.findings(), [])
+        self.assertEqual(self.findings(), [UNKNOWN])
 
     def test_a_masked_address_that_fits_two_bonds_identifies_neither(self):
-        self.phone.answers[DUMP] = devices(HOST, "02:00:00:01:00:A1") + (
-            "Metadata:\n    XX:XX:XX:XX:00:A1 last_active_time=0 "
-            "{profile connection policy(PBAP=100)}\n"
-        )
-        self.assertCountEqual(
-            [f.reason for f in self.findings()],
-            [Reason.OTHER_BOND, Reason.COMMAND_FAILED],
-        )
+        for policy in ("PBAP=100", "PBAP=0|MAP=0"):
+            with self.subTest(policy=policy):
+                self.phone.answers[DUMP] = devices(HOST, "02:00:00:01:00:A1") + (
+                    "Metadata:\n    XX:XX:XX:XX:00:A1 last_active_time=0 "
+                    f"{{profile connection policy({policy})}}\n"
+                )
+                self.assertCountEqual(
+                    self.findings(),
+                    [Finding("audioLink.others", Reason.OTHER_BOND, "1", "0"), UNKNOWN],
+                )
 
 
 if __name__ == "__main__":

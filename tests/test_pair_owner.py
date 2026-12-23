@@ -8,7 +8,7 @@ from unittest import mock
 from fakeadb import FakeAdb
 from fakecompanion import WAIT
 from fakeserver import FakeServer
-from test_bond import ADDRESS, DUMP, ENDS, HOST, OTHER, PHONE, Radio, devices
+from test_bond import ADDRESS, DUMP, ENDS, HOST, OFF, OTHER, PHONE, Radio, devices
 from test_call_audio import LINKED, Linked
 from test_calls import companion
 from test_pairing import (
@@ -114,7 +114,7 @@ class PairOwner(Linked):
                 if not self.host_bonds:
                     return
                 if self.phone_bonds:
-                    self.radio.answers[DUMP] = devices(HOST)
+                    self.radio.answers[DUMP] = devices(HOST) + OFF
                 self.linked.told(tell(ENDS))
                 self.linked.told(tell(Moved(LinkState.DOWN)))
             case Want.UP:
@@ -155,6 +155,18 @@ class PairOwner(Linked):
         for secret in (HOST, PHONE, self.passkey):
             self.assertNotIn(secret.encode(), written)
             self.assertNotIn(secret, self.stderr.getvalue())
+
+    async def test_unknown_access_keeps_the_bond_and_tests_the_link(self):
+        await self.listed_calls()
+        self.linked.told(tell(ENDS))
+        self.linked.told(tell(Moved(LinkState.DOWN)))
+        self.radio.answers[DUMP] = devices(HOST)
+        self.assertEqual(
+            await self.reconcile(), [Finding("audioLink.access", Reason.COMMAND_FAILED)]
+        )
+        self.assertEqual(self.messages, [Want.DOWN, Want.UP, Want.DOWN])
+        self.assertNotIn(SETTINGS, self.radio.reads)
+        self.assertEqual(self.radio.reads.count(DUMP), 1)
 
     async def test_the_helper_alone_does_not_prove_the_bond(self):
         await self.listed_calls()

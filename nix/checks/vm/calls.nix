@@ -57,6 +57,7 @@ let
           text = ''
             if [[ "$*" == "-s emulator-5554 shell dumpsys bluetooth_manager" ]]; then
               printf 'Bonded devices:\n  ${controller} Audio\n\n'
+              printf 'Metadata:\n  ${controller} {profile connection policy(PBAP=0|MAP=0)}\n'
             else
               exec ${android-tools}/bin/adb "$@"
             fi
