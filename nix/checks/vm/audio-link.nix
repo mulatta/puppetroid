@@ -171,6 +171,14 @@ let
         return round(until(f"{state} after {since}", found, timeout)[0], 2)
 
 
+    def refusals():
+        return int(host.execute("journalctl -u puppetroid-audio -o cat | grep -c 'a connection was refused'")[1])
+
+
+    def power(on):
+        host.succeed(f"busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b {on}")
+
+
     def bonds():
         return len(host.succeed("bluetoothctl devices Bonded").split("Device")) - 1
 
@@ -405,15 +413,15 @@ let
         reaches("down")
         until("the radio is off", lambda: not powered())
         until("nobody connected", lambda: not phone("state")["connected"])
-        host.fail("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")
-        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true")
+        before = refusals()
+        power("true")
         since = now()
         host.succeed(f"ask /run/phone/ask.sock '[\"connect\", \"{address}\"]'", timeout=60)
-        until("a refusal", lambda: host.execute("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")[0] == 0)
+        until("a refusal", lambda: refusals() > before)
         time.sleep(1)
         assert link()["state"] == "down"
         assert "hfphf" not in host.succeed("busctl tree org.bluealsa --list 2>&1 || true")
-        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b false")
+        power("false")
 
     with subtest("a call that is answered as soon as the link is idle has its audio"):
         for codec in ("MSBC", "CVSD"):
@@ -592,7 +600,7 @@ let
 
     with subtest("a helper turns the radio off before it waits for the owner"):
         host.succeed("systemctl stop puppetroid-audio")
-        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true")
+        power("true")
         host.succeed("systemctl start --no-block puppetroid-audio")
         until("the radio is off", lambda: not powered(), 5)
         nobody_dials()
