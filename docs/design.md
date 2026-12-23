@@ -815,7 +815,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications` and for `lockOnUnplug`, the companion is not on the phone and this run does not install it |
 | `OTHER_BOND` | A phone with an audio link has bonds with other devices. The current value counts them |
 | `ACCESS` | The phone's profile policy allows the host to read contacts or messages |
-| `NO_LINK` | The owner has no controller report from the audio helper |
+| `NO_LINK` | The audio helper has not reported a controller or the last link test failed |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -2371,6 +2371,10 @@ current helper's report each time it checks the bond. It needs the host in the
 phone's list and the phone's own address in the report. A missing bond gives
 `DIFFERS`. A list or an address that the owner cannot read gives
 `COMMAND_FAILED`. A run makes no pairing yet.
+
+After it returns the write turn, a run [tests a link that is due](audio-link.md#testing-the-link)
+when the companion has listed no calls. A call interrupts the test. The run
+reports `NO_LINK` after a failed test until a later test passes.
 
 The owner and the helper have one more frame, which no adapter sends or gets:
 `tell`, byte 6, with a JSON object of at most 1024 bytes. The helper tells the

@@ -38,6 +38,7 @@ RETRY = 5
 END_AGAIN = 5
 CALL_GRACE = 30
 LINK_WAIT = 10
+TEST_INTERVAL = 24 * 60 * 60
 LIMIT = 500
 CONNECTED = ("active", "held")
 OUTCOMES = ("executed", "failed")
@@ -423,6 +424,9 @@ class Companion:
         self.audio_link: AudioLink | None = None
         self.listed: Up | None = None
         self.pending: Reservation | None = None
+        self.testing: asyncio.Future[None] | None = None
+        self.test_due = 0.0
+        self.test_failed = False
         self.unlisted: asyncio.TimerHandle | None = None
         self.tasks: set[asyncio.Task[Any]] = set()
         self.keys: dict[str, dict[str, str]] = {}
@@ -669,10 +673,51 @@ class Companion:
             self.line.take(self._turn())
         self.refresh_link()
 
+    async def test_link(self) -> bool:
+        if (
+            self.testing is None
+            and self.audio_link is not None
+            and self.audio_link.bonded()
+            and self.listed is not None
+            and not self.calls
+            and monotonic() >= self.test_due
+        ):
+            loop = asyncio.get_running_loop()
+            self.testing = loop.create_future()
+            timer = loop.call_later(LINK_WAIT, self._test_timeout, self.testing)
+            self.testing.add_done_callback(lambda _: timer.cancel())
+            self.refresh_link()
+        if self.testing is not None:
+            await asyncio.shield(self.testing)
+        return not self.test_failed
+
+    def _test_timeout(self, test: asyncio.Future[None]) -> None:
+        if self.testing is test:
+            self._tested(False)
+            self.refresh_link()
+
+    def _tested(self, result: bool | None) -> None:
+        if self.testing is None:
+            return
+        if result is not None:
+            self.test_failed = not result
+            if result:
+                self.test_due = monotonic() + TEST_INTERVAL
+        self.testing.set_result(None)
+        self.testing = None
+
     def refresh_link(self) -> None:
         link = self.audio_link
         if link is None:
             return
+        bonded = link.bonded()
+        if not bonded:
+            self.test_due = 0
+        if self.testing is not None:
+            if self.calls or self.listed is None:
+                self._tested(None)
+            elif not bonded or link.idle:
+                self._tested(bonded)
         pending = self.pending
         if pending is not None:
             refused = self._refusal(pending.id)
@@ -686,10 +731,14 @@ class Companion:
             link.want(Want.DOWN, "unknown calls")
         elif any(call.taken and not call.ours for call in calls):
             link.want(Want.DOWN, "person")
-        elif not link.bonded():
+        elif not bonded:
             link.want(Want.DOWN, "no bond")
         elif self.pending or any(call.holder is not None for call in calls):
             link.want(Want.UP, "answer")
+            if self.pending is None and link.idle and not self.test_failed:
+                self.test_due = monotonic() + TEST_INTERVAL
+        elif self.testing is not None:
+            link.want(Want.UP, "test")
         else:
             link.want(Want.DOWN, "call over")
 
@@ -770,6 +819,9 @@ class Companion:
             return
         if self.line is not None:
             self.line.close()
+        self._tested(None)
+        self.test_due = 0
+        self.test_failed = False
         if self.audio_link is not None:
             self.audio_link.want(Want.DOWN, "config changed")
         if self.pending is not None:
@@ -968,12 +1020,14 @@ class Companion:
                     return pending.refused
                 self.pending = None
             except TimeoutError:
+                self.test_due = 0
                 return NO_AUDIO_LINK
             finally:
                 if self.pending is pending:
                     self.pending = None
                     self.refresh_link()
         call.holder = adapter
+        self.refresh_link()
         reply = _ask(link, {"type": "answer", "call": id}, "result", REPLY_TIMEOUT)
         call.answering = self._spawn(self._answer_call(link, id, call, reply))
         return await asyncio.shield(call.answering)

@@ -256,6 +256,7 @@ class Owner:
         self.audio_links: dict[str, helper.AudioLink] = {}
         self.connected: set[str] = set()
         self.ran: dict[str, Ran] = {}
+        self.latest_run: dict[str, int] = {}
         self.health: dict[str, list[Finding]] = {}
         self.changed = asyncio.Event()
         self.config_hash = ""
@@ -460,20 +461,21 @@ class Owner:
                 party.timeout, self.end_lease, party, TIMED_OUT
             )
         elif isinstance(party, Single):
-            self._hold(name, party.run())
+            self._spawn(self._hold(name, party.run()))
         elif party is not None:
-            self._hold(name, self._reconcile(name))
+            self._spawn(self._reconcile(name))
 
-    def _hold(self, name: str, work: Coroutine[Any, Any, None]) -> None:
-        def ended(task: asyncio.Task[None]) -> None:
-            self.tasks.discard(task)
-            if not task.cancelled():
-                self.turns[name].finish()
-                self._advance(name)
-
+    def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.create_task(work)
         self.tasks.add(task)
-        task.add_done_callback(ended)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _hold[T](self, name: str, work: Coroutine[Any, Any, T]) -> T:
+        try:
+            return await work
+        finally:
+            self.turns[name].finish()
+            self._advance(name)
 
     async def open_lease(self, lease: Lease, wait: int | None) -> None:
         self.turns[lease.device].ask(lease)
@@ -501,7 +503,7 @@ class Owner:
             ended = self.audit.record(
                 LeaseRecord(label(lease.holder), name, "ended", why=why)
             )
-            self._hold(name, self._drain(lease, ended))
+            self._spawn(self._hold(name, self._drain(lease, ended)))
 
     async def op[T](
         self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool = False
@@ -733,7 +735,7 @@ class Owner:
 
     def _cool(self, name: str) -> None:
         if not self.stopping and self.turns[name].cool():
-            self._hold(name, self._stop_warm(name, "idle"))
+            self._spawn(self._hold(name, self._stop_warm(name, "idle")))
 
     async def _stop_warm(self, name: str, why: Literal["idle", "stopping"]) -> None:
         stopped = self.audit.record(ServerRecord(name, "stopped", why))
@@ -828,8 +830,7 @@ class Owner:
         asked = self.asked.pop(name, [])
         answer: Asked | None = None
         try:
-            if name in self.devices:
-                answer = await self._recorded_run(name)
+            answer = await self._recorded_run(name)
         finally:
             for future in asked:
                 if future.done():
@@ -843,13 +844,25 @@ class Owner:
         started = time.monotonic()
         findings: list[Finding] | None = None
         start = self.audit.record(RunRecord(name, "start"))
+        self.latest_run[name] = start
+        connection = self.turns[name].connection
         SCOPE.set(Scope(self.audit, start))
         try:
             with contextlib.suppress(Stopping):
-                ran = await self._run_once(name)
+                ran = await self._hold(name, self._run_once(name))
                 if ran is not None:
-                    findings = ran[1]
-                    self._record(name, *ran)
+                    config_hash, findings = ran
+                    if name in self.audio_links:
+                        passed = await self.companions[name].test_link()
+                        fault = Finding("audioLink", Reason.NO_LINK)
+                        if not passed and fault not in findings:
+                            findings = [*findings, fault]
+                    if (
+                        self.latest_run[name] == start
+                        and self.turns[name].connection == connection
+                        and self.config_hash == config_hash
+                    ):
+                        self._record(name, config_hash, findings)
         finally:
             ms = round((time.monotonic() - started) * 1000)
             count = None if findings is None else len(findings)
@@ -863,6 +876,8 @@ class Owner:
         self._write_status(name)
 
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
+        if name not in self.devices:
+            return None
         config_hash = self.config_hash
         connection = self.turns[name].connection
         try:
