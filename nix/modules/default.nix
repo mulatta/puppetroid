@@ -275,9 +275,12 @@ let
         description = ''
           Carry the audio of the phone's calls between the phone and this
           host over Bluetooth. An adapter that answered a call then gets its
-          audio, and the owner ends the call when the audio link drops. The
-          module runs BlueZ, BlueALSA and a helper, each as a user of its own,
-          and lets nobody else but root call BlueZ. It needs {option}`calls`,
+          audio, and the owner ends the call when the audio link drops. If the
+          bond is missing, the owner opens Bluetooth settings on the unlocked
+          phone and pairs it with this host. Pairing replaces any old bond on
+          the host. The module runs BlueZ, BlueALSA and a helper, each as a
+          user of its own, and lets nobody else but root call BlueZ.
+          It needs {option}`calls`,
           one device of a host may set it, and an adapter's `requires` cannot
           set it. With `false` the calls carry no audio.
         '';
