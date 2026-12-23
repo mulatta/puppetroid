@@ -191,23 +191,29 @@ let
 
   relay = operated.systemd.services."puppetroid-invented-cli@".serviceConfig;
 
-  texting =
-    country:
-    machine {
-      adapters.sms = {
-        device = "phone1";
-        package = invented;
-        claims = [ "sms" ];
-        chat = {
-          enable = true;
-          clients.first = {
-            tokenHash = hash "0";
-            send = true;
+  textingWith =
+    settings:
+    machine (
+      lib.mkMerge [
+        {
+          adapters.sms = {
+            device = "phone1";
+            package = invented;
+            claims = [ "sms" ];
+            chat = {
+              enable = true;
+              clients.first = {
+                tokenHash = hash "0";
+                send = true;
+              };
+            };
           };
-        };
-        sms = { inherit country; };
-      };
-    };
+        }
+        settings
+      ]
+    );
+
+  texting = country: textingWith { adapters.sms.sms = { inherit country; }; };
 
   texts = machine {
     adapters.texts = {
@@ -731,6 +737,45 @@ assert lib.assertMsg (
   !(builtins.tryEval (texting "82")
     .systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL).success
 ) "a country without a + passes evaluation";
+assert expect "the country of an SMS adapter that runs no service"
+  (map
+    (
+      settings:
+      let
+        config = textingWith (
+          lib.mkMerge [
+            { adapters.sms.sms.country = "+82"; }
+            settings
+          ]
+        );
+      in
+      {
+        service = config.systemd.services ? puppetroid-sms;
+        warnings = lib.filter (lib.hasPrefix "puppetroid.adapters.sms: ") config.warnings;
+      }
+    )
+    [
+      { }
+      { adapters.sms.chat.enable = lib.mkForce false; }
+      { enable = lib.mkForce false; }
+    ]
+  )
+  [
+    {
+      service = true;
+      warnings = [ ];
+    }
+    {
+      service = false;
+      warnings = [
+        "puppetroid.adapters.sms: sms.country has no effect without chat.enable."
+      ];
+    }
+    {
+      service = false;
+      warnings = [ ];
+    }
+  ];
 assert expect "a chat adapter's client that does not say whether it may send"
   (builtins.tryEval
     (chat { clients.second.tokenHash = hash "1"; })

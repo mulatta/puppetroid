@@ -7,21 +7,28 @@ in
 {
   options.puppetroid.adapters = mkOption {
     type = types.attrsOf (
-      types.submodule {
-        options.sms.country = mkOption {
-          type = types.nullOr (types.strMatching "\\+[1-9][0-9]{0,3}");
-          default = null;
-          example = "+82";
-          description = ''
-            The calling code of the country whose numbers the phone's SMS store
-            holds in the national form, with a single leading `0`. The SMS
-            adapter puts it in place of that `0`, so both forms of a number are
-            one chat. With `null`, they are two chats. Only the adapter of
-            `nixosModules.sms` reads it. A change gives the later messages of
-            such a number another chat ID.
-          '';
-        };
-      }
+      types.submodule (
+        { config, ... }:
+        {
+          options.sms.country = mkOption {
+            type = types.nullOr (types.strMatching "\\+[1-9][0-9]{0,3}");
+            default = null;
+            example = "+82";
+            description = ''
+              The calling code of the country whose numbers the phone's SMS store
+              holds in the national form, with a single leading `0`. The SMS
+              adapter puts it in place of that `0`, so both forms of a number are
+              one chat. With `null`, they are two chats. Only the adapter of
+              `nixosModules.sms` reads it. A change gives the later messages of
+              such a number another chat ID.
+            '';
+          };
+
+          config.warnings = lib.optional (
+            config.sms.country != null && !config.chat.enable
+          ) "sms.country has no effect without chat.enable.";
+        }
+      )
     );
   };
 
