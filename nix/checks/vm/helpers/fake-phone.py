@@ -57,6 +57,7 @@ class Screen(PairingDelegate):
     def __init__(self) -> None:
         super().__init__(PairingDelegate.DISPLAY_OUTPUT_AND_YES_NO_INPUT)
         self.shown: str | None = None
+        self.blind = False
         self.tapped: asyncio.Future[bool] | None = None
 
     async def compare_numbers(self, number: int, digits: int) -> bool:
@@ -204,12 +205,32 @@ class Phone:
         except BaseBumbleError:
             self.note("not let in")
 
+    async def sneak(self, host: str) -> None:
+        await self.show_pairing(False)
+        connection = await self.reach(host)
+        await asyncio.sleep(1)
+        found = await hfp.find_hf_sdp_record(connection)
+        assert found is not None
+        await self.show_pairing(True)
+        self.screen.blind = True
+        try:
+            multiplexer = await rfcomm.Client(connection).start()
+            self.on_channel(await multiplexer.open_dlc(found[0]))
+        finally:
+            self.screen.blind = False
+
+    async def show_pairing(self, on: bool) -> None:
+        await self.device.send_sync_command(
+            hci.HCI_Write_Simple_Pairing_Mode_Command(simple_pairing_mode=int(on))
+        )
+
     async def screen_shows(self) -> str | None:
         return self.screen.shown
 
     async def tap(self, yes: bool) -> None:
         assert self.screen.tapped is not None
-        self.screen.tapped.set_result(yes)
+        if not self.screen.tapped.done():
+            self.screen.tapped.set_result(yes)
 
     async def call(self, name: str) -> None:
         assert self.gateway is not None and self.connection is not None
@@ -282,13 +303,17 @@ async def main() -> None:
         )
         screen = Screen()
         device.pairing_config_factory = lambda _: PairingConfig(
-            sc=True, mitm=True, bonding=True, delegate=screen
+            sc=True,
+            mitm=not screen.blind,
+            bonding=True,
+            delegate=PairingDelegate() if screen.blind else screen,
         )
         phone = Phone(device, screen)
         ops = {
             "pair": phone.pair,
             "connect": phone.connect,
             "barge_in": phone.barge_in,
+            "sneak": phone.sneak,
             "screen": phone.screen_shows,
             "tap": phone.tap,
             "call": phone.call,

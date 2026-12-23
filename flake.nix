@@ -152,6 +152,11 @@
             inherit (packages.${system}) puppetroid puppetroid-adapter;
             part = "calls";
           };
+          audio-link-classic-bus = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid puppetroid-adapter;
+            part = "classic";
+          };
           audio-link-faults = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) puppetroid puppetroid-adapter;

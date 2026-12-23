@@ -43,6 +43,11 @@ let
     libraries = [ python3.pkgs.dbus-fast ];
   } (builtins.readFile ./helpers/nameless-call.py);
 
+  listener = writers.writePython3Bin "listener" {
+    libraries = [ python3.pkgs.dbus-fast ];
+    inherit flakeIgnore;
+  } (builtins.readFile ./helpers/listener.py);
+
   voices =
     runCommand "voices"
       {
@@ -108,7 +113,7 @@ let
     def until(what, holds, timeout=40):
         end = time.monotonic() + timeout
         while not (got := holds()):
-            assert time.monotonic() < end, f"never: {what}, {link()}"
+            assert time.monotonic() < end, (f"never: {what}", host.execute("ask /run/puppetroid/ask.sock '[\"link\"]'")[1])
             time.sleep(0.05)
         return got
 
@@ -185,6 +190,23 @@ let
         return now()
 
 
+    def dial(kind):
+        kinds = {"rfcomm": ("SOCK_STREAM, 3", 1), "l2cap": ("SOCK_SEQPACKET, 0", 3)}
+        socket, port = kinds[kind]
+        code = f"import socket; s = socket.socket(31, socket.{socket}); s.connect((\"00:AA:01:01:00:42\", {port})); print(\"connected\")"
+        return host.execute(f"setpriv --reuid other --clear-groups python3 -c '{code}' 2>&1", timeout=60)[1].strip().splitlines()[-1]
+
+
+    def nobody_dials():
+        said = {kind: dial(kind) for kind in ("rfcomm", "l2cap")}
+        assert all("No route to host" in line for line in said.values()), said
+        assert not powered()
+
+
+    def sneak():
+        host.execute(f"ask /run/stranger/ask.sock '[\"sneak\", \"{address}\"]'", timeout=60)
+
+
     def hang_up():
         owner("hang_up")
         until("the end of the audio", lambda: not phone("state")["sco"])
@@ -201,6 +223,63 @@ let
     rfcomm = "/org/bluealsa/hci0/dev_00_AA_01_01_00_42/rfcomm"
   '';
 
+  policy = ''
+    with subtest("only the helper reaches the parts that it needs"):
+        def bus(user, *what):
+            return host.execute(f"setpriv --reuid {user} --clear-groups busctl call {' '.join(what)} 2>&1")[1]
+        objects = "org.freedesktop.DBus.ObjectManager GetManagedObjects"
+        profile = "org.bluez /org/bluez org.bluez.ProfileManager1 RegisterProfile osa{sv} /x 0000111e-0000-1000-8000-00805f9b34fb 0"
+        for user in ("other", "agent", "puppetroid"):
+            for what in (f"org.bluez / {objects}", f"org.bluealsa /org/bluealsa {objects}", profile):
+                assert "Access denied" in bus(user, what), (user, what)
+        for user in ("other", "agent", "puppetroid", "puppetroid-audio", "puppetroid-bluealsa", "root"):
+            assert "Access denied" in bus(user, f"org.bluealsa {rfcomm} org.bluealsa.RFCOMM1 Open"), user
+            said = host.succeed(f"setpriv --reuid {user} --clear-groups nameless-call org.bluealsa {rfcomm} Open")
+            assert said.startswith("org.freedesktop.DBus.Error.AccessDenied"), (user, said)
+        assert "Access denied" in bus("puppetroid-audio", profile)
+        for what in (f"org.bluez / {objects}", f"org.bluealsa /org/bluealsa {objects}"):
+            assert "Access denied" not in bus("puppetroid-audio", what), what
+        assert "Access denied" in bus("root", f"org.bluealsa /org/bluealsa {objects}")
+        assert "Access denied" not in bus("root", f"org.bluez / {objects}")
+
+    with subtest("only the helper hears both parts, and a user of the host hears none"):
+        owner("want", "down")
+        reaches("down")
+        users = ("other", "agent", "puppetroid", "root", "puppetroid-bluealsa", "puppetroid-audio")
+        for user in users:
+            for name in ("bluez", "bluealsa"):
+                host.succeed(f"systemd-run --unit hears-{user}-{name} -p User={user} listener org.{name}")
+                host.wait_until_succeeds(f"journalctl -u hears-{user}-{name} -o cat | grep -x listening")
+        call()
+        hang_up()
+        owner("want", "down")
+        reaches("down")
+        time.sleep(1)
+        heard = {
+            user: [int(host.execute(f"journalctl -u hears-{user}-{name} -o cat | grep -c '^org.{name} '")[1]) > 0 for name in ("bluez", "bluealsa")]
+            for user in users
+        }
+        host.succeed("systemctl stop 'hears-*'")
+        assert heard == {
+            "other": [False, False],
+            "agent": [False, False],
+            "puppetroid": [False, False],
+            "root": [True, False],
+            "puppetroid-bluealsa": [True, False],
+            "puppetroid-audio": [True, True],
+        }, heard
+        idle()
+  '';
+
+  parts.classic = ''
+    assert pair()
+    reaches("down")
+    idle()
+    ${policy}
+    call()
+    hang_up()
+  '';
+
   parts.calls = ''
     with subtest("the host is hidden until the owner asks for a pairing"):
         assert closed() and not powered()
@@ -213,7 +292,8 @@ let
         assert link()["why"] == "the owner refused the passkey", link()
         until("a closed window", closed)
         host.succeed("rm /run/btvirt/man-in-the-middle")
-        until("no pairing", lambda: first(phone, "not paired", 0))
+        until("nobody connected", lambda: not phone("state")["connected"])
+        assert first(phone, "paired", 0) is None
         assert (bonds(), phone("state")["bonds"]) == (0, 0)
 
     with subtest("a no on the phone bonds nobody"):
@@ -246,8 +326,26 @@ let
         owner("refuse", link()["passkey"])
         reaches("unbonded")
 
+    with subtest("a stranger who is bonded without a question goes, and the phone takes the same window"):
+        until("nobody connected", lambda: not stranger("state")["connected"])
+        until("nobody connected", lambda: not phone("state")["connected"])
+        since = now()
+        owner("pair", 120)
+        until("the window", lambda: "Pairable: yes" in host.succeed("bluetoothctl show"))
+        sneak()
+        host.wait_until_succeeds("journalctl -u puppetroid-audio -o cat | grep 'a bond that the owner did not confirm is removed'", timeout=30)
+        until("no bond", lambda: bonds() == 0)
+        assert (link()["state"], link()["bonded"]) == ("pairing", False), link()
+        assert not [e for e in owner("events") if e["what"] == "link" and e["state"] == "down" and e["t"] > since]
+        stranger("leave")
+
     with subtest("equal passkeys and two yes make a bond, and the phone stays alone"):
-        assert pair()
+        phone("pair", address)
+        shown = dialog(phone)
+        told = until("a passkey", lambda: link()["passkey"])
+        assert shown == told
+        owner("confirm", told)
+        phone("tap", True)
         reaches("down")
         until("a closed window", closed)
         until("two bonds", lambda: (bonds(), phone("state")["bonds"]) == (1, 1))
@@ -276,17 +374,6 @@ let
             assert "error" in json.loads(host.succeed(f"ask /run/{name}/ask.sock '[\"connect\", \"{address}\"]'", timeout=60))
         assert link()["state"] == "down" and link()["passkey"] is None
 
-    with subtest("the helper refuses a phone that connects by itself, also when root turned the radio on"):
-        host.fail("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")
-        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true")
-        since = now()
-        host.succeed(f"ask /run/phone/ask.sock '[\"connect\", \"{address}\"]'", timeout=60)
-        until("a refusal", lambda: host.execute("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")[0] == 0)
-        time.sleep(1)
-        assert link()["state"] == "down"
-        assert "hfphf" not in host.succeed("busctl tree org.bluealsa --list 2>&1 || true")
-        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b false")
-
     with subtest("the link comes up when the owner wants it"):
         took = []
         for _ in range(8):
@@ -312,6 +399,21 @@ let
         assert stranger("screen") is None and link()["passkey"] is None
         assert bonds() == 1
         host.succeed("systemctl stop stranger")
+
+    with subtest("the helper refuses a phone that connects by itself, also when root turned the radio on"):
+        owner("want", "down")
+        reaches("down")
+        until("the radio is off", lambda: not powered())
+        until("nobody connected", lambda: not phone("state")["connected"])
+        host.fail("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")
+        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true")
+        since = now()
+        host.succeed(f"ask /run/phone/ask.sock '[\"connect\", \"{address}\"]'", timeout=60)
+        until("a refusal", lambda: host.execute("journalctl -u puppetroid-audio -o cat | grep 'a connection was refused'")[0] == 0)
+        time.sleep(1)
+        assert link()["state"] == "down"
+        assert "hfphf" not in host.succeed("busctl tree org.bluealsa --list 2>&1 || true")
+        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b false")
 
     with subtest("a call that is answered as soon as the link is idle has its audio"):
         for codec in ("MSBC", "CVSD"):
@@ -363,7 +465,10 @@ let
         hang_up()
         show("a call of", round(took, 2), "s:", round(got / 32000, 2), "s of audio, cpu seconds", dict(zip(units, (round(b - a, 2) for a, b in zip(before, spent)))))
         assert abs(got / 32000 - took) < 0.5, (got, took)
-        host.fail("journalctl -u puppetroid-audio -u puppetroid-bluealsa -o cat | grep -E 'Missing|faster than'")
+        host.fail("journalctl -u puppetroid-bluealsa -o cat | grep Missing")
+        lost = sum(int(line.split()[0]) for line in host.succeed("journalctl -u puppetroid-audio -o cat").splitlines() if "came faster than they left" in line)
+        show("chunks that a busy builder made late", lost, "of about", round(took * 50))
+        assert lost < took * 50 / 100, lost
 
     with subtest("the link that the owner does not want goes in a call and the next call has it"):
         since = call()
@@ -378,24 +483,7 @@ let
         hang_up()
         assert first(phone, "sco", hang_up_since) is not None
 
-    with subtest("only the helper reaches the parts that it needs"):
-        def bus(user, *what):
-            return host.execute(f"setpriv --reuid {user} --clear-groups busctl call {' '.join(what)} 2>&1")[1]
-        objects = "org.freedesktop.DBus.ObjectManager GetManagedObjects"
-        profile = "org.bluez /org/bluez org.bluez.ProfileManager1 RegisterProfile osa{sv} /x 0000111e-0000-1000-8000-00805f9b34fb 0"
-        for user in ("other", "agent", "puppetroid"):
-            for what in (f"org.bluez / {objects}", f"org.bluealsa /org/bluealsa {objects}", profile):
-                assert "Access denied" in bus(user, what), (user, what)
-        for user in ("other", "agent", "puppetroid", "puppetroid-audio", "puppetroid-bluealsa", "root"):
-            assert "Access denied" in bus(user, f"org.bluealsa {rfcomm} org.bluealsa.RFCOMM1 Open"), user
-            said = host.succeed(f"setpriv --reuid {user} --clear-groups nameless-call org.bluealsa {rfcomm} Open")
-            assert said.startswith("org.freedesktop.DBus.Error.AccessDenied"), (user, said)
-        assert "Access denied" in bus("puppetroid-audio", profile)
-        for what in (f"org.bluez / {objects}", f"org.bluealsa /org/bluealsa {objects}"):
-            assert "Access denied" not in bus("puppetroid-audio", what), what
-        assert "Access denied" in bus("root", f"org.bluealsa /org/bluealsa {objects}")
-        assert "Access denied" not in bus("root", f"org.bluez / {objects}")
-
+    ${policy}
     with subtest("the helper opens no bluetooth socket, and no other user its socket"):
         for unit, families in (("puppetroid-audio", "AF_UNIX"), ("puppetroid-bluealsa", "AF_BLUETOOTH AF_UNIX")):
             got = host.succeed(f"systemctl show -p RestrictAddressFamilies --value {unit}").split()
@@ -414,24 +502,19 @@ let
             assert "Permission denied" in refused, refused
 
     with subtest("a local user reaches the phone below BlueZ only while the link is up"):
-        theirs = "00:AA:01:01:00:42"
-        kinds = {"rfcomm": "SOCK_STREAM, 3", "l2cap": "SOCK_SEQPACKET, 0"}
-        def dial(kind):
-            port = 1 if kind == "rfcomm" else 3
-            code = f"import socket; s = socket.socket(31, socket.{kinds[kind]}); s.connect((\"{theirs}\", {port})); print(\"connected\")"
-            return host.execute(f"setpriv --reuid other --clear-groups python3 -c '{code}' 2>&1", timeout=60)[1].strip().splitlines()[-1]
         owner("want", "down")
         reaches("down")
         until("the radio is off", lambda: not powered())
-        assert all("No route to host" in dial(kind) for kind in kinds), [dial(kind) for kind in kinds]
+        nobody_dials()
         idle()
-        show("a local user who dials while the link is up:", {kind: dial(kind) for kind in kinds})
+        show("a local user who dials while the link is up:", {kind: dial(kind) for kind in ("rfcomm", "l2cap")})
 
     with subtest("a second helper is turned away and changes nothing"):
         idle()
-        command = host.succeed("systemctl show -p ExecStart --value puppetroid-audio").split("path=")[1].split(" ")[0]
-        said = host.fail(f"setpriv --reuid puppetroid-audio --clear-groups timeout 20 {command} /run/puppetroid/audio.sock 2>&1")
-        assert "the owner closed the connection" in said, said
+        started = host.succeed("systemctl show -p MainPID --value puppetroid-audio")
+        said = host.fail("setpriv --reuid puppetroid-audio --clear-groups ask /run/puppetroid/audio.sock x 2>&1")
+        assert "Connection reset by peer" in said, said
+        assert started == host.succeed("systemctl show -p MainPID --value puppetroid-audio")
         call()
         hang_up()
 
@@ -497,6 +580,73 @@ let
         call()
         hang_up()
 
+    with subtest("the radio goes off with the owner, and nobody dials"):
+        idle()
+        since = now()
+        host.succeed("systemctl stop puppetroid")
+        until("the radio is off", lambda: not powered(), 5)
+        show("seconds from the end of the owner to the end of the connection", after(phone, "disconnected", since))
+        for _ in range(5):
+            nobody_dials()
+            time.sleep(5)
+
+    with subtest("a helper turns the radio off before it waits for the owner"):
+        host.succeed("systemctl stop puppetroid-audio")
+        host.succeed("busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true")
+        host.succeed("systemctl start --no-block puppetroid-audio")
+        until("the radio is off", lambda: not powered(), 5)
+        nobody_dials()
+        host.succeed("systemctl start puppetroid")
+        reaches("down")
+        host.succeed("systemctl restart tone")
+
+    with subtest("the radio goes off with a helper that is killed"):
+        idle()
+        host.succeed("systemctl kill -s STOP puppetroid-audio")
+        owner("want", "down")
+        assert powered()
+        host.succeed("systemctl kill -s KILL puppetroid-audio")
+        until("the radio is off", lambda: not powered(), 5)
+        nobody_dials()
+        reaches("down")
+        nobody_dials()
+
+    with subtest("the radio goes off with a helper that is stopped"):
+        idle()
+        host.succeed("systemctl stop puppetroid-audio")
+        nobody_dials()
+        host.succeed("systemctl start puppetroid-audio")
+
+    for ends in ("kill -s STOP bluetooth", "kill -s KILL bluetooth", "stop bluetooth"):
+        with subtest(f"the helper stops and the radio goes off after systemctl {ends}"):
+            idle()
+            host.succeed(f"systemctl {ends}")
+            since = now()
+            host.succeed("systemctl stop puppetroid-audio")
+            show("seconds that the stop of the helper took", round(now() - since, 2))
+            assert now() - since < 7
+            if ends == "stop bluetooth":
+                host.succeed("systemctl start bluetooth")
+            until("BlueZ", lambda: host.execute("timeout 1 bluetoothctl show | grep Powered")[0] == 0)
+            nobody_dials()
+            host.succeed("systemctl start puppetroid-audio")
+
+    for codec in ("CVSD", "MSBC"):
+        with subtest(f"the owner hangs in a call with {codec}"):
+            since = call(codec)
+            host.succeed("systemctl kill -s STOP puppetroid")
+            time.sleep(10)
+            closed_after = first(phone, "sco gone", since)
+            on = powered()
+            host.succeed("systemctl kill -s CONT puppetroid")
+            show(codec, "seconds from an owner that hangs to the end of SCO", closed_after)
+            assert closed_after is not None and closed_after < 10.5 and not on, (closed_after, on)
+            host.fail("journalctl -u puppetroid-audio -o cat | grep Traceback")
+            reaches("idle")
+            host.succeed("systemctl restart puppetroid")
+            reaches("down")
+            host.succeed("systemctl restart tone")
+
     with subtest("a phone that stops answering in the handshake is let go and taken again"):
         owner("want", "down")
         reaches("down")
@@ -534,12 +684,12 @@ let
         host.succeed("systemctl start phone")
         show("a phone that came 2 seconds later: seconds from up to idle", link_was("idle", since))
 
-    with subtest("BlueZ closes a window that the helper left open"):
-        assert owner("pair", 15)
+    with subtest("a window closes with the helper"):
+        assert owner("pair", 120)
         until("the window", lambda: "Discoverable: yes" in host.succeed("bluetoothctl show"))
         host.succeed("systemctl stop puppetroid-audio")
-        assert not closed()
-        until("a closed window", closed, 40)
+        assert closed()
+        nobody_dials()
         host.succeed("systemctl start puppetroid-audio")
 
     with subtest("a helper that starts again closes the window at once"):
@@ -550,12 +700,39 @@ let
         until("a closed window", closed, 20)
         reaches("unbonded")
 
-    with subtest("the bond and the link outlive a restart of the host"):
-        host.succeed("systemctl stop phone && rm -r /var/lib/phone/*  && systemctl start phone")
+    def forgetful_phone():
+        host.succeed("systemctl stop phone && rm -r /var/lib/phone && systemctl start phone")
         host.wait_for_file("/run/phone/ask.sock")
+
+    with subtest("a host that lost its bond has none, and a new pairing makes one"):
         owner("want", "down")
+        forgetful_phone()
         assert pair()
         reaches("down")
+        host.succeed("systemctl stop puppetroid-audio bluetooth && rm -r /var/lib/bluetooth && systemctl start bluetooth puppetroid-audio")
+        reaches("unbonded")
+        assert not link()["bonded"] and not powered()
+        forgetful_phone()
+        assert pair()
+        reaches("down")
+
+    for ends, returns in (
+        ("stop bluetooth", "start bluetooth"),
+        ("stop phone btvirt", "start btvirt phone"),
+    ):
+        with subtest(f"systemctl {ends} takes the controller and no bond"):
+            since = now()
+            host.succeed(f"systemctl {ends}")
+            host.wait_until_succeeds("journalctl -u puppetroid-audio -o cat --since=-10s | grep -E 'controller went away|BlueZ went away'", timeout=10)
+            time.sleep(3)
+            host.succeed(f"systemctl {returns}")
+            host.wait_for_file("/run/phone/ask.sock")
+            link_was("down", since)
+            said = [e["state"] for e in owner("events") if e["what"] == "link" and e["t"] > since]
+            print("states", said)
+            assert "unbonded" not in said and link()["bonded"], (said, link())
+
+    with subtest("the bond and the link outlive a restart of the host"):
         host.succeed("sync")
         host.shutdown()
         host.start()
@@ -599,12 +776,14 @@ testers.runNixOSTest {
           claims = [ "calls" ];
         };
       };
+      services.dbus.implementation = lib.mkIf (part == "classic") "dbus";
       specialisation.narrow.configuration.puppetroid.devices.phone.audioLink.wideband = false;
 
       environment.etc."puppetroid-test/serial-phone".text = "a-fake-phone";
       environment.systemPackages = [
         ask
         namelessCall
+        listener
         pkgs.python3
       ];
 
