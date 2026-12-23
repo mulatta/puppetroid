@@ -730,8 +730,6 @@ class Companion:
             link.want(Want.DOWN, "no bond")
         elif self.pending or any(call.holder is not None for call in calls):
             link.want(Want.UP, "answer")
-            if self.pending is None and link.idle and not self.test_failed:
-                self.test_due = monotonic() + TEST_INTERVAL
         elif self.testing is not None:
             link.want(Want.UP, "test")
         else:
@@ -869,6 +867,13 @@ class Companion:
 
     def _ended(self, id: str, call: Call, why: str, ms: int | None) -> None:
         self.calls.pop(id, None)
+        if (
+            call.holder is not None
+            and self.audio_link is not None
+            and self.audio_link.wanted is Want.UP
+            and not self.test_failed
+        ):
+            self.test_due = monotonic() + TEST_INTERVAL
         if self.line is not None:
             self.line.finished(call.audio)
         if not call.app:

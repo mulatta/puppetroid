@@ -648,11 +648,15 @@ class Socket(Linked):
             await self.settle(phone, "answer")
             await answering
             phone.call("c7", "active")
+            connected.tell(Moved(LinkState.CARRYING))
+            await self.reported(Moved(LinkState.CARRYING))
+        with mock.patch.object(companion_module, "monotonic", return_value=200):
             phone.call("c7", "ended", cause="remote")
             self.assertEqual(await connected.told(), Want.DOWN)
-        with mock.patch.object(companion_module, "monotonic", return_value=100 + 86399):
-            self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
-        with mock.patch.object(companion_module, "monotonic", return_value=100 + 86400):
+        with mock.patch.object(companion_module, "monotonic", return_value=200 + 86399):
+            async with asyncio.timeout(WAIT):
+                self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
+        with mock.patch.object(companion_module, "monotonic", return_value=200 + 86400):
             run = asyncio.create_task(self.owner.reconcile_now("phone"))
             self.assertEqual(await connected.told(), Want.UP)
             connected.tell(Moved(LinkState.IDLE))
