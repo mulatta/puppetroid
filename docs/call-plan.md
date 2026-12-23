@@ -586,7 +586,10 @@ U4 to U6 give the link to the owner.
       audio link and its audio. A host gets U4 only together with U5. The
       companion reports a call that a person dials, one that is on hold, and the
       calls of apps, and it answers and ends none of an app. It takes a call off
-      hold when the listed call of a person is gone for 2 seconds. Unit tests
+      hold when the listed call of a person is gone for 2 seconds and the audio mode
+      did not change. Its lines about calls pass the files that wait in the queue of
+      the link. The list of a new link says which call is on hold and whether a
+      person's call explains it. Unit tests
       check each, `spec/call.qnt` gains the wait, and the VM check `calls` shows
       that a dialed call and the call of a test app are reported before they are
       active. A `stop` during a person's call ends no call any more. The tests of

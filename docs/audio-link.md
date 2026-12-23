@@ -158,6 +158,9 @@ app. So the companion does it with `Call.unhold()`, once these hold for 2 second
 
 - The call that put it on hold was in Telecom's list and is gone.
 - No other call is there, and no voice of an app plays.
+- The audio mode did not change. It does when the call of an app that hides begins
+  to ring, and `Call.unhold()` ended such a call that a person took within the 2
+  seconds. This rule was not tried.
 
 The call was active 2.1 seconds after the app's call was over, and SCO opened 2.0
 seconds after the owner wanted the link again. After the call of an app that hides
@@ -179,7 +182,7 @@ gets no event for any of them, and `busy` for a `call.answer` beside one.
 | Report | When | What the owner does |
 | --- | --- | --- |
 | `dialing` | From the moment Android hands over a call that a person dials | The call is a person's |
-| `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run |
+| `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run. The list that a new link begins with says the same of each call on hold |
 | `app`, a mark on a call | An app has a call, such as a messenger | While it rings, the link of a held call stays up. After that the call is a person's. The owner never answers or ends it, and the companion refuses to |
 
 The companion learns of an app's call in three ways, and uses all three all the
@@ -236,6 +239,7 @@ the host, and the holder of a call beside it:
 | When | How long | Why |
 | --- | --- | --- |
 | He picks up a second call, or dials beside a held one | Up to about 0.5 seconds | The companion reported a change within 0.2 seconds in the check `calls`, and SCO closed 0.05 to 0.28 seconds after the owner let go |
+| The same, while the companion sends files of messages | Today the time that the queued files take. A program in place of the phone sent 24 MiB at 2 MiB a second, and the holder heard the call for 12.2 seconds | The link has one queue. U4 lets a line about a call pass the files that wait, so that only the `piece` under way is before it |
 | He picks up while an answer waits for the link | The same, when the link came up first | The link is up for the call that he takes |
 | He dials during a test | The same. He misses the start of the ringing tone | SCO opened 0.3 to 1.1 seconds after the dial |
 | USB falls silent without an error | 6 seconds more | The companion's link counts as down only then |
@@ -561,6 +565,7 @@ operator should close it**, with two settings:
 | --- | --- | --- |
 | `sshd.service`, or `sshd@.service` where each connection starts one, which was not tried | A login over SSH and all that it starts. systemd moves the login to a scope of its own, and the filter stays | A service of the user, which `systemd-run --user` also starts. The user's manager is no child of the login |
 | `user@.service` | The user's manager and each of his services | The login |
+| `nix-daemon.service` | The builds that a user starts. With the rows above closed, a user still dialed from a derivation with a fixed output. The setting on this unit was not tried | |
 | `getty@.service`, cron, a CI runner, and each other service of that kind | Itself and what it starts, a login at the console among it. Read, not tried | |
 
 With the first two units and the sysctl, neither a login over SSH nor a user
