@@ -178,6 +178,16 @@ class Wanted(Helper):
         await self.wait()
         self.assertEqual(self.last(), Moved(IDLE))
 
+    async def test_a_phone_that_comes_back_has_to_answer_again(self):
+        radio = await self.start(wanted=Want.UP)
+        self.assertEqual(self.last(), Moved(IDLE))
+        radio.deaf, radio.silent = True, True
+        radio.leave()
+        await self.wait()
+        radio.pcms()
+        await self.wait(5)
+        self.assertEqual(self.last().state, HANDSHAKE)
+
     async def test_another_device_that_connects_changes_nothing(self):
         radio = await self.start(wanted=Want.UP, reachable=False)
         for side in Side:
@@ -357,7 +367,7 @@ class Calls(Helper):
         await self.carrying()
         for n in range(50):
             self.link.play(Audio(bytes([n]) * CHUNK))
-        self.assertEqual(self.left(), b"".join(bytes([n]) * CHUNK for n in range(4)))
+        self.assertEqual(self.left(), b"".join(bytes([n]) * CHUNK for n in range(5)))
         self.link.play(Audio(b"\x07" * CHUNK))
         self.assertEqual(self.left(), b"\x07" * CHUNK)
 
@@ -378,6 +388,38 @@ class Calls(Helper):
             self.link.play(Audio(bytes(CHUNK)))
             await self.wait(0.02)
         self.assertIn("takes no samples", await self.broke())
+
+    @unittest.skipUnless(
+        sys.platform == "linux", "only Linux counts what waits at the writing end"
+    )
+    async def test_at_most_the_newest_100_ms_wait_after_a_stall(self):
+        await self.carrying()
+        said = os.urandom(8192)
+        self.link.play(Audio(said))
+        self.link.play(Audio(said))
+        self.assertEqual(self.left(), said[-5 * CHUNK :])
+
+    async def test_samples_that_come_in_halves_leave_whole(self):
+        radio = await self.carrying()
+        said = os.urandom(CHUNK * 2)
+        for part in (said[: CHUNK + 1], said[CHUNK + 1 :]):
+            os.write(radio.far[Side.HEARD].samples, part)
+            await self.wait()
+        self.assertEqual(self.frames()[1:], [Audio(said[:CHUNK]), Audio(said[CHUNK:])])
+
+    async def test_the_pipes_of_a_call_close_with_it(self):
+        radio = await self.carrying()
+        far = radio.far.copy()
+        for side in Side:
+            os.set_blocking(far[side].samples, False)
+            far[side].control.setblocking(False)
+        radio.pcms(running=False)
+        await self.wait()
+        self.assertEqual(os.read(far[Side.SPOKEN].samples, 1), b"")
+        with self.assertRaises(BrokenPipeError):
+            os.write(far[Side.HEARD].samples, b"\0\0")
+        for side in Side:
+            self.assertEqual(far[side].control.recv(1), b"")
 
     async def test_nothing_of_a_call_reaches_the_next_one(self):
         radio = await self.carrying()

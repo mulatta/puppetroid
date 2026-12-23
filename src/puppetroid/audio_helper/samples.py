@@ -11,7 +11,7 @@ from ..adapter.frames import SAMPLE, Audio, Frame
 from .errors import Broken, Refused
 
 GATHER_MS = 20
-QUEUE_MS = 60
+QUEUE_MS = 100
 STALLED = 3
 READ = 4096
 
@@ -68,7 +68,8 @@ class Pump:
             del self.gathered[:whole]
 
     def speak(self, samples: bytes) -> None:
-        if _queued(self.sink) > self.queue:
+        samples = samples[-self.queue :]
+        if _queued(self.sink) + len(samples) > self.queue:
             self._drop()
             return
         self.stuck = None
