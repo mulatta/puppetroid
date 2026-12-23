@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="puppetroid.testapp"
-    android:versionCode="7"
-    android:versionName="0.7.0">
+    android:versionCode="8"
+    android:versionName="0.8.0">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <application android:label="puppetroid test app" android:allowBackup="false">
     <receiver android:name=".Post" android:exported="true" />
     <receiver android:name=".Intrude" android:exported="true" />
@@ -59,5 +61,14 @@
         <data android:scheme="puppetroid-side" />
       </intent-filter>
     </activity>
+    <activity android:name=".Voip" android:exported="true" android:launchMode="singleInstance" />
+    <service
+        android:name=".VoipService"
+        android:exported="true"
+        android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+      <intent-filter>
+        <action android:name="android.telecom.ConnectionService" />
+      </intent-filter>
+    </service>
   </application>
 </manifest>
