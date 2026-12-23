@@ -32,7 +32,14 @@ SENDER = "5550100"
 LONG_TEXT = "가나다라마바사아자차" * 20
 EVERYTHING = {"sms": 0, "mms": 0}
 CALLER = "5550111"
+DIALED = "5550333"
+OWN = {"dialed": False, "app": False}
+APPS = {"number": None, "dialed": False, "app": True}
 SETTLED = 2
+CALL = 5
+ENDCALL = 6
+SECOND = "5550122"
+SECOND_ACCOUNT = f"{TEST_APP}/{TEST_APP}.VoipService second 0"
 DIALER = "android.app.role.DIALER"
 SMS_APP = "android.app.role.SMS"
 GRACE = CONTRACT["call_grace"]
@@ -301,6 +308,147 @@ def pick_up(peer: "Peer", id: str, call: str) -> None:
     active = peer.until(call_line("active"))
     assert (active["call"], active["number"]) == (call, CALLER), active
     assert call_state() == OFF_HOOK, call_state()
+
+
+def hang_up(peer: "Peer", id: str, call: str) -> None:
+    result = peer.run(id, type="end", call=call)
+    assert result == {"type": "result", "id": id, "outcome": "executed"}, result
+    peer.until(call_line("ended"))
+    wait_for_call_state(IDLE)
+    # Android plays a tone after a call and keeps its audio mode until the tone is over.
+    time.sleep(SETTLED + 1)
+
+
+def voip(do: str, *extras: str) -> None:
+    shell(f"am start -n {TEST_APP}/.Voip --es do {do} {' '.join(extras)}")
+
+
+def told(peer: "Peer", state: str, **fields: Any) -> dict:
+    line = peer.until(lambda m: m["type"] == "call")
+    assert line["state"] == state and fields.items() <= line.items(), (state, line)
+    return line
+
+
+def calls_told(messages: list[dict]) -> list[tuple[str, str]]:
+    return [(m["call"], m["state"]) for m in messages if m["type"] == "call"]
+
+
+def telecom_calls() -> list[str]:
+    calls = shell("dumpsys telecom | grep -oE 'TC@[0-9]+, state=[A-Z_]+' || true")
+    return sorted(line.split("state=")[1] for line in set(calls.splitlines()))
+
+
+def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
+    print("a call that a person dials is told before it is active")
+    call = ring(peer)
+    pick_up(peer, "b1", call)
+    shell(f"am start -a android.intent.action.CALL -d tel:{DIALED}")
+    dialing = told(peer, "dialing", number=DIALED, dialed=True, app=False)
+    held = told(peer, "held", call=call, explained=True)
+    assert {k: held[k] for k in OWN} == OWN, held
+    told(peer, "active", call=dialing["call"], dialed=True)
+
+    print("a new link lists a call on hold and says that a call explains it")
+    peer, _ = host.connect()
+    listed = peer.until(lambda m: m["type"] == "calls")["calls"]
+    described = {"number": CALLER, "state": "held", "explained": True, "answered": True}
+    assert listed == [
+        {"call": call} | OWN | described,
+        {"call": dialing["call"], "state": "active", "number": DIALED, "app": False}
+        | {"dialed": True, "answered": False},
+    ], listed
+
+    print("Android takes the answered call off hold after a dialed one")
+    shell(f"input keyevent {ENDCALL}")
+    told(peer, "ended", call=dialing["call"], dialed=True)
+    told(peer, "held", call=call, explained=False)
+    told(peer, "active", call=call)
+
+    print("a second phone call rings as no app's call, and a person picks it up")
+    voip("register")
+    time.sleep(1)
+    shell(f"telecom set-phone-account-enabled {SECOND_ACCOUNT}")
+    voip("ring_second")
+    second = told(peer, "ringing", number=SECOND, **OWN)["call"]
+    assert calls_told(peer.drain(3)) == []
+    shell(f"input keyevent {CALL}")
+    told(peer, "active", call=second)
+    told(peer, "held", call=call, explained=True)
+    voip("end")
+    told(peer, "ended", call=second)
+    told(peer, "held", call=call, explained=False)
+    hang_up(peer, "b9", call)
+
+    print("the call of an app is told, and no answer and no end reaches it")
+    call = ring(peer)
+    pick_up(peer, "b10", call)
+    voip("ring")
+    theirs = told(peer, "ringing", **APPS)["call"]
+    result = peer.run("b2", type="answer", call=theirs)
+    assert (result["outcome"], result["reason"]) == ("failed", "call of an app"), result
+    voip("answer")
+    told(peer, "active", call=theirs, **APPS)
+    told(peer, "held", call=call, explained=True)
+    unlisted = told(peer, "active", **APPS)["call"]
+    result = peer.run("b3", type="end", call=theirs)
+    assert (result["outcome"], result["reason"]) == ("failed", "call of an app"), result
+    assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+
+    print("a voice that plays explains a hold, and an audio mode does not")
+    voip("play")
+    time.sleep(1)
+    voip("end")
+    told(peer, "ended", call=theirs)
+    time.sleep(SETTLED + 2)
+    assert calls_told(peer.drain(1)) == []
+    voip("stop")
+    told(peer, "held", call=call, explained=False)
+    hang_up(peer, "b4", call)
+    told(peer, "ended", call=unlisted, **APPS)
+
+    print("no call explains a hold beside an app that hides its call")
+    call = ring(peer)
+    pick_up(peer, "b5", call)
+    voip("ring_hidden")
+    assert calls_told(peer.drain(1)) == []
+    voip("answer")
+    told(peer, "held", call=call, explained=False)
+    unlisted = told(peer, "active", **APPS)["call"]
+    voip("end")
+    assert calls_told(peer.drain(2 * SETTLED + 1)) == []
+    assert telecom_calls() == ["ON_HOLD"], telecom_calls()
+    hang_up(peer, "b6", call)
+    peer.drain(1)
+
+    print(
+        "a call of an app that uses no Telecom is told while the answered one goes on"
+    )
+    call = ring(peer)
+    pick_up(peer, "b7", call)
+    voip("talk")
+    unlisted = told(peer, "active", **APPS)["call"]
+    assert calls_told(peer.drain(1)) == []
+    voip("hush")
+    told(peer, "ended", call=unlisted, **APPS)
+
+    print("the tone of Android after a call is no call of an app")
+    adb("emu", "gsm", "cancel", CALLER)
+    told(peer, "ended", call=call)
+    assert calls_told(peer.drain(2 * SETTLED)) == []
+
+    print("a voice that goes on 2 s after a call is one")
+    call = ring(peer)
+    pick_up(peer, "b8", call)
+    voip("play", "--ei after 1000")
+    adb("emu", "gsm", "cancel", CALLER)
+    told(peer, "ended", call=call)
+    over = time.monotonic()
+    unlisted = told(peer, "active", **APPS)["call"]
+    took = time.monotonic() - over
+    assert SETTLED - 0.1 <= took <= SETTLED + 1, took
+    voip("stop")
+    told(peer, "ended", call=unlisted)
+    return peer
 
 
 def a_call_beside_files(peer: "Peer") -> None:
@@ -1014,7 +1162,8 @@ def main() -> None:
     print("a new link lists the call that rings")
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
-    described = {"call": call, "state": "ringing", "number": CALLER, "answered": False}
+    described = {"call": call, "state": "ringing", "number": CALLER} | OWN
+    described["answered"] = False
     assert listed == [described], listed
 
     print("an answer makes the call active, and a second answer fails")
@@ -1058,7 +1207,9 @@ def main() -> None:
     assert (ended["call"], ended["cause"]) == (call, "remote"), ended
     assert isinstance(ended["ms"], int), ended
     time.sleep(SETTLED + 1)
+    peer.drain(1)
 
+    peer = calls_beside_an_answered_one(host, peer)
     a_call_beside_files(peer)
 
     print("a link that returns within the grace time keeps an answered call")
@@ -1068,7 +1219,8 @@ def main() -> None:
     time.sleep(GRACE / 2)
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
-    described = {"call": call, "state": "active", "number": CALLER, "answered": True}
+    described = {"call": call, "state": "active", "number": CALLER} | OWN
+    described["answered"] = True
     assert listed == [described], listed
     time.sleep(GRACE)
     assert call_state() == OFF_HOOK, call_state()

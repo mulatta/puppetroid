@@ -32,16 +32,30 @@ reads. A longer line closes the link.
 `call_grace` is a number of seconds. The companion ends a call that an
 adapter answered once its link to the owner has been down that long.
 
-`answered` in an entry of `calls` came with versionCode 14 of the companion, and
-the link version stayed 9. An owner from before reads over it, and an owner of
-today takes an entry without it for one of an older companion.
+A `call` line and an entry of `calls` describe a call with the same fields:
 
-`decline` in an `end` came with versionCode 14 too, and the link version stayed
-9. It is there, and true, when the owner wants to decline a call that rings and
-that no adapter answered. The companion then refuses the `end` of any other call
-with the reason `not ringing`. A companion from before reads over it and ends the
-call in any state. An owner from before leaves it out, and the companion of today
-then does the same.
+- `state` is `ringing`, `dialing`, `active` or `held`, and `ended` on a `call`
+  line only. The companion sends a line each time it changes.
+- `dialed` is true for a call that a person dials on the phone, and `app` for the
+  call of an app, such as a messenger. The owner tells an adapter of neither. An
+  app's call has a `number` only when the app gives Android a `tel` address.
+- `explained` is there when the call is on hold. It is false when no call of a
+  person explains the hold any more. The companion sends the `held` line again each
+  time it changes.
+- `answered` is there in an entry of `calls`. It is true when the companion took an
+  `answer` for the call.
+
+`dialing`, `held`, `dialed`, `app` and `explained` came with link version 10 and
+versionCode 15 of the companion. An owner of version 9 closes the link at a state
+that it does not know, so the version rose. An owner and a companion of different
+versions get no link. The owner of version 10 installs its companion at the next
+reconcile run. One of version 9 beside this companion stays without a link until it
+is new again, because Android refuses a lower versionCode.
+
+`decline` in an `end` is there, and true, when the owner wants to decline a call
+that rings and that no adapter answered. The companion then refuses the `end` of any
+other call with the reason `not ringing`. It refuses the `answer` and the `end` of an
+app's call with `call of an app`.
 
 The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
 `answer` or an `end` in their order, and ahead of every other line that waits. So

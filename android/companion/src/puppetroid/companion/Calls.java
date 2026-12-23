@@ -1,5 +1,6 @@
 package puppetroid.companion;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,6 +11,7 @@ import android.telecom.InCallService;
 import android.telecom.VideoProfile;
 import android.util.Log;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -21,7 +23,9 @@ public final class Calls extends InCallService {
     static final long GRACE_MS = 30000;
     private static final int KEPT = 16;
     private static final String RINGING = "ringing";
+    private static final String DIALING = "dialing";
     private static final String ACTIVE = "active";
+    private static final String HELD = "held";
     private static final String ENDED = "ended";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<String, Entry> LIVE = new LinkedHashMap<>();
@@ -29,23 +33,36 @@ public final class Calls extends InCallService {
     private static final Runnable EXPIRE = Calls::expire;
 
     private static final class Entry {
+        final String id = UUID.randomUUID().toString();
         final Call call;
         String state;
         String cause;
         boolean answered;
+        boolean explained;
         long activeAt;
 
         Entry(Call call) {
             this.call = call;
         }
 
-        JSONObject described(String id) throws JSONException {
-            Uri handle = call.getDetails().getHandle();
+        boolean isApps() {
+            return call == null || call.getDetails().hasProperty(Call.Details.PROPERTY_SELF_MANAGED);
+        }
+
+        boolean isDialed() {
+            return call != null && call.getDetails().getCallDirection() == Call.Details.DIRECTION_OUTGOING;
+        }
+
+        JSONObject described() throws JSONException {
+            Uri handle = call == null ? null : call.getDetails().getHandle();
             boolean number = handle != null && "tel".equals(handle.getScheme());
-            return new JSONObject()
+            JSONObject described = new JSONObject()
                     .put("call", id)
                     .put("state", state)
-                    .put("number", number ? handle.getSchemeSpecificPart() : JSONObject.NULL);
+                    .put("number", number ? handle.getSchemeSpecificPart() : JSONObject.NULL)
+                    .put("dialed", isDialed())
+                    .put("app", isApps());
+            return HELD.equals(state) ? described.put("explained", explained) : described;
         }
     }
 
@@ -59,7 +76,7 @@ public final class Calls extends InCallService {
     @Override
     public void onCallAdded(Call call) {
         synchronized (Store.INSTANCE) {
-            LIVE.put(UUID.randomUUID().toString(), new Entry(call));
+            add(new Entry(call));
         }
         call.registerCallback(changes);
         changed(call, call.getState());
@@ -75,8 +92,15 @@ public final class Calls extends InCallService {
         switch (state) {
             case Call.STATE_RINGING:
                 return RINGING;
+            case Call.STATE_CONNECTING:
+            case Call.STATE_SELECT_PHONE_ACCOUNT:
+            case Call.STATE_DIALING:
+            case Call.STATE_PULLING_CALL:
+                return DIALING;
             case Call.STATE_ACTIVE:
                 return ACTIVE;
+            case Call.STATE_HOLDING:
+                return HELD;
             case Call.STATE_DISCONNECTED:
                 return ENDED;
             default:
@@ -84,74 +108,141 @@ public final class Calls extends InCallService {
         }
     }
 
+    private static Entry add(Entry entry) {
+        LIVE.put(entry.id, entry);
+        return entry;
+    }
+
     private static void changed(Call call, int state) {
         String now = named(state);
         synchronized (Store.INSTANCE) {
-            String id = null;
-            for (Map.Entry<String, Entry> held : LIVE.entrySet()) {
-                if (held.getValue().call == call) {
-                    id = held.getKey();
+            Entry changed = null;
+            for (Entry entry : LIVE.values()) {
+                if (entry.call == call) {
+                    changed = entry;
                 }
             }
-            if (id == null || now == null) {
+            if (changed == null || now == null || now.equals(changed.state)) {
                 return;
             }
-            Entry entry = LIVE.get(id);
-            if (now.equals(entry.state)) {
-                return;
+            become(changed, now);
+            if (now.equals(ENDED) && !changed.isApps()) {
+                Apps.phoneCallEnded();
             }
-            boolean told = entry.state != null;
-            entry.state = now;
-            try {
-                JSONObject line = entry.described(id).put("type", "call");
-                if (now.equals(ACTIVE)) {
-                    entry.activeAt = SystemClock.elapsedRealtime();
+            look();
+        }
+    }
+
+    private static void become(Entry entry, String now) {
+        boolean told = entry.state != null;
+        entry.state = now;
+        if (now.equals(ACTIVE) && entry.activeAt == 0) {
+            entry.activeAt = SystemClock.elapsedRealtime();
+        }
+        if (now.equals(HELD)) {
+            entry.explained = isExplained(entry);
+        }
+        if (!now.equals(ENDED)) {
+            tell(entry);
+            return;
+        }
+        LIVE.remove(entry.id);
+        if (told) {
+            tellEnd(entry);
+        }
+    }
+
+    private static void tell(Entry entry) {
+        try {
+            Store.INSTANCE.tellAhead(entry.described().put("type", "call"));
+        } catch (JSONException e) {
+            Log.w(Link.TAG, "cannot encode a call: " + e);
+        }
+    }
+
+    private static void tellEnd(Entry entry) {
+        try {
+            JSONObject line = entry.described()
+                    .put("type", "call")
+                    .put("cause", entry.cause != null ? entry.cause : cause(entry.call))
+                    .put(
+                            "ms",
+                            entry.activeAt == 0
+                                    ? JSONObject.NULL
+                                    : SystemClock.elapsedRealtime() - entry.activeAt);
+            if (!Store.INSTANCE.tellAhead(line) && !entry.isApps()) {
+                UNSENT.addLast(line);
+                if (UNSENT.size() > KEPT) {
+                    UNSENT.removeFirst();
                 }
-                if (now.equals(ENDED)) {
-                    LIVE.remove(id);
-                    if (!told) {
-                        return;
-                    }
-                    line.put("cause", entry.cause != null ? entry.cause : cause(call))
-                            .put(
-                                    "ms",
-                                    entry.activeAt == 0
-                                            ? JSONObject.NULL
-                                            : SystemClock.elapsedRealtime() - entry.activeAt);
-                    if (!Store.INSTANCE.tellAhead(line)) {
-                        UNSENT.addLast(line);
-                        if (UNSENT.size() > KEPT) {
-                            UNSENT.removeFirst();
-                        }
-                    }
-                    return;
+            }
+        } catch (JSONException e) {
+            Log.w(Link.TAG, "cannot encode a call: " + e);
+        }
+    }
+
+    static void look() {
+        synchronized (Store.INSTANCE) {
+            boolean talks = Apps.voicePlays() | Apps.modeIsOfAnApp();
+            Entry unlisted = null;
+            for (Entry entry : LIVE.values()) {
+                if (entry.call == null) {
+                    unlisted = entry;
                 }
-                Store.INSTANCE.tellAhead(line);
-            } catch (JSONException e) {
-                Log.w(Link.TAG, "cannot encode a call: " + e);
+            }
+            if (talks && unlisted == null) {
+                become(add(new Entry(null)), ACTIVE);
+            } else if (!talks && unlisted != null) {
+                become(unlisted, ENDED);
+            }
+            for (Entry entry : LIVE.values()) {
+                if (HELD.equals(entry.state)) {
+                    boolean explained = isExplained(entry);
+                    if (explained != entry.explained) {
+                        entry.explained = explained;
+                        tell(entry);
+                    }
+                }
             }
         }
     }
 
+    private static boolean isBeside(Entry entry, String... states) {
+        for (Entry other : LIVE.values()) {
+            if (other != entry && other.call != null && Arrays.asList(states).contains(other.state)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isExplained(Entry held) {
+        return Apps.voice() || isBeside(held, DIALING, ACTIVE, HELD);
+    }
+
     private static String cause(Call call) {
+        if (call == null) {
+            return "other";
+        }
         DisconnectCause cause = call.getDetails().getDisconnectCause();
         int code = cause == null ? DisconnectCause.UNKNOWN : cause.getCode();
         Log.i(Link.TAG, "a call ended with disconnect cause " + code);
         return code == DisconnectCause.REMOTE || code == DisconnectCause.MISSED ? "remote" : "other";
     }
 
-    static void linked(Link link) throws JSONException {
+    static void linked(Link link, Context context) throws JSONException {
         synchronized (Store.INSTANCE) {
             MAIN.removeCallbacks(EXPIRE);
+            Apps.watch(context);
+            look();
             for (JSONObject line : UNSENT) {
                 link.sendAhead(line);
             }
             UNSENT.clear();
             JSONArray calls = new JSONArray();
-            for (Map.Entry<String, Entry> held : LIVE.entrySet()) {
-                Entry entry = held.getValue();
+            for (Entry entry : LIVE.values()) {
                 if (entry.state != null) {
-                    calls.put(entry.described(held.getKey()).put("answered", entry.answered));
+                    calls.put(entry.described().put("answered", entry.answered));
                 }
             }
             link.sendAhead(new JSONObject().put("type", "calls").put("calls", calls));
@@ -193,6 +284,9 @@ public final class Calls extends InCallService {
             if (entry == null) {
                 return result.put("outcome", "failed").put("reason", "unknown call");
             }
+            if (entry.isApps()) {
+                return result.put("outcome", "failed").put("reason", "call of an app");
+            }
             if (!RINGING.equals(entry.state)) {
                 return result.put("outcome", "failed").put("reason", "not ringing");
             }
@@ -208,6 +302,9 @@ public final class Calls extends InCallService {
             Entry entry = LIVE.get(name);
             if (entry == null) {
                 return result.put("outcome", "failed").put("reason", "unknown call");
+            }
+            if (entry.isApps()) {
+                return result.put("outcome", "failed").put("reason", "call of an app");
             }
             boolean rings = RINGING.equals(entry.state);
             if (decline && (!rings || entry.answered)) {

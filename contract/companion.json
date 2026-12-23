@@ -42,7 +42,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 9,
+      "version": 10,
       "dropped": 0
     },
     {
@@ -210,17 +210,69 @@
           "call": "c1",
           "state": "ringing",
           "number": "5550100",
+          "dialed": false,
+          "app": false,
           "answered": false
+        },
+        {
+          "call": "c2",
+          "state": "held",
+          "number": "5550101",
+          "dialed": false,
+          "app": false,
+          "explained": false,
+          "answered": true
         }
       ]
     },
-    { "type": "call", "call": "c1", "state": "ringing", "number": "5550100" },
-    { "type": "call", "call": "c1", "state": "active", "number": "5550100" },
+    {
+      "type": "call",
+      "call": "c1",
+      "state": "ringing",
+      "number": "5550100",
+      "dialed": false,
+      "app": false
+    },
+    {
+      "type": "call",
+      "call": "c1",
+      "state": "active",
+      "number": "5550100",
+      "dialed": false,
+      "app": false
+    },
+    {
+      "type": "call",
+      "call": "c3",
+      "state": "dialing",
+      "number": "5550102",
+      "dialed": true,
+      "app": false
+    },
+    {
+      "type": "call",
+      "call": "c1",
+      "state": "held",
+      "number": "5550100",
+      "dialed": false,
+      "app": false,
+      "explained": true
+    },
+    {
+      "type": "call",
+      "call": "c4",
+      "state": "active",
+      "number": null,
+      "dialed": false,
+      "app": true
+    },
     {
       "type": "call",
       "call": "c1",
       "state": "ended",
       "number": "5550100",
+      "dialed": false,
+      "app": false,
       "cause": "remote",
       "ms": 1500
     },

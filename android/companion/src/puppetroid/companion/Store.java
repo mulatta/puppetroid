@@ -92,14 +92,14 @@ final class Store {
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
-                .put("version", 9)
+                .put("version", 10)
                 .put("dropped", dropped));
         sendKeys(opened);
         for (Held entry : held) {
             send(opened, entry);
         }
+        Calls.linked(opened, context);
         opened.up();
-        Calls.linked(opened);
         Sms.linked(context);
         return true;
     }

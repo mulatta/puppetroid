@@ -9,7 +9,7 @@ from typing import Any
 from unittest import mock
 
 from credentials import credentials
-from fakecompanion import Adapter, FakeCompanion, Phone, Users
+from fakecompanion import Adapter, FakeCompanion, Phone, Users, described
 from fakeserver import FakeServer
 from recorded import Recorded
 
@@ -204,22 +204,21 @@ class Subscribe(OwnerSocket):
 
     async def test_a_line_the_owner_cannot_read_closes_the_link(self):
         for line in (
-            {"call": "c7", "state": "held", "number": None},
-            {"call": "c7", "state": "ringing", "number": 5550100},
-            {"call": 7, "state": "ringing", "number": None},
-            {"call": "c7", "state": "ended", "number": None, "cause": "bored"},
-            {
-                "call": "c7",
-                "state": "ended",
-                "number": None,
-                "cause": "remote",
-                "ms": "1",
-            },
+            described("c7", "waiting"),
+            described("c7", "held"),
+            described("c7", "held", explained="no"),
+            described("c7", "ringing") | {"number": 5550100},
+            described("c7", "ringing") | {"call": 7},
+            described("c7", "ringing", app=None),
+            described("c7", "ringing", dialed=1),
+            described("c7", "ended", cause="bored"),
+            described("c7", "ended", cause="remote", ms="1"),
         ):
             with self.subTest(line=line):
                 phone = await self.up()
                 phone.send(type="call", **line)
                 self.assertTrue(await phone.closed())
+        self.assertEqual((await self.subscribed()).pending(), 0)
 
 
 class Answer(OwnerSocket):
@@ -407,15 +406,6 @@ class End(OwnerSocket):
         self.assertEqual(await ending, failed("not_holder"))
         await self.quiet(phone)
 
-    async def test_an_end_takes_a_call_whose_companion_does_not_say_who_answered(self):
-        agent = await self.subscribed()
-        phone = await self.up()
-        phone.send(
-            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
-        )
-        await agent.event()
-        self.assertEqual(await self.end(agent, phone, "c7"), EXECUTED)
-
     async def test_a_repeated_end_ends_nothing(self):
         agent = await self.adapter()
         phone = await self.up()
@@ -451,15 +441,102 @@ class End(OwnerSocket):
                 self.assertFalse((await agent.request(op, call=""))["ok"])
 
 
+HIDDEN = (
+    ("dialing", {"dialed": True}),
+    ("active", {"dialed": True}),
+    ("held", {"dialed": True, "explained": True}),
+    ("ringing", {"app": True}),
+    ("active", {"app": True}),
+    ("dialing", {"app": True, "dialed": True}),
+)
+
+
+class Hidden(OwnerSocket):
+    async def test_an_adapter_gets_no_event_of_a_dialed_call_or_one_of_an_app(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        phone.calls(described("c1", "active", NUMBER, dialed=True))
+        for state, marks in HIDDEN:
+            phone.call("c2", state, NUMBER, **marks)
+            phone.call("c2", "ended", NUMBER, cause="other", ms=None, **marks)
+        phone.call("c3", "ended", NUMBER, cause="other", ms=9, dialed=True)
+        phone.call("c4", "active", app=True)
+        phone.call("c7", "ringing", NUMBER)
+        ringing = {"event": "ringing", "call": "c7", "number": NUMBER}
+        self.assertEqual(await agent.event(), ringing)
+        late = await self.adapter()
+        await late.call("call.subscribe")
+        self.assertEqual(await late.event(), ringing)
+
+    async def test_no_op_reaches_a_dialed_call_or_one_of_an_app(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        for state, marks in HIDDEN:
+            with self.subTest(state=state, marks=marks):
+                phone.call("c2", state, NUMBER, **marks)
+                phone.call("c7", "ringing", NUMBER)
+                await agent.event()
+                for op in ("call.answer", "call.end"):
+                    self.assertEqual(
+                        await agent.call(op, call="c2"), failed("unknown_call")
+                    )
+                phone.call("c2", "ended", NUMBER, cause="other", ms=None, **marks)
+                phone.call("c7", "ended", NUMBER, cause="other", ms=None)
+                await agent.event()
+        await self.quiet(phone)
+
+    async def test_an_answer_beside_a_call_of_a_person_is_busy(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        for state, marks in HIDDEN:
+            with self.subTest(state=state, marks=marks):
+                phone.call("c2", state, NUMBER, **marks)
+                phone.call("c7", "ringing", NUMBER)
+                await agent.event()
+                answering = asyncio.create_task(agent.call("call.answer", call="c7"))
+                if state == "ringing":
+                    request = await self.asked(phone, "answer", "c7")
+                    phone.send(type="result", id=request["id"], outcome="failed")
+                    self.assertEqual((await answering)["reason"], "rejected")
+                else:
+                    self.assertEqual(await answering, failed("busy"))
+                    await self.quiet(phone)
+                phone.call("c2", "ended", NUMBER, cause="other", ms=None, **marks)
+                phone.call("c7", "ended", NUMBER, cause="other", ms=None)
+                await agent.event()
+
+    async def test_a_hold_is_no_event(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        await self.answered(agent, phone, "c7")
+        phone.call("c7", "held", NUMBER, explained=True)
+        phone.call("c7", "held", NUMBER, explained=False)
+        phone.call("c7", "active", NUMBER)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        events = [event["event"] for event in await self.events(agent, 3)]
+        self.assertEqual(events, ["ringing", "active", "ended"])
+        self.assertEqual([r["event"] for r in self.calls()][1:], ["answered", "ended"])
+
+    async def test_an_end_reaches_a_call_on_hold(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        await self.answered(agent, phone, "c7")
+        phone.call("c7", "held", NUMBER, explained=True)
+        await self.quiet(phone)
+        ending = asyncio.create_task(agent.call("call.end", call="c7"))
+        request = await self.asked(phone, "end", "c7")
+        self.assertNotIn("decline", request)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
+
+
 class Link(OwnerSocket):
     async def test_a_new_link_keeps_the_call_that_it_lists(self):
         agent = await self.subscribed()
         phone = await self.up()
         await self.answered(agent, phone, "c7")
         phone = await self.again(phone)
-        phone.send(
-            type="calls", calls=[{"call": "c7", "state": "active", "number": NUMBER}]
-        )
+        phone.calls(described("c7", "active", NUMBER, answered=True))
         phone.call("c7", "ended", NUMBER, cause="host", ms=20)
         events = [event["event"] for event in await self.events(agent, 3)]
         self.assertEqual(events, ["ringing", "active", "ended"])
@@ -470,7 +547,7 @@ class Link(OwnerSocket):
         phone = await self.up()
         await self.answered(agent, phone, "c7")
         phone = await self.again(phone)
-        phone.send(type="calls", calls=[])
+        phone.calls()
         events = await self.events(agent, 3)
         self.assertEqual(events[2], {"event": "ended", "call": "c7", "why": "other"})
         await self.answered(agent, phone, "c8")
@@ -481,7 +558,7 @@ class Link(OwnerSocket):
         await self.answered(agent, phone, "c7")
         phone = await self.again(phone)
         phone.call("c7", "ended", NUMBER, cause="link", ms=31000)
-        phone.send(type="calls", calls=[])
+        phone.calls()
         events = await self.events(agent, 3)
         self.assertEqual(events[2], {"event": "ended", "call": "c7", "why": "link"})
         await self.answered(agent, phone, "c8")
@@ -492,15 +569,15 @@ class Link(OwnerSocket):
         agent = await self.subscribed()
         phone = await self.up()
         phone = await self.again(phone)
-        phone.send(
-            type="calls", calls=[{"call": "c7", "state": "ringing", "number": NUMBER}]
-        )
+        phone.calls(described("c7", "ringing", NUMBER))
         self.assertEqual(
             await agent.event(), {"event": "ringing", "call": "c7", "number": NUMBER}
         )
 
     async def test_a_list_the_owner_cannot_read_closes_the_link(self):
-        for calls in ("c7", ["c7"], [{"call": "c7", "state": "ended", "number": None}]):
+        ringing = described("c7", "ringing")
+        ended = described("c7", "ended", answered=False)
+        for calls in ("c7", ["c7"], [ended], [ringing], [ringing | {"answered": 1}]):
             with self.subTest(calls=calls):
                 phone = await self.up()
                 phone.send(type="calls", calls=calls)
@@ -562,6 +639,20 @@ class Record(OwnerSocket):
             [call | {"event": "ringing"}, call | {"event": "ended", "why": "remote"}],
         )
 
+    async def test_a_call_that_a_person_dials_is_recorded_and_one_of_an_app_is_not(
+        self,
+    ):
+        phone = await self.up()
+        for marks in ({"dialed": True}, {"app": True}, {"app": True, "dialed": True}):
+            for state in ("dialing", "active"):
+                phone.call("c2", state, NUMBER, **marks)
+            phone.call("c2", "ended", NUMBER, cause="other", ms=700, **marks)
+        await self.quiet(phone)
+        self.assertEqual(
+            [(r["event"], r.get("peer"), r.get("ms")) for r in self.calls()],
+            [("dialed", None, None), ("answered", None, None), ("ended", None, 700)],
+        )
+
     async def test_an_answer_that_failed_leaves_no_holder(self):
         agent = await self.subscribed()
         phone = await self.up()
@@ -584,10 +675,8 @@ class Record(OwnerSocket):
         await ending
         phone.call("c7", "ended", NUMBER, cause="host", ms=1500)
         phone = await self.again(phone)
-        phone.send(
-            type="calls", calls=[{"call": "c8", "state": "ringing", "number": NUMBER}]
-        )
-        phone.send(type="call", call="c8", state="ringing", number=[NUMBER])
+        phone.calls(described("c8", "ringing", NUMBER))
+        phone.send(type="call", **described("c8", "ringing") | {"number": [NUMBER]})
         self.assertTrue(await phone.closed())
         events = await self.events(agent, 4)
         self.assertEqual(events[0]["number"], NUMBER)

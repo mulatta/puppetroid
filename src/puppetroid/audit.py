@@ -117,11 +117,14 @@ class LinkRecord:
     why: str | None = None
 
 
+type CallEvent = Literal["ringing", "dialed", "answered", "ended"]
+
+
 @dataclass(frozen=True)
 class CallRecord:
     kind: ClassVar[str] = "call"
     device: str
-    event: Literal["ringing", "answered", "ended"]
+    event: CallEvent
     call: str
     number: str | None = None
     peer: str | None = None

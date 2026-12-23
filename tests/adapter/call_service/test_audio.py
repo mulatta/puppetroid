@@ -284,7 +284,7 @@ class Unseen(Service):
         self.assertEqual(await self.closing(ws), (4003, "audio_lost"))
         phone = await self.up()
         phone.call("c7", "ended", NUMBER, cause="link", ms=900)
-        phone.send(type="calls", calls=[])
+        phone.calls()
         self.assertEqual((await events.until("ended"))["why"], "link")
 
 

@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from .adb import Adb, connect
 from .audio import CallAudio, Cause, Line, State, Talk
-from .audit import Audit, CallRecord, LinkRecord
+from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
 from .peer import AdapterUser, label
@@ -22,7 +22,7 @@ from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 
 NAME = "puppetroid-"
-VERSION = 9
+VERSION = 10
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -34,6 +34,7 @@ RETRY = 5
 END_AGAIN = 5
 CALL_GRACE = 30
 LIMIT = 500
+CONNECTED = ("active", "held")
 OUTCOMES = ("executed", "failed")
 SEND_OUTCOMES = (*OUTCOMES, "unknown")
 REMOVAL_REASONS = ("app", "user", "other")
@@ -72,8 +73,15 @@ type Opener = Callable[[str, str, Start], Awaitable[socket.socket]]
 type Message = dict[str, Any]
 type Outcome = dict[str, str]
 type Where = Literal["owner", "phone"]
-type CallState = Literal["ringing", "active"]
+type CallState = Literal["ringing", "dialing", "active", "held"]
 type Ender = Literal["adapter"] | Cause
+
+EVENTS: Mapping[CallState, CallEvent] = {
+    "ringing": "ringing",
+    "dialing": "dialed",
+    "active": "answered",
+    "held": "answered",
+}
 
 
 class LinkError(Exception):
@@ -157,41 +165,54 @@ class Ending:
 @dataclass
 class Call:
     number: str | None
+    dialed: bool = False
+    app: bool = False
     state: CallState | None = None
+    explained: bool = False
     holder: str | None = None
     answering: asyncio.Task[Outcome] | None = None
-    answered: bool | None = False
+    answered: bool = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
 
     @property
-    def taken(self) -> bool:
-        return self.state == "active" or self.holder is not None
+    def shown(self) -> bool:
+        return not self.dialed and not self.app
 
     @property
-    def unanswered(self) -> bool:
-        return self.holder is None and self.answered is False
+    def connected(self) -> bool:
+        return self.state in CONNECTED
+
+    @property
+    def ours(self) -> bool:
+        return self.holder is not None or self.answered
+
+    @property
+    def taken(self) -> bool:
+        return self.ours or self.state not in (None, "ringing")
 
 
-def _described(call: Message) -> tuple[str, str | None]:
+def _described(call: Message) -> tuple[str, Call]:
     id, number = call.get("call"), call.get("number")
     if not isinstance(id, str) or not isinstance(number, str | None):
         raise LinkError("the ID or the number of a call is no string")
-    return id, number
+    return id, Call(number, _flag(call, "dialed"), _flag(call, "app"))
 
 
-def _call_state(call: Message) -> CallState:
+def _call_state(call: Message) -> tuple[CallState, bool]:
     state = call.get("state")
-    if state == "ringing" or state == "active":
-        return state
+    if state == "held":
+        return state, _flag(call, "explained")
+    if state == "ringing" or state == "dialing" or state == "active":
+        return state, False
     raise LinkError(f"a call has the unknown state {state!r}")
 
 
-def _answered(call: Message) -> bool | None:
-    answered = call.get("answered")
-    if not isinstance(answered, bool | None):
-        raise LinkError("whether the owner answered a call is no boolean")
-    return answered
+def _flag(call: Message, name: str) -> bool:
+    flag = call.get(name)
+    if not isinstance(flag, bool):
+        raise LinkError(f"{name} of a call is no boolean")
+    return flag
 
 
 def image_type(data: bytes) -> str | None:
@@ -550,33 +571,33 @@ class Companion:
                     for queue in self.watchers.get(adapter, ()):
                         queue.put_nowait(event)
             case "call":
-                id, number = _described(message)
+                id, described = _described(message)
                 if message.get("state") != "ended":
-                    self._seen(id, _call_state(message), number)
+                    state = _call_state(message)
+                    self._seen(id, self.calls.setdefault(id, described), *state)
                     return
                 cause, ms = message.get("cause"), message.get("ms")
                 if cause not in WHYS or not isinstance(ms, int | None):
                     raise LinkError("call: the cause or the time of an end is unknown")
                 why = WHYS[cause]
-                call = self.calls.get(id)
-                if cause == "host" and call is not None and call.ending is not None:
+                call = self.calls.get(id, described)
+                if cause == "host" and call.ending is not None:
                     why = call.ending.by
-                self._ended(id, number, why, ms)
+                self._ended(id, call, why, ms)
             case "calls":
                 listed = [
-                    (*_described(call), _call_state(call), _answered(call))
+                    (*_described(call), _call_state(call), _flag(call, "answered"))
                     for call in _field(message, "calls", list)
                     if isinstance(call, dict)
                 ]
                 if len(listed) != len(message["calls"]):
                     raise LinkError("calls: a call is not an object")
                 for id in self.calls.keys() - {id for id, *_ in listed}:
-                    self._ended(id, self.calls[id].number, "other", None)
-                for id, number, state, answered in listed:
-                    call = self.calls.setdefault(id, Call(number, answered=None))
+                    self._ended(id, self.calls[id], "other", None)
+                for id, described, state, answered in listed:
+                    call = self.calls.setdefault(id, described)
                     self._count(call, answered)
-                    self._seen(id, state, number)
-                    self._begin_audio(id, call)
+                    self._seen(id, call, *state)
                     lost = call.audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
@@ -597,30 +618,37 @@ class Companion:
             for queue in self.followers.get(adapter, ()):
                 queue.put_nowait(event)
 
-    def _seen(self, id: str, state: CallState, number: str | None) -> None:
-        call = self.calls.setdefault(id, Call(number))
-        if call.state in (state, "active"):
+    def _seen(self, id: str, call: Call, state: CallState, explained: bool) -> None:
+        before, was_connected = call.state, call.connected
+        if was_connected and state not in CONNECTED:
             return
-        call.state = state
-        holder = None if call.holder is None else label(AdapterUser(call.holder))
-        if state == "ringing":
-            self._record(
-                CallRecord(self.name, "ringing", id, self._hashed(call.number))
-            )
-        else:
-            self._record(
-                CallRecord(self.name, "answered", id, self._hashed(call.number), holder)
-            )
-        self._tell(_told(id, call))
+        call.state, call.explained = state, explained
         self._share_line()
         self._begin_audio(id, call)
+        if call.app or was_connected or state == before:
+            return
+        self._record(
+            CallRecord(
+                self.name,
+                EVENTS[state],
+                id,
+                self._hashed(call.number),
+                self._peer(call),
+            )
+        )
+        if call.shown:
+            self._tell(_told(id, call))
+
+    @staticmethod
+    def _peer(call: Call) -> str | None:
+        return None if call.holder is None else label(AdapterUser(call.holder))
 
     def _share_line(self) -> None:
         if self.line is not None:
             self.line.pause(
                 self.unlisted is not None
                 or any(
-                    call.state == "active" and call.holder is None and not call.answered
+                    call.state == "held" if call.ours else call.taken
                     for call in self.calls.values()
                 )
             )
@@ -645,21 +673,16 @@ class Companion:
     def _begin_audio(self, id: str, call: Call) -> None:
         if (
             self.line is not None
-            and call.state == "active"
+            and call.connected
             and call.answered
             and call.audio.state is State.WAITING
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
 
-    def _count(self, call: Call, answered: bool | None) -> None:
-        in_flight = call.answering is not None and not call.answering.done()
-        if answered is None:
-            if call.holder is None:
-                return
-            answered = not in_flight
+    def _count(self, call: Call, answered: bool) -> None:
         if answered:
             call.answered = True
-        elif not in_flight:
+        elif call.answering is None or call.answering.done():
             self._disown(call)
 
     def _disown(self, call: Call) -> None:
@@ -712,7 +735,7 @@ class Companion:
     ) -> Talk | Outcome:
         if self.line is None:
             return NO_AUDIO_LINK
-        call = self.calls.get(id)
+        call = self._shown_call(id)
         if call is None:
             return UNKNOWN_CALL
         if call.holder != adapter:
@@ -725,26 +748,27 @@ class Companion:
             case talk:
                 return talk
 
-    def _ended(self, id: str, number: str | None, why: str, ms: int | None) -> None:
-        call = self.calls.pop(id, None) or Call(number)
+    def _ended(self, id: str, call: Call, why: str, ms: int | None) -> None:
+        self.calls.pop(id, None)
         if self.line is not None:
             self.line.finished(call.audio)
         self._share_line()
-        holder = None if call.holder is None else label(AdapterUser(call.holder))
-        self._record(
-            CallRecord(
-                self.name,
-                "ended",
-                id,
-                self._hashed(call.number),
-                holder,
-                why,
-                ms,
-                audio_in=call.audio.carried,
-                audio_out=call.audio.carried,
+        if not call.app:
+            self._record(
+                CallRecord(
+                    self.name,
+                    "ended",
+                    id,
+                    self._hashed(call.number),
+                    self._peer(call),
+                    why,
+                    ms,
+                    audio_in=call.audio.carried,
+                    audio_out=call.audio.carried,
+                )
             )
-        )
-        self._tell({"event": "ended", "call": id, "why": why})
+        if call.shown:
+            self._tell({"event": "ended", "call": id, "why": why})
 
     def _answer(self, up: Up, message: Message) -> None:
         future = up.replies.get(_field(message, "id", str))
@@ -835,8 +859,12 @@ class Companion:
         link = self._shown(session, key)
         return None if isinstance(link, Up) else link
 
+    def _shown_call(self, id: str) -> Call | None:
+        call = self.calls.get(id)
+        return call if call is not None and call.shown else None
+
     async def answer_call(self, adapter: str, id: str) -> Outcome:
-        link, call = self.link, self.calls.get(id)
+        link, call = self.link, self._shown_call(id)
         if not isinstance(link, Up):
             return NOT_CONNECTED
         if call is None:
@@ -860,22 +888,22 @@ class Companion:
         return outcome
 
     async def end_for_adapter(self, id: str, held: bool = False) -> Outcome:
-        call = self.calls.get(id)
+        call = self._shown_call(id)
         if call is not None and call.answering is not None:
             await asyncio.wait({call.answering})
-        if call is not None and call.unanswered and (held or call.state == "active"):
+        if call is not None and not call.ours and (held or call.connected):
             return NOT_HOLDER
         if call is not None and call.holder is not None and not call.answered:
             return NOT_CONNECTED
         return await self.end_call(id)
 
     async def end_call(self, id: str, by: Ender = "adapter") -> Outcome:
-        link, call = self.link, self.calls.get(id)
+        link, call = self.link, self._shown_call(id)
         if not isinstance(link, Up):
             return NOT_CONNECTED
         if call is None:
             return UNKNOWN_CALL
-        declines = call.state != "active" and call.holder is None and not call.answered
+        declines = not call.connected and not call.ours
         if call.ending is None or not call.ending.stands(link, declines):
             asking = self._spawn(_end(link, id, declines, call.ending))
             call.ending = Ending(link, by, declines, asking)
@@ -884,7 +912,7 @@ class Companion:
     def follow(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
         for id, call in self.calls.items():
-            if call.state is not None:
+            if call.shown:
                 queue.put_nowait(_told(id, call))
         self.followers.setdefault(adapter, set()).add(queue)
         return queue
