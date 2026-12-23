@@ -163,6 +163,7 @@ class Link:
         self.window: Window | None = None
         self.exposed = True
         self.pump: Pump | None = None
+        self.said: LinkState | None = None
         self.why: str | None = None
         self.moved = asyncio.Event()
         self.expiry: asyncio.TimerHandle | None = None
@@ -207,6 +208,8 @@ class Link:
     def told(self, message: ToHelper) -> None:
         match message:
             case Want():
+                if message is Want.UP and self.wanted is Want.DOWN:
+                    self.said = None
                 self._want(message)
             case Pair(seconds):
                 for path, phone in self.bonds.items():
@@ -312,8 +315,7 @@ class Link:
         return Idle(phone)
 
     async def run(self) -> None:
-        state: State | None = None
-        said: LinkState | None = None
+        active: State | None = None
         ends: Ends | None = None
         work: asyncio.Task[None] | None = None
         try:
@@ -331,21 +333,23 @@ class Link:
                 if now != ends:
                     ends = now
                     self.send(tell(ends))
-                if self.state() == state:
-                    self.why = None
-                    continue
-                if work is not None:
-                    await _stop(work)
                 state = self.state()
+                if state == active:
+                    self.why = None
+                else:
+                    if work is not None:
+                        await _stop(work)
+                        state = self.state()
+                    active = state
+                    if isinstance(state, Unbonded) and self.bonds:
+                        self.why = f"{len(self.bonds)} devices are bonded"
+                    work = asyncio.create_task(self._work(state))
+                    work.add_done_callback(lambda _: self.moved.set())
                 name = NAMES[type(state)]
-                if name is LinkState.UNBONDED and self.bonds:
-                    self.why = f"{len(self.bonds)} devices are bonded"
-                if name is not said or self.why is not None:
-                    said = name
+                if name is not self.said or self.why is not None:
+                    self.said = name
                     self.send(tell(Moved(name, self.why)))
                     self.why = None
-                work = asyncio.create_task(self._work(state))
-                work.add_done_callback(lambda _: self.moved.set())
         finally:
             if work is not None:
                 await _stop(work)
