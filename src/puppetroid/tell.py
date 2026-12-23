@@ -56,6 +56,11 @@ class Pair:
 
 
 @dataclass(frozen=True, slots=True)
+class CancelPairing:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Confirm:
     passkey: str
 
@@ -66,7 +71,7 @@ class Refuse:
 
 
 type FromHelper = Moved | Ends | Asked | Removed
-type ToHelper = Want | Pair | Confirm | Refuse
+type ToHelper = Want | Pair | CancelPairing | Confirm | Refuse
 
 
 def _object(tell: Tell) -> dict[str, Any]:
@@ -118,6 +123,8 @@ def to_helper(tell: Tell) -> ToHelper:
     match _object(tell):
         case {"link": link, **rest} if not rest:
             return _one_of(Want, link, "the wanted link")
+        case {"pair": "cancel", **rest} if not rest:
+            return CancelPairing()
         case {"pair": seconds, **rest} if not rest and type(seconds) is int:
             if not 0 < seconds <= MAX_WINDOW:
                 raise FrameError(f"tell: a window is 1 to {MAX_WINDOW} seconds")
@@ -141,6 +148,8 @@ def tell(message: FromHelper | ToHelper) -> Tell:
             said = {"removed": "stranger"}
         case Want():
             said = {"link": message.value}
+        case CancelPairing():
+            said = {"pair": "cancel"}
         case Pair(seconds):
             said = {"pair": seconds}
         case Confirm(passkey):

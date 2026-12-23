@@ -4,6 +4,7 @@ import unittest
 from puppetroid.adapter.frames import FrameError, Tell
 from puppetroid.tell import (
     Asked,
+    CancelPairing,
     Confirm,
     Ends,
     FromHelper,
@@ -32,6 +33,7 @@ WANTED: list[tuple[ToHelper, object]] = [
     (Want.UP, {"link": "up"}),
     (Want.DOWN, {"link": "down"}),
     (Pair(120), {"pair": 120}),
+    (CancelPairing(), {"pair": "cancel"}),
     (Confirm("012345"), {"confirm": "012345"}),
     (Refuse("012345"), {"refuse": "012345"}),
 ]

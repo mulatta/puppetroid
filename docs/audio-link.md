@@ -333,6 +333,7 @@ key or a value of the wrong type ends the connection.
 | Helper to owner | `{"passkey": "123456"}` | BlueZ asks whether this passkey is right |
 | Owner to helper | `{"link": "up"}` or `{"link": "down"}` | The state that the owner wants. The owner sends it first on each connection, so the helper needs no memory. It is down until the first one comes, and again 10 seconds after the last `up` |
 | Owner to helper | `{"pair": 120}` | Remove the old bond and open a window of that many seconds |
+| Owner to helper | `{"pair": "cancel"}` | Close the pairing window and refuse any pending question |
 | Owner to helper | `{"confirm": "123456"}` or `{"refuse": "123456"}` | The answer to the question about this passkey. It changes nothing when BlueZ asks about another one or about none |
 
 The owner takes one helper. A second connection of the same user is closed, as

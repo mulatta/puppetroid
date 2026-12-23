@@ -9,6 +9,7 @@ from ..adapter.frames import Audio, Frame, Start, Stop
 from ..adapter.stderr import log
 from ..tell import (
     Asked,
+    CancelPairing,
     Confirm,
     Ends,
     LinkState,
@@ -211,6 +212,8 @@ class Link:
                 if message is Want.UP and self.wanted is Want.DOWN:
                     self.said = None
                 self._want(message)
+            case CancelPairing():
+                self._end_window(None)
             case Pair(seconds):
                 for path, phone in self.bonds.items():
                     self.strangers[path] = Removal(phone, stranger=False)

@@ -13,6 +13,7 @@ from puppetroid.audio_helper.errors import Broken, Refused, Stuck
 from puppetroid.audio_helper.link import Link, Phone, Side
 from puppetroid.tell import (
     Asked,
+    CancelPairing,
     Confirm,
     Ends,
     FromHelper,
@@ -455,6 +456,23 @@ class PairingWindow(Helper):
         self.assertEqual(
             self.last(), Moved(LinkState.UNBONDED, "the owner refused the passkey")
         )
+
+    async def test_the_owner_can_end_a_window_without_a_passkey(self):
+        radio = await self.start(bonded=None)
+        self.link.told(Pair(120))
+        await self.wait()
+        self.link.told(CancelPairing())
+        await self.wait()
+        self.assertIsNone(radio.window)
+        self.assertFalse(radio.on)
+        self.assertFalse(await self.link.confirm(PHONE.path, "012345"))
+
+    async def test_cancelling_refuses_a_question_already_on_its_way(self):
+        await self.start(bonded=None)
+        self.link.told(Pair(120))
+        question = await self.ask()
+        self.link.told(CancelPairing())
+        self.assertFalse(await question)
 
     async def test_no_passkey_is_asked_without_a_window(self):
         await self.start()
