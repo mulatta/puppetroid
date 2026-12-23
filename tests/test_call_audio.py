@@ -635,13 +635,19 @@ class Hold(Linked):
 
     async def test_a_call_on_hold_ends_though_its_link_sounds(self):
         agent, phone, link, audio = await self.talking()
+        loop = asyncio.get_running_loop()
+
+        async def closed() -> float:
+            self.assertEqual(await self.frames(audio, 1), [None])
+            return loop.time()
+
+        deadline = loop.time() + audio_module.WAIT
         self.held(phone, explained=False)
-        await asyncio.sleep(0.02)
-        await self.silent(link, 0.25)
-        await self.quiet(phone)
-        await self.silent(link, 0.1)
+        closing = asyncio.create_task(closed())
+        while not closing.done():
+            await self.silent(link, 0.05)
+        self.assertGreaterEqual(await closing, deadline)
         await self.left_on_hold(agent, phone)
-        self.assertEqual(await self.frames(audio, 1), [None])
 
     async def test_a_call_on_hold_ends_though_its_link_carries_nothing(self):
         agent, phone, _, _ = await self.talking()
