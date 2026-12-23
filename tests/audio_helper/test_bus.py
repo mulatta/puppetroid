@@ -3,10 +3,11 @@ import os
 import unittest
 
 from clock import Clock
-from fakebluez import FIRST, SECOND, FakeBluez, controller, device
+from dbus_fast.errors import DBusError
+from fakebluez import FIRST, SECOND, STRANGER, FakeBluez, controller, device
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
-from puppetroid.audio_helper.bus import DBUS, Agent, Bus
+from puppetroid.audio_helper.bus import ADAPTER, DBUS, Agent, Bus
 from puppetroid.audio_helper.errors import Broken, Busy, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Side
 from puppetroid.tell import Pair, Want
@@ -92,6 +93,33 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Broken, "BlueZ went away"):
             await asyncio.wait_for(waiting, 1)
 
+    async def test_only_bluez_itself_says_that_the_radio_went_off(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        await bus.power(True)
+        bluez.turned(False, sender=STRANGER)
+        self.assertFalse(bus.broken.done())
+        self.assertTrue(bus.objects[FIRST, ADAPTER]["Powered"])
+        bluez.turned(False)
+        with self.assertRaisesRegex(Broken, "was turned off"):
+            await asyncio.wait_for(bus.watch(), 60)
+
+    async def test_the_radio_that_the_helper_turns_off_is_no_fault(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        await bus.power(True)
+        await bus.power(False)
+        self.assertFalse(bus.broken.done())
+
+    async def test_the_timers_are_set_again_once_the_window_is_open(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.did.clear()
+        await bus.open_window(120)
+        timers = [("PairableTimeout", 120), ("DiscoverableTimeout", 120)]
+        opened = [("Pairable", True), ("Discoverable", True)]
+        self.assertEqual(bluez.did, [*timers, *opened, *timers])
+
     async def test_a_bluez_that_says_busy_is_told_from_a_phone_out_of_reach(self):
         for text, kind in (("busy", Busy), ("page-timeout", Refused)):
             with self.subTest(text=text):
@@ -101,6 +129,12 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(Refused, text) as refused:
                     await bus.connect(PHONE)
                 self.assertIs(type(refused.exception), kind)
+
+    async def test_a_pairing_without_a_passkey_is_refused_in_an_open_window(self):
+        link = self.link()
+        link.told(Pair(120))
+        with self.assertRaises(DBusError):
+            Agent(link).RequestAuthorization(OTHER.path)
 
     async def test_a_cancel_of_bluez_ends_the_question(self):
         link = self.link()

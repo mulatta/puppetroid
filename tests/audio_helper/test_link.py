@@ -9,7 +9,7 @@ from clock import Clock
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
 from puppetroid.adapter.frames import Audio, Frame, Start, Stop, Tell
-from puppetroid.audio_helper.errors import Broken, Stuck
+from puppetroid.audio_helper.errors import Broken, Refused, Stuck
 from puppetroid.audio_helper.link import Link, Phone, Side
 from puppetroid.tell import (
     Asked,
@@ -53,10 +53,8 @@ class Helper(unittest.IsolatedAsyncioTestCase):
         for phone in on_disk:
             self.link.found(phone)
         self.running = asyncio.create_task(self.link.run())
-        self.others = [
-            asyncio.create_task(self.link.expel()),
-            asyncio.create_task(self.repeat(self.link)),
-        ]
+        self.expelling = asyncio.create_task(self.link.expel())
+        self.others = [self.expelling, asyncio.create_task(self.repeat(self.link))]
         self.addAsyncCleanup(self.stop)
         await self.wait()
         return self.radio
@@ -369,6 +367,16 @@ class PairingWindow(Helper):
         self.assertEqual(self.last(), Moved(DOWN))
         self.assertEqual(self.link.bonds, {PHONE.path: PHONE})
 
+    async def test_a_stranger_whom_bluez_keeps_ends_the_helper(self):
+        radio = await self.start(wanted=Want.UP)
+        radio.keeps_strangers = True
+        self.link.bonded(OTHER)
+        await self.wait(0.8)
+        self.assertFalse(self.expelling.done())
+        await self.wait(0.2)
+        with self.assertRaises(Refused):
+            await asyncio.wait_for(asyncio.shield(self.expelling), 1)
+
     async def test_a_bond_before_the_answer_to_its_question_goes(self):
         radio = await self.start(bonded=None)
         self.link.told(Pair(120))
@@ -620,6 +628,21 @@ class Calls(Helper):
         self.assertEqual(self.left(), b"\x02" * 320)
         for far in first.values():
             far.close()
+
+    async def test_a_call_that_ends_before_its_pipes_open_does_not_end_the_helper(
+        self,
+    ):
+        radio = await self.start(wanted=Want.UP)
+        radio.opens = False
+        radio.pcms(running=True)
+        await self.wait(4)
+        radio.pcms(running=False)
+        await self.wait(10)
+        self.assertEqual(self.last(), Moved(IDLE))
+        radio.pcms(running=True)
+        await self.wait(4)
+        self.assertFalse(self.running.done())
+        self.assertIn("refused Open", await self.broke())
 
     async def test_a_phone_that_leaves_stops_the_audio(self):
         radio = await self.carrying()

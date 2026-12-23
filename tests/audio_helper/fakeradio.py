@@ -29,6 +29,8 @@ class FakeRadio:
         self.on = False
         self.reachable = True
         self.busy = 0
+        self.keeps_strangers = False
+        self.opens = True
         self.there = True
         self.silent = False
         self.deaf = False
@@ -77,6 +79,8 @@ class FakeRadio:
     async def forget(self, phone: Phone) -> None:
         if not self.on:
             raise Refused("BlueZ refused RemoveDevice: org.bluez.Error.NotReady")
+        if self.keeps_strangers:
+            raise Refused("BlueZ refused RemoveDevice: org.bluez.Error.Failed")
         self.note(f"forget {phone.path}")
         self.seen().unbonded(phone.path)
 
@@ -103,6 +107,8 @@ class FakeRadio:
 
     async def open(self, pcm: Pcm) -> Pipe:
         self.note(f"pipe {pcm.side.value}")
+        if not self.opens:
+            raise Refused("BlueALSA refused Open: org.freedesktop.DBus.Error.Failed")
         reading, writing = os.pipe()
         ours, theirs = socket.socketpair()
         near, far = (reading, writing) if pcm.side is Side.HEARD else (writing, reading)

@@ -7,7 +7,7 @@ from dbus_fast.aio import MessageBus
 
 from puppetroid.audio_helper.bus import ADAPTER, BLUEZ, DEVICE, Bus
 
-NAME = ":1.1"
+NAME, STRANGER = ":1.1", ":1.66"
 FIRST, SECOND = "/org/bluez/hci0", "/org/bluez/hci1"
 
 
