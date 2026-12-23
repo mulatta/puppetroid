@@ -6,7 +6,14 @@ import time
 from pathlib import Path
 
 from puppetroid.adapter import Refused, connect
-from puppetroid.adapter.calls import answer, end, event, subscribe
+from puppetroid.adapter.calls import (
+    CallAudio,
+    answer,
+    audio,
+    end,
+    event,
+    subscribe,
+)
 
 OPS = {"answer": answer, "end": end}
 
@@ -31,6 +38,14 @@ async def main():
             if kind != args[0]:
                 sys.exit(f"expected {args[0]}, got {kind}")
             call = told.call
+        elif step == "listen":
+            stream = await audio(connection, call)
+            if not isinstance(stream, CallAudio):
+                sys.exit(f"cannot listen: {stream}")
+            show(op="call.audio", call=call)
+            while await stream.read() is not None:
+                pass
+            await stream.close()
         elif step == "until":
             while not Path(args[0]).exists():
                 await asyncio.sleep(0.1)

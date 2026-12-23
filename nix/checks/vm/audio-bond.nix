@@ -210,7 +210,7 @@ testers.runNixOSTest {
 
     with subtest("the adapter answers through the bonded host"):
         machine.succeed(f"{adb} install ${companion-test}")
-        steps = [["expect", "ringing"], ["answer"], ["expect", "active"], ["expect", "ended"]]
+        steps = [["expect", "ringing"], ["answer"], ["expect", "active"], ["listen"], ["expect", "ended"]]
         machine.succeed(
             "systemd-run --unit=agent -p User=calls-adapter -p StandardOutput=file:/run/calls"
             f" calls-adapter {shlex.quote(json.dumps(steps))}"
@@ -218,6 +218,7 @@ testers.runNixOSTest {
         machine.wait_until_succeeds("grep -q call.subscribe /run/calls", timeout=30)
         machine.succeed(ring)
         machine.wait_until_succeeds("grep -q executed /run/calls", timeout=40)
+        machine.wait_until_succeeds("grep -q call.audio /run/calls", timeout=30)
         route("Bluetooth")
 
     with subtest("the adapter stays on hold past the 10 s unattended timeout during an app call"):
