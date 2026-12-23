@@ -29,5 +29,7 @@
     "@system-service"
     "~@privileged"
     "~@resources"
+    # io_uring opens sockets that RestrictAddressFamilies= does not see.
+    "~io_uring_setup:EPERM"
   ];
 }

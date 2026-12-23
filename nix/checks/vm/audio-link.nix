@@ -48,6 +48,10 @@ let
     inherit flakeIgnore;
   } (builtins.readFile ./helpers/listener.py);
 
+  bluetoothSocket = writers.writePython3Bin "bluetooth-socket" { inherit flakeIgnore; } (
+    builtins.readFile ./helpers/bluetooth-socket.py
+  );
+
   voices =
     runCommand "voices"
       {
@@ -509,6 +513,15 @@ let
             refused = host.fail(f"setpriv --reuid {user} --clear-groups ask /run/puppetroid/audio.sock x 2>&1")
             assert "Permission denied" in refused, refused
 
+    with subtest("the sandbox of an adapter opens no bluetooth socket, through io_uring either"):
+        def opened(*properties):
+            unit = " ".join(f"-p {p}" for p in properties)
+            return json.loads(host.succeed(f"systemd-run --wait --pipe -q -p User=other {unit} bluetooth-socket"))
+        assert opened("RestrictAddressFamilies=AF_UNIX") == {"socket": "Address family not supported by protocol", "io_uring": "opened"}
+        host.succeed("systemctl start sandboxed")
+        tried = json.loads(host.succeed("journalctl -u sandboxed -o cat | grep '^{'"))
+        assert tried == {"socket": "Address family not supported by protocol", "io_uring": "Operation not permitted"}, tried
+
     with subtest("a local user reaches the phone below BlueZ only while the link is up"):
         owner("want", "down")
         reaches("down")
@@ -792,6 +805,7 @@ testers.runNixOSTest {
         ask
         namelessCall
         listener
+        bluetoothSocket
         pkgs.python3
       ];
 
@@ -814,6 +828,11 @@ testers.runNixOSTest {
           wantedBy = [ "multi-user.target" ];
         };
         stranger = phone "stranger";
+        sandboxed.serviceConfig = import ../../modules/sandbox.nix // {
+          Type = "oneshot";
+          User = "other";
+          ExecStart = lib.getExe bluetoothSocket;
+        };
         # The owner is the product's, and this program stands in for the phone at the far end of adb.
         puppetroid = {
           path = [ android-tools ];
