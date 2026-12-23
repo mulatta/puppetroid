@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -15,19 +16,12 @@ class Bonds:
         return ends.phone == self.address and ends.host in self.devices
 
 
-def _section(text: str, title: str) -> Iterator[str]:
-    lines = iter(text.splitlines())
+def _after(text: str, title: str) -> Iterator[str]:
+    lines = map(str.strip, text.splitlines())
     for line in lines:
-        if line.strip() == title:
+        if line == title:
             break
-    else:
-        if title == "Bonded devices:":
-            raise ValueError("missing Bluetooth section")
-        return
-    for line in lines:
-        if not line.strip():
-            break
-        yield line.strip()
+    return lines
 
 
 def parse_bonds(address: str, text: str) -> Bonds:
@@ -35,13 +29,23 @@ def parse_bonds(address: str, text: str) -> Bonds:
     if not ADDRESS.fullmatch(address) or address == "02:00:00:00:00:00":
         raise ValueError("no phone address")
     devices: set[str] = set()
-    for row in _section(text, "Bonded devices:"):
+    lines = _after(text, "Bonded devices:")
+    for row in lines:
+        if not row:
+            break
         device = row.split(maxsplit=1)[0].upper()
         if not ADDRESS.fullmatch(device):
             raise ValueError("unreadable bond")
         devices.add(device)
+    else:
+        raise ValueError("incomplete bond list")
+    following = next((row for row in lines if row), "")
+    if following and not re.fullmatch(r"[^:]+:", following):
+        raise ValueError("unclear end of bond list")
     access: set[str] = set()
-    for row in _section(text, "Metadata:"):
+    for row in _after(text, "Metadata:"):
+        if not row:
+            break
         before, sep, rest = row.partition("{profile connection policy(")
         if not sep:
             continue

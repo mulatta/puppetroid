@@ -28,7 +28,7 @@ from test_pairing import HOST as ROW
 
 from puppetroid import phone
 from puppetroid.adapter.frames import Tell
-from puppetroid.model import COMPANION, Reason
+from puppetroid.model import COMPANION, Finding, Reason
 from puppetroid.owner import run_device
 from puppetroid.peer import AdapterUser
 from puppetroid.tell import (
@@ -170,6 +170,18 @@ class PairOwner(Linked):
         await self.reconcile()
         self.assertEqual(self.messages, [Want.DOWN])
         self.assertNotIn(SETTINGS, self.radio.reads)
+
+    async def test_a_gap_before_the_host_address_starts_no_pairing(self):
+        await self.listed_calls()
+        self.linked.told(tell(ENDS))
+        self.linked.told(tell(Moved(LinkState.DOWN)))
+        self.radio.answers[DUMP] = f"Bonded devices:\n\n  {HOST} Desk\n\n"
+        self.assertEqual(
+            await self.reconcile(), [Finding("audioLink.bond", Reason.COMMAND_FAILED)]
+        )
+        self.assertEqual(self.messages, [Want.DOWN])
+        self.assertNotIn(SETTINGS, self.radio.reads)
+        self.assertEqual(self.taps(), [])
 
     async def test_locked(self):
         await self.listed_calls()

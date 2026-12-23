@@ -130,6 +130,23 @@ class Bond(unittest.TestCase):
                     self.assertEqual(finding.reason, Reason.COMMAND_FAILED)
                     self.assertEqual(self.phone.writes, [])
 
+    def test_a_blank_line_can_end_the_dump(self):
+        self.phone.answers[DUMP] = f"Bonded devices:\n  {HOST} Audio\n\n"
+        self.assertEqual(self.findings(), [])
+
+    def test_an_incomplete_list_does_not_prove_a_bond_is_missing(self):
+        for dump in (
+            "Bonded devices:\n",
+            f"Bonded devices:\n  {OTHER} Audio\n",
+            f"Bonded devices:\n  {OTHER} Audio\n\n  {HOST} Desk\n\n",
+            devices("XX:XX:XX:XX:00:A1"),
+        ):
+            with self.subTest(dump=dump):
+                self.phone.answers[DUMP] = dump
+                self.assertEqual(
+                    self.findings(), [Finding("audioLink.bond", Reason.COMMAND_FAILED)]
+                )
+
     def test_other_bonds_are_counted_and_kept(self):
         self.phone.answers[DUMP] = devices(HOST.lower(), OTHER, "02:00:00:00:00:D4")
         self.phone.answers[ADDRESS] = PHONE.lower()
