@@ -18,6 +18,11 @@ from test_pairing import (
     CONTACTS,
     DIALOG,
     KEY,
+    KO_AVAILABLE,
+    KO_CONNECTED,
+    KO_DIALOG,
+    KO_NEW,
+    KO_SEARCH,
     NEW,
     PAIR,
     SEARCH,
@@ -61,6 +66,7 @@ SETTINGS = (
 )
 WINDOW = ("dumpsys", "window")
 PAGE = [SEARCH, AVAILABLE, ROW]
+KO_PAGE = [KO_SEARCH, KO_AVAILABLE, ROW]
 
 
 class PairOwner(Linked):
@@ -197,6 +203,27 @@ class PairOwner(Linked):
         self.screens.side_effect = [PAGE, checked, checked]
         await self.reconcile()
         self.assertIn(Refuse("001234"), self.messages)
+        self.assertEqual(self.taps(), [[50, 90], [20, 90]])
+
+    async def test_korean_settings_pair_the_named_host(self):
+        await self.listed_calls()
+        self.screens.side_effect = [
+            [KO_CONNECTED, KO_NEW],
+            KO_PAGE,
+            KO_DIALOG,
+            KO_DIALOG,
+        ]
+        self.assertEqual(await self.reconcile(), [])
+        self.assertEqual(self.taps(), [[50, 40], [50, 90], [80, 90]])
+        self.assertIn(Confirm("001234"), self.messages)
+        self.assertTrue(self.linked.bonded())
+
+    async def test_different_digits_cancel_the_korean_dialog(self):
+        await self.listed_calls()
+        self.passkey = "101234"
+        self.screens.side_effect = [KO_PAGE, KO_DIALOG, KO_DIALOG]
+        await self.reconcile()
+        self.assertEqual(self.messages, [Want.DOWN, Pair(120), Refuse("101234")])
         self.assertEqual(self.taps(), [[50, 90], [20, 90]])
 
     async def test_an_unreadable_checkbox_on_the_last_read_stops_confirmation(self):

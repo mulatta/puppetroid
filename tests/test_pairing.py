@@ -38,6 +38,16 @@ CANCEL = node("android:id/button2", "CANCEL", clickable="true", bounds="[0,80][4
 PAIR = node("android:id/button1", "PAIR", clickable="true", bounds="[60,80][100,100]")
 DIALOG = [TITLE, KEY, CONTACTS, CANCEL, PAIR]
 
+KO_CONNECTED = replace(CONNECTED, text="", desc="연결된 기기")
+KO_NEW = replace(NEW, text="새 기기와 페어링")
+KO_SEARCH = replace(SEARCH, desc="새 기기와 페어링")
+KO_AVAILABLE = replace(AVAILABLE, text="사용할 수 있는 기기")
+KO_TITLE = replace(TITLE, text="Desk과(와) 페어링하시겠습니까?")
+KO_CONTACTS = replace(CONTACTS, text="연락처 및 통화 기록 액세스 허용")
+KO_CANCEL = replace(CANCEL, text="취소")
+KO_PAIR = replace(PAIR, text="페어링")
+KO_DIALOG = [KO_TITLE, KEY, KO_CONTACTS, KO_CANCEL, KO_PAIR]
+
 
 class LockTests(unittest.TestCase):
     def test_only_consistent_unlocked_displays_allow_pairing(self):
@@ -61,6 +71,18 @@ class LockTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
+    def test_only_matching_page_and_row_labels_allow_selection(self):
+        for screen in (
+            [KO_CONNECTED, NEW],
+            [CONNECTED, KO_NEW],
+            [KO_SEARCH, AVAILABLE, HOST],
+            [SEARCH, KO_AVAILABLE, HOST],
+            [KO_SEARCH, KO_AVAILABLE, HOST, HOST],
+            [KO_SEARCH, KO_AVAILABLE, replace(HOST, package="other")],
+        ):
+            with self.subTest(screen=screen):
+                self.assertIsNone(pairing.view(screen, "Desk"))
+
     def test_the_connected_devices_page_has_one_link_to_pair_a_new_device(self):
         self.assertEqual(
             pairing.view([CONNECTED, NEW], "Desk"), pairing.NewDevice(Point(50, 40))
@@ -94,6 +116,23 @@ class SettingsTests(unittest.TestCase):
 
 
 class DialogTests(unittest.TestCase):
+    def test_only_the_exact_korean_pairing_question_matches(self):
+        for text in (
+            "기기를 지우시겠습니까?",
+            "Desk와 연결할까요?",
+            "Desk 2과(와) 페어링하시겠습니까?",
+        ):
+            with self.subTest(text=text):
+                screen = [replace(KO_TITLE, text=text), *KO_DIALOG[1:]]
+                self.assertIsNone(pairing.view(screen, "Desk"))
+
+    def test_checked_contacts_only_allow_cancellation_in_korean(self):
+        checked = replace(KO_CONTACTS, checked=True)
+        screen = [KO_TITLE, KEY, checked, KO_CANCEL, KO_PAIR]
+        self.assertEqual(
+            pairing.view(screen, "Desk"), pairing.CancelOnly(Point(20, 90))
+        )
+
     def test_fresh_reads_compare_the_passkey_and_both_targets(self):
         dialog = pairing.view(DIALOG, "Desk")
         self.assertEqual(dialog, pairing.Dialog("001234", Point(80, 90), Point(20, 90)))

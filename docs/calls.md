@@ -44,8 +44,8 @@ puppetroid.adapters.calls = {
 When `audioLink` is enabled and the bond is missing, the owner opens
 Bluetooth settings on the unlocked phone to [pair it](audio-link.md#pairing).
 It looks for `audioLink.name`, which defaults to `puppetroid`. Give nearby
-hosts distinct names. The owner recognizes the English Android 14 emulator
-screens. On an unfamiliar screen it stops and reports `UNKNOWN_SCREEN`.
+hosts distinct names. The owner recognizes the Android 14 emulator screens in
+English and Korean. On an unfamiliar screen it stops and reports `UNKNOWN_SCREEN`.
 
 On a device with `audioLink`, the phone rings for up to 10 more seconds while
 the owner connects the audio link. If the link fails, `answer` returns

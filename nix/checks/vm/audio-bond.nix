@@ -175,7 +175,10 @@ testers.runNixOSTest {
     with subtest("the owner pairs only the host beside a similarly named device"):
         bonded(1)
 
-    with subtest("the owner pairs again when only the host loses its bond"):
+    with subtest("the owner pairs again in Korean when only the host loses its bond"):
+        machine.succeed(f"{adb} shell cmd locale set-app-locales com.android.settings --user 0 --locales ko-KR")
+        locales = machine.succeed(f"{adb} shell cmd locale get-app-locales com.android.settings --user 0")
+        assert "[ko-KR]" in locales, locales
         machine.succeed("bluetoothctl power on")
         machine.succeed(f"bluetoothctl remove {phone}")
         assert (devices := phone_bonds()) == [host], devices

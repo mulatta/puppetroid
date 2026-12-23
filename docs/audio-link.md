@@ -461,10 +461,10 @@ has yet to ask a question. A new helper gets no answer to an old question.
   and when it stops, and that ends the discovery too.
 - **The buttons are found by ID**, `android:id/button1` and `android:id/button2`,
   with the package of the ID, because AOSP's page for a bonded device has a button
-  `button1` that forgets it. The owner recognizes the English Settings pages
-  of AOSP Android 14. One UI is unverified. A different page, or two buttons
-  where the owner expects one, gives `UNKNOWN_SCREEN` with the expected page.
-  The owner taps nothing on that screen.
+  `button1` that forgets it. The owner recognizes the AOSP Android 14 Settings
+  pages in English and Korean. One UI is unverified. A different page, or two
+  buttons where the owner expects one, gives `UNKNOWN_SCREEN` with the expected
+  page. The owner taps nothing on that screen.
 - **A failed pairing is tried again** at the next run, at most three times in a
   row. The second tap for an old bond of the phone is part of the same try. After
   that the item is held like any other [revert](design.md#reverts), so the phone's
