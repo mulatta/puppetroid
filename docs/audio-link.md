@@ -171,9 +171,17 @@ app. So the companion does it with `Call.unhold()`, once these hold for 2 second
   to ring, and `Call.unhold()` ended such a call that a person took within the 2
   seconds. With this rule the app's call went on, in the check `companion`.
 
-The call was active 2.1 seconds after the app's call was over, and SCO opened 2.0
-seconds after the owner wanted the link again. After the call of an app that hides
-from dialers the companion leaves the hold alone. It cannot see that such a call is
+A short app call can end before Android reports the change of mode. In an
+Android 14 VM the report arrived 263 milliseconds after the app call ended.
+The companion could not tell that late report from a new hidden call, so it
+left the phone call on hold. The `audio-bond` check waits for the app's mode
+before ending its call and checks that an adapter with an open audio
+connection can resume after 12 seconds on hold.
+
+In the prototype the call was active 2.1 seconds after the app's call was over,
+and SCO opened 2.0 seconds after the owner wanted the link again. After
+the call of an app that hides from dialers the companion leaves the hold
+alone. It cannot see that such a call is
 over, and by its source Android would put a call that goes on on hold, or end it.
 
 The 10 seconds are for every call that is still on hold. They begin when no call of
@@ -681,7 +689,9 @@ A program that speaks the audio gateway role over virtual controllers shows the
 audio both ways, each part that dies or hangs, strangers, and local users. Android
 14 on the emulator, in the same simulated radio space as the host, shows the
 pairing dialog, the route of each call, calls of apps, and the time that an answer
-waits. Its samples do not come through.
+waits. The emulator does not give a steady stream of samples. Two runs of
+`audio-bond` counted 0 and 320 bytes in each direction during the adapter's
+call. The check verifies the route. U7 checks what a caller hears.
 
 Neither can show the timing of a real chip, One UI's screens, or drops on the air.
 

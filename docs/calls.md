@@ -250,9 +250,13 @@ counts on. The same holds for a call that he picks up, one that he dials, from t
 moment he dials it, and one that he takes in an app such as a messenger. A call that
 only rings changes nothing.
 
-The audio goes on once the held call comes off hold, at most about 2 seconds after
-the person's call. The call ends as `audio_link` when it stays on hold for 10
-seconds after that, or when the Bluetooth link then brings no audio for 10 seconds. A
+The audio resumes when the call comes off hold and Bluetooth reconnects.
+The companion waits 2 seconds before it takes a call off hold after an app
+call. If Android reports a [change of audio mode](audio-link.md#a-call-on-hold)
+after the app call ends, the companion leaves the call on hold because a
+second app may be using the phone. The call ends as `audio_link` after 10
+seconds on hold without another known call or an app's voice to explain it,
+or after 10 seconds without audio once the call resumes. A
 Bluetooth link that drops during the person's call ends nothing. The client gets
 events of the person's call only when he picked it up and its number is allowed.
 
