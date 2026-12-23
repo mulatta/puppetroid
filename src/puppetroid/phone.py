@@ -168,6 +168,12 @@ class Confined:
 
 
 def _node(element: ET.Element, parent: int | None) -> Node:
+    def flag(name: str) -> bool:
+        value = element.attrib[name]
+        if value not in ("true", "false"):
+            raise ValueError(f"{name} must be true or false")
+        return value == "true"
+
     left, top, right, bottom = map(int, re.findall(r"-?\d+", element.attrib["bounds"]))
     return Node(
         text=element.get("text", ""),
@@ -176,12 +182,12 @@ def _node(element: ET.Element, parent: int | None) -> Node:
         class_name=element.get("class", ""),
         package=element.get("package", ""),
         bounds=(left, top, right, bottom),
-        clickable=element.attrib["clickable"] == "true",
-        long_clickable=element.attrib["long-clickable"] == "true",
-        enabled=element.attrib["enabled"] == "true",
-        checkable=element.attrib["checkable"] == "true",
-        checked=element.attrib["checked"] == "true",
-        selected=element.attrib["selected"] == "true",
+        clickable=flag("clickable"),
+        long_clickable=flag("long-clickable"),
+        enabled=flag("enabled"),
+        checkable=flag("checkable"),
+        checked=flag("checked"),
+        selected=flag("selected"),
         parent=parent,
     )
 

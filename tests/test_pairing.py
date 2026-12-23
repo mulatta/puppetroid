@@ -1,11 +1,13 @@
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from fakescreen import element, hierarchy
 
 from puppetroid import pairing
 from puppetroid.adapter.nodes import Node
 from puppetroid.phone import Point, parse_screen
+from puppetroid.reconcile import CommandFailed
 
 
 def node(resource: str, text: str, **attributes: str) -> Node:
@@ -35,6 +37,27 @@ CONTACTS = node(
 CANCEL = node("android:id/button2", "CANCEL", clickable="true", bounds="[0,80][40,100]")
 PAIR = node("android:id/button1", "PAIR", clickable="true", bounds="[60,80][100,100]")
 DIALOG = [TITLE, KEY, CONTACTS, CANCEL, PAIR]
+
+
+class LockTests(unittest.TestCase):
+    def test_only_consistent_unlocked_displays_allow_pairing(self):
+        with mock.patch.object(pairing, "reached") as reached:
+            device = reached.return_value.__enter__.return_value
+            device.shell.return_value = (
+                "  isKeyguardShowing=false\n  isKeyguardShowing=false"
+            )
+            pairing.require_unlocked("phone")
+            for dump in (
+                "",
+                "previous_isKeyguardShowing=false",
+                "isKeyguardShowing=falseish",
+                "isKeyguardShowing=false\nisKeyguardShowing=unknown",
+                "isKeyguardShowing=false\nisKeyguardShowing=true",
+                "isKeyguardShowing=false\nDisplay 1: isKeyguardShowing=true",
+            ):
+                with self.subTest(dump=dump), self.assertRaises(CommandFailed):
+                    device.shell.return_value = dump
+                    pairing.require_unlocked("phone")
 
 
 class SettingsTests(unittest.TestCase):
