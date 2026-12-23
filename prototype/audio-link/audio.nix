@@ -93,7 +93,7 @@
 
   def is_ready(since):
       said = [e for e in owner("events") if e["t"] > since and "state" in e]
-      return said and said[-1]["state"] == "ready"
+      return said and said[-1]["state"] == "idle"
 
 
   def up():
@@ -115,7 +115,7 @@
 
 
   def readied(t):
-      e = [x["t"] - t for x in owner("events") if x.get("state") == "ready" and x["t"] > t]
+      e = [x["t"] - t for x in owner("events") if x.get("state") == "idle" and x["t"] > t]
       return round(e[0], 2) if e else None
 
 
@@ -199,6 +199,56 @@
 
   part("S1 the phone gives up, a stranger asks, and the owner's yes for the phone comes late", s1)
   part("S2 the same, and the owner has opened a new window for the stranger", lambda: late(True))
+
+
+  def sneaks(first=lambda: None):
+      ask_stranger("io", 3)
+      n = len(passkeys())
+      owner("tell", {"window": True})
+      time.sleep(0.5)
+      first()
+      t = now()
+      try:
+          ask_stranger("sneak", addr)
+      except Exception as x:
+          say("the stranger's channel:", str(x)[:200])
+      time.sleep(4)
+      say(
+          "the stranger's keys",
+          ask_stranger("keys"),
+          "| the owner was told",
+          passkeys(n),
+          [e for e in owner("events") if e["t"] > t and e["what"] == "told"],
+          "| bonds of the host",
+          repr(bonds()),
+      )
+
+
+  def s4():
+      sneaks()
+      owner("tell", {"link": "up"})
+      time.sleep(5)
+      say("the owner wants the link:", [e for e in owner("events") if "state" in e][-1:], "phone of the link", ask_stranger("state"))
+      owner("tell", {"link": "down"})
+      owner("tell", {"window": False})
+      ask_stranger("io", 1)
+      time.sleep(1)
+
+
+  part("S4 a stranger hides simple pairing, bonds unasked and opens the channel", s4)
+
+
+  def s5():
+      sneaks(lambda: host.succeed("systemctl kill -s STOP helper"))
+      time.sleep(12)
+      say("the helper hung meanwhile, and the next one has", repr(bonds()), "of", addr, "radio", powered())
+      owner("tell", {"forget": True})
+      ask_stranger("io", 1)
+      time.sleep(3)
+      say("after the cleaning", repr(bonds()))
+
+
+  part("S5 the same while the helper hangs", s5)
 
 
   def s3():
@@ -563,6 +613,64 @@
   part("L bluealsa hangs in mid-call", lambda: broken("stopped", "bluealsa", "STOP", 8))
   part("M bluetoothd dies in mid-call", lambda: broken("killed", "bluetooth", "KILL", 3))
   part("M2 bluetoothd hangs in mid-call", lambda: broken("stopped", "bluetooth", "STOP", 14))
+
+
+  def owner_hangs():
+      for i in range(2):
+          t = calling()
+          host.succeed("systemctl kill -s STOP owner")
+          time.sleep(16)
+          say(
+              "the owner hung: sco closed after",
+              rec("sco down", t),
+              "radio",
+              powered(),
+              "phone",
+              phone("state")["acl"],
+          )
+          host.succeed("systemctl kill -s CONT owner")
+          t = now()
+          until("idle again", lambda: readied(t), 60)
+          say("the owner goes on and still wants the link, idle after", readied(t))
+      time.sleep(25)
+      say("25 s of a wish that is repeated: phone", phone("state")["acl"], "radio", powered())
+
+
+  part("M3 the owner hangs in mid-call", owner_hangs)
+
+
+  def no_owner():
+      down()
+      up()
+      t = now()
+      host.succeed("systemctl stop owner")
+      for _ in range(4):
+          time.sleep(4)
+          say("no owner,", round(now() - t), "s: radio", powered(), "phone", phone("state")["acl"], "| another user dials:", other(DIAL))
+      host.succeed("systemctl start owner")
+      until("a helper", lambda: owner("events"))
+      time.sleep(3)
+      say("the owner is back, ready after", readied(up()), "| phone heard", [s for s in phone("said") if "ATD" in s])
+
+
+  part("M4 the owner is gone", no_owner)
+
+
+  def dies_with_the_link(signal):
+      down()
+      up()
+      host.succeed(f"systemctl kill -s {signal} helper")
+      dials = [other(DIAL) for _ in range(3)]
+      say(signal, "to the helper: radio", powered(), "| another user dials at once:", dials, "| phone heard", [s for s in phone("said") if "ATD" in s])
+      host.succeed("systemctl stop helper")
+      time.sleep(2)
+      say("no helper: radio", powered(), other(DIAL))
+      host.succeed("systemctl start helper")
+      time.sleep(3)
+
+
+  part("M5 the helper is killed while the link is up", lambda: dies_with_the_link("KILL"))
+  part("M6 the helper is stopped while the link is up", lambda: dies_with_the_link("TERM"))
 
 
   def n():

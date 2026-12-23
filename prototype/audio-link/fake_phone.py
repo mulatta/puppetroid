@@ -47,7 +47,7 @@ class Gateway(hfp.AgProtocol):
 
 class Screen(PairingDelegate):
     def __init__(self):
-        super().__init__(PairingDelegate.DISPLAY_OUTPUT_AND_YES_NO_INPUT)
+        super().__init__(PairingDelegate.IoCapability(int(os.environ.get("IO", "1"))))
         self.shown = None
         self.answer = None
 
@@ -149,6 +149,18 @@ class Phone:
             asyncio.ensure_future(self.pair(c))
         elif op == "screen":
             return self.screen.shown
+        elif op == "io":
+            self.screen.io_capability = PairingDelegate.IoCapability(int(args[0]))
+        elif op == "sneak":
+            await self.simple_pairing(False)
+            c = self.connection or await self.device.connect(
+                args[0], transport=PhysicalTransport.BR_EDR
+            )
+            await asyncio.sleep(1)
+            channel, *_ = await hfp.find_hf_sdp_record(c)
+            await self.simple_pairing(True)
+            mux = await rfcomm.Client(c).start()
+            self.on_dlc(await mux.open_dlc(channel))
         elif op == "tap":
             self.screen.answer.set_result(args[0] == "yes")
         elif op == "connect":
@@ -217,6 +229,11 @@ class Phone:
                 "sco": self.sco is not None,
             }
 
+    async def simple_pairing(self, on):
+        await self.device.send_sync_command(
+            hci.HCI_Write_Simple_Pairing_Mode_Command(simple_pairing_mode=int(on))
+        )
+
     def write_heard(self, name):
         Path(name).write_bytes(b"".join(p for _, p in self.heard))
         Path(name + ".json").write_text(
@@ -250,7 +267,7 @@ async def main():
     async with await open_transport(sys.argv[1]) as transport:
         device = Device.from_config_with_hci(
             DeviceConfiguration(
-                name="fake phone",
+                name=os.environ.get("NAME", "fake phone"),
                 address=hci.Address(HERE),
                 class_of_device=0x5A020C,
                 classic_enabled=True,
@@ -264,11 +281,12 @@ async def main():
         )
         screen = Screen()
         device.pairing_config_factory = lambda c: PairingConfig(
-            sc=True, mitm=True, bonding=True, delegate=screen
+            sc=True, mitm=screen.io_capability != 3, bonding=True, delegate=screen
         )
         phone = Phone(device, screen)
         await device.power_on()
         await device.set_connectable(True)
+        await device.set_discoverable("NAME" in os.environ)
         print("address", device.public_address, flush=True)
 
         async def serve(reader, writer):

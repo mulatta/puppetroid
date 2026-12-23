@@ -60,6 +60,13 @@ let
       systemImageTypes = [ "default" ];
       abiVersions = [ "x86_64" ];
     }).androidsdk;
+  app =
+    name:
+    pkgs.callPackage ../../nix/packages/companion.nix {
+      pname = name;
+      app = ./. + "/${name}";
+      testKeystore = ../../android/companion/test.keystore;
+    };
   adbkey = pkgs.runCommand "test-adbkey" {
     nativeBuildInputs = [ pkgs.android-tools ];
   } "mkdir $out; HOME=$TMPDIR adb keygen $out/adbkey";
@@ -135,6 +142,7 @@ pkgs.testers.runNixOSTest {
         powerOnBoot = false;
         disabledPlugins = [ "*" ];
         settings.General = {
+          Name = "puppetroid";
           AlwaysPairable = false;
           Experimental = false;
         };
@@ -242,6 +250,7 @@ pkgs.testers.runNixOSTest {
             serviceConfig = sandbox // {
               User = "helper";
               ExecStart = "${helperPy}/bin/python ${./helper.py} /run/owner/audio.sock";
+              ExecStopPost = "-${pkgs.systemd}/bin/busctl --timeout=5 set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b false";
               Type = "notify";
               NotifyAccess = "main";
               WatchdogSec = 10;
@@ -263,5 +272,14 @@ pkgs.testers.runNixOSTest {
     ASK = "${pkgs.python3}/bin/python ${./ask.py}"
     HEARS = "${pkgs.python3}/bin/python ${./hears.py}"
   ''
-  + import (if emulator then ./bond.nix else ./audio.nix);
+  + (
+    if emulator then
+      import ./bond.nix {
+        inherit py;
+        dialer = app "dialer";
+        voip = app "voip";
+      }
+    else
+      import ./audio.nix
+  );
 }

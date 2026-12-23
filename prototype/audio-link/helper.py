@@ -1,9 +1,11 @@
+import array
 import asyncio
 import fcntl
 import json
 import os
 import socket
 import sys
+import termios
 import time
 
 from dbus_fast import BusType, Message, MessageType, Variant
@@ -20,6 +22,8 @@ AG = "0000111f-0000-1000-8000-00805f9b34fb"
 AGENT = "/puppetroid/agent"
 TELL = 6
 CHUNK_MS = int(os.environ.get("CHUNK_MS", "20"))
+QUEUE_MS = 60
+WISH = 10
 
 
 def log(*what):
@@ -63,6 +67,7 @@ class Helper:
     def __init__(self):
         self.device = None
         self.verdict = None
+        self.confirmed = None
         self.alsa = {}
         self.ready = False
         self.passkey = None
@@ -102,9 +107,11 @@ class Helper:
         self.passkey = passkey
         self.tell({"passkey": passkey, "device": device})
         try:
-            return await asyncio.wait_for(self.verdict, 60)
+            if await asyncio.wait_for(self.verdict, 60):
+                self.confirmed = device
         except TimeoutError:
-            return False
+            pass
+        return self.confirmed == device
 
     def cancelled(self):
         self.tell({"pairing": "cancelled"})
@@ -116,8 +123,6 @@ class Helper:
         self.wire.write(frames.HEADER.pack(TELL, len(data)) + data)
 
     async def bluetooth(self):
-        self.adapter = "/org/bluez/hci0"
-        await self.power(False)
         self.bus.export(AGENT, Agent(self))
         await self.call(
             BLUEZ,
@@ -137,13 +142,15 @@ class Helper:
             AGENT,
         )
         found = (await self.call(BLUEZ, "/", OBJECTS, "GetManagedObjects")).body[0]
-        for path, ifaces in found.items():
-            if (
-                ifaces.get("org.bluez.Device1", {})
-                .get("Bonded", Variant("b", False))
-                .value
-            ):
-                self.device = path
+        bonded = [
+            path
+            for path, ifaces in found.items()
+            if ifaces.get("org.bluez.Device1", {})
+            .get("Bonded", Variant("b", False))
+            .value
+        ]
+        self.device = bonded[0] if len(bonded) == 1 else None
+        log("bonded", bonded)
         await self.window(False)
 
     async def power(self, on):
@@ -161,7 +168,7 @@ class Helper:
         if self.verdict and not self.verdict.done():
             self.verdict.set_result(False)
         if open:
-            self.verdict = None
+            self.verdict = self.confirmed = None
             await self.power(True)
             seconds = int(os.environ.get("WINDOW", "20"))
             for name in ("PairableTimeout", "DiscoverableTimeout"):
@@ -174,6 +181,11 @@ class Helper:
         log("window", open)
         if not open and not self.wanted:
             await self.power(False)
+
+    async def remove(self, device):
+        await self.call(
+            BLUEZ, self.adapter, "org.bluez.Adapter1", "RemoveDevice", "o", device
+        )
 
     async def device_call(self, member, *args):
         await self.call(
@@ -209,7 +221,7 @@ class Helper:
                     self.ready = await self.answers()
                     pause = 0.02
                     if self.ready:
-                        self.tell({"state": "ready"})
+                        self.tell({"state": "idle"})
             except (DBusError, TimeoutError) as e:
                 log("connect failed", type(e).__name__, getattr(e, "text", ""))
             try:
@@ -269,6 +281,19 @@ class Helper:
             log("pair failed", getattr(e, "text", repr(e)))
         await self.window(False)
 
+    async def expire(self):
+        while True:
+            await asyncio.sleep(0.2)
+            if self.wanted and time.monotonic() - self.wished > WISH:
+                log("the owner did not repeat its wish")
+                await self.want(False)
+                self.tell({"state": "down", "why": "the owner is silent"})
+
+    async def want(self, up):
+        self.wanted = up
+        await self.power(up or self.open_window)
+        self.wake.set()
+
     async def present(self, name):
         for _ in range(100):
             if (
@@ -314,9 +339,15 @@ class Helper:
             }
             if new:
                 log("device", new)
-            if "Bonded" in new:
-                self.device = m.path if new["Bonded"] else None
-                self.tell({"bonded": new["Bonded"]})
+            if new.get("Bonded") and m.path != self.confirmed:
+                self.tell({"stranger": m.path})
+                asyncio.ensure_future(self.remove(m.path))
+            elif new.get("Bonded"):
+                self.device = m.path
+                self.tell({"bonded": True})
+            elif "Bonded" in new and m.path == self.device:
+                self.device = None
+                self.tell({"bonded": False})
         elif (
             m.member == "PropertiesChanged"
             and m.body[0] == "org.bluealsa.PCM1"
@@ -366,27 +397,23 @@ class Helper:
             await self.changed.wait()
             self.changed.clear()
             sides = {p.rsplit("/", 1)[-1]: (p, s) for p, s in self.alsa.items()}
-            if (
-                self.pcms is None
-                and len(sides) == 2
-                and all(s.get("Codec") for _, s in sides.values())
-            ):
+            running = len(sides) == 2 and all(
+                s.get("Running") and s.get("Codec") for _, s in sides.values()
+            )
+            if running and self.pcms is None:
                 try:
                     self.pcms = {k: await self.open(p) for k, (p, _) in sides.items()}
                 except DBusError as e:
                     log("open failed", e.text)
                     continue
                 log("opened", {k: s["Codec"] for k, (_, s) in sides.items()})
-                fcntl.fcntl(self.pcms["sink"][0], fcntl.F_SETPIPE_SZ, 4096)
                 os.set_blocking(self.pcms["source"][0], False)
                 os.set_blocking(self.pcms["sink"][0], False)
                 asyncio.get_running_loop().add_reader(self.pcms["source"][0], self.hear)
-            running = len(sides) == 2 and all(
-                s.get("Running") for _, s in sides.values()
-            )
             if running and self.pcms and not self.carrying:
                 self.carrying = True
                 self.took = time.monotonic()
+                self.dropped = 0
                 self.heard = bytearray()
                 self.chunk = (
                     sides["source"][1]["Sampling"] * CHUNK_MS // 1000 * frames.SAMPLE
@@ -397,8 +424,9 @@ class Helper:
                 log("start")
             elif self.carrying and not (running and self.pcms):
                 self.carrying = False
+                self.close()
                 self.wire.write(frames.encode(frames.Stop()))
-                log("stop")
+                log("stop, dropped", self.dropped)
 
     def hear(self):
         try:
@@ -424,6 +452,18 @@ class Helper:
                     os.close(fd)
             self.pcms = None
 
+    def speak(self, data):
+        queued = array.array("i", [0])
+        fcntl.ioctl(self.pcms["sink"][0], termios.FIONREAD, queued)
+        if queued[0] * CHUNK_MS <= self.chunk * QUEUE_MS:
+            os.write(self.pcms["sink"][0], data)
+            self.took = time.monotonic()
+            return
+        self.dropped += 1
+        if time.monotonic() - self.took > 3:
+            log("bluealsa takes no samples")
+            os._exit(3)
+
     async def owner(self, reader):
         while True:
             kind, size = frames.HEADER.unpack(
@@ -431,13 +471,7 @@ class Helper:
             )
             data = await reader.readexactly(size)
             if kind == frames.AUDIO and self.pcms and self.carrying:
-                try:
-                    os.write(self.pcms["sink"][0], data)
-                    self.took = time.monotonic()
-                except BlockingIOError:
-                    if time.monotonic() - self.took > 3:
-                        log("bluealsa takes no samples")
-                        os._exit(3)
+                self.speak(data)
             elif kind == TELL:
                 await self.told(json.loads(data))
 
@@ -451,25 +485,18 @@ class Helper:
             else:
                 self.verdict.set_result(answer == "confirm")
         if "pair" in what:
-            self.open_window, self.verdict = True, None
+            self.open_window, self.verdict, self.confirmed = True, None, None
             await self.power(True)
             asyncio.ensure_future(self.ask(what["pair"], what.get("bondable", True)))
         if "forget" in what:
             await self.power(True)
-            await self.call(
-                BLUEZ,
-                self.adapter,
-                "org.bluez.Adapter1",
-                "RemoveDevice",
-                "o",
-                self.device,
-            )
+            await self.remove(self.device)
             await self.power(self.wanted or self.open_window)
             self.device = None
         if "link" in what:
-            self.wanted = what["link"] == "up"
-            await self.power(self.wanted or self.open_window)
-            self.wake.set()
+            self.wished = time.monotonic()
+            if self.wanted != (what["link"] == "up"):
+                await self.want(what["link"] == "up")
         if "raw" in what:
             for dest, path, iface, member, sig, *body in what["raw"]:
                 try:
@@ -486,13 +513,15 @@ class Helper:
                     )
 
     async def run(self):
-        reader, self.wire = await asyncio.open_unix_connection(sys.argv[1])
         self.bus = await MessageBus(
             bus_type=BusType.SYSTEM, negotiate_unix_fd=True
         ).connect()
         self.open_window, self.wanted, self.wake = False, False, asyncio.Event()
-        notify("READY=1")
         await self.present(BLUEZ)
+        self.adapter = "/org/bluez/hci0"
+        await self.power(False)
+        reader, self.wire = await asyncio.open_unix_connection(sys.argv[1])
+        notify("READY=1")
         await self.present(ALSA)
         await self.bluealsa()
         await self.bluetooth()
@@ -500,6 +529,7 @@ class Helper:
             tasks.create_task(self.carry())
             tasks.create_task(self.connect())
             tasks.create_task(self.ping())
+            tasks.create_task(self.expire())
             tasks.create_task(self.owner(reader))
 
 

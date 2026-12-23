@@ -29,6 +29,12 @@ class Owner:
             data = json.dumps(what).encode()
             self.wire.write(frames.HEADER.pack(TELL, len(data)) + data)
 
+    async def repeat(self):
+        while True:
+            await asyncio.sleep(3)
+            if self.link == "up":
+                self.send({"link": "up"})
+
     async def after(self, start, what, **more):
         while True:
             for e in self.events:
@@ -39,7 +45,7 @@ class Owner:
     async def take(self, command):
         start = time.monotonic()
         self.send({"link": "up"})
-        times = {"ready": await self.after(start, "told", state="ready")}
+        times = {"idle": await self.after(start, "told", state="idle")}
         doing = await asyncio.create_subprocess_shell(command)
         times["told the phone"] = round(time.monotonic() - start, 3)
         times["start"] = await self.after(start, "start")
@@ -121,7 +127,7 @@ async def main():
     o = Owner()
     await asyncio.start_unix_server(o.helper, sys.argv[1])
     await asyncio.start_unix_server(o.ask, "/run/owner/ask.sock")
-    await asyncio.Event().wait()
+    await o.repeat()
 
 
 asyncio.run(main())
