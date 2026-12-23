@@ -145,10 +145,10 @@ testers.runNixOSTest {
     def bonded(count):
         expected = ["started", "bonded", ["up", "test"], ["ready", "idle"], ["down", "call over"]] * count
         history = machine.wait_until_succeeds(
-            f"""jq -sce '[.[] |
+            f"""jq -sce --argjson expected '{json.dumps(expected)}' '[.[] |
                 if .kind == "pairing" then .outcome
                 elif .kind == "audio_link" and (.event | IN("up", "ready", "down")) then [.event, .why]
-                else empty end] | select(length >= {len(expected)})' {ledger}""",
+                else empty end] | select(. == $expected or . != $expected[:length])' {ledger}""",
             timeout=180,
         )
         assert json.loads(history) == expected, history
