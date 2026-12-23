@@ -71,6 +71,7 @@ class Events:
 class Service(Linked):
     longest_s: float = 60
     reopen_s: float = 30
+    decline_others = False
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -81,7 +82,14 @@ class Service(Linked):
         self.allowed = Allowed(state / "state.db")
         self.addCleanup(self.allowed.close)
         self.allowed.allow(NUMBER)
-        self.desk = Desk(self.allowed, "+1", self.longest_s, "agent", self.socket)
+        self.desk = Desk(
+            self.allowed,
+            "+1",
+            self.longest_s,
+            "agent",
+            self.socket,
+            self.decline_others,
+        )
         self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
         port = await self.enterAsyncContext(
             listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
@@ -103,6 +111,11 @@ class Service(Linked):
     async def stop(self) -> None:
         self.following.cancel()
         await asyncio.gather(self.following, return_exceptions=True)
+
+    def lose_the_owner(self) -> None:
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
 
     async def follow(self, client: Client) -> Events:
         response = await client.session.get(f"{self.url}/v1/events")

@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 import unittest
 from typing import Any
 from unittest import mock
@@ -8,6 +9,7 @@ from bench import NUMBER, STRANGER, TOKENS, WAIT, Events, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import api, desk
+from puppetroid.adapter.call_service.numbers import Allowed
 
 NOT_FOUND = (404, {"error": "not_found"})
 
@@ -419,11 +421,6 @@ class Ends(Service):
 
 
 class Owner(Service):
-    def lose_the_owner(self) -> None:
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
-
     async def lost_with_both_links(self) -> tuple[Phone, Events]:
         phone, events = await self.ringing()
         answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
@@ -539,6 +536,122 @@ class Owner(Service):
             (503, {"error": "not_connected"}),
         )
         self.assertEqual(await self.first.calls(), [call("ringing")])
+
+
+class Others(Service):
+    decline_others = True
+
+    async def declining(self, phone: Phone, id: str = "c8") -> str:
+        request = await self.asked(phone, "end", id)
+        self.assertTrue(request["decline"])
+        return request["id"]
+
+    async def declined(self, phone: Phone, id: str = "c8") -> None:
+        phone.send(
+            type="result", id=await self.declining(phone, id), outcome="executed"
+        )
+        phone.call(id, "ended", STRANGER, cause="host", ms=None)
+        await self.said(f"call {id} was declined")
+
+    async def test_calls_of_no_allowed_number_are_declined_and_reach_no_client(self):
+        phone, events = await self.started()
+        for id, number in (("c1", STRANGER), ("c2", None), ("c3", "unknown")):
+            phone.call(id, "ringing", number)
+            await self.declined(phone, id)
+            self.assertEqual(await self.first.get(f"/v1/calls/{id}"), NOT_FOUND)
+        phone.call("c7", "ringing", NUMBER)
+        self.assertEqual(await events.next(), call("ringing"))
+        await self.quiet(phone)
+        self.assertNotIn(STRANGER[1:], "".join(self.logs + self.recorded.lines))
+
+    async def test_the_audit_tells_the_decline_from_the_one_of_a_client(self):
+        phone, events = await self.ringing()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        await self.ends(phone, events, "client")
+        await ending
+        phone.call("c8", "ringing", STRANGER)
+        await self.declined(phone)
+        self.assertEqual(
+            [
+                (op["args"], op.get("ref"))
+                for op in self.recorded.records("op")
+                if op["op"] == "call.end"
+            ],
+            [({"call": "c7"}, None), ({"call": "c8"}, "not_allowed")],
+        )
+
+    async def test_a_call_that_already_rings_is_declined(self):
+        phone = await self.up()
+        phone.call("c8", "ringing", STRANGER)
+        self.serve()
+        await self.declined(phone)
+
+    async def test_a_call_that_a_person_picks_up_meanwhile_goes_on(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        phone.call("c8", "active", STRANGER)
+        phone.send(type="result", id=request, outcome="failed", reason="not ringing")
+        await self.quiet(phone)
+
+    async def test_a_decline_without_a_result_is_repeated_while_the_call_rings(self):
+        self.enterContext(mock.patch.object(companion, "REPLY_TIMEOUT", 0.05))
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        await self.declining(phone)
+        request = await self.declining(phone)
+        phone.call("c8", "active", STRANGER)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.quiet(phone)
+
+    async def test_a_caller_who_gives_up_meanwhile_was_not_declined(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        phone.call("c8", "ended", STRANGER, cause="remote", ms=None)
+        phone.send(type="result", id=request, outcome="failed", reason="unknown call")
+        await self.quiet(phone)
+        self.assertNotIn("was declined", "".join(self.logs))
+
+    async def test_a_decline_goes_on_after_the_owner_connection_was_lost(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.lose_the_owner()
+        await self.said("the owner tells of calls", 2)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.declined(phone)
+        await self.quiet(phone)
+
+    async def test_a_second_call_is_declined_and_the_held_one_goes_on(self):
+        phone, _ = await self.held()
+        phone.call("c8", "ringing", STRANGER)
+        await self.declined(phone)
+        self.assertEqual(await self.first.calls(), [call("active", "you")])
+        await self.quiet(phone)
+
+    async def test_a_number_that_is_denied_while_it_rings_rings_on(self):
+        phone, _ = await self.ringing()
+        self.allowed.deny(NUMBER)
+        self.assertEqual(await self.first.calls(), [])
+        await self.quiet(phone)
+
+    async def test_a_number_that_is_allowed_while_it_rings_is_declined_no_more(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.allowed.allow(STRANGER)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.quiet(phone)
+        self.assertEqual(await self.first.calls(), [])
+
+    async def test_without_a_readable_list_nothing_is_declined(self):
+        phone, _ = await self.started()
+        broken = mock.patch.object(Allowed, "__contains__", side_effect=sqlite3.Error)
+        with broken, self.assertRaises(sqlite3.Error):
+            phone.call("c8", "ringing", STRANGER)
+            await asyncio.wait_for(self.following, WAIT)
+        await self.quiet(phone)
 
 
 class NotTheirs(Service):

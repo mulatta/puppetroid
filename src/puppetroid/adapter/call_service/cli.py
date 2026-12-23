@@ -66,6 +66,12 @@ def parser() -> argparse.ArgumentParser:
         help="the calling code that a number has when the phone shows it with a"
         " single leading 0, such as +82",
     )
+    serve.add_argument(
+        "--decline-others",
+        action="store_true",
+        help="decline each ringing call whose number is not allowed, is hidden, or"
+        " cannot be read (default: let it ring)",
+    )
     serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     for command, does in (
@@ -120,7 +126,14 @@ async def _serve(args: argparse.Namespace, allowed: Allowed) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    desk = Desk(allowed, args.country, args.longest_call, args.adapter, args.socket)
+    desk = Desk(
+        allowed,
+        args.country,
+        args.longest_call,
+        args.adapter,
+        args.socket,
+        args.decline_others,
+    )
     async with listening(Api(desk, dict(args.clients)), args.listen) as port:
         log.info("the API listens on port %d", port)
         await desk.run()

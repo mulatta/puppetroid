@@ -56,6 +56,10 @@ async def _hang_up(connection: Connection, id: str) -> calls.Outcome:
     return await calls.end(connection, id, held=True)
 
 
+async def _turn_away(connection: Connection, id: str) -> calls.Outcome:
+    return await calls.end(connection, id, ref="not_allowed")
+
+
 class Declined(Exception):
     def __init__(self, error: Error) -> None:
         super().__init__(error)
@@ -113,16 +117,19 @@ class Desk:
         longest_s: float = LONGEST_S,
         adapter: str = "calls",
         socket: Path = SOCKET,
+        decline_others: bool = False,
     ) -> None:
         self._allowed = allowed
         self._country = country
         self._longest_s = longest_s
         self._adapter = adapter
         self._socket = socket
+        self._decline_others = decline_others
         self._owner: Connection | None = None
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
         self._orphans: dict[str, asyncio.Event] = {}
+        self._declining: dict[str, asyncio.Event] = {}
         self._watchers: set[Watcher] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -150,6 +157,7 @@ class Desk:
             await connection.close()
 
     def _forsake(self) -> None:
+        self._declining.clear()
         for call in list(self._calls.values()):
             if call.state != "ended":
                 if call.holder is not None:
@@ -167,6 +175,10 @@ class Desk:
                 over = self._orphans[id] = asyncio.Event()
                 self._spawn(self._end_orphan(event, over))
             return
+        if (declining := self._declining.pop(id, None)) is not None:
+            declining.set()
+            if event == calls.Ended(id, "adapter"):
+                log.info("call %s was declined, its number is not allowed", id)
         call = self._calls.get(id)
         if call is not None and call.state == "ended":
             call = None
@@ -175,6 +187,16 @@ class Desk:
                 number = shown(given, self._country)
                 if number is None or number not in self._allowed:
                     log.info("a call rings that no client is served")
+                    if self._decline_others:
+                        over = self._declining[id] = asyncio.Event()
+                        self._spawn(
+                            self._end_until(
+                                id,
+                                over,
+                                _turn_away,
+                                lambda: number not in self._allowed,
+                            )
+                        )
                     return
                 log.info("call %s rings", id)
                 call = self._calls[id] = Call(id, number)
@@ -359,22 +381,33 @@ class Desk:
             await asyncio.wait({call.answering})
         if call.holder != holder:
             call.ending, call.cause = False, None
-        elif await self._end_until(call.id, call.over) == "not_holder":
+        elif await self._end_until(call.id, call.over, _hang_up) == "not_holder":
             self._let_go(call)
 
     async def _end_orphan(
         self, event: calls.Ringing | calls.Active, over: asyncio.Event
     ) -> None:
-        reason = await self._end_until(event.call, over)
+        reason = await self._end_until(event.call, over, _hang_up)
         if reason == "not_holder" and not over.is_set():
             self._orphans.pop(event.call, None)
             self._told(event)
 
-    async def _end_until(self, id: str, over: asyncio.Event) -> calls.Reason | None:
+    async def _end_until(
+        self,
+        id: str,
+        over: asyncio.Event,
+        op: Op[calls.Outcome],
+        wanted: Callable[[], bool] = lambda: True,
+    ) -> calls.Reason | None:
         owner = self._owner
-        while owner is not None and self._owner is owner and not over.is_set():
+        while (
+            owner is not None
+            and self._owner is owner
+            and not over.is_set()
+            and wanted()
+        ):
             with contextlib.suppress(Declined):
-                match await self._ask(_hang_up, id):
+                match await self._ask(op, id):
                     case Failed(reason=("unknown_call" | "not_holder") as reason):
                         return reason
             with contextlib.suppress(TimeoutError):
