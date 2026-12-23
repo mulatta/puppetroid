@@ -227,9 +227,8 @@ The audio also does not pause for a call in another app, such as a voice call of
 messenger. The companion does not ask Android for the calls of other apps, and
 Android's documentation says that it then reports none. Nobody tried it on a
 phone. When the phone sends the audio of such a call over the Bluetooth link, the
-client hears it, and the client's audio goes into it. K4b of
-[call-plan.md](call-plan.md) closes this gap with the audio link, which is not
-built.
+client hears it, and the client's audio goes into it. The audio link, K4b of
+[call-plan.md](call-plan.md), is not built and has to close this gap.
 
 The service closes the WebSocket with one of these codes when something is wrong.
 The call stays the client's for 5 seconds:
@@ -292,10 +291,11 @@ These rules leave four cases open:
   the service's end, and the call goes on without a holder. A companion that gives
   no result for 30 seconds while its link stays up never says so. The service then
   ends the call when the client does not come, also when a person has it.
-- When Android kills the companion's process during a held call, the companion
-  forgets which call it answered. It lists the call under a new `id`, as one of a
-  person. The client gets `ended` with `other` for the old `id`, and nobody hangs up
-  the call. It goes on until the other party or a person at the phone ends it.
+- When Android kills the companion's process during a held call, Android gives the
+  call to the phone's own dialer. The companion no longer sees it, nor a call that
+  comes before it is over. The client gets `ended` with `other`, and nobody hangs up
+  the call. It goes on until the other party or a person at the phone ends it. This
+  was tried on the Android 14 emulator.
 - Between a person's tap and the moment Android reports the call as active, the
   phone still takes the call for a ringing one. An `end` of a client that arrives
   then declines the call that the person just answered.
