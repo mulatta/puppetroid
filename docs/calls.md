@@ -212,9 +212,24 @@ the next link, so until then it shows the call as `active` and answers `end`
 with `not_connected`.
 
 A part of a person's call may still reach the client, and the client's audio
-that call, in two cases. The owner takes a USB link that falls silent for lost
-after 6 seconds. And the phone reports a call that a person dials only once it
-is active, so the client may hear the ringback tone before that.
+that call, in three cases:
+
+- The owner takes a USB link that falls silent for lost after 6 seconds.
+- The phone reports a call that a person dials only once it is active, so the
+  client may hear the ringback tone before that.
+- When a person picks up a second call, the line that says so waits behind the
+  files of messages that the companion already sends. In a test, a program in
+  place of the phone sent 24 MiB of files at 2 MiB a second, and the client heard
+  the second call for 12.2 seconds. On a phone the wait should be the size of the
+  queued files divided by the speed of USB. That is an inference and not measured.
+
+The audio also does not pause for a call in another app, such as a voice call of a
+messenger. The companion does not ask Android for the calls of other apps, and
+Android's documentation says that it then reports none. Nobody tried it on a
+phone. When the phone sends the audio of such a call over the Bluetooth link, the
+client hears it, and the client's audio goes into it. K4b of
+[call-plan.md](call-plan.md) closes this gap with the audio link, which is not
+built.
 
 The service closes the WebSocket with one of these codes when something is wrong.
 The call stays the client's for 5 seconds:
@@ -267,7 +282,7 @@ An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer because a person picked up first. The client then
 holds nothing, and the call of that person goes on.
 
-These rules leave three cases open:
+These rules leave four cases open:
 
 - Without `audioLink` the owner ends no call for want of an audio connection. A
   service that dies within the 5 seconds after an answer leaves that call to the
@@ -277,6 +292,10 @@ These rules leave three cases open:
   the service's end, and the call goes on without a holder. A companion that gives
   no result for 30 seconds while its link stays up never says so. The service then
   ends the call when the client does not come, also when a person has it.
+- When Android kills the companion's process during a held call, the companion
+  forgets which call it answered. It lists the call under a new `id`, as one of a
+  person. The client gets `ended` with `other` for the old `id`, and nobody hangs up
+  the call. It goes on until the other party or a person at the phone ends it.
 - Between a person's tap and the moment Android reports the call as active, the
   phone still takes the call for a ringing one. An `end` of a client that arrives
   then declines the call that the person just answered.
@@ -330,7 +349,7 @@ that is left out. The model takes the rules of the owner from
 [its own model](design.md#the-write-turn): an answered call without an audio
 connection ends. It assumes that the phone hangs up at some point when it is asked
 without end, and that the device has an `audioLink`. It leaves out the audio, the
-length of each wait, a second call, the USB link, and the three cases above.
+length of each wait, a second call, the USB link, and the four cases above.
 
 ### The audio
 

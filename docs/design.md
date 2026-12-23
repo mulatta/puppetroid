@@ -2378,12 +2378,18 @@ then gets `no_audio_link` when it opens another one. If the next link still list
 the call as one that the phone took for an adapter, the owner ends it, with `why`
 set to `link`.
 
-The owner knows less than the phone in four cases:
+The owner knows less than the phone in five cases:
 
 - A link that falls silent counts as down after 6 seconds. The owner carries audio
   until then.
 - The companion does not report a call that a person dials until it is active. The
   holder may hear its ringback tone.
+- A line about a call waits behind the `piece` lines that the companion already
+  queued, because the link has one queue. The owner carries audio until the line
+  arrives. In a test, a program in place of the phone sent 24 MiB of files at 2 MiB
+  a second, and the holder heard the second call for 12.2 seconds. On a phone the
+  wait should be the size of the queued files divided by the speed of USB. That is
+  an inference and not measured.
 - A companion with a versionCode below 14 does not say who answered a call that a
   new link lists. An active call without a holder then counts as one of a person.
 - A person's tap comes before Android says that the call is active. A `call.end`
