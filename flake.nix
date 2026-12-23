@@ -147,6 +147,10 @@
           };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
+          audio-bond = (androidPkgsFor system).callPackage ./nix/checks/vm/audio-bond.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) companion-test puppetroid-adapter;
+          };
           audio-link = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
             module = self.nixosModules.default;
             inherit (packages.${system}) puppetroid puppetroid-adapter;
