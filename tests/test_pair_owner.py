@@ -264,7 +264,10 @@ class PairOwner(Linked):
         def pages():
             yield PAGE
             yield [SEARCH, AVAILABLE]
+            done = threading.Event()
             loop.call_soon_threadsafe(self.linked.told, tell(Asked("001234")))
+            loop.call_soon_threadsafe(done.set)
+            self.assertTrue(done.wait(WAIT))
             yield PAGE
             yield DIALOG
             yield DIALOG
