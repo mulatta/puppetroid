@@ -375,6 +375,20 @@ class Socket(Linked):
             ["answer", "person", "answer", "call over"],
         )
 
+    async def answer_during_ring_tone(self, before: LinkState) -> None:
+        _, phone, connected, answering = await self.waiting()
+        connected.tell(Moved(before))
+        connected.tell(Moved(LinkState.CARRYING))
+        self.assertEqual(await self.started(connected), bytes(CHUNK))
+        await self.settle(phone, "answer")
+        self.assertEqual(await answering, calls.Executed())
+
+    async def test_the_ring_tone_starts_as_soon_as_the_link_is_idle(self):
+        await self.answer_during_ring_tone(LinkState.IDLE)
+
+    async def test_the_helper_goes_from_handshake_to_carrying_the_ring_tone(self):
+        await self.answer_during_ring_tone(LinkState.HANDSHAKE)
+
     async def test_a_person_takes_the_reserved_call(self):
         _, phone, connected, answering = await self.waiting()
         phone.call("c7", "active")
