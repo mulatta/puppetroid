@@ -12,7 +12,8 @@ import android.telecom.TelecomManager;
 import java.util.List;
 
 final class Apps {
-    private static final long SETTLED_MS = 2000;
+    static final long SETTLED_MS = 2000;
+    static final boolean TELLS_THE_MODE = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Runnable LOOK = Calls::look;
     private static AudioManager audio;
@@ -28,8 +29,8 @@ final class Apps {
         audio = context.getSystemService(AudioManager.class);
         telecom = context.getSystemService(TelecomManager.class);
         companion = context.getPackageName();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audio.addOnModeChangedListener(MAIN::post, mode -> Calls.look());
+        if (TELLS_THE_MODE) {
+            audio.addOnModeChangedListener(MAIN::post, mode -> Calls.modeChanged());
         }
         audio.registerAudioPlaybackCallback(
                 new AudioManager.AudioPlaybackCallback() {

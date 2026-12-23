@@ -338,6 +338,16 @@ def telecom_calls() -> list[str]:
     return sorted(line.split("state=")[1] for line in set(calls.splitlines()))
 
 
+def held_by_an_app(peer: "Peer", call: str) -> str:
+    voip("ring")
+    ringing = told(peer, "ringing", **APPS)
+    voip("answer")
+    active = told(peer, "active", **APPS)
+    assert active["call"] == ringing["call"], (ringing, active)
+    told(peer, "held", call=call, explained=True)
+    return active["call"]
+
+
 def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     print("a call that a person dials is told before it is active")
     call = ring(peer)
@@ -377,11 +387,9 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     voip("end")
     told(peer, "ended", call=second)
     told(peer, "held", call=call, explained=False)
-    hang_up(peer, "b9", call)
+    told(peer, "active", call=call)
 
     print("the call of an app is told, and no answer and no end reaches it")
-    call = ring(peer)
-    pick_up(peer, "b10", call)
     voip("ring")
     theirs = told(peer, "ringing", **APPS)["call"]
     result = peer.run("b2", type="answer", call=theirs)
@@ -394,7 +402,20 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     assert (result["outcome"], result["reason"]) == ("failed", "call of an app"), result
     assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
 
+    print("the companion takes the answered call off hold 2 s after the call of an app")
+    voip("end")
+    told(peer, "ended", call=theirs, cause="other", **APPS)
+    told(peer, "held", call=call, explained=False)
+    over = time.monotonic()
+    told(peer, "active", call=call)
+    took = time.monotonic() - over
+    print(f"the answered call was active {took:.2f} s after the call of an app")
+    assert SETTLED - 0.1 <= took <= SETTLED + 2, took
+    told(peer, "ended", call=unlisted, **APPS)
+
     print("a voice that plays explains a hold, and an audio mode does not")
+    theirs = held_by_an_app(peer, call)
+    unlisted = told(peer, "active", **APPS)["call"]
     voip("play")
     time.sleep(1)
     voip("end")
@@ -403,10 +424,26 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     assert calls_told(peer.drain(1)) == []
     voip("stop")
     told(peer, "held", call=call, explained=False)
-    hang_up(peer, "b4", call)
-    told(peer, "ended", call=unlisted, **APPS)
+    told(peer, "active", call=call)
+    told(peer, "ended", call=unlisted)
 
-    print("no call explains a hold beside an app that hides its call")
+    print("a call of an app that hides is spared when it comes before the 2 s are over")
+    theirs = held_by_an_app(peer, call)
+    told(peer, "active", **APPS)
+    voip("end")
+    told(peer, "ended", call=theirs)
+    told(peer, "held", call=call, explained=False)
+    voip("ring_hidden")
+    time.sleep(0.4)
+    voip("answer")
+    later = calls_told(peer.drain(2 * SETTLED + 1))
+    assert (call, "active") not in later, later
+    assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+    hang_up(peer, "b4", call)
+    voip("end")
+    peer.drain(SETTLED)
+
+    print("the companion leaves a hold alone after the call of an app that hides")
     call = ring(peer)
     pick_up(peer, "b5", call)
     voip("ring_hidden")

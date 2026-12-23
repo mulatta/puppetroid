@@ -31,6 +31,7 @@ public final class Calls extends InCallService {
     private static final Map<String, Entry> LIVE = new LinkedHashMap<>();
     private static final ArrayDeque<JSONObject> UNSENT = new ArrayDeque<>();
     private static final Runnable EXPIRE = Calls::expire;
+    private static final Runnable UNHOLD = Calls::unhold;
 
     private static final class Entry {
         final String id = UUID.randomUUID().toString();
@@ -39,7 +40,9 @@ public final class Calls extends InCallService {
         String cause;
         boolean answered;
         boolean explained;
+        boolean heldByListed;
         long activeAt;
+        long heldAt;
 
         Entry(Call call) {
             this.call = call;
@@ -140,6 +143,8 @@ public final class Calls extends InCallService {
             entry.activeAt = SystemClock.elapsedRealtime();
         }
         if (now.equals(HELD)) {
+            entry.heldAt = SystemClock.elapsedRealtime();
+            entry.heldByListed = false;
             entry.explained = isExplained(entry);
         }
         if (!now.equals(ENDED)) {
@@ -197,6 +202,8 @@ public final class Calls extends InCallService {
             }
             for (Entry entry : LIVE.values()) {
                 if (HELD.equals(entry.state)) {
+                    entry.heldByListed |= SystemClock.elapsedRealtime() - entry.heldAt < Apps.SETTLED_MS
+                            && isBeside(entry, DIALING, ACTIVE);
                     boolean explained = isExplained(entry);
                     if (explained != entry.explained) {
                         entry.explained = explained;
@@ -204,6 +211,20 @@ public final class Calls extends InCallService {
                     }
                 }
             }
+            if (left() == null) {
+                MAIN.removeCallbacks(UNHOLD);
+            } else if (!MAIN.hasCallbacks(UNHOLD)) {
+                MAIN.postDelayed(UNHOLD, Apps.SETTLED_MS);
+            }
+        }
+    }
+
+    static void modeChanged() {
+        synchronized (Store.INSTANCE) {
+            for (Entry entry : LIVE.values()) {
+                entry.heldByListed &= isBeside(entry, DIALING, ACTIVE);
+            }
+            look();
         }
     }
 
@@ -218,6 +239,38 @@ public final class Calls extends InCallService {
 
     private static boolean isExplained(Entry held) {
         return Apps.voice() || isBeside(held, DIALING, ACTIVE, HELD);
+    }
+
+    private static Entry left() {
+        Entry left = null;
+        for (Entry entry : LIVE.values()) {
+            if (entry.call != null) {
+                if (left != null) {
+                    return null;
+                }
+                left = entry;
+            }
+        }
+        boolean isLeft = left != null
+                && left.answered
+                && HELD.equals(left.state)
+                && left.heldByListed
+                && !left.explained
+                && Apps.TELLS_THE_MODE;
+        return isLeft ? left : null;
+    }
+
+    private static void unhold() {
+        synchronized (Store.INSTANCE) {
+            look();
+            Entry left = left();
+            if (left != null) {
+                MAIN.removeCallbacks(UNHOLD);
+                left.heldByListed = false;
+                left.call.unhold();
+                Log.i(Link.TAG, "took an answered call off hold");
+            }
+        }
     }
 
     private static String cause(Call call) {
