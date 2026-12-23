@@ -27,14 +27,19 @@ from puppetroid.model import (
     paths,
 )
 from puppetroid.parse import parse_admins
-from puppetroid.reconcile import reconcile
+from puppetroid.reconcile import CommandFailed, reconcile
 
 APK = Apk(Path("/apk/companion.apk"), 2)
 OTHER_ADMIN = "com.example.mdm/.Receiver"
+HEADER = "Enabled Device Admins (User 0, provisioningState: 0):"
+REMOVING = (
+    "  Removing Device Admins (User 0): "
+    "[ComponentInfo{puppetroid.companion/puppetroid.companion.Admin}]"
+)
 
 ACTIVE = f"""\
 Current Device Policy Manager state:
-  Enabled Device Admins (User 0, provisioningState: 0):
+  {HEADER}
     {OTHER_ADMIN}:
       uid=10001
       policies:
@@ -49,7 +54,7 @@ Current Device Policy Manager state:
 
 INACTIVE = f"""\
 Current Device Policy Manager state:
-  Enabled Device Admins (User 0, provisioningState: 0):
+  {HEADER}
     {OTHER_ADMIN}:
       uid=10001
 
@@ -71,12 +76,27 @@ class ParseAdmins(unittest.TestCase):
 
     def test_no_admins(self):
         self.assertEqual(
-            parse_admins(
-                "Enabled Device Admins (User 0, provisioningState: 0):\n\n"
-                "  mPasswordOwner=-1\n"
-            ),
-            frozenset(),
+            parse_admins(f"{HEADER}\n\n  mPasswordOwner=-1\n"), frozenset()
         )
+
+    def test_an_admin_being_removed_is_still_active(self):
+        dump = f"{HEADER}\n  {ADMIN}:\n{REMOVING}\n\n"
+        self.assertEqual(parse_admins(dump), {ADMIN})
+
+    def test_rejects_incomplete_or_ambiguous_admin_lists(self):
+        for dump in (
+            f"Enabled Device Admins (User 10, provisioningState: 0):\n  {ADMIN}:\n\n",
+            f"{HEADER}\n{REMOVING}\n\n",
+            f"{HEADER}\n",
+            f"{HEADER}\n  {ADMIN}:\n",
+            f"{HEADER}\n\n  {ADMIN}:\n\n",
+            f"{HEADER}\n  {OTHER_ADMIN}:\n\n  {ADMIN}:\n\n",
+            f"{HEADER}\n    {ADMIN}:\n\n",
+            f"{HEADER}\n  {OTHER_ADMIN}:\n    {ADMIN}:\n\n",
+            f"{HEADER}\n  {ADMIN}\n\n",
+        ):
+            with self.subTest(dump=dump), self.assertRaises(ValueError):
+                parse_admins(dump)
 
 
 class ParseConfig(unittest.TestCase):
@@ -203,6 +223,21 @@ class Reconcile(unittest.TestCase):
         phone = FakePhone(apps={COMPANION: FakeApp(2)}, admins={ADMIN})
         self.assertEqual(reconcile(phone, Desired()), [])
         self.assertEqual(phone.admins, set())
+
+    def test_a_renamed_admin_section_stops_the_run_before_admin_changes(self):
+        class Renamed(FakePhone):
+            def shell(self, *args: str) -> str:
+                dump = super().shell(*args)
+                return dump.replace("Enabled Device Admins", "Active admins")
+
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                phone = Renamed(
+                    apps={COMPANION: FakeApp(2)}, listeners={LISTENER}, admins={ADMIN}
+                )
+                with self.assertRaises(CommandFailed):
+                    reconcile(phone, Desired(lock_on_unplug=enabled))
+                self.assertEqual(phone.writes, [])
 
     def test_an_admin_that_stays_active_fails_and_keeps_the_companion(self):
         phone = FakePhone(apps={COMPANION: FakeApp(2)}, admins={ADMIN}, stuck={"admin"})

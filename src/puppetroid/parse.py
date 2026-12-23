@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 from .model import Namespace, Package, PanelState, Permission, SettingKey, ZenState
@@ -56,22 +57,44 @@ def parse_zen_mode(text: str) -> ZenState:
     return ZEN_MODES[value]
 
 
+ADMIN_ENTRY = re.compile(r"[\w.]+/[\w.$]+:")
+
+
 def parse_admins(text: str) -> frozenset[str]:
     admins: set[str] = set()
     depth: int | None = None
-    for line in text.splitlines():
+    lines = iter(text.splitlines())
+    for line in lines:
         stripped = line.strip()
         indent = len(line) - len(line.lstrip(" "))
-        if stripped.startswith("Enabled Device Admins (User "):
-            user_0 = stripped.startswith("Enabled Device Admins (User 0,")
-            depth = indent + 2 if user_0 else None
-        elif depth is None:
+        if depth is None:
+            if re.fullmatch(
+                r"Enabled Device Admins \(User 0, provisioningState: [0-9]+\):",
+                stripped,
+            ):
+                depth = indent + 2
             continue
-        elif not stripped or indent < depth:
-            depth = None
-        elif indent == depth and stripped.endswith(":"):
+        if not stripped:
+            following = next((row.strip() for row in lines if row.strip()), "")
+            if ADMIN_ENTRY.fullmatch(following):
+                raise ValueError(
+                    "dumpsys device_policy has a gap in the admin list for user 0"
+                )
+            return frozenset(admins)
+        component = ADMIN_ENTRY.fullmatch(stripped)
+        if indent == depth and component:
             admins.add(stripped.removesuffix(":"))
-    return frozenset(admins)
+        elif (
+            admins
+            and indent == depth
+            and stripped.startswith("Removing Device Admins (User 0): ")
+        ):
+            continue
+        elif not admins or indent <= depth or component:
+            raise ValueError(
+                "dumpsys device_policy has an invalid admin list for user 0"
+            )
+    raise ValueError("dumpsys device_policy has no complete admin list for user 0")
 
 
 def parse_suggestions(text: str) -> set[str]:

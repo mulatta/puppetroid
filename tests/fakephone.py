@@ -140,6 +140,7 @@ class FakePhone:
                     + "".join(
                         f"  {admin}:\n    uid=10001\n" for admin in sorted(self.admins)
                     )
+                    + "\n"
                 )
             case ("dumpsys", "SurfaceFlinger", "--displays"):
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
