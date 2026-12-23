@@ -46,6 +46,11 @@ class Asked:
 
 
 @dataclass(frozen=True, slots=True)
+class Removed:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
 class Pair:
     seconds: int
 
@@ -60,7 +65,7 @@ class Refuse:
     passkey: str
 
 
-type FromHelper = Moved | Ends | Asked
+type FromHelper = Moved | Ends | Asked | Removed
 type ToHelper = Want | Pair | Confirm | Refuse
 
 
@@ -102,6 +107,8 @@ def from_helper(tell: Tell) -> FromHelper:
                 if phone is None
                 else _matching(phone, ADDRESS, "the phone's address"),
             )
+        case {"removed": "stranger", **rest} if not rest:
+            return Removed()
         case {"passkey": passkey, **rest} if not rest:
             return Asked(_matching(passkey, PASSKEY, "the passkey"))
     raise FrameError("tell: unknown keys or a value of the wrong type")
@@ -130,6 +137,8 @@ def tell(message: FromHelper | ToHelper) -> Tell:
             said = {"host": host, "phone": phone}
         case Asked(passkey):
             said = {"passkey": passkey}
+        case Removed():
+            said = {"removed": "stranger"}
         case Want():
             said = {"link": message.value}
         case Pair(seconds):

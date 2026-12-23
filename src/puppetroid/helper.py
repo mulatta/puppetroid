@@ -9,6 +9,7 @@ from . import socket
 from .adapter.frames import Frame, Tell
 from .adapter.stderr import log
 from .audio import End
+from .audit import Audit, PairingRecord
 from .config import ConfigError
 from .peer import Lookup, Peers, label, uid_of
 from .tell import (
@@ -19,6 +20,7 @@ from .tell import (
     Moved,
     Pair,
     Refuse,
+    Removed,
     Want,
     from_helper,
     tell,
@@ -61,8 +63,9 @@ class Helper:
 
 
 class AudioLink:
-    def __init__(self, name: str):
+    def __init__(self, name: str, audit: Audit):
         self.name = name
+        self.audit = audit
         self.wanted = Want.DOWN
         self.helper: Helper | None = None
         self.again: asyncio.TimerHandle | None = None
@@ -104,6 +107,8 @@ class AudioLink:
                 log(f"{self.name}: audio link is {state.value}{because}")
             case Ends() as ends:
                 self.helper.ends = ends
+            case Removed():
+                self.audit.record(PairingRecord(self.name, "stranger removed"))
             case Asked(passkey):
                 self.helper.passkey = passkey
 

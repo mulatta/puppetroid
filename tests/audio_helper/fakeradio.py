@@ -83,6 +83,7 @@ class FakeRadio:
             raise Refused("BlueZ refused RemoveDevice: org.bluez.Error.Failed")
         self.note(f"forget {phone.path}")
         self.seen().unbonded(phone.path)
+        await asyncio.sleep(0.01)
 
     async def open_window(self, seconds: int) -> None:
         self.note("open")

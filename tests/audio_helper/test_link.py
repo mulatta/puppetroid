@@ -20,6 +20,7 @@ from puppetroid.tell import (
     Moved,
     Pair,
     Refuse,
+    Removed,
     Want,
     from_helper,
 )
@@ -315,6 +316,7 @@ class PairingWindow(Helper):
         await self.wait()
         self.assertEqual((self.link.strangers, radio.window), ({}, 120))
         self.assertEqual(len(radio.times(f"forget {PHONE.path}")), 1)
+        self.assertNotIn(Removed(), self.said())
         self.assertTrue(radio.on)
         self.assertEqual(self.said()[-2:], [Ends(HOST, None), Moved(LinkState.PAIRING)])
         question = await self.ask()
@@ -342,6 +344,7 @@ class PairingWindow(Helper):
         self.assertEqual(self.link.bonds, {})
         self.assertEqual(self.link.strangers, {})
         self.assertNotIn(Ends(HOST, stranger.address), self.said()[told:])
+        self.assertEqual(self.said()[told:].count(Removed()), 1)
 
     async def test_a_bond_without_a_question_goes_and_the_window_stays_for_the_phone(
         self,
@@ -362,6 +365,7 @@ class PairingWindow(Helper):
         self.link.bonded(OTHER)
         await self.wait()
         self.assertEqual(len(radio.times(f"forget {OTHER.path}")), 3)
+        self.assertEqual(self.said().count(Removed()), 3)
         self.link.bonded(PHONE)
         await self.wait()
         self.assertEqual(self.last(), Moved(DOWN))
@@ -376,6 +380,7 @@ class PairingWindow(Helper):
         await self.wait(0.2)
         with self.assertRaises(Refused):
             await asyncio.wait_for(asyncio.shield(self.expelling), 1)
+        self.assertNotIn(Removed(), self.said())
 
     async def test_a_bond_before_the_answer_to_its_question_goes(self):
         radio = await self.start(bonded=None)

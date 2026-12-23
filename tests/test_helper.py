@@ -23,6 +23,7 @@ from puppetroid.tell import (
     Moved,
     Pair,
     Refuse,
+    Removed,
     ToHelper,
     Want,
     tell,
@@ -263,6 +264,22 @@ class Socket(Linked):
         connected.writer.close()
         await self.logged("audio helper left")
         self.assertFalse(link.ask(Pair(120)))
+
+    async def test_the_owner_records_a_removed_bond_without_the_addresses_or_passkey(
+        self,
+    ):
+        connected = await self.helper()
+        connected.tell(Ends("02:00:00:00:00:01", "02:00:00:00:00:02"))
+        connected.tell(Asked("012345"))
+        connected.tell(Removed())
+        connected.tell(Moved(LinkState.DOWN))
+        await self.reported(Moved(LinkState.DOWN))
+        (record,) = self.recorded.records("pairing")
+        self.assertEqual(record["device"], "phone")
+        self.assertEqual(record["outcome"], "stranger removed")
+        written = self.written()
+        for secret in (b'"012345"', b"02:00:00"):
+            self.assertNotIn(secret, written)
 
     async def test_a_helper_that_says_something_else_loses_the_link(self):
         connected = await self.helper()

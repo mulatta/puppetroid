@@ -321,6 +321,7 @@ key or a value of the wrong type ends the connection.
 | --- | --- | --- |
 | Helper to owner | `{"state": "idle", "why": null}` | The link's state |
 | Helper to owner | `{"host": "<address>", "phone": "<address>"}` | The controller's address, and the bonded phone's or null. The owner writes neither anywhere |
+| Helper to owner | `{"removed": "stranger"}` | BlueZ removed a new bond that the owner did not confirm |
 | Helper to owner | `{"passkey": "123456"}` | BlueZ asks whether this passkey is right |
 | Owner to helper | `{"link": "up"}` or `{"link": "down"}` | The state that the owner wants. The owner sends it first on each connection, so the helper needs no memory. It is down until the first one comes, and again 10 seconds after the last `up` |
 | Owner to helper | `{"pair": 120}` | Remove the old bond and open a window of that many seconds |
@@ -620,7 +621,7 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 | --- | --- | --- |
 | `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`: `answer`, `test`, `call over`, `person`, `unknown calls`, `wish expired`, or what failed |
 | `audio_link` with `event` `audio` | SCO starts and stops | The rate, the milliseconds, the bytes each way, and the ID of the call or null |
-| `pairing` | A pairing starts and ends | `outcome`: `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. One more `pairing` record says that the bond of a stranger was removed. No `tell` carries that yet, and U5 adds one |
+| `pairing` | A pairing starts and ends | `outcome`: `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. The owner records `stranger removed` each time the helper reports such a removal |
 
 - No record, log line or `status.json` holds a passkey, a Bluetooth address, or
   audio. The adb commands of a run are recorded already, and the owner cuts the

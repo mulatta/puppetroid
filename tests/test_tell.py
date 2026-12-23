@@ -11,6 +11,7 @@ from puppetroid.tell import (
     Moved,
     Pair,
     Refuse,
+    Removed,
     ToHelper,
     Want,
     from_helper,
@@ -25,6 +26,7 @@ SAID: list[tuple[FromHelper, object]] = [
     (Ends(HOST, PHONE), {"host": HOST, "phone": PHONE}),
     (Ends(HOST, None), {"host": HOST, "phone": None}),
     (Asked("012345"), {"passkey": "012345"}),
+    (Removed(), {"removed": "stranger"}),
 ]
 WANTED: list[tuple[ToHelper, object]] = [
     (Want.UP, {"link": "up"}),
@@ -77,6 +79,8 @@ class Messages(unittest.TestCase):
             {"host": HOST.replace(":", "-"), "phone": None},
             {"host": HOST, "phone": 7},
             {"passkey": 12345},
+            {"removed": "phone"},
+            {"removed": "stranger", "more": 1},
             {"passkey": "12345"},
             {"passkey": "١٢٣٤٥٦"},
         ):

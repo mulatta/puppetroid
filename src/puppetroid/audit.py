@@ -135,6 +135,13 @@ class CallRecord:
 
 
 @dataclass(frozen=True)
+class PairingRecord:
+    kind: ClassVar[str] = "pairing"
+    device: str
+    outcome: Literal["stranger removed"]
+
+
+@dataclass(frozen=True)
 class RunRecord:
     kind: ClassVar[str] = "run"
     device: str
@@ -210,6 +217,7 @@ type Record = (
     | LeaseRecord
     | LinkRecord
     | CallRecord
+    | PairingRecord
     | RunRecord
     | PopupRecord
     | ServerRecord

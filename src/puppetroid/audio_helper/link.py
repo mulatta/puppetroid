@@ -15,6 +15,7 @@ from ..tell import (
     Moved,
     Pair,
     Refuse,
+    Removed,
     ToHelper,
     Want,
     tell,
@@ -34,6 +35,12 @@ GRACE = 5
 class Phone:
     path: str
     address: str
+
+
+@dataclass(frozen=True)
+class Removal:
+    phone: Phone
+    stranger: bool
 
 
 class Side(Enum):
@@ -148,7 +155,7 @@ class Link:
         self.host = host
         self.on = False
         self.bonds: dict[str, Phone] = {}
-        self.strangers: dict[str, Phone] = {}
+        self.strangers: dict[str, Removal] = {}
         self.strange = asyncio.Event()
         self.expelling = asyncio.Lock()
         self.pcms: dict[str, Pcm] = {}
@@ -172,13 +179,16 @@ class Link:
             self.bonds[phone.path] = phone
             self._end_window(None)
             return
-        log("a bond that the owner did not confirm is removed")
-        self.strangers[phone.path] = phone
+        self.strangers[phone.path] = Removal(phone, stranger=True)
         self.strange.set()
         self._move()
 
     def unbonded(self, device: str) -> None:
-        if self.strangers.pop(device, None) is not None:
+        removal = self.strangers.pop(device, None)
+        if removal is not None:
+            if removal.stranger:
+                log("a bond that the owner did not confirm is removed")
+                self.send(tell(Removed()))
             self._move()
         elif self.bonds.pop(device, None) is not None:
             self._move("the bond is gone")
@@ -199,7 +209,8 @@ class Link:
             case Want():
                 self._want(message)
             case Pair(seconds):
-                self.strangers |= self.bonds
+                for path, phone in self.bonds.items():
+                    self.strangers[path] = Removal(phone, stranger=False)
                 self.bonds = {}
                 self._end_window(None)
                 self.window = Window(seconds)
@@ -277,7 +288,8 @@ class Link:
     def state(self) -> State:
         if self.window is not None:
             return Pairing(self.window, self.window.confirmed)
-        phone, strangers = self._phone(), frozenset(self.strangers.values())
+        phone = self._phone()
+        strangers = frozenset(r.phone for r in self.strangers.values())
         if phone is None:
             return Unbonded(strangers)
         if self.wanted is Want.DOWN:
@@ -347,12 +359,12 @@ class Link:
 
     async def _expel(self) -> None:
         async with self.expelling:
-            for stranger in list(self.strangers.values()):
+            for removal in list(self.strangers.values()):
                 try:
-                    await self.radio.forget(stranger)
+                    await self.radio.forget(removal.phone)
                 except Refused:
                     await asyncio.sleep(RETRY)
-                    if self.on and stranger.path in self.strangers:
+                    if self.on and removal.phone.path in self.strangers:
                         raise
 
     async def _work(self, state: State) -> None:
