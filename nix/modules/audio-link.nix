@@ -141,6 +141,7 @@ in
         AlwaysPairable = false;
         Experimental = false;
         ReverseServiceDiscovery = false;
+        RefreshDiscovery = false;
       };
     };
 

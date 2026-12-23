@@ -86,6 +86,8 @@ class Phone:
         self.tasks: set[asyncio.Task[None]] = set()
         channel = rfcomm.Server(device).listen(self.on_channel)
         device.sdp_service_records = {1: hfp.make_ag_sdp_records(1, channel, CONFIG)}
+        self.answer_search = device.sdp_server.on_pdu
+        device.sdp_server.on_pdu = self.on_search
         manager = device.l2cap_channel_manager
         self.open_l2cap = manager.on_l2cap_connection_request
         manager.on_l2cap_connection_request = self.on_l2cap_request
@@ -113,6 +115,10 @@ class Phone:
             loop.call_later(self.lag, self.open_l2cap, *request)
         else:
             self.open_l2cap(*request)
+
+    def on_search(self, request: bytes) -> None:
+        self.note("searched")
+        self.answer_search(request)
 
     def on_disconnection(self, _: int) -> None:
         self.note("disconnected")

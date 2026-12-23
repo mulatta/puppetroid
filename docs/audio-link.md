@@ -547,6 +547,11 @@ same.
 - The module sets `ReverseServiceDiscovery = false`, so BlueZ starts no search
   because a phone paired or connected. The search of a `ConnectProfile` stays, and a
   wish that the owner takes back can cut it.
+- The module sets `RefreshDiscovery = false` too. Without it, BlueZ searches the
+  phone again each time the link came up, and a test takes the link down at that
+  moment. A radio that went off while BlueZ opened the channel of this search left
+  it stuck in 2 of 34 tries, with a fake phone that closes the channel after each
+  answer, and in none of 39 with the option.
 - A helper that hears only `busy` for 3 seconds exits with the status 75. An
   `ExecStopPost=+` step of its unit restarts `bluetooth.service` for this status and
   no other. The helper needs no right for it, and it could cause no more than such

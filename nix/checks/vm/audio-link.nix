@@ -817,6 +817,18 @@ let
             show("a phone that left early: seconds from up to idle", took)
             assert took < 3 and not restarted, (took, restarted)
 
+    with subtest("BlueZ searches nothing on a phone whose link came up, so no link that ends early cuts a search"):
+        fresh_bond()
+        for _ in range(2):
+            idle()
+            time.sleep(1)
+            seen = [e["what"] for e in phone("events")]
+            up = len(seen) - seen[::-1].index("profile")
+            assert "searched" in seen[:up] and "searched" not in seen[up:], seen
+            owner("want", "down")
+            reaches("down")
+            until("nobody connected", lambda: not phone("state")["connected"])
+
     with subtest("a BlueZ that got stuck in a link that was taken back is started again before an answer has waited too long"):
         for _ in range(3):
             lose_the_phone_in_a_search(of_a_wish=True)
