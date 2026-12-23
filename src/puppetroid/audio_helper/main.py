@@ -3,17 +3,20 @@ import os
 import socket
 import sys
 import traceback
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 
 from ..adapter import frames
 from ..adapter.frames import Audio, Frame, FrameError, Tell
 from ..adapter.stderr import log
 from ..tell import Want, to_helper
-from .bus import Bus
+from .bus import BLUEZ, Bus
 from .errors import Broken, Refused
 from .link import Link
 
 START = 10
+OFF = 4
 BEAT = 3
 RETRY = 0.2
 MAX_UNREAD = 64000
@@ -76,7 +79,16 @@ async def beat() -> None:
         await asyncio.sleep(BEAT)
 
 
+async def turn_off(bus: Bus) -> None:
+    async with asyncio.timeout(OFF):
+        if await bus.has(BLUEZ):
+            await bus.quiet()
+
+
 async def carry(path: Path) -> None:
+    bus = await Bus.system()
+    async with asyncio.timeout(START):
+        await bus.quiet()
     async with asyncio.timeout(START):
         owner = await Owner.connect(path)
     notify("READY=1")
@@ -84,7 +96,6 @@ async def carry(path: Path) -> None:
         tasks.create_task(beat())
         async with asyncio.timeout(START):
             wanted = await owner.wanted()
-            bus = await Bus.system()
             await bus.appear()
         link = Link(bus, owner.send, bus.host, wanted)
         await bus.serve(link)
@@ -104,16 +115,28 @@ def explain(error: BaseException) -> str:
         case Broken() | Refused() | FrameError():
             return str(error)
         case TimeoutError():
-            return f"the owner, BlueZ or BlueALSA was not there after {START} s"
+            return "the owner, BlueZ or BlueALSA gave no answer in time"
     # The message of an unknown error may hold an address, so only its type is logged.
     where = "".join(traceback.format_tb(error.__traceback__))
     return f"{type(error).__name__}\n{where}"
 
 
-def main() -> None:
+def run(work: Coroutine[Any, Any, None], failed: str) -> None:
     try:
-        asyncio.run(carry(Path(sys.argv[1])))
+        asyncio.run(work)
     except Exception as e:  # noqa: BLE001
         for cause in causes(e):
-            log(f"the helper exits: {explain(cause)}")
+            log(f"{failed}: {explain(cause)}")
         sys.exit(1)
+
+
+def main() -> None:
+    run(carry(Path(sys.argv[1])), "the helper exits")
+
+
+async def silence() -> None:
+    await turn_off(await Bus.system())
+
+
+def off() -> None:
+    run(silence(), "the radio was not turned off")

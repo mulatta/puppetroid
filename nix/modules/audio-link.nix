@@ -122,6 +122,8 @@ in
 
     systemd.services = {
       bluetooth.serviceConfig = {
+        # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
+        ExecStopPost = "${lib.getExe' config.hardware.bluetooth.package "hciconfig"} hci0 down";
         Restart = "on-failure";
         TimeoutStopSec = 5;
         WatchdogSec = 10;
@@ -152,6 +154,7 @@ in
         serviceConfig = sandbox // {
           Type = "notify";
           ExecStart = "${lib.getExe cfg.audioHelper.package} /run/puppetroid/audio.sock";
+          ExecStopPost = lib.getExe' cfg.audioHelper.package "puppetroid-audio-off";
           User = helper;
           Restart = "always";
           RestartSec = 1;

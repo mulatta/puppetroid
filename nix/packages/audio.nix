@@ -12,7 +12,10 @@ let
       inherit version;
       requires-python = ">=3.12";
       dependencies = [ "dbus-fast" ];
-      scripts.puppetroid-audio = "puppetroid.audio_helper.main:main";
+      scripts = {
+        puppetroid-audio = "puppetroid.audio_helper.main:main";
+        puppetroid-audio-off = "puppetroid.audio_helper.main:off";
+      };
     };
     build-system = {
       requires = [ "setuptools" ];

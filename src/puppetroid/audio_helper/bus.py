@@ -81,6 +81,7 @@ class Bus:
         self.link: Link | None = None
         self.broken: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.broken.add_done_callback(lambda broken: broken.exception())
+        bus.add_message_handler(self._receive)
 
     @classmethod
     async def system(cls) -> "Bus":
@@ -88,33 +89,43 @@ class Bus:
             await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
         )
 
-    async def appear(self) -> None:
-        for service in SERVICES:
-            for kind in (OBJECTS, PROPERTIES):
-                await self._match(f"sender='{service}',interface='{kind}'")
-            await self._match(
-                f"sender='{DBUS}',member='NameOwnerChanged',arg0='{service}'"
-            )
-        self.bus.add_message_handler(self._receive)
-        for service in SERVICES:
-            while not await self._call(
-                DBUS, "/org/freedesktop/DBus", DBUS, "NameHasOwner", "s", service
-            ):
-                await asyncio.sleep(APPEAR)
-            self.owners[service] = await self._call(
-                DBUS, "/org/freedesktop/DBus", DBUS, "GetNameOwner", "s", service
-            )
-            found = await self._call(
-                service, ROOTS[service], OBJECTS, "GetManagedObjects"
-            )
-            for path, interfaces in found.items():
-                self._added(path, interfaces)
+    async def quiet(self) -> None:
+        await self._find(BLUEZ)
         adapters = sorted(path for path, kind in self.objects if kind == ADAPTER)
         if not adapters:
             raise Broken("this host has no bluetooth controller")
         self.adapter = adapters[0]
-        # BlueZ makes the host pairable for a new agent, so the radio is off before there is one.
-        await self._set("Powered", "b", False)
+        for name in ("Powered", "Pairable"):
+            await self._clear(name)
+
+    async def _clear(self, name: str) -> None:
+        # BlueZ refuses a change while an earlier one, of a helper that died, is under way.
+        while True:
+            try:
+                return await self._set(name, "b", False)
+            except Refused:
+                await asyncio.sleep(APPEAR)
+
+    async def appear(self) -> None:
+        await self._find(ALSA)
+
+    async def has(self, service: str) -> bool:
+        return await self._call(
+            DBUS, "/org/freedesktop/DBus", DBUS, "NameHasOwner", "s", service
+        )
+
+    async def _find(self, service: str) -> None:
+        for kind in (OBJECTS, PROPERTIES):
+            await self._match(f"sender='{service}',interface='{kind}'")
+        await self._match(f"sender='{DBUS}',member='NameOwnerChanged',arg0='{service}'")
+        while not await self.has(service):
+            await asyncio.sleep(APPEAR)
+        self.owners[service] = await self._call(
+            DBUS, "/org/freedesktop/DBus", DBUS, "GetNameOwner", "s", service
+        )
+        found = await self._call(service, ROOTS[service], OBJECTS, "GetManagedObjects")
+        for path, interfaces in found.items():
+            self._added(path, interfaces)
 
     @property
     def host(self) -> str:
