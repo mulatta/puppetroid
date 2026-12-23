@@ -3146,22 +3146,28 @@ that rings, is active, and ends, two adapters, a claim that a reload moves, an
 answer and a decline that travel while a person picks up, an end that the phone
 refuses or that has no effect, an audio link that drops or falls silent, a second
 call that a person picks up or dials, also while the companion link is down, a hold
-that nothing ends, a companion link that breaks, and an owner that starts anew. TLC
-checks in 138349 states, in a minute, that:
+that nothing ends, a companion link that breaks, and an owner that starts anew.
+With an audio link, the owner reserves the call while it rings. The model treats
+the helper's report of `idle` and the owner sending the answer as one step.
+Without an audio link, the owner sends the answer at once.
 
-- only the adapter that holds an active call hears it, and only while it has the
-  claim does it speak;
-- neither the owner nor an adapter ends a call that a person answered, and the
-  owner does not carry it;
-- the holder of a call hears nothing of the second call, nor of the time that it is
-  dialed;
-- no audio link that drops or falls silent during the second call ends the first;
-- a call that stays on hold after the second one ends, also when the audio link goes
-  on to sound;
-- an audio connection does not stay open over a companion link that stays away;
-- an answer on its way has its holder;
-- at most one end is on its way;
-- a call that the phone took for an adapter ends when it has no audio link or no
+TLC verified the following properties across 103729 distinct states.
+
+- While the owner waits for the link, the call still rings and the owner has
+  sent no answer.
+- Only the adapter that holds an active call hears it, and only while it has the
+  claim does it speak.
+- Neither the owner nor an adapter ends a call that a person answered, and the
+  owner does not carry it.
+- The holder of a call hears nothing of the second call, nor of the time that it is
+  dialed.
+- No audio link that drops or falls silent during the second call ends the first.
+- If the first call stays on hold after the second ends, the owner ends the
+  first call even if audio keeps arriving.
+- An audio connection does not stay open over a companion link that stays away.
+- An answer on its way has its holder.
+- At most one end is on its way.
+- A call that the phone took for an adapter ends when it has no audio link or no
   audio connection and gets none, also when the owner never comes back.
 
 `spec/call_test.qnt` leaves out one rule at a time and shows the trace that

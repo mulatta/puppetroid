@@ -602,11 +602,11 @@ U4 to U6 give the link to the owner.
         app still has its call, and when a hidden call begins within the 2 seconds.
       - A tone within 2 seconds after a phone call is reported as no app's call, and
         a voice that goes on is.
-- [ ] U4b, the wish for the link from all known calls, repeated and computed anew
+- [x] U4b, the wish for the link from all known calls, repeated and computed anew
       every 3 seconds, `call.answer` that reserves the call and waits for the link, a
       `call.end` that withdraws it, the test of the link, and the records of the audio
       link and its audio. A host gets U4b only together with U5. Unit tests check
-      each, and `spec/call.qnt` gains the wait.
+      each, and `spec/call.qnt` models the wait.
 - [x] U5, the declaration: a device that declares the audio link has Bluetooth on
       and is bonded to its host. The declaration says that a bond exists and never
       holds its key. Both sides make the key when they pair, and the phone takes
