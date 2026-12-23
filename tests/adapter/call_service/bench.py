@@ -70,7 +70,7 @@ class Events:
 
 class Service(Linked):
     longest_s: float = 60
-    reopen_s: float = 0.4
+    reopen_s: float = 30
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()

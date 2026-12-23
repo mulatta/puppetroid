@@ -286,6 +286,8 @@ class Answers(Service):
 
 
 class Ends(Service):
+    reopen_s = 0.4
+
     async def test_a_client_declines_a_ringing_call(self):
         phone, events = await self.ringing()
         ending = asyncio.create_task(self.second.post("/v1/calls/c7/end"))
@@ -560,7 +562,6 @@ class NotTheirs(Service):
 
 class Longest(Service):
     longest_s = 0.6
-    reopen_s = 30
 
     async def test_a_call_ends_at_its_longest_time(self):
         phone, events, _, ws = await self.conversing()

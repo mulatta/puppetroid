@@ -15,6 +15,8 @@ CHUNK = 320
 
 
 class Open(Service):
+    reopen_s = 0.4
+
     async def refused(self) -> tuple[int, object]:
         with self.assertRaises(WSServerHandshakeError) as refused:
             await self.first.talk()
@@ -137,6 +139,8 @@ class Carry(Service):
 
 
 class Leave(Service):
+    reopen_s = 0.4
+
     async def test_a_websocket_that_closes_ends_the_call_after_a_while(self):
         phone, events, _, ws = await self.conversing()
         await asyncio.sleep(self.reopen_s + 0.1)
@@ -379,6 +383,8 @@ class Limits(Service):
 
 
 class Privacy(Service):
+    reopen_s = 0.4
+
     async def test_no_log_and_no_record_holds_audio_or_a_number(self):
         phone, events, link, ws = await self.conversing()
         said, heard = b"the agent speaks", b"the caller spoke"
