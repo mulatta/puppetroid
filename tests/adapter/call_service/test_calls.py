@@ -417,6 +417,21 @@ class Ends(Service):
 
 
 class Owner(Service):
+    def lose_the_owner(self) -> None:
+        owner = self.desk._owner
+        assert owner is not None
+        owner._writer.close()
+
+    async def lost_with_both_links(self) -> tuple[Phone, Events]:
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.asked(phone, "answer", "c7")
+        phone.close()
+        self.lose_the_owner()
+        self.assertEqual(await answering, (504, {"error": "unknown"}))
+        self.assertEqual(await events.until("ended"), call("ended", "you", "owner"))
+        return phone, events
+
     async def test_without_the_owner_there_is_no_call(self):
         self.serve()
         await self.up()
@@ -425,9 +440,7 @@ class Owner(Service):
 
     async def test_a_held_call_that_outlives_the_connection_is_ended(self):
         phone, events = await self.held()
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
+        self.lose_the_owner()
         self.assertEqual(await events.next(), call("ended", "you", "owner"))
         await self.settle(phone, "end")
         phone.call("c7", "ended", NUMBER, cause="host", ms=9)
@@ -437,22 +450,12 @@ class Owner(Service):
 
     async def test_a_ringing_call_comes_back_with_the_connection(self):
         _, events = await self.ringing()
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
+        self.lose_the_owner()
         self.assertEqual(await events.next(), call("ended", why="owner"))
         self.assertEqual(await events.next(), call("ringing"))
 
     async def test_a_lost_answer_brings_back_a_call_that_still_rings(self):
-        phone, events = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
-        await self.asked(phone, "answer", "c7")
-        phone.close()
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
-        self.assertEqual(await answering, (504, {"error": "unknown"}))
-        self.assertEqual(await events.until("ended"), call("ended", "you", "owner"))
+        phone, events = await self.lost_with_both_links()
         phone = await self.up()
         self.listed(phone, "ringing", answered=False)
         self.assertEqual(await events.next(), call("ringing"))
@@ -461,13 +464,42 @@ class Owner(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
 
+    async def test_a_lost_answer_shows_no_call_that_a_person_picked_up(self):
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 0.3))
+        phone, events = await self.lost_with_both_links()
+        await self.said("call c7 outlived the last owner connection")
+        await asyncio.sleep(0.05)
+        phone = await self.up()
+        self.listed(phone, "active", answered=False)
+        await self.said("call c7 outlived the last owner connection", 2)
+        await asyncio.sleep(0.6)
+        self.assertEqual(await self.first.calls(), [])
+        phone.call("c8", "ringing", NUMBER)
+        self.assertEqual((await events.next())["id"], "c8")
+        await self.quiet(phone)
+
+    async def test_a_call_that_ends_with_its_refused_answer_stays_ended(self):
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        self.lose_the_owner()
+        self.assertEqual(await answering, (504, {"error": "unknown"}))
+        await self.said("call c7 outlived the last owner connection")
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed")
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        phone.call("c8", "ringing", NUMBER)
+        async with asyncio.timeout(WAIT):
+            while (await events.next())["id"] != "c8":
+                pass
+        await asyncio.sleep(0.1)
+        self.assertEqual([c["id"] for c in await self.first.calls()], ["c8"])
+
     async def test_a_call_that_a_person_has_stays_ended_with_the_connection(self):
         phone, events = await self.ringing()
         phone.call("c7", "active", NUMBER)
         await events.until("active")
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
+        self.lose_the_owner()
         self.assertEqual(await events.next(), call("ended", why="owner"))
         await self.said("the owner tells of calls", 2)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
@@ -483,9 +515,7 @@ class Owner(Service):
         for id in ("c1", "c2", "c7"):
             phone.call(id, "ringing", NUMBER)
             await events.until("ringing")
-        owner = self.desk._owner
-        assert owner is not None
-        owner._writer.close()
+        self.lose_the_owner()
         await self.said("the owner tells of calls", 2)
         self.assertEqual(len(await self.first.calls()), 3)
         for id in ("c1", "c2", "c7"):

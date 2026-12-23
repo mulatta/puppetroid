@@ -163,7 +163,9 @@ class Desk:
                 self._orphans.pop(id).set()
             else:
                 log.info("call %s outlived the last owner connection", id)
-                self._spawn(self._end_orphan(event, self._orphans[id]))
+                self._orphans[id].set()
+                over = self._orphans[id] = asyncio.Event()
+                self._spawn(self._end_orphan(event, over))
             return
         call = self._calls.get(id)
         if call is not None and call.state == "ended":
