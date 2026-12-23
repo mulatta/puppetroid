@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -348,6 +349,70 @@ def held_by_an_app(peer: "Peer", call: str) -> str:
     return active["call"]
 
 
+def without_dialer_role(peer: Peer) -> None:
+    print("without the dialer role a call reaches no line")
+    adb("emu", "gsm", "call", CALLER)
+    wait_for_call_state(RINGING)
+    assert not [m for m in peer.drain(3) if m["type"] == "call"]
+    adb("emu", "gsm", "cancel", CALLER)
+    wait_for_call_state(IDLE)
+    # Telecom keeps the dialer of the last call bound for 2 s after the call.
+    time.sleep(5)
+
+
+def call_compatibility(api: int) -> None:
+    from puppetroid.adb import Adb
+    from puppetroid.reconcile import read_dialers
+
+    phone = Adb("phone", os.environ["ANDROID_SERIAL"])
+    assert int(shell("getprop ro.build.version.sdk")) == api
+    host = Host()
+    peer, _ = host.connect()
+    print(f"API {api} delivers a chat notification")
+    shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat")
+    chat = peer.until(is_test_post)
+    assert chat["messages"][-1]["text"] == "알겠어요", chat
+    shortcut = (None, None) if api == 30 else (SHORTCUT, "친구")
+    assert (chat["shortcut_id"], chat["shortcut_label"]) == shortcut, chat
+
+    original = read_dialers(phone)
+    assert original == {shell("telecom get-default-dialer").strip()}
+    assert COMPANION not in original
+    without_dialer_role(peer)
+
+    shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
+    assert read_dialers(phone) == {COMPANION}
+    peer, _ = host.connect()
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    call = ring(peer)
+    pick_up(peer, "answer", call)
+
+    print(f"API {api} keeps the phone call on hold while the app call is active")
+    theirs = held_by_an_app(peer, call)
+    during = calls_told(peer.drain(SETTLED + 1))
+    assert (call, "active") not in during, during
+    assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+
+    voip("end")
+    ended = peer.until(lambda m: m["type"] == "call" and m["call"] in (theirs, call))
+    assert (ended["call"], ended["state"]) == (theirs, "ended"), ended
+    after = peer.drain(2 * SETTLED + 1)
+    states = [m["state"] for m in after if m.get("call") == call]
+    print(f"API {api} reported {states} for the phone call after the app call ended")
+    if api == 30:
+        assert states == ["held"], after
+        assert telecom_calls() == ["ON_HOLD"], telecom_calls()
+    else:
+        assert states == ["held", "active"], after
+        assert telecom_calls() == ["ACTIVE"], telecom_calls()
+    hang_up(peer, "end", call)
+
+    shell(f"cmd role remove-role-holder --user 0 {DIALER} {COMPANION}")
+    assert read_dialers(phone) == original
+    peer, _ = host.connect()
+    without_dialer_role(peer)
+
+
 def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     print("a call that a person dials is told before it is active")
     call = ring(peer)
@@ -523,6 +588,13 @@ def read_part(peer: "Peer", id: str, part: int, size: int) -> bytes:
         data += peer.streams.pop(answer["id"])
         if len(data) == size:
             return data
+
+
+def insert_sms(text: str) -> None:
+    shell(
+        f"content insert --uri content://sms/inbox --bind address:s:{SENDER}"
+        f" --bind body:s:'{text}'"
+    )
 
 
 def insert_row(box: int) -> None:
@@ -882,11 +954,12 @@ def main() -> None:
         for table in EVERYTHING
     }
 
-    print("an SMS that arrives is announced as a row")
-    adb("emu", "sms", "send", SENDER, "puppetroid one")
+    print("an SMS added to the inbox is announced as a row")
+    shell("cmd appops set com.android.shell WRITE_SMS allow")
+    insert_sms("puppetroid one")
     first = peer.new_row("sms", newest["sms"])
-    adb("emu", "sms", "send", SENDER, "puppetroid two")
-    peer.new_row("sms", first["id"])
+    insert_sms("puppetroid two")
+    second = peer.new_row("sms", first["id"])
 
     print("a read returns rows oldest first and resumes from a pair of ids")
     (one,) = peer.rows("s2", newest, limit=1)
@@ -899,10 +972,10 @@ def main() -> None:
     }, one
     (two,) = peer.rows("s3", newest | {"sms": one["id"]})
     assert (two["body"], two["thread_id"]) == ("puppetroid two", one["thread_id"]), two
+    assert (one["id"], two["id"]) == (first["id"], second["id"])
     assert two["date"] >= one["date"], (one, two)
 
     print("an MMS in the store is a row with its text and its media parts")
-    shell("cmd appops set com.android.shell WRITE_SMS allow")
     shell(
         "content insert --uri content://mms --bind msg_box:i:1 --bind m_type:i:132"
         f" --bind date:l:{int(time.time())} --bind thread_id:l:{one['thread_id']}"
@@ -1167,25 +1240,15 @@ def main() -> None:
     print("a new link names the newest row, though it came while no link was up")
     newest = max(r["id"] for r in peer.rows("s6", EVERYTHING) if r["table"] == "sms")
     peer.close()
-    adb("emu", "sms", "send", SENDER, "puppetroid three")
-    deadline = time.monotonic() + 30
-    while "puppetroid three" not in shell(
+    insert_sms("puppetroid three")
+    assert "puppetroid three" in shell(
         "content query --uri content://sms --projection body"
-    ):
-        assert time.monotonic() < deadline, "the SMS never reached the store"
-        time.sleep(1)
+    )
     time.sleep(2)
     peer, _ = host.connect()
     peer.new_row("sms", newest)
 
-    print("without the dialer role a call reaches no line")
-    adb("emu", "gsm", "call", CALLER)
-    wait_for_call_state(RINGING)
-    assert not [m for m in peer.drain(3) if m["type"] == "call"]
-    adb("emu", "gsm", "cancel", CALLER)
-    wait_for_call_state(IDLE)
-    # Telecom keeps the dialer of the last call bound for 2 s after the call.
-    time.sleep(5)
+    without_dialer_role(peer)
 
     print("with the dialer role a call arrives as ringing with its number")
     shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
@@ -1316,4 +1379,7 @@ def main() -> None:
     )
 
 
-main()
+if len(sys.argv) == 2:
+    main()
+else:
+    call_compatibility(int(sys.argv[2]))

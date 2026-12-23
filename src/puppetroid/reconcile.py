@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Protocol, assert_never
 
 from . import bond
+from .adapter.rights import PACKAGE
 from .model import (
     ADMIN,
     COMPANION,
@@ -149,9 +150,20 @@ def read_admin(phone: Phone) -> bool:
 
 
 def read_dialers(phone: Phone) -> frozenset[Package]:
-    return parse_role_holders(
-        phone.shell("cmd", "role", "get-role-holders", "--user", USER, DIALER)
-    )
+    try:
+        holders = phone.shell("cmd", "role", "get-role-holders", "--user", USER, DIALER)
+    except CommandFailed as e:
+        if str(e) != "Unknown command: get-role-holders":
+            raise
+        if phone.shell("am", "get-current-user").strip() != USER:
+            raise CommandFailed("Telecom needs user 0 to be active") from e
+        dialer = phone.shell("telecom", "get-default-dialer").strip()
+        if dialer == "null":
+            return frozenset()
+        if not PACKAGE.fullmatch(dialer):
+            raise ValueError(f"Telecom returned no dialer package: {dialer!r}")
+        return frozenset({Package(dialer)})
+    return parse_role_holders(holders)
 
 
 def read_panel(phone: Phone) -> PanelState:

@@ -8,11 +8,13 @@
   apksigner,
   module,
   companion-test,
+  callApiLevel ? null,
 }:
 let
+  apiLevel = if callApiLevel == null then "34" else toString callApiLevel;
   sdk =
     (androidenv.composeAndroidPackages {
-      platformVersions = [ "34" ];
+      platformVersions = [ apiLevel ];
       includeEmulator = true;
       includeSystemImages = true;
       systemImageTypes = [ "default" ];
@@ -76,15 +78,15 @@ testers.runNixOSTest {
         cat > $ANDROID_AVD_HOME/phone.ini <<EOF
         avd.ini.encoding=UTF-8
         path=$ANDROID_AVD_HOME/phone.avd
-        target=android-34
+        target=android-${apiLevel}
         EOF
         cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
         abi.type=x86_64
         hw.cpu.arch=x86_64
         hw.ramSize=2048
         disk.dataPartition.size=2G
-        image.sysdir.1=system-images/android-34/default/x86_64/
-        target=android-34
+        image.sysdir.1=system-images/android-${apiLevel}/default/x86_64/
+        target=android-${apiLevel}
         EOF
         exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
           -no-snapshot -no-boot-anim -gpu swiftshader_indirect
@@ -92,7 +94,7 @@ testers.runNixOSTest {
     };
   };
 
-  testScript = ''
+  testScript = { nodes, ... }: ''
     signed = "/var/lib/puppetroid/companion.apk"
 
     machine.wait_for_unit("multi-user.target")
@@ -109,9 +111,11 @@ testers.runNixOSTest {
     machine.wait_until_succeeds("adb shell getprop sys.boot_completed | grep -x 1", timeout=300)
     machine.succeed(f"adb install {signed}")
     machine.succeed("adb install ${companion-test}")
-    machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
+    ${lib.optionalString (lib.toInt apiLevel >= 33) ''
+      machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
+    ''}
     machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
     machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
-    print(machine.succeed("python3 ${../../../android/companion/host_check.py} ${../../../contract/companion.json} 2>&1"))
+    print(machine.succeed("PYTHONPATH=${nodes.machine.puppetroid.package}/${python3.sitePackages} python3 ${../../../android/companion/host_check.py} ${../../../contract/companion.json} ${toString callApiLevel} 2>&1"))
   '';
 }
