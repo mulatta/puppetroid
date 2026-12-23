@@ -660,6 +660,18 @@ class Unseen(Linked):
                 await self.quiet(phone)
                 phone.close()
 
+    async def test_a_link_declared_in_a_short_break_carries_the_call(self):
+        self.enterContext(mock.patch.object(companion, "CALL_GRACE", 9))
+        self.path.write_text(json.dumps(CONFIG))
+        self.owner.load()
+        agent, phone = await self.agent(), await self.up()
+        await self.active(agent, phone)
+        await self.cut(phone)
+        self.path.write_text(json.dumps(LINKED))
+        self.owner.load()
+        await self.sounding()
+        await self.opened(agent)
+
     async def test_a_link_declared_after_a_long_break_carries_no_call(self):
         self.path.write_text(json.dumps(CONFIG))
         self.owner.load()
