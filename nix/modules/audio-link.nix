@@ -15,6 +15,7 @@ let
   bluealsa = pkgs.callPackage ../packages/bluealsa.nix { };
   sandbox = import ./sandbox.nix // {
     IPAddressDeny = "any";
+    LimitCORE = 0;
     RestrictAddressFamilies = [ "AF_UNIX" ];
     TimeoutStopSec = 5;
     UMask = "0077";

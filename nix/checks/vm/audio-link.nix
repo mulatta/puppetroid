@@ -882,6 +882,15 @@ let
         host.wait_for_file("/run/phone/ask.sock")
         until("a helper", lambda: link()["state"] == "down")
 
+    with subtest("a part that crashes in a call leaves none of its memory on the disk"):
+        for part in ("puppetroid-audio", "puppetroid-bluealsa"):
+            call()
+            pid = unit("MainPID", part)[0]
+            host.succeed(f"systemctl kill -s ABRT {part}")
+            host.wait_until_succeeds(f"coredumpctl --no-legend list {pid} | grep -w none", timeout=20)
+            reaches("idle")
+            owner("hang_up")
+
     with subtest("the bond and the link outlive a restart of the host"):
         host.succeed("sync")
         host.shutdown()
