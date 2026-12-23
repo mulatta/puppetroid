@@ -13,7 +13,7 @@ from time import monotonic
 from typing import Any, Literal
 
 from .adb import Adb, connect
-from .audio import CallAudio, Cause, Line, State, Talk
+from .audio import CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import MediaLimits
 from .model import COMPANION, Finding
@@ -645,13 +645,18 @@ class Companion:
 
     def _share_line(self) -> None:
         if self.line is not None:
-            self.line.pause(
-                self.unlisted is not None
-                or any(
-                    call.state == "held" if call.ours else call.taken
-                    for call in self.calls.values()
-                )
-            )
+            self.line.take(self._turn())
+
+    def _turn(self) -> Turn:
+        calls = self.calls.values()
+        if self.unlisted is not None:
+            return Turn.WAITS
+        holds = [call.explained for call in calls if call.ours and call.state == "held"]
+        if holds:
+            return Turn.WAITS if all(holds) else Turn.LEFT_ON_HOLD
+        if any(call.taken and not call.ours for call in calls):
+            return Turn.WAITS
+        return Turn.CARRIES
 
     def _lose_the_list(self) -> None:
         if self.unlisted is None:

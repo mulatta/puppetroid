@@ -533,11 +533,56 @@ class Second(Linked):
         phone.call("c7", "ended", NUMBER, cause="host", ms=900)
         self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
 
-    async def test_a_link_that_drops_in_the_call_of_a_person_ends_the_held_one(self):
-        agent, phone, link, _ = await self.talking()
+    async def test_a_link_that_goes_in_the_call_of_a_person_ends_no_held_call(self):
+        for goes in (FakeLink.stop, FakeLink.drop):
+            with self.subTest(goes=goes.__name__):
+                self.enterContext(mock.patch.object(audio_module, "WAIT", 0.3))
+                agent, phone, link, _ = await self.talking()
+                await self.picked_up(agent, phone)
+                goes(link)
+                await asyncio.sleep(0.4)
+                await self.hung_up(agent, phone)
+                await asyncio.sleep(0.1)
+                await self.quiet(phone)
+                await self.ended_once(phone)
+                phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+                self.assertEqual(
+                    await self.event(agent), calls.Ended("c7", "audio_link")
+                )
+                link.drop()
+                await self.next_link(phone)
+
+    async def next_link(self, phone: Phone) -> None:
+        phone.close()
+        await self.logged("companion link closed")
+
+    async def test_a_link_that_comes_back_after_the_call_of_a_person_carries(self):
+        agent, phone, link, audio = await self.talking()
         await self.picked_up(agent, phone)
-        link.drop()
-        await self.ended_once(phone)
+        link.stop()
+        await audio.play(b"\x22\x22")
+        await audio.mark("waits")
+        await self.hung_up(agent, phone)
+        link.start(RATE)
+        self.assertEqual(await link.exchange(b"\x02\x00"), b"\x22\x22")
+        self.assertEqual(
+            await self.frames(audio, 2), [Audio(b"\x02\x00"), Mark("waits")]
+        )
+
+    async def test_a_link_that_comes_back_at_another_rate_wants_a_new_connection(self):
+        agent, phone, link, audio = await self.talking()
+        await self.picked_up(agent, phone)
+        link.stop()
+        await self.hung_up(agent, phone)
+        link.start(2 * RATE)
+        self.assertEqual(await link.exchange(b"\x02\x00"), bytes(2))
+        self.assertEqual(await self.frames(audio, 1), [None])
+        again = await self.opened(agent)
+        await link.exchange(b"\x03\x00")
+        self.assertEqual(
+            await self.frames(again, 2), [Start(2 * RATE), Audio(b"\x03\x00")]
+        )
+        await self.quiet(phone)
 
     async def silent_beside(self, state: str, **marks: bool) -> None:
         agent, phone, link, audio = await self.talking()
@@ -547,9 +592,12 @@ class Second(Linked):
         await audio.play(b"\x22\x22")
         await asyncio.sleep(0.05)
         self.assertEqual(await link.exchange(b"\x55\x55"), bytes(2))
+        link.stop()
+        await self.quiet(phone)
         phone.call("c8", "ended", NUMBER, cause="other", ms=900, **marks)
         phone.call("c9", "ended", NUMBER, cause="remote", ms=None)
         self.assertEqual(await self.event(agent), calls.Ended("c9", "remote"))
+        link.start(RATE)
         self.assertEqual(await link.exchange(b"\x02\x00"), b"\x22\x22")
         self.assertEqual(await self.frames(audio, 1), [Audio(b"\x02\x00")])
 
@@ -569,16 +617,99 @@ class Second(Linked):
 
 
 class Hold(Linked):
-    async def test_a_call_on_hold_has_no_audio(self):
-        _, phone, link, audio = await self.talking()
-        for explained in (True, False):
-            phone.call("c7", "held", NUMBER, explained=explained)
-            await asyncio.sleep(0.02)
+    def setUp(self):
+        self.enterContext(mock.patch.object(audio_module, "WAIT", 0.4))
+
+    def held(self, phone: Phone, explained: bool) -> None:
+        phone.call("c7", "held", NUMBER, explained=explained)
+
+    async def silent(self, link: FakeLink, seconds: float) -> None:
+        for _ in range(round(seconds / 0.05)):
+            await asyncio.sleep(0.05)
             self.assertEqual(await link.exchange(b"\x55\x55"), bytes(2))
-        phone.call("c7", "active", NUMBER)
+
+    async def left_on_hold(self, agent: Connection, phone: Phone) -> None:
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+
+    async def test_a_call_on_hold_ends_though_its_link_sounds(self):
+        agent, phone, link, audio = await self.talking()
+        self.held(phone, explained=False)
         await asyncio.sleep(0.02)
-        await link.exchange(b"\x02\x00")
+        await self.silent(link, 0.25)
+        await self.quiet(phone)
+        await self.silent(link, 0.1)
+        await self.left_on_hold(agent, phone)
+        self.assertEqual(await self.frames(audio, 1), [None])
+
+    async def test_a_call_on_hold_ends_though_its_link_carries_nothing(self):
+        agent, phone, _, _ = await self.talking()
+        await asyncio.sleep(0.2)
+        self.held(phone, explained=False)
+        await asyncio.sleep(0.2)
+        await self.quiet(phone)
+        await self.left_on_hold(agent, phone)
+
+    async def test_a_call_on_hold_ends_though_an_app_keeps_its_link_down(self):
+        agent, phone, link, _ = await self.talking()
+        phone.call("c8", "active", app=True)
+        self.held(phone, explained=False)
+        await asyncio.sleep(0.2)
+        link.stop()
+        await self.quiet(phone)
+        await self.left_on_hold(agent, phone)
+
+    async def test_no_clock_runs_while_a_call_of_a_person_explains_the_hold(self):
+        agent, phone, link, _ = await self.talking()
+        self.held(phone, explained=True)
+        await asyncio.sleep(0.02)
+        await self.silent(link, 0.6)
+        await self.quiet(phone)
+        self.held(phone, explained=False)
+        await asyncio.sleep(0.2)
+        await self.quiet(phone)
+        await self.left_on_hold(agent, phone)
+
+    async def test_a_call_that_comes_off_hold_goes_on_and_has_its_time_again(self):
+        agent, phone, link, audio = await self.talking()
+        await audio.play(b"\x22\x22")
+        self.held(phone, explained=False)
+        await asyncio.sleep(0.3)
+        phone.call("c7", "active", NUMBER)
+        await asyncio.sleep(0.2)
+        await self.quiet(phone)
+        self.assertEqual(await link.exchange(b"\x02\x00"), b"\x22\x22")
         self.assertEqual(await self.frames(audio, 1), [Audio(b"\x02\x00")])
+        await asyncio.sleep(0.2)
+        await self.quiet(phone)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+
+    async def test_the_list_of_a_new_link_says_whether_the_hold_is_explained(self):
+        agent, phone, _, _ = await self.talking()
+        phone.close()
+        await self.logged("companion link closed")
+        phone = await self.up()
+        self.listed(phone, "held", answered=True, explained=True)
+        await asyncio.sleep(0.5)
+        await self.quiet(phone)
+        phone.close()
+        phone = await self.up()
+        self.listed(phone, "held", answered=True, explained=False)
+        await asyncio.sleep(0.2)
+        await self.quiet(phone)
+        await self.left_on_hold(agent, phone)
+
+    async def test_an_owner_that_starts_ends_a_call_that_is_left_on_hold(self):
+        phone = await self.up()
+        agent = await self.agent()
+        self.listed(phone, "held", answered=True, explained=False)
+        await calls.subscribe(agent)
+        self.assertEqual(await self.event(agent), calls.Active("c7"))
+        await self.quiet(phone)
+        await self.left_on_hold(agent, phone)
 
 
 class Unseen(Linked):
@@ -625,6 +756,17 @@ class Unseen(Linked):
         await self.silent(link)
         phone.call("c8", "ended", NUMBER, cause="remote", ms=900)
         self.assertEqual(await self.event(agent), calls.Ended("c8", "remote"))
+        await link.exchange(b"\x02\x00")
+        self.assertEqual(await self.frames(audio, 1), [Audio(b"\x02\x00")])
+
+    async def test_an_audio_link_that_goes_in_a_break_ends_no_call(self):
+        _, phone, link, audio = await self.talking()
+        await self.cut(phone)
+        link.stop()
+        phone = await self.up()
+        self.listed(phone, "active", answered=True)
+        await self.quiet(phone)
+        link.start(RATE)
         await link.exchange(b"\x02\x00")
         self.assertEqual(await self.frames(audio, 1), [Audio(b"\x02\x00")])
 

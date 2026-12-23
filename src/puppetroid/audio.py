@@ -29,6 +29,7 @@ class End(Protocol):
 
 class Unsent:
     def __init__(self, rate: int):
+        self.rate = rate
         self.room = MAX_UNSENT * rate * SAMPLE
         self.marks = 0
         self.waiting: deque[bytes | Mark] = deque()
@@ -94,9 +95,7 @@ class CallAudio:
         talk = self.talk
         if talk is None or talk.allowed():
             return True
-        talk.close()
-        if talk.end is not None:
-            talk.end.close()
+        talk.drop()
         return False
 
     def release(self) -> None:
@@ -128,6 +127,11 @@ class Talk:
             self.call.talk = None
             self.left(self.call)
 
+    def drop(self) -> None:
+        self.close()
+        if self.end is not None:
+            self.end.close()
+
     def told(self, frame: Frame) -> None:
         if self.call.talk is not self or self.end is None:
             return
@@ -155,11 +159,17 @@ class Link:
     rate: int | None = None
 
 
+class Turn(Enum):
+    CARRIES = "carries"
+    WAITS = "waits for the call of a person"
+    LEFT_ON_HOLD = "on hold, and no call of a person explains it"
+
+
 @dataclass
 class Live:
     call: CallAudio
     hang_up: HangUp
-    heard: float
+    since: float
     silent: asyncio.TimerHandle
     unattended: asyncio.TimerHandle | None = None
 
@@ -177,12 +187,12 @@ class Line:
     def __init__(self) -> None:
         self.link: Link | None = None
         self.live: Live | None = None
-        self.paused = False
+        self.turn = Turn.CARRIES
 
-    def pause(self, paused: bool) -> None:
-        if self.paused and not paused and self.live is not None:
-            self.live.heard = asyncio.get_running_loop().time()
-        self.paused = paused
+    def take(self, turn: Turn) -> None:
+        if turn is not self.turn and self.live is not None:
+            self.live.since = asyncio.get_running_loop().time()
+        self.turn = turn
 
     def plug(self, end: End) -> Link | None:
         if self.link is not None:
@@ -195,7 +205,7 @@ class Line:
             return
         self.link = None
         link.end.close()
-        self._lose("audio_link", "the audio link dropped")
+        self._drop()
 
     def close(self) -> None:
         self._lose("audio_link", "the config changed its audio link")
@@ -211,21 +221,28 @@ class Line:
                 self._exchange(link.end, link.rate, samples)
             case Stop() if link.rate is not None:
                 link.rate = None
-                self._lose("audio_link", "the audio link dropped")
+                self._drop()
             case _:
                 raise Lost("it sent a frame out of turn")
+
+    def _drop(self) -> None:
+        if self.turn is Turn.CARRIES:
+            self._lose("audio_link", "the audio link dropped")
 
     def _exchange(self, end: End, rate: int, samples: bytes) -> None:
         size = len(samples)
         live = self.live
-        if live is None or self.paused:
+        if live is None or self.turn is not Turn.CARRIES:
             end.send(Audio(bytes(size)))
             return
         call = live.call
-        live.heard = asyncio.get_running_loop().time()
+        live.since = asyncio.get_running_loop().time()
         call.state = State.CARRYING
         call.carried = (call.carried or 0) + size
         talk = call.talk
+        if talk is not None and talk.unsent is not None and talk.unsent.rate != rate:
+            talk.drop()
+            talk = None
         if talk is None or talk.end is None:
             end.send(Audio(bytes(size)))
             return
@@ -253,9 +270,12 @@ class Line:
         if live is None:
             return
         loop = asyncio.get_running_loop()
-        left = WAIT if self.paused else live.heard + WAIT - loop.time()
+        waits = self.turn is Turn.WAITS
+        left = WAIT if waits else live.since + WAIT - loop.time()
         if left > 0:
             live.silent = loop.call_later(left, self._check_silence)
+        elif self.turn is Turn.LEFT_ON_HOLD:
+            self._lose("audio_link", f"it was left on hold for {WAIT} s")
         else:
             self._lose("audio_link", f"the audio link carried nothing for {WAIT} s")
 

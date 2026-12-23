@@ -119,6 +119,7 @@ class Socket(Linked):
 
     async def carrying(self) -> tuple[Connection, Phone, FakeHelper]:
         phone = await self.up()
+        phone.calls()
         connected = await self.helper()
         connected.send(Start(RATE))
         agent = await self.agent()
