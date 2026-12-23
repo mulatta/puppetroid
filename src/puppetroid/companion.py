@@ -635,8 +635,7 @@ class Companion:
         if self.line is None:
             return
         for id, call in self.calls.items():
-            ours = call.holder is not None or call.answered
-            if ours and call.audio.lost is None:
+            if call.holder is not None and call.audio.lost is None:
                 self.log(
                     f"{self.name}: closed the audio of call {id}: "
                     f"no companion link for {CALL_GRACE} s"
