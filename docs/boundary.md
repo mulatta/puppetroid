@@ -194,9 +194,8 @@ after that.
   other people's code. [Who can reach the
   link](audio-link.md#who-can-reach-the-link) has it, and it is recommended on a
   host with other users.
-- **The adapters' units.** Their sandbox denies the address family of Bluetooth. It
-  still allows `io_uring`, which opens such a socket past that filter, and in the VM
-  a unit with this sandbox dialed. The planned module takes `io_uring` away.
+- **The adapters' units** cannot open such a socket. Their sandbox denies the
+  address family of Bluetooth, and `io_uring`, which opens one past that filter.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may

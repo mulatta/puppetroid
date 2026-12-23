@@ -33,7 +33,8 @@ of audio went each way. It never holds the audio.
 K0, K1 and K4a are built, and K2 is built and deployed with three live checks
 left. The first call of K3 is done, and Bluetooth carried the audio both ways.
 Its results are under [What the first call showed](#what-the-first-call-showed).
-K4b is designed in [audio-link.md](audio-link.md) and not built.
+K4b is designed in [audio-link.md](audio-link.md). Its module and its helper are
+built, and nothing wants the link up yet.
 
 [The audit](design.md#the-audit) records every op, so the first call an agent
 answers is already audited. The agent is an adapter like

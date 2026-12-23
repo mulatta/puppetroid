@@ -3,9 +3,9 @@
 The audio link brings the audio of a call that an adapter answered to the owner
 over Bluetooth. This document is the design for K4b of
 [call-plan.md](call-plan.md#k4b-the-helper-and-the-bond), which has the order of
-the units. The owner's end is built, and
-[design.md](design.md#the-audio-of-a-call) describes it. The rest is designed here
-and not built.
+the units. The owner's end, the module and the helper are built, and
+[design.md](design.md#the-audio-of-a-call) describes them. When the owner wants the
+link, and how it makes the bond, is designed here and not built.
 
 A device declares the link. The owner then keeps the phone's Bluetooth on and
 keeps the phone bonded to its host. The link itself is down. The owner brings it
@@ -31,7 +31,7 @@ says "read", "inferred", or "not tried".
 | Process | User | Does | Can open a Bluetooth socket |
 | --- | --- | --- | --- |
 | `puppetroid serve`, the owner | `puppetroid` | Decides: when the link is up, which call has audio, when to pair, whether the passkeys match | Yes. Its unit has no such filter, and it drives the phone over adb anyway |
-| `puppetroid-audio.service`, the helper | `puppetroid-audio` | Keeps the link as the owner wants it, answers BlueZ's pairing questions, and moves samples | No, once U2 has taken `io_uring` from [the sandbox](#who-can-reach-the-link) |
+| `puppetroid-audio.service`, the helper | `puppetroid-audio` | Keeps the link as the owner wants it, answers BlueZ's pairing questions, and moves samples | No, through `io_uring` neither. See [the sandbox](#who-can-reach-the-link) |
 | `puppetroid-bluealsa.service`, BlueALSA 4.3.1 | `puppetroid-bluealsa` | Speaks the hands-free profile, holds the AT channel and SCO, codes mSBC | Yes, with no capability |
 | `bluetooth.service`, BlueZ 5.87 | root | Holds the controller, the bond and its key | Yes |
 
@@ -252,7 +252,7 @@ The helper holds one state, and tells the owner each change.
 
 | State | Meaning | Left when |
 | --- | --- | --- |
-| `starting` | Waits up to 10 seconds for BlueZ, then 10 for the owner, then 10 for the owner's first wish and BlueALSA together. The controller is off from the first step on | All are there: `unbonded` or `down`. Otherwise the helper exits |
+| `starting` | Waits up to 10 seconds for BlueZ, then for a controller without a limit, then 10 seconds for the owner, then 10 for the owner's first wish and BlueALSA together. The controller is off from the first step on | All are there: `unbonded` or `down`. Otherwise the helper exits |
 | `unbonded` | No phone is bonded, or more than one, and the controller is off | The owner asks for a pairing: `pairing` |
 | `pairing` | The host is pairable for at most 120 seconds | BlueZ reports the bond of the confirmed phone: `down`. A refusal, an error, the time, or 30 seconds after a confirmation without a bond: `unbonded` |
 | `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away` |
@@ -264,8 +264,12 @@ The helper holds one state, and tells the owner each change.
 The owner's wish for `down`, or its expiry, ends each of the last four, whatever
 is under way.
 
-- In `away` the helper connects at once and again 1 second after each failure. It
-  needs no other repair, because the controller goes off after 10 seconds.
+- In `away` the helper connects at once and again 1 second after each failure. A
+  phone out of reach needs no other repair, because the controller goes off after 10
+  seconds.
+- BlueZ may answer that it is busy, and nothing else, for good. When it does so four
+  times in a row, 3 seconds after the first one, the helper has
+  [BlueZ started again](#a-bluez-that-is-stuck).
 - An answer of `ConnectProfile` proves nothing. BlueZ also answers with success
   while an older attempt is still under way, so the helper waits for the PCM.
 - It connects the profile by its UUID and not the device, so the phone picks no
@@ -348,9 +352,10 @@ no such line while Bluetooth is off. The phone's own address could not be read w
 the setting is empty, `null`, or `02:00:00:00:00:00`, which Android's API gives in
 place of an address that it hides.
 
-A host without a controller counts as one that could not be read. The helper exits
-without one. BlueZ drops the devices of a controller that went away, so the helper
-asks BlueZ for the controller before it reports that a bond is gone.
+A host without a controller counts as one that could not be read. The helper waits
+without one and does not connect to the owner. BlueZ drops the devices of a
+controller that went away, so the helper asks BlueZ for the controller before it
+reports that a bond is gone.
 
 The host offers the hands-free service only, so the phone has nothing to connect
 contacts or messages to. `dumpsys` shows a policy for each profile, `PBAP` and
@@ -446,6 +451,8 @@ is there for the next answer.
 | BlueALSA dies | The helper, by `NameOwnerChanged` | The helper exits, and both start again |
 | BlueALSA takes no more samples | The helper, when it could write nothing for 3 seconds. The other party hears nothing, and the owner still gets audio | The helper exits. The call ended after 3.2 seconds, and the link was back after 6.8 |
 | BlueALSA or BlueZ hangs | The helper. It asks each for a property every 3 seconds and exits after 5 seconds without an answer | As above. BlueZ knows systemd's watchdog. Its unit leaves `WatchdogSec=` and `Restart=` off, and the module sets both |
+| BlueZ is stuck, and answers only that it is busy | The helper, after 3 seconds | BlueZ and the helper start again. The link was up 4.1 seconds after the owner wanted it. See [below](#a-bluez-that-is-stuck) |
+| The controller goes away | The helper, by the signal of BlueZ | The helper exits. The next one waits for a controller. After 10 seconds it lets BlueALSA start and waits on. When a controller comes then, it exits once more, because BlueALSA takes no controller that came after its own start |
 | BlueZ dies or restarts | The helper, by `NameOwnerChanged` | The helper exits. The bond is on disk |
 | The owner restarts | The helper, by the closed socket | The helper exits and connects again |
 
@@ -462,11 +469,34 @@ therefore turns the controller off before it waits for the owner, and an
 among them. When systemd stops both units, BlueALSA goes first, and the controller
 was off 0.07 seconds later. A BlueZ that hangs or died cannot turn it off for the
 helper. BlueZ's own unit therefore turns it off too when it stops, with an
-`ExecStopPost=` of `hciconfig hci0 down`. Without that the radio was on after a
+`ExecStopPost=` that runs `hciconfig <controller> down` for each controller that is
+there. A controller is not always `hci0`. Without that the radio was on after a
 hung BlueZ came back.
 
 BlueALSA has `BindsTo=` on the helper and not the other way round, because
 `Restart=` starts no unit again that `BindsTo=` stopped.
+
+### A BlueZ that is stuck
+
+BlueZ searches the services of a phone after a pairing. When the radio goes off
+before the phone answered, BlueZ may try once more, fail at once, and forget to end
+the search. It then answers `br-connection-busy` to each `ConnectProfile`, also after
+the radio was off and on. This is BlueZ 5.87, and the code on its main branch is the
+same.
+
+- The module sets `ReverseServiceDiscovery = false`, so BlueZ starts no search
+  because a phone paired or connected. The search of a `ConnectProfile` stays, and a
+  wish that the owner takes back can cut it.
+- A helper that hears only `busy` for 3 seconds exits with the status 75. An
+  `ExecStopPost=+` step of its unit restarts `bluetooth.service` for this status and
+  no other. The helper needs no right for it, and it could cause no more than such
+  restarts by lying.
+- Nothing else counts. A phone out of reach gives `br-connection-page-timeout`, and
+  any other answer starts the count again. The radio goes off between two wishes,
+  which ends an attempt that is under way.
+
+The check `audio-link-faults` brings BlueZ into this state with a phone that answers
+late, once by a wish and once by the phone, and the link was up after 4.1 seconds.
 
 ## The declaration
 
@@ -484,8 +514,8 @@ puppetroid.devices.phone1 = {
 | `audioLink.name` | The radio name that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
 | `audioLink.wideband` | `true` by default, for mSBC at 16 kHz. `false` leaves CVSD at 8 kHz only |
 
-`audioLink.enable` replaces today's `audioLink = "<user>"`. No host sets that one
-yet. The module now makes the user, so nobody names it. The config file of the
+`audioLink.enable` replaced `audioLink = "<user>"`, which no host had set. The
+module makes the user, so nobody names it. The config file of the
 owner keeps its key `audioLink` with the user's name.
 
 The declaration names no key. Both sides make the bond key when they pair, and it
@@ -525,6 +555,10 @@ goes on, by its source. The host's device tree sets the routing, so nothing is
 lost. The VM's controller is no Broadcom chip, so the first run on the host
 checks it, also after the controller was off and on again.
 
+Neither unit writes a core dump, because it could hold the samples of a call.
+BlueALSA crashed once in a quick change of the wish. The journal still says that it
+did.
+
 **A local user can place calls through the phone.** So can a service on the host
 that may open Bluetooth sockets. The kernel gives any user such a socket and needs no
 key from him. A user with no privilege who tried again and again got this:
@@ -545,11 +579,11 @@ tried. He cannot turn the controller on.
 puppetroid does not close this, because it does not own the sessions and the other
 services of the host. [boundary.md](boundary.md) lists it.
 
-**The units of the adapters need one more line.** The sandbox denies them the
-address family, and `socket()` fails. It allows `io_uring`, which is in
-`@system-service` and opens sockets that the filter does not see. systemd's manual
-says so. In the VM a unit with this sandbox dialed that way. With
-`~io_uring_setup:EPERM` in `SystemCallFilter=` it did not. U2 adds that line. Without
+**The units of the adapters cannot.** The sandbox denies them the address family,
+and `socket()` fails. `io_uring` is in `@system-service` and opens sockets that this
+filter does not see. systemd's manual says so. In the VM a unit with the sandbox of
+that time dialed that way. The sandbox now has `~io_uring_setup:EPERM` in
+`SystemCallFilter=`, and the check shows that a unit gets no Bluetooth socket. Without
 `:EPERM` systemd kills a program that only looks whether the host has `io_uring`.
 
 **On a host with other users, or with services that run other people's code, the
@@ -720,6 +754,7 @@ Each has a default, and nothing waits for an answer.
 | The held call when a person takes another one | It waits on hold and goes on | The owner ends it. Its other party does not wait |
 | A held call after the call of an app | The companion takes it off hold after 2 seconds, and one that stays on hold ends after 10 | It always ends after 10 seconds. The companion then never touches a hold |
 | The limit of an answer | 10 seconds | Longer, once the phone's ring is measured. A person then has less time after a refusal |
+| A BlueZ that is stuck | The helper exits and systemd starts BlueZ again. It is a clean start whatever BlueZ holds, and the link takes about 4 seconds instead of 0.2 | The helper calls `Device1.Disconnect`, which ended the search in one trial. It is quicker and restarts nothing, and it trusts the program that is stuck |
 | Down | The controller is off | The controller stays on and only the profile is disconnected. A start is saved, and any local user can then dial through the bonded phone at any time, and not only when the link comes up or a part dies |
 | Who asks for the pairing | The phone, as decided: the host opens a window and the owner picks the host on the phone | The host. It worked with Android 14, and the host is then never discoverable. It is unsafe as it is: BlueZ bonds a device that says it has no screen without asking its agent, so whoever answers with the phone's address was bonded and nobody was asked. The rule that only a confirmed phone counts should drop him, which was not tried this way round |
 | The phone's microphone and speaker when the link is lost in a call | Left on. The other party hears the room until the call ends | The companion mutes the phone. A companion that dies while it is muted leaves the next call of a person muted, and this phone has no screen of a call to unmute it |
