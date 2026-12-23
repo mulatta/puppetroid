@@ -139,7 +139,7 @@ final class Media {
         description.put("state", "failed").put("reason", "dropped");
     }
 
-    void write(OutputStream out) throws IOException {
+    void write(Link.Lines out) throws IOException {
         try (InputStream in = new FileInputStream(file)) {
             byte[] buffer = new byte[PIECE];
             int filled;

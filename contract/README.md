@@ -43,6 +43,10 @@ with the reason `not ringing`. A companion from before reads over it and ends th
 call in any state. An owner from before leaves it out, and the companion of today
 then does the same.
 
+The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
+`answer` or an `end` in their order, and ahead of every other line that waits. So
+they may come between two `piece` lines, and before a `posted` line that is older.
+
 `owner` and `companion` hold example lines, one for each variant of each type
 that side sends: a `result` that failed has a `reason` and one that ran has
 none, the last `piece` of a stream has `last` and `sha256`. The `version` of

@@ -2573,6 +2573,10 @@ short for a file:
 
 - The pieces of a stream arrive in order. Other messages, and the pieces of
   another stream, may come between them.
+- The companion has one queue for the link and one ahead of it, for `hello`, `keys`,
+  `calls`, `call`, and the `result` of an `answer` or an `end`. It empties the one
+  ahead before each line, so news of a call waits for one line at most and not for
+  the files.
 - A stream means nothing alone. A later message names it and says what the
   bytes are. For [the media of a message](#media-of-a-message) that is the
   `posted` line, whose entry names the stream in `media.id`. The companion

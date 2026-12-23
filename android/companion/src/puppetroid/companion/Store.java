@@ -88,7 +88,7 @@ final class Store {
         if (opened != link) {
             return false;
         }
-        opened.send(new JSONObject()
+        opened.sendAhead(new JSONObject()
                 .put("type", "hello")
                 .put("token", opened.token)
                 .put("session", session)
@@ -115,14 +115,14 @@ final class Store {
                 continue;
             }
             if (size + bytes > MAX_KEYS) {
-                opened.send(new JSONObject().put("type", "keys").put("keys", keys).put("last", false));
+                opened.sendAhead(new JSONObject().put("type", "keys").put("keys", keys).put("last", false));
                 keys = new JSONArray();
                 size = 0;
             }
             keys.put(key);
             size += bytes;
         }
-        opened.send(new JSONObject().put("type", "keys").put("keys", keys).put("last", true));
+        opened.sendAhead(new JSONObject().put("type", "keys").put("keys", keys).put("last", true));
     }
 
     synchronized boolean linked() {
@@ -134,6 +134,14 @@ final class Store {
             return false;
         }
         link.send(line);
+        return true;
+    }
+
+    synchronized boolean tellAhead(JSONObject line) {
+        if (!linked()) {
+            return false;
+        }
+        link.sendAhead(line);
         return true;
     }
 

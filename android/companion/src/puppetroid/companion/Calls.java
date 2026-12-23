@@ -118,7 +118,7 @@ public final class Calls extends InCallService {
                                     entry.activeAt == 0
                                             ? JSONObject.NULL
                                             : SystemClock.elapsedRealtime() - entry.activeAt);
-                    if (!Store.INSTANCE.tell(line)) {
+                    if (!Store.INSTANCE.tellAhead(line)) {
                         UNSENT.addLast(line);
                         if (UNSENT.size() > KEPT) {
                             UNSENT.removeFirst();
@@ -126,7 +126,7 @@ public final class Calls extends InCallService {
                     }
                     return;
                 }
-                Store.INSTANCE.tell(line);
+                Store.INSTANCE.tellAhead(line);
             } catch (JSONException e) {
                 Log.w(Link.TAG, "cannot encode a call: " + e);
             }
@@ -144,7 +144,7 @@ public final class Calls extends InCallService {
         synchronized (Store.INSTANCE) {
             MAIN.removeCallbacks(EXPIRE);
             for (JSONObject line : UNSENT) {
-                link.send(line);
+                link.sendAhead(line);
             }
             UNSENT.clear();
             JSONArray calls = new JSONArray();
@@ -154,7 +154,7 @@ public final class Calls extends InCallService {
                     calls.put(entry.described(held.getKey()).put("answered", entry.answered));
                 }
             }
-            link.send(new JSONObject().put("type", "calls").put("calls", calls));
+            link.sendAhead(new JSONObject().put("type", "calls").put("calls", calls));
         }
     }
 

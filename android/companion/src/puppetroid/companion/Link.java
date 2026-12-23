@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -19,12 +21,17 @@ final class Link {
     static final int MAX_LINE = 262144;
     static final int SILENCE_MS = 6000;
     private static final Outgoing END = out -> {};
+    private static final Outgoing NOTHING = out -> out.write(new byte[0]);
     private static final String ABSTRACT = "localabstract:";
 
     enum State { CONNECTING, UP, IDLE }
 
+    interface Lines {
+        void write(byte[] line) throws IOException;
+    }
+
     private interface Outgoing {
-        void write(OutputStream out) throws IOException;
+        void write(Lines out) throws IOException;
     }
 
     private interface Step {
@@ -35,6 +42,7 @@ final class Link {
     private final Store store;
     private final String address;
     private final Runnable closed;
+    private final Queue<byte[]> ahead = new ConcurrentLinkedQueue<>();
     private final LinkedBlockingQueue<Outgoing> outbox = new LinkedBlockingQueue<>();
     private volatile State state = State.CONNECTING;
     private LocalSocket socket;
@@ -59,12 +67,27 @@ final class Link {
     }
 
     void send(JSONObject message) {
+        byte[] line = encoded(message);
+        if (line != null) {
+            send(line);
+        }
+    }
+
+    void sendAhead(JSONObject message) {
+        byte[] line = encoded(message);
+        if (line != null) {
+            ahead.add(line);
+            outbox.add(NOTHING);
+        }
+    }
+
+    private static byte[] encoded(JSONObject message) {
         byte[] line = (message.toString() + "\n").getBytes(StandardCharsets.UTF_8);
         if (line.length > MAX_LINE) {
             Log.w(TAG, "dropping a line of " + line.length + " bytes");
-            return;
+            return null;
         }
-        send(line);
+        return line;
     }
 
     void send(byte[] line) {
@@ -142,7 +165,7 @@ final class Link {
     private void write(OutputStream out) {
         try {
             for (Outgoing next = outbox.take(); next != END; next = outbox.take()) {
-                next.write(out);
+                next.write(line -> write(out, line));
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
@@ -150,6 +173,13 @@ final class Link {
         } finally {
             close();
         }
+    }
+
+    private void write(OutputStream out, byte[] line) throws IOException {
+        for (byte[] first = ahead.poll(); first != null; first = ahead.poll()) {
+            out.write(first);
+        }
+        out.write(line);
     }
 
     private void read(InputStream in) throws IOException, JSONException {
@@ -210,9 +240,9 @@ final class Link {
                     }
                 });
             } else if (type.equals("answer")) {
-                send(Calls.answer(message.getString("id"), message.getString("call")));
+                sendAhead(Calls.answer(message.getString("id"), message.getString("call")));
             } else if (type.equals("end")) {
-                send(Calls.end(
+                sendAhead(Calls.end(
                         message.getString("id"),
                         message.getString("call"),
                         message.optBoolean("decline")));

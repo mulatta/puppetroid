@@ -32,6 +32,7 @@ SENDER = "5550100"
 LONG_TEXT = "가나다라마바사아자차" * 20
 EVERYTHING = {"sms": 0, "mms": 0}
 CALLER = "5550111"
+SETTLED = 2
 DIALER = "android.app.role.DIALER"
 SMS_APP = "android.app.role.SMS"
 GRACE = CONTRACT["call_grace"]
@@ -116,6 +117,8 @@ class Peer:
         self.key_lines = 0
         self.pongs = 0
         self.silent = False
+        self.got = 0
+        self.rate: int | None = None
         self.lock = threading.Lock()
         threading.Thread(target=self.beat, daemon=True).start()
 
@@ -148,6 +151,9 @@ class Peer:
             if not chunk:
                 raise EOFError("companion closed the link")
             self.buffer += chunk
+            self.got += len(chunk)
+            if self.rate is not None:
+                time.sleep(len(chunk) / self.rate)
         line, _, self.buffer = self.buffer.partition(b"\n")
         assert len(line) < MAX_LINE, len(line)
         message = json.loads(line)
@@ -295,6 +301,33 @@ def pick_up(peer: "Peer", id: str, call: str) -> None:
     active = peer.until(call_line("active"))
     assert (active["call"], active["number"]) == (call, CALLER), active
     assert call_state() == OFF_HOOK, call_state()
+
+
+def a_call_beside_files(peer: "Peer") -> None:
+    print("the lines of a call pass the files that wait for the link")
+    size = 16 << 20
+    peer.write({"type": "limits", "file": size, "total": 4 * size})
+    peer.run("f1", type="act", key="0|none", action=0)
+    peer.rate = 2 << 20
+    post_pictures(size - 1)
+    while not peer.arriving:
+        peer.read(0.1)
+    before = peer.got
+    call = ring(peer)
+    print(f"{peer.got - before} bytes came between the ring and its line")
+    assert peer.arriving, "the file was through before the call"
+    result = peer.run("f2", type="end", call=call)
+    assert result["outcome"] == "executed", result
+    assert peer.arriving, "the file was through before the result of the end"
+    peer.rate = None
+    posted = peer.until(is_picture)
+    (whole,) = pictures(posted)
+    assert whole["state"] == "ready", whole
+    assert peer.streams[whole["id"]] == jpeg(size - 1)
+    peer.write({"type": "ack", "seq": posted["seq"]})
+    peer.write(example("owner", "limits"))
+    wait_for_call_state(IDLE)
+    time.sleep(SETTLED + 1)
 
 
 def read_part(peer: "Peer", id: str, part: int, size: int) -> bytes:
@@ -1024,6 +1057,9 @@ def main() -> None:
     ended = peer.until(call_line("ended"))
     assert (ended["call"], ended["cause"]) == (call, "remote"), ended
     assert isinstance(ended["ms"], int), ended
+    time.sleep(SETTLED + 1)
+
+    a_call_beside_files(peer)
 
     print("a link that returns within the grace time keeps an answered call")
     call = ring(peer)
