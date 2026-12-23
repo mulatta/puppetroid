@@ -660,6 +660,21 @@ class Unseen(Linked):
                 await self.quiet(phone)
                 phone.close()
 
+    async def test_a_link_declared_after_a_long_break_carries_no_call(self):
+        self.path.write_text(json.dumps(CONFIG))
+        self.owner.load()
+        agent, phone = await self.agent(), await self.up()
+        await self.active(agent, phone)
+        await self.cut(phone)
+        await asyncio.sleep(0.5)
+        self.path.write_text(json.dumps(LINKED))
+        self.owner.load()
+        await self.sounding()
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("no_audio_link"))
+        phone = await self.up()
+        self.listed(phone, "active", answered=True)
+        await self.ended_once(phone)
+
     async def lost_answer(self) -> tuple[Connection, Phone]:
         phone = await self.up()
         await self.sounding()

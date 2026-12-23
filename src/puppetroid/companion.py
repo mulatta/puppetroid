@@ -696,6 +696,9 @@ class Companion:
         for id, call in self.calls.items():
             call.audio.release()
             self._begin_audio(id, call)
+        now = asyncio.get_running_loop().time()
+        if self.unlisted is not None and self.unlisted.when() <= now:
+            self._close_audio()
 
     def check_audio(self) -> None:
         for id, call in self.calls.items():
