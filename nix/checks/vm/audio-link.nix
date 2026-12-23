@@ -839,7 +839,6 @@ let
         reaches("idle")
 
     with subtest("a phone out of reach restarts nothing"):
-        phone("leave")
         host.succeed("systemctl stop phone")
         reaches("away")
         before = unit("MainPID", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth")
