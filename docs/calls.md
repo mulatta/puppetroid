@@ -41,6 +41,12 @@ puppetroid.adapters.calls = {
 | `country` | The calling code of the numbers that the phone shows with a single leading `0`, such as `+82`. `null` by default. See [Numbers](#numbers) |
 | `others` | What happens to a call of no allowed number. `ring`, the default, lets it ring on. `decline` declines it and needs `country`. See [Calls of others](#calls-of-others) |
 
+When `audioLink` is enabled and the bond is missing, the owner opens
+Bluetooth settings on the unlocked phone to [pair it](audio-link.md#pairing).
+It looks for `audioLink.name`, which defaults to `puppetroid`. Give nearby
+hosts distinct names. The owner recognizes the English Android 14 emulator
+screens. On an unfamiliar screen it stops and reports `UNKNOWN_SCREEN`.
+
 On a device with `audioLink`, the phone rings for up to 10 more seconds while
 the owner connects the audio link. If the link fails, `answer` returns
 `no_audio_link` and the call keeps ringing. You can try again.
