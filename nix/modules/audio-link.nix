@@ -26,6 +26,10 @@ let
       <allow send_destination="${service}" send_interface="${interface}"/>
     '') interfaces;
 
+  hear = service: ''
+    <allow receive_sender="${service}" receive_type="signal"/>
+  '';
+
   policy = pkgs.writeTextDir "share/dbus-1/system.d/puppetroid-audio-link.conf" ''
     <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
      "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -33,17 +37,23 @@ let
       <policy context="default">
         <deny send_destination="org.bluez"/>
         <deny send_destination="org.bluealsa"/>
+        <deny receive_sender="org.bluez" receive_type="signal"/>
+        <deny receive_sender="org.bluealsa" receive_type="signal"/>
       </policy>
       <policy user="root">
         <allow send_destination="org.bluez"/>
+        ${hear "org.bluez"}
         <deny send_destination="org.bluealsa"/>
         ${allow "org.bluealsa" [ "org.bluez.Profile1" ]}
       </policy>
       <policy user="${stack}">
         <allow own="org.bluealsa"/>
         <allow send_destination="org.bluez"/>
+        ${hear "org.bluez"}
       </policy>
       <policy user="${helper}">
+        ${hear "org.bluez"}
+        ${hear "org.bluealsa"}
         ${allow "org.bluez" [
           "org.bluez.Adapter1"
           "org.bluez.AgentManager1"
