@@ -148,7 +148,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
-    import json
+    ${builtins.readFile ./helpers/audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     events = "/var/lib/sms-adapter/events.jsonl"
@@ -374,7 +374,7 @@ testers.runNixOSTest {
         assert (record["peer"], record["result"], record["claim"]) == ("adapter:sms", "executed", "sms"), record
         mine = row("sent", "puppetroid-chat-sent")
         assert (mine["table"], mine["address"], mine["media"]) == ("sms", "${sender}", []), mine
-        journal = machine.succeed("journalctl -t puppetroid-audit -o cat")
+        journal = "\n".join(whole_lines(machine, "journalctl -t puppetroid-audit -o cat"))
         assert "puppetroid-chat-sent" not in journal and "${sender}" not in journal
         _, echoed = streamed("puppetroid-chat-sent")
         assert (echoed["sender"], echoed["sender_key"]) == ("me", None), echoed
