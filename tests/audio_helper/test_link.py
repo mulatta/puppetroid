@@ -268,6 +268,27 @@ class Wanted(Helper):
 
 
 class Wish(Helper):
+    async def test_a_new_wish_for_an_idle_link_gets_one_fresh_report(self):
+        radio = await self.start(wanted=Want.UP)
+        self.assertEqual(self.last(), Moved(IDLE))
+        self.sent.clear()
+        self.link.told(Want.DOWN)
+        await self.want(Want.UP)
+        self.assertEqual(self.said(), [Moved(IDLE)])
+        await self.want(Want.UP)
+        self.assertEqual(self.said(), [Moved(IDLE)])
+        self.assertEqual(len(radio.times("connect")), 1)
+
+    async def test_a_new_wish_after_the_phone_leaves_gets_no_idle_report(self):
+        radio = await self.start(wanted=Want.UP)
+        self.sent.clear()
+        self.link.told(Want.DOWN)
+        self.link.told(Want.UP)
+        radio.reachable = False
+        radio.leave()
+        await self.wait()
+        self.assertEqual(self.states(), [AWAY])
+
     async def test_a_wish_that_the_owner_does_not_repeat_ends_after_10_seconds(self):
         radio = await self.start(wanted=Want.UP)
         radio.pcms(running=True)
@@ -535,6 +556,14 @@ class Calls(Helper):
 
     def left(self) -> bytes:
         return os.read(self.radio.far[Side.SPOKEN].samples, 1 << 16)
+
+    async def test_a_new_wish_gets_a_carrying_report_without_a_break_in_audio(self):
+        await self.carrying()
+        self.sent.clear()
+        self.link.told(Want.DOWN)
+        await self.want(Want.UP)
+        self.assertEqual(self.said(), [Moved(LinkState.CARRYING)])
+        self.assertEqual(self.frames(), [])
 
     async def test_samples_go_both_ways_in_chunks_of_20_ms(self):
         for rate, chunk in ((16000, 640), (8000, 320)):
