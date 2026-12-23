@@ -727,6 +727,12 @@ class Companion:
         if self.unlisted is not None and self.unlisted.when() <= now:
             self._close_audio()
 
+    def audio_call(self) -> str | None:
+        for id, call in self.calls.items():
+            if call.answered and call.state == "active":
+                return id
+        return None
+
     def check_audio(self) -> None:
         for id, call in self.calls.items():
             if not call.audio.check():

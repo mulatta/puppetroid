@@ -1,19 +1,22 @@
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from . import socket
-from .adapter.frames import Frame, Tell
+from .adapter.frames import Audio, Frame, Start, Stop, Tell
 from .adapter.stderr import log
 from .audio import End
-from .audit import Audit, PairingRecord
+from .audit import AudioLinkRecord, AudioRecord, Audit, PairingRecord
 from .bond import Bonds
 from .config import ConfigError
 from .peer import Lookup, Peers, label, uid_of
 from .tell import (
+    ADDRESS,
+    PASSKEY,
     Asked,
     Confirm,
     Ends,
@@ -28,6 +31,7 @@ from .tell import (
 )
 
 if TYPE_CHECKING:
+    from .companion import Companion
     from .owner import Owner
 
 REPEAT = 3
@@ -55,6 +59,14 @@ def resolve_helpers(
     return helpers
 
 
+@dataclass
+class Stream:
+    rate: int
+    call: str | None
+    started: float = field(default_factory=monotonic)
+    size: int = 0
+
+
 @dataclass(eq=False)
 class Helper:
     end: End
@@ -64,8 +76,10 @@ class Helper:
 
 
 class AudioLink:
-    def __init__(self, name: str, audit: Audit):
-        self.name = name
+    def __init__(self, companion: "Companion", audit: Audit):
+        self.companion = companion
+        self.name = companion.name
+        self.stream: Stream | None = None
         self.audit = audit
         self.wanted = Want.DOWN
         self.helper: Helper | None = None
@@ -81,12 +95,44 @@ class AudioLink:
         return self.bonds is not None and ends is not None and self.bonds.matches(ends)
 
     def plug(self, end: End) -> None:
+        self.audit.record(AudioLinkRecord(self.name, "connected"))
         self.helper = Helper(end, Moved(LinkState.STARTING))
         self.want(self.wanted)
 
     def unplug(self) -> None:
+        self.stop()
+        self.audit.record(AudioLinkRecord(self.name, "closed"))
         self.helper = None
         self.want(self.wanted)
+
+    def audio(self, frame: Frame) -> None:
+        match frame:
+            case Start(rate):
+                call = self.companion.audio_call()
+                self.stream = Stream(rate, call)
+                self.audit.record(AudioRecord(self.name, "start", call, rate, 0, 0, 0))
+            case Audio(samples) if self.stream is not None:
+                self.stream.size += len(samples)
+                if self.stream.call is None:
+                    self.stream.call = self.companion.audio_call()
+            case Stop():
+                self.stop()
+
+    def stop(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            ms = round((monotonic() - stream.started) * 1000)
+            self.audit.record(
+                AudioRecord(
+                    self.name,
+                    "stop",
+                    stream.call,
+                    stream.rate,
+                    ms,
+                    stream.size,
+                    stream.size,
+                )
+            )
 
     def want(self, wanted: Want) -> None:
         self.wanted = wanted
@@ -111,6 +157,14 @@ class AudioLink:
             return
         match from_helper(said):
             case Moved(state, why) as moved:
+                if why and (ADDRESS.search(why.upper()) or PASSKEY.search(why)):
+                    why = None
+                ready = (LinkState.IDLE, LinkState.CARRYING)
+                if (state in ready) != (self.helper.moved.state in ready):
+                    event = "ready" if state in ready else "lost"
+                    self.audit.record(
+                        AudioLinkRecord(self.name, event, why or state.value)
+                    )
                 self.helper.moved = moved
                 self.helper.passkey = None
                 because = "" if why is None else f": {why}"
@@ -130,6 +184,7 @@ def _told(
         audio_link.told(frame)
     else:
         received(frame)
+        audio_link.audio(frame)
 
 
 async def _serve(

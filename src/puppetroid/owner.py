@@ -326,7 +326,8 @@ class Owner:
             companion.check_audio()
         self.helpers = helpers
         self.audio_links = {
-            name: self.audio_links.get(name) or helper.AudioLink(name, self.audit)
+            name: self.audio_links.get(name)
+            or helper.AudioLink(self.companions[name], self.audit)
             for name in helpers
         }
         self._match_phones()

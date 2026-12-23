@@ -135,6 +135,27 @@ class CallRecord:
 
 
 @dataclass(frozen=True)
+class AudioLinkRecord:
+    kind: ClassVar[str] = "audio_link"
+    device: str
+    event: Literal["connected", "closed", "up", "down", "ready", "lost"]
+    why: str | None = None
+
+
+@dataclass(frozen=True)
+class AudioRecord:
+    kind: ClassVar[str] = "audio_link"
+    device: str
+    why: Literal["start", "stop"]
+    call: str | None
+    rate: int
+    ms: int
+    audio_in: int
+    audio_out: int
+    event: Literal["audio"] = "audio"
+
+
+@dataclass(frozen=True)
 class PairingRecord:
     kind: ClassVar[str] = "pairing"
     device: str
@@ -217,6 +238,8 @@ type Record = (
     | LeaseRecord
     | LinkRecord
     | CallRecord
+    | AudioLinkRecord
+    | AudioRecord
     | PairingRecord
     | RunRecord
     | PopupRecord
@@ -517,6 +540,8 @@ class Audit:
 
     def _write(self, record: Record) -> int:
         fields = {k: v for k, v in asdict(record).items() if v is not None}
+        if isinstance(record, AudioRecord):
+            fields["call"] = record.call
         now = round(self.clock(), 3)
         self.id += 1
         line = json.dumps(

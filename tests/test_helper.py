@@ -14,7 +14,7 @@ from test_calls import companion
 from puppetroid import helper
 from puppetroid.adapter import Connection, calls, frames
 from puppetroid.adapter.calls import Failed
-from puppetroid.adapter.frames import Audio, Frame, Start, Tell
+from puppetroid.adapter.frames import Audio, Frame, Start, Stop, Tell
 from puppetroid.config import ConfigError
 from puppetroid.helper import Helper
 from puppetroid.model import COMPANION, Reason
@@ -365,6 +365,42 @@ class Socket(Linked):
         self.assertTrue(await connected.closed())
         await self.logged("audio helper left: tell: why holds")
         self.assertNotIn("forged", self.stderr.getvalue())
+
+    async def test_the_audit_counts_audio_without_a_call_and_hides_secrets(self):
+        connected = await self.helper()
+        connected.tell(ENDS)
+        connected.tell(Moved(LinkState.IDLE))
+        connected.send(Start(RATE))
+        await connected.exchange(b"secret")
+        connected.send(Stop())
+        connected.tell(Moved(LinkState.DOWN, f"{PHONE} 012345"))
+        connected.writer.close()
+        await self.logged("audio helper left")
+        records = self.recorded.records("audio_link")
+        self.assertEqual(
+            [r["event"] for r in records],
+            ["connected", "ready", "audio", "audio", "lost", "closed"],
+        )
+        start, stop = records[2:4]
+        self.assertEqual((start["why"], stop["why"]), ("start", "stop"))
+        self.assertIsNone(stop["call"])
+        self.assertEqual(stop["rate"], RATE)
+        self.assertGreaterEqual(stop["ms"], 0)
+        self.assertEqual((stop["audio_in"], stop["audio_out"]), (6, 6))
+        written = self.written() + self.stderr.getvalue().encode()
+        for private in (PHONE.encode(), HOST.encode(), b"012345", b"secret"):
+            self.assertNotIn(private, written)
+
+    async def test_closing_the_helper_records_the_audio_of_the_call(self):
+        _, _, connected = await self.carrying()
+        connected.writer.close()
+        await self.logged("audio helper left")
+        start, stop = [
+            r for r in self.recorded.records("audio_link") if r["event"] == "audio"
+        ]
+        self.assertIsNone(start["call"])
+        self.assertEqual(stop["call"], "c7")
+        self.assertEqual((stop["audio_in"], stop["audio_out"]), (CHUNK, CHUNK))
 
     async def test_an_adapter_tells_nothing(self):
         agent, _, connected = await self.carrying()
