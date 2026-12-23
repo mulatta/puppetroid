@@ -377,8 +377,9 @@ contacts or messages to. The owner reports `ACCESS` when the host has
 `PBAP=100` or `MAP=100` in the `Metadata:` section of `dumpsys`. Android 14
 shows only the last two bytes of each address there, read in the source. If
 another bond matches the same bytes, the owner reports `COMMAND_FAILED` for
-access. Whether the switches on the phone's details screen change these values
-is not checked, so K4b reads the screen once after the pairing.
+access. The owner does not read the switches on the device details screen.
+U7 checks on the phone that both switches are off after pairing and compares
+them with the policies in `dumpsys`.
 
 ### Pairing
 
@@ -524,6 +525,10 @@ same.
 
 The check `audio-link-faults` brings BlueZ into this state with a phone that answers
 late, once by a wish and once by the phone, and the link was up after 4.1 seconds.
+That timing assumes immediate `busy` replies. In a separate VM trial after
+20 quick changes of the request, a pending `ConnectProfile` hit its 30-second
+timeout. The link took about 24 seconds to come up after the phone returned.
+An answer that waits 10 seconds gives up first and leaves the phone ringing.
 
 ## The declaration
 
@@ -666,10 +671,10 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 
 ## What the prototype showed
 
-The prototype in [`prototype/audio-link`](../prototype/audio-link) is thrown away
-when K4b's checks replace it. [Its README](../prototype/audio-link/README.md) has
-the commands and each trial. The helper of U3 is built since and has checks of its
-own.
+The [prototype README](https://github.com/mulatta/puppetroid/blob/4131a49301ee33d140879a4fc44565d8c4e00b53/prototype/audio-link/README.md)
+records the commands and each trial. The `audio-link` checks now run the
+helper against a simulated phone. The `audio-bond` check runs the owner,
+helper and companion with the Android 14 emulator.
 
 A program that speaks the audio gateway role over virtual controllers shows the
 audio both ways, each part that dies or hangs, strangers, and local users. Android

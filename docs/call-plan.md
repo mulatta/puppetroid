@@ -551,8 +551,8 @@ Each unit below is one change that ends in a check. U1 to U6 need no phone.
 - [x] Decides: the stack, in [The stack](#the-stack). The helper depends on
       `dbus-fast` and is a unit of its own.
 - [x] Builds: a model of the link in `spec/audio_link.qnt` and one of the
-      pairing in `spec/pairing.qnt`, with a prototype of the helper in
-      `prototype/audio-link`.
+      pairing in `spec/pairing.qnt`. The [prototype trials](audio-link.md#what-the-prototype-showed)
+      tested the stack before U1.
 
 U1 to U3 bring the link up.
 
@@ -618,7 +618,7 @@ U4 to U6 give the link to the owner.
       link while they differ or the phone's own cannot be read. A new `tell` says
       that the helper removed the bond of a stranger, and the audit records it. Unit
       tests check each finding.
-- [ ] U6, the pairing, as an action of reconcile that runs only when the bond is
+- [x] U6, the pairing, as an action of reconcile that runs only when the bond is
       missing. The owner makes the host pairable for a limited time, opens the
       phone's Bluetooth settings under the write turn, picks the host, and
       confirms on both sides only when the passkeys match, as P11 did by hand.
@@ -629,9 +629,11 @@ U4 to U6 give the link to the owner.
       refused whatever name it shows, that a dialog that changed before the tap is
       refused, that an answer for one passkey confirms no
       other, and that a bond that exists or that could not be read starts no
-      pairing. The VM check `audio-bond` pairs with the Android 14 emulator, again
-      after the host lost its bond, and with a stranger beside the phone who has the
-      passkey in his name.
+      pairing. The VM check `audio-bond` pairs with the Android 14 emulator
+      twice, once with no bond and again after only the host loses its bond.
+      A nearby device has the host's name followed by six digits. The check
+      verifies the route when a person answers or dials, when the adapter
+      answers and when an app call puts the adapter's call on hold.
 
 U7 is on the real phone, with approval.
 
@@ -651,7 +653,7 @@ U7 is on the real phone, with approval.
       start. They set the limit of an answer. The SCO routing of the host's chip is
       checked after a second start of the controller too.
 - [ ] U7, measure: the frames lost over an hour, which decides whether BlueALSA
-      stays. The prototype in `prototype/audio-link` is removed with U6.
+      stays.
 
 ## K5 and K7 to K9: the API, dialing and the agent
 
