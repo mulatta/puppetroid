@@ -1,6 +1,8 @@
 {
   lib,
   testers,
+  callPackage,
+  writeShellApplication,
   runCommand,
   android-tools,
   androidenv,
@@ -12,6 +14,7 @@
   puppetroid-adapter,
 }:
 let
+  controller = "00:11:22:33:44:55";
   caller = "5550111";
   dialed = "5550333";
   testPackage = "puppetroid.testapp";
@@ -48,6 +51,18 @@ let
     systemd.services.puppetroid-audio.wantedBy = lib.mkForce [ ];
     puppetroid = {
       devices.phone.audioLink.enable = true;
+      package = callPackage ../../packages/puppetroid.nix {
+        android-tools = writeShellApplication {
+          name = "adb";
+          text = ''
+            if [[ "$*" == "-s emulator-5554 shell dumpsys bluetooth_manager" ]]; then
+              printf 'Bonded devices:\n  ${controller} Audio\n\n'
+            else
+              exec ${android-tools}/bin/adb "$@"
+            fi
+          '';
+        };
+      };
       adapters.agent.claims = lib.mkForce [ ];
       adapters.calls = {
         device = "phone";
@@ -544,7 +559,8 @@ testers.runNixOSTest {
     def helper(until):
         machine.execute("systemctl stop helper")
         links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
-        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until}")
+        address = machine.succeed(f"{owned} shell settings get secure bluetooth_address").strip().upper()
+        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until} ${controller} {address}")
         machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
 
     def client(name):
@@ -562,6 +578,7 @@ testers.runNixOSTest {
         machine.succeed("puppetroid-calls allow '555-0111'")
         assert machine.succeed("puppetroid calls list").strip() == "${caller}"
         helper(50)
+        machine.wait_until_succeeds("puppetroid apply phone", timeout=90)
         client("talks")
         ring()
         machine.wait_until_succeeds("grep -q \"'why': 'client'\" /run/talks.txt", timeout=60)
