@@ -46,9 +46,13 @@ all runs, on a builder with other work.
 | BlueZ is killed in a call | SCO closed within 0.04 seconds. Ready again after 0.7 to 2.0 |
 | The helper is stopped with `SIGSTOP` in a call | systemd killed it after 7 to 11 seconds. Ready within 1 second of that |
 | BlueALSA is stopped in a call | The helper exited after 5.1 to 7.0 seconds. Ready again after 6.8 to 8.1 |
-| The owner is stopped in a call | SCO closed after 8.4 to 10.0 seconds. When the owner went on, `idle` came after 0.06 to 0.10 |
+| The owner is stopped in a call | SCO closed after 7.9 to 10.0 seconds. When the owner went on, `idle` came after 0.06 to 0.10 |
 | The owner is stopped for good | The controller was off after 4 seconds and stayed off for 17. Another user who dialed got `No route to host`. Ready 0.13 seconds after the owner was back and wanted the link |
-| The helper is killed, or stopped, while the link is up, and another user dials at once | The controller was off. His first attempt was aborted, the next ones got `No route to host`, and the phone heard nothing |
+| Another user dials again and again while the link comes up | He dialed each time, 3 to 214 times, until BlueALSA had the AT channel. Then he got `Device or resource busy`. `idle` came after 0.12 to 2.2 seconds |
+| The same while the helper is killed or stopped, BlueALSA is killed, or the owner restarts | He dialed each time, 3 to 424 times, until the controller was off. Then he got `No route to host`. The link was ready after up to 4.7 seconds |
+| The same while the owner takes the link down | The phone heard nothing |
+| A unit with the adapters' sandbox dials | `socket()` failed with `Address family not supported by protocol`. A socket from `io_uring` worked, and the phone heard it dial. With `~io_uring_setup:EPERM` in the unit's `SystemCallFilter=` it failed |
+| A login over SSH, and a service of that user, open the socket | Both can. `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service` stopped the login and not the service, and on `user@.service` it stopped the service. Both could still use `io_uring`, until the sysctl `kernel.io_uring_disabled` was 2 |
 | BlueZ is stopped in a call | The helper exited after 5.1 to 7.9 seconds, and the audio went on until then. Ready again after 7 to 12 |
 | The phone stops sending samples | SCO stayed open, no chunk came, and nothing reported it |
 | The phone is gone while the owner wants the link | No `idle`. After down, and with the phone back, up took 0.11 to 0.17 seconds |
@@ -98,8 +102,17 @@ and only logs, and `voip` has a call in one of three ways.
 | It asks Telecom to hide it | `MODE_IN_COMMUNICATION` after 0.2 seconds, and no call | The phone's call as held after 0.13 seconds, and the mode after 0.35 |
 | It uses no Telecom | `MODE_IN_COMMUNICATION` after 0.2 seconds | The mode stayed that of the phone's call, which went on. The playback callback named the voice within 0.1 seconds |
 
-After an app's call the held one stayed on hold. The route went to the speaker
-within 0.35 seconds of the link going down.
+The route went to the speaker within 0.35 seconds of the link going down.
+
+After an app's call the held one stayed on hold, so `dialer` takes it off hold.
+
+| Trial | Result |
+| --- | --- |
+| The app's call that Telecom knows is over, and `dialer` waits 2 seconds and calls `Call.unhold()` | The mode was still `MODE_IN_COMMUNICATION`. The held call was active 2.13 seconds after the end, and the mode was that of a phone call at 2.15. SCO opened 1.95 seconds after the owner wanted the link |
+| The same with an app that hides from dialers | `dialer` cannot see the end and leaves the call alone. It stayed on hold |
+| `dialer` leaves the hold alone, and the link comes up | SCO opened, and chunks came for 18 seconds, until the trial ended. The call stayed on hold |
+| A dialed call is over, beside `dialer` | Android took the held call off hold itself |
+| The caller hangs up | The playback callback named a voice from 0.64 to 1.51 seconds after the end. It is Android's own tone, and `dialer` did not take it for an app's call |
 
 It stops at the samples. SCO opened with CVSD, but a few hundred bytes a second
 came through in place of 16000, and mSBC was refused. So the emulator checks the

@@ -445,7 +445,7 @@
       say("the owner takes the link down:", telecom(), route(), told_since(t), spans(u))
       t = phone_time()
       app(end)
-      time.sleep(3)
+      time.sleep(5)
       say("the app's call is over:", telecom(), route(), told_since(t))
       after()
 
@@ -467,9 +467,10 @@
 
 
   def goes_on():
+      u = uptime()
       say("the link is ready after", up())
       time.sleep(8)
-      say("the held call:", telecom(), route())
+      say("the held call:", telecom(), route(), spans(u))
 
 
   for how, (ring_by, answer_by, end_by) in {
@@ -486,6 +487,39 @@
               f"a call of an app {how}, {when}",
               lambda: an_apps_call(ring_by, answer_by, end_by, before, after),
           )
+
+
+  def stays_on_hold():
+      sh("am start-foreground-service -n test.dialer/dialer.Ears --ez resumes false")
+      held()
+      app("ring")
+      time.sleep(3)
+      app("answer")
+      time.sleep(3)
+      owner("tell", {"link": "down"})
+      app("end")
+      time.sleep(5)
+      t, u = phone_time(), uptime()
+      say("the app's call is over:", telecom(), route(), sh("dumpsys audio | grep -iE -m4 \"requested mode|actual mode|mode owner\"").split("\n"), "ready after", up())
+      for _ in range(4):
+          time.sleep(4)
+          say(round(uptime() - u), "s:", telecom(), route(), spans(u), "bytes", owner("got"), told_since(t))
+      sh("am start-foreground-service -n test.dialer/dialer.Ears --ez resumes true")
+
+
+  trial("a held call that nobody takes off hold", stays_on_hold)
+  trial("a person dials during a held call, beside this dialer", dials_in_a_call)
+
+
+  def hangs_up():
+      held()
+      t = phone_time()
+      host.succeed(f"{adb} emu gsm cancel 5550111")
+      time.sleep(5)
+      say("the caller hangs up:", told_since(t))
+
+
+  trial("the caller hangs up", hangs_up)
 
 
   def ask_stranger(*op):

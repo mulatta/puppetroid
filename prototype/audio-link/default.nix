@@ -25,6 +25,7 @@ let
     pkgs.runCommand "code" { }
       "mkdir -p $out/puppetroid; cp -r ${../../src/puppetroid/adapter} $out/puppetroid/adapter; touch $out/puppetroid/__init__.py";
   sandbox = import ../../nix/modules/sandbox.nix;
+  sshKeys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   policy = pkgs.writeTextDir "share/dbus-1/system.d/audio-link.conf" ''
     <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
      "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -148,10 +149,18 @@ pkgs.testers.runNixOSTest {
         };
       };
       services.dbus.packages = lib.mkAfter [ policy ];
-      users.users = lib.genAttrs [ "bluealsa" "helper" "other" ] (n: {
-        isSystemUser = true;
-        group = n;
-      });
+      users.users =
+        lib.genAttrs [ "bluealsa" "helper" "other" ] (n: {
+          isSystemUser = true;
+          group = n;
+        })
+        // lib.optionalAttrs (!emulator) {
+          person = {
+            isNormalUser = true;
+            openssh.authorizedKeys.keys = [ sshKeys.snakeOilPublicKey ];
+          };
+        };
+      services.openssh.enable = !emulator;
       users.groups = {
         bluealsa = { };
         helper = { };
@@ -198,6 +207,17 @@ pkgs.testers.runNixOSTest {
               ExecStart = "${py}/bin/python ${./fake_phone.py} unix-client:/run/btvirt/bt-server-bredrle";
               RuntimeDirectory = "stranger";
             };
+          };
+          "adapter@".serviceConfig = sandbox // {
+            Type = "oneshot";
+            User = "other";
+            ExecStart = "${pkgs.python3}/bin/python ${./dial.py} %i 5";
+          };
+          "closed@".serviceConfig = sandbox // {
+            Type = "oneshot";
+            User = "other";
+            ExecStart = "${pkgs.python3}/bin/python ${./dial.py} %i 5";
+            SystemCallFilter = sandbox.SystemCallFilter ++ [ "~io_uring_setup:EPERM" ];
           };
         }
         // {
@@ -280,6 +300,6 @@ pkgs.testers.runNixOSTest {
         voip = app "voip";
       }
     else
-      import ./audio.nix
+      import ./audio.nix { inherit sshKeys; }
   );
 }

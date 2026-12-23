@@ -1,3 +1,4 @@
+{ sshKeys }:
 ''
   import json, re, shlex, time
 
@@ -656,21 +657,96 @@
   part("M4 the owner is gone", no_owner)
 
 
-  def dies_with_the_link(signal):
-      down()
-      up()
-      host.succeed(f"systemctl kill -s {signal} helper")
-      dials = [other(DIAL) for _ in range(3)]
-      say(signal, "to the helper: radio", powered(), "| another user dials at once:", dials, "| phone heard", [s for s in phone("said") if "ATD" in s])
-      host.succeed("systemctl stop helper")
+  def dials():
+      return len([x for x in phone("said") if "ATD5550199" in x])
+
+
+  def races(what, act, times, wanted=True):
+      for _ in range(times):
+          down()
+          time.sleep(1)
+          if wanted:
+              up()
+          before = dials()
+          host.succeed(f"systemd-run -q --collect -u dialer -p User=other -p StandardOutput=truncate:/tmp/dialer {PY} ${./dial.py} socket 6")
+          time.sleep(1)
+          t = now()
+          act()
+          time.sleep(8)
+          host.succeed("systemctl start helper")
+          say(what, "| another user:", host.succeed("cat /tmp/dialer").strip(), "| the phone heard", dials() - before, "| ready after", readied(t))
+          time.sleep(1)
+
+
+  def dials_in_a_loop():
+      races("the link comes up", lambda: owner("tell", {"link": "up"}), 4, False)
+      races("the helper is killed", lambda: host.succeed("systemctl kill -s KILL helper"), 3)
+      races("the helper is stopped", lambda: host.succeed("systemctl stop helper"), 2)
+      races("bluealsa is killed", lambda: host.succeed("systemctl kill -s KILL bluealsa"), 2)
+      races("the owner restarts", lambda: host.succeed("systemctl restart owner"), 2)
+      races("the link goes down", lambda: owner("tell", {"link": "down"}), 3)
+
+
+  part("M5 another user dials again and again", dials_in_a_loop)
+
+
+  def in_the_sandbox():
+      for unit in ("adapter@socket", "adapter@uring", "closed@uring"):
+          down()
+          before = dials()
+          host.succeed(f"systemctl start --no-block {unit}")
+          time.sleep(1)
+          owner("tell", {"link": "up"})
+          time.sleep(7)
+          say(unit, host.succeed(f"journalctl -b -u {unit} -o cat | grep '^{{'").strip(), "| the phone heard", dials() - before)
+
+
+  part("M6 a unit with the adapters' sandbox dials", in_the_sandbox)
+
+
+  def login(command):
+      return host.execute(f"ssh -i /root/key -o StrictHostKeyChecking=no person@localhost {shlex.quote(command)} 2>&1 | tail -1")[1].strip()
+
+
+  def reach():
+      for way in ("socket", "uring"):
+          dial = f"{PY} ${./dial.py} {way} 0"
+          say("  ", way, "| login", login(dial), "| user service", login(f"systemd-run --user --wait --pipe -q {dial}"))
+      say("   ", "login", login("grep NoNewPrivs /proc/self/status"), "user service", login("systemd-run --user --wait --pipe -q grep NoNewPrivs /proc/self/status"))
+
+
+  def restrict(unit):
+      host.succeed(
+          f"mkdir -p /run/systemd/system/{unit}.d; printf '[Service]\nRestrictAddressFamilies=~AF_BLUETOOTH\n' > /run/systemd/system/{unit}.d/no-bluetooth.conf; systemctl daemon-reload",
+          "systemctl restart sshd; loginctl terminate-user person || true",
+      )
       time.sleep(2)
-      say("no helper: radio", powered(), other(DIAL))
-      host.succeed("systemctl start helper")
-      time.sleep(3)
 
 
-  part("M5 the helper is killed while the link is up", lambda: dies_with_the_link("KILL"))
-  part("M6 the helper is stopped while the link is up", lambda: dies_with_the_link("TERM"))
+  def closed_by_the_operator():
+      down()
+      host.succeed("install -m 600 ${sshKeys.snakeOilPrivateKey} /root/key")
+      say("nothing set")
+      reach()
+      restrict("sshd.service")
+      say("sshd.service has it")
+      reach()
+      restrict("user@.service")
+      say("user@.service has it too")
+      reach()
+      host.succeed("sysctl kernel.io_uring_disabled=2")
+      say("and io_uring is off")
+      reach()
+      before = dials()
+      host.succeed(f"systemd-run -q --collect -u dialer -p StandardOutput=truncate:/tmp/dialer ssh -i /root/key -o StrictHostKeyChecking=no person@localhost {PY} ${./dial.py} socket 5")
+      time.sleep(1)
+      owner("tell", {"link": "up"})
+      time.sleep(7)
+      say("the link comes up:", host.succeed("cat /tmp/dialer").strip(), "| the phone heard", dials() - before)
+      say("a unit with the adapters' sandbox:", host.succeed("systemctl start adapter@uring; journalctl -b -u adapter@uring -o cat | grep '^{' | tail -1").strip())
+
+
+  part("M7 the operator closes the sockets", closed_by_the_operator)
 
 
   def n():
