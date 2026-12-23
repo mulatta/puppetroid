@@ -361,8 +361,8 @@ let
         type = types.ints.between 1 86400;
         default = 86400;
         description = ''
-          The seconds that the owner keeps a file that no adapter has
-          acknowledged.
+          The most seconds that the owner keeps a file while an adapter that
+          reads it has not acknowledged its notification.
         '';
       };
     };

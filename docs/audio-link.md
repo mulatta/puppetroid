@@ -644,12 +644,14 @@ tried. He cannot turn the controller on.
 puppetroid does not close this, because it does not own the sessions and the other
 services of the host. [boundary.md](boundary.md) lists it.
 
-**The units of the adapters cannot.** The sandbox denies them the address family,
-and `socket()` fails. `io_uring` is in `@system-service` and opens sockets that this
-filter does not see. systemd's manual says so. In the VM a unit with the sandbox of
-that time dialed that way. The sandbox now has `~io_uring_setup:EPERM` in
-`SystemCallFilter=`, and the check shows that a unit gets no Bluetooth socket. Without
-`:EPERM` systemd kills a program that only looks whether the host has `io_uring`.
+**The units that the module makes for adapters cannot.** The sandbox denies them the
+address family, and `socket()` fails. An adapter whose own module defines its
+service has to set the same sandbox there. `io_uring` is in `@system-service` and
+opens sockets that this filter does not see. systemd's manual says so. In the VM a
+unit with the sandbox of that time dialed that way. The sandbox now has
+`~io_uring_setup:EPERM` in `SystemCallFilter=`, and the check shows that a unit gets
+no Bluetooth socket. Without `:EPERM` systemd kills a program that only looks
+whether the host has `io_uring`.
 
 **On a host with other users, or with services that run other people's code, the
 operator should close it**, with two settings:

@@ -1771,7 +1771,7 @@ a lease and sends no `seen`.
 | `input.swipe`, `screen.scroll` | By selector only, while the app is in front |
 | `screen.read`, `screen.wait` | The nodes of the app, whichever app is in front. A wait until `idle` hears every window and names none |
 | `screen.info`, `screen.toast` | While the app is in front |
-| `lease.close` | Always |
+| `lease.close` | Always, unless a reload took the adapter's last grant. See below |
 
 Each write may carry `then` and `rest`, and the `screen` that it returns holds
 the nodes of the app only.
@@ -1785,7 +1785,8 @@ op that a grant allows, with a rule for each. An op that it does not list, an
 argument that it does not list, and a value that breaks its rule are refused
 with `adapter '<name>' has no grant for <op>`, and nothing reaches the phone.
 An op or an argument that is new in the contract is therefore refused until
-somebody writes its rule, and a unit test fails until then.
+somebody writes its rule. A unit test fails until a new op has an entry in
+`GRANTED` and the test's own tables name a new argument.
 
 The gate parses a selector with the parser of the phone ops and compares the
 `res_id` of its innermost step, the one that names the node. The IDs of the
@@ -1847,9 +1848,10 @@ A grant does not stop these at all:
 The gate compares the grant that the lease holds with the one in the config at
 each request. After a reload that changed or removed the grant, each op of the
 open lease is refused except `lease.close`, and the adapter opens a new one.
-When the reload removed the adapter's last grant, the owner refuses
-`lease.close` too, and the lease ends when its connection closes or at its
-timeout.
+When the reload took the adapter's last grant and gave it no `screen`, the
+owner refuses `lease.close` too, and the lease ends when its connection closes
+or at its timeout. When it gave the adapter `screen`, the open lease goes on,
+limited to the app of its old grant.
 
 ### Media of a message
 
@@ -1928,7 +1930,7 @@ The bytes are kept in two places:
 | Where | How | Until |
 | --- | --- | --- |
 | The phone | A file in the companion's cache directory | The owner's `ack` covers the notification, the notification is dropped as the oldest of 500, or the file is dropped as the oldest past `media.maxTotalBytes`. A new process of the companion deletes what an earlier one left when it reads its first file |
-| The owner | In memory, with the notification. Never on disk | Every adapter that reads the package acknowledged this notification and each older one of the session, the notification is dropped as the oldest of 500, the file is the oldest past `media.maxTotalBytes`, or it is older than `media.maxAge` when the owner next looks: when a notification arrives, an adapter subscribes or reads a file, or the limits change |
+| The owner | In memory, with the notification. Never on disk | This notification and each older one of the session, of any package, was acknowledged by every adapter that reads its package, the notification is dropped as the oldest of 500, the file is the oldest past `media.maxTotalBytes`, or it is older than `media.maxAge` when the owner next looks: when a notification arrives, an adapter subscribes or reads a file, or the limits change |
 
 An adapter that connects later gets the event with its file for as long as
 both rows hold. The total counts the files of one device. The companion

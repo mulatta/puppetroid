@@ -306,7 +306,10 @@ Then register the adapter in the NixOS configuration of the host. The name is
 the one that `connect` uses, and the program runs as the user
 `puppetroid-notes`. puppetroid starts a program only for the chat, screen MCP
 and call options, so define a service of your own for `notes.py`, with `User =
-"puppetroid-notes"`, and `after` and `requires` on `puppetroid.service`:
+"puppetroid-notes"`, and `after` and `requires` on `puppetroid.service`. On a
+host with an audio link, give it the sandbox of
+[`sandbox.nix`](../nix/modules/sandbox.nix) too, so that it cannot open a
+Bluetooth socket:
 
 ```nix
 puppetroid.adapters.notes = {

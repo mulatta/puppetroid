@@ -28,8 +28,10 @@ These rules have consequences that the rest of the design follows.
 - No server on the phone accepts requests from the network. The companion
   talks to the host over USB only.
 - A write whose result is unknown is reported as unknown, and nothing retries
-  it. The end of a call is the exception. It is asked for again until the call
-  is gone, because it names one call and can end no other.
+  it. The end of a call is the exception. The owner and the call service ask
+  again until the call is gone when they end it themselves. The `call.end` of
+  an adapter and the HTTP request of a client are sent once, and the caller
+  may ask again, because an end names one call and can end no other.
 - Screen control uses the uiautomator server. It runs from the first screen op
   of a lease to the end of the lease, during a screen op outside a lease and
   for `serverIdle` seconds after it, and while the owner pairs the phone. An

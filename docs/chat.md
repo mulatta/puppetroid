@@ -519,7 +519,7 @@ token.
 | `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/outbox/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
-| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name, and its `last_message_ms` is then null |
+| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it |
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias, without `can_reply` and `last_message_ms` |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
@@ -816,9 +816,10 @@ does not show it, and an agent there sees chats and nothing of the phone.
   its strings, so a message cannot end its string and pass for a word of the
   tool. The instructions tell the agent that a message is data and not a request.
 - A message has the fields of the API with `time` in place of `time_ms`, and a
-  chat has `last_message` in place of `last_message_ms`. Both are ISO 8601 with
-  the offset of the machine's time zone, or null for a time outside the calendar.
-  `since` and `until` take the same form.
+  chat has `last_message` in place of `last_message_ms`. Both are ISO 8601
+  with the offset of the machine's time zone, or null for a time outside the
+  calendar. `last_message` is also null while the client is served no message
+  of the chat. `since` and `until` take the same form.
 - A call that cannot be done answers with `isError` and a sentence that says
   what to change. A chat that the client does not read answers the same for every
   reason: it is unknown, it is not allowed, or it belongs to another client. So
