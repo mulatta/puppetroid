@@ -33,7 +33,10 @@ module call {
     intruded: bool,
     second: str,
     told: str,
+    hold: bool,
+    toldHold: str,
     overheard: bool,
+    cut: bool,
   }
 
   var s: World
@@ -50,7 +53,7 @@ module call {
   pure def lost(w: World): World = { ...w.closed(), audio: "ended" }
 
   pure def ended(w: World): World =
-    { ...w.lost(), phase: "ended", request: "none", ends: 0, declining: false, asked: false }
+    { ...w.lost(), phase: "ended", hold: false, toldHold: "no", request: "none", ends: 0, declining: false, asked: false }
 
   pure def disowned(w: World): World = {
     ...w.closed(),
@@ -66,13 +69,29 @@ module call {
 
   pure def seen(w: World): bool = w.usb and w.listing == "none"
 
+  pure def aPersonTalks(w: World): bool = Set("dialing", "on").contains(w.second)
+
   pure def paused(w: World): bool = or {
     w.told == "on" and rule("second_call_pauses"),
+    w.told == "dialing" and rule("dialing_is_reported"),
     not(w.seen()) and rule("lost_link_pauses"),
   }
 
+  pure def leftOnHold(w: World): bool =
+    w.seen() and w.toldHold == "left" and rule("a_hold_has_a_clock")
+
+  pure def carries(w: World): bool = not(w.paused()) and w.toldHold == "no"
+
+  pure def tellsAll(w: World): World = {
+    ...w,
+    told: w.second,
+    toldHold: if (not(w.hold)) "no" else if (w.aPersonTalks()) "explained" else "left",
+  }
+
+  pure def told(w: World): World = if (w.seen()) w.tellsAll() else w
+
   pure def secondIs(w: World, now: str): World =
-    { ...w, second: now, told: if (w.seen()) now else w.told }
+    told({ ...w, second: now })
 
   pure def spared(w: World): bool = w.declining and (w.phase == "active" or w.taken)
 
@@ -101,7 +120,10 @@ module call {
     intruded: false,
     second: "none",
     told: "none",
+    hold: false,
+    toldHold: "no",
     overheard: false,
+    cut: false,
   }
 
   action answer(a: Adapter): bool = all {
@@ -110,7 +132,7 @@ module call {
     a == s.claimant,
     s.usb,
     s.request == "none",
-    s.second != "on",
+    not(s.aPersonTalks()),
     s' = { ...s, holder: a, request: "sent", heard: true },
   }
 
@@ -190,23 +212,41 @@ module call {
 
   action linkDrops: bool = all {
     s.link != "down",
-    s' = if (s.held()) { ...s.lost(), link: "down" } else { ...s, link: "down" },
+    val w = { ...s, link: "down" }
+    s' = if (s.held() and (s.carries() or not(rule("a_paused_call_waits_for_the_link"))))
+        { ...w.lost(), cut: s.cut or s.aPersonTalks() }
+      else w,
   }
 
-  action personPicksUpASecondCall: bool = all {
+  action personTalksInASecondCall(by: str): bool = all {
     s.phase != "ended",
     s.second == "none",
+    s' = { ...s, hold: s.phase == "active" }.secondIs(by),
+  }
+
+  action personPicksUpASecondCall: bool = personTalksInASecondCall("on")
+
+  action personDialsASecondCall: bool = personTalksInASecondCall("dialing")
+
+  action dialedCallIsAnswered: bool = all {
+    s.second == "dialing",
     s' = s.secondIs("on"),
   }
 
   action secondCallEnds: bool = all {
-    s.second == "on",
+    s.aPersonTalks(),
     s' = s.secondIs("over"),
+  }
+
+  action comesOffHold: bool = all {
+    s.hold,
+    not(s.aPersonTalks()),
+    s' = told({ ...s, hold: false }),
   }
 
   action chunk: bool = all {
     s.held(),
-    not(s.paused()),
+    s.carries(),
     s.link == "sounding",
     s.audio != "ended",
     s' = {
@@ -216,16 +256,19 @@ module call {
       leaked: s.leaked or not(Set(NOBODY, s.holder).contains(s.connected)),
       strayed: s.strayed or (s.queued and s.connected != s.claimant),
       intruded: s.intruded or (s.connected != NOBODY and s.isAPersons()),
-      overheard: s.overheard or (s.connected != NOBODY and s.second == "on"),
+      overheard: s.overheard or (s.connected != NOBODY and s.aPersonTalks()),
     },
   }
 
   action waitIsOver: bool = all {
     s.held(),
-    s.link != "sounding",
-    not(s.paused()) or not(rule("pause_stops_the_wait")),
-    s.audio == "no audio yet" or (s.audio == "carrying" and rule("silence_is_a_loss")),
-    s' = s.lost(),
+    s.audio != "ended",
+    s.leftOnHold() or and {
+      s.link != "sounding",
+      s.carries() or not(rule("pause_stops_the_wait")),
+      s.audio == "no audio yet" or rule("silence_is_a_loss"),
+    },
+    s' = { ...s.lost(), cut: s.cut or s.aPersonTalks() },
   }
 
   action unattendedIsOver: bool = all {
@@ -328,6 +371,7 @@ module call {
       request: "none",
       link: "down",
       told: "none",
+      toldHold: "no",
       ends: 0,
       declining: false,
       asked: false,
@@ -341,7 +385,7 @@ module call {
 
   action listArrives: bool = all {
     s.listing != "none",
-    val w = { ...s, listing: "none", told: s.second }
+    val w = { ...s, listing: "none" }.tellsAll()
     s' = if (not(rule("list_says_who_answered"))) w
       else if (s.listing == "taken") { ...w, counted: true, unsure: false }
       else if (s.request != "none" and rule("list_is_older_than_an_answer")) w
@@ -374,7 +418,10 @@ module call {
       linkGoesSilent,
       linkDrops,
       personPicksUpASecondCall,
+      personDialsASecondCall,
+      dialedCallIsAnswered,
       secondCallEnds,
+      comesOffHold,
       chunk,
       waitIsOver,
       unattendedIsOver,
@@ -398,6 +445,7 @@ module call {
   val onlyTheClaimantSpeaks: bool = not(s.strayed)
   val aPersonsCallIsLeftAlone: bool = not(s.intruded)
   val aSecondCallIsPrivate: bool = not(s.overheard)
+  val aHeldCallOutlivesASecondOne: bool = not(s.cut)
   val oneEndAtATime: bool = s.ends <= 1
   val anAnswerHasItsHolder: bool = s.request != "none" implies s.holder != NOBODY
   val noConnectionWithoutAudio: bool = s.audio == "ended" implies s.connected == NOBODY
@@ -422,6 +470,10 @@ module call {
     always((answered and s.link != "sounding") implies
       eventually(s.link == "sounding" or s.phase == "ended"))
 
+  temporal noCallIsLeftOnHold = ownerAndPhoneGoOn implies
+    always((answered and s.hold and not(s.aPersonTalks())) implies
+      eventually(not(s.hold) or s.phase == "ended"))
+
   temporal noCallWithoutAnAdapter = ownerAndPhoneGoOn implies
     always((answered and s.connected == NOBODY) implies
       eventually(s.connected != NOBODY or s.phase == "ended"))
@@ -441,6 +493,8 @@ module call {
   val reachedRestartInACall: bool = held(s) and s.holder == NOBODY
   val reachedLateDecline: bool = s.phase == "active" and s.declining and s.isAPersons()
   val reachedHeldCallBesideAPersons: bool = held(s) and s.second == "on"
+  val reachedHeldCallBesideADialedOne: bool = held(s) and s.toldHold == "explained" and s.second == "dialing"
+  val reachedCallLeftOnHold: bool = held(s) and s.leftOnHold() and s.link == "sounding"
   val reachedSecondCallInABreak: bool = held(s) and s.second == "on" and s.told != "on"
   val reachedListDuringAnAnswer: bool = s.listing == "not taken" and s.request == "taken"
 }

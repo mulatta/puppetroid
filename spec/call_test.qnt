@@ -304,12 +304,32 @@ module second_call_is_carried {
       .then(answer("agent"))
       .then(phoneDecides)
       .then(resultArrives)
+      .then(personPicksUpASecondCall)
       .then(becomesActive)
       .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
-      .then(personPicksUpASecondCall)
+      .expect(not(aSecondCallIsPrivate))
+}
+
+module dialing_goes_unsaid {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("dialing_is_reported"),
+  ).* from "./call"
+
+  run holderHearsTheRingingToneTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(personDialsASecondCall)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
       .then(chunk)
       .expect(not(aSecondCallIsPrivate))
 }
@@ -370,6 +390,52 @@ module second_call_in_a_break_is_carried {
       .then(usbUp)
       .then(chunk)
       .expect(not(aSecondCallIsPrivate))
+}
+
+module a_hold_counts_as_audio {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("a_hold_has_a_clock"),
+  ).* from "./call"
+
+  run nobodyEndsACallLeftOnHoldTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(secondCallEnds)
+      .expect(answered and s.toldHold == "left")
+      .then(waitIsOver)
+      .fail()
+}
+
+module a_drop_ends_a_paused_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("a_paused_call_waits_for_the_link"),
+  ).* from "./call"
+
+  run linkThatGoesDownForAPersonEndsTheHeldCallTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(linkDrops)
+      .expect(not(aHeldCallOutlivesASecondOne))
 }
 
 module lost_link_keeps_the_audio {
@@ -642,6 +708,7 @@ module as_coded {
       .then(personPicksUpASecondCall)
       .then(linkGoesSilent)
       .then(secondCallEnds)
+      .then(comesOffHold)
       .then(linkSounds)
       .then(chunk)
       .expect(and { s.audio == "carrying", aSecondCallIsPrivate })
@@ -736,4 +803,88 @@ module as_coded {
       .then(personPicksUpASecondCall)
       .then(waitIsOver)
       .fail()
+
+  run aDialedCallIsPrivateTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personDialsASecondCall)
+      .then(chunk)
+      .fail()
+
+  run heldCallWaitsForTheLinkAfterADialedCallTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personDialsASecondCall)
+      .then(linkDrops)
+      .then(dialedCallIsAnswered)
+      .then(secondCallEnds)
+      .then(comesOffHold)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(chunk)
+      .expect(and { s.audio == "carrying", s.connected == "agent" })
+
+  run callLeftOnHoldEndsThoughItsLinkSoundsTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(secondCallEnds)
+      .then(waitIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(and { s.phase == "ended", aHeldCallOutlivesASecondOne })
+
+  run noClockRunsWhileAPersonTalksTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(waitIsOver)
+      .fail()
+
+  run listOfTheNextLinkSaysThatACallIsLeftOnHoldTest =
+    init
+      .then(answer("agent"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(linkUp)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(personPicksUpASecondCall)
+      .then(usbDrops)
+      .then(secondCallEnds)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(s.leftOnHold())
+      .then(waitIsOver)
+      .expect(s.audio == "ended")
 }
