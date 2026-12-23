@@ -410,9 +410,11 @@ a run now. The phone must be unlocked.
    host's radio name. Two such rows are an unknown screen.
 3. The phone shows a dialog and BlueZ asks the helper with its own six digits.
    If only the host lost its bond, the first tap can make Android drop its old
-   bond. Once the owner sees that change, it looks for the row again and taps
-   it once more in the same window. If Android shows an error instead of the
-   list, the owner leaves the button alone and reports `UNKNOWN_SCREEN`.
+   bond. The old list can then show an error or a disabled row. Once the
+   phone reports that the bond is gone, the owner opens Bluetooth settings
+   again for a fresh scan in the same 120-second window. It selects the host
+   at most once more. If the bond returns or the helper already has a
+   passkey, the owner skips that tap. It never taps an error dialog.
 4. The owner reads the dialog. The passkey is a node of its own, with AOSP's ID
    `com.android.settings:id/pairing_subhead`, and its whole text is six digits.
    The title is the build's sentence with exactly the host's radio name in it.
