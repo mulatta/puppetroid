@@ -193,23 +193,48 @@ class Session:
         if not isinstance(result, phone.Done):
             raise CommandFailed()
 
-    async def _select(self, page: View) -> None:
+    async def _phone_bonded(self) -> bool:
+        self._open()
+        now = await asyncio.to_thread(reread, self.link.name, self.bonds.address)
+        await self._unlocked()
+        return self.ends.host in now.devices
+
+    async def _stop_retry(self) -> bool:
+        if await self._phone_bonded():
+            raise CommandFailed()
+        return self.helper.passkey is not None
+
+    async def _select(self, *, retry: bool = False) -> None:
+        opened = await asyncio.to_thread(phone.open_bluetooth, self.link.name)
+        if not isinstance(opened, phone.Done):
+            raise CommandFailed()
+        page = await self._read("Bluetooth settings")
+        if isinstance(page, NewDevice):
+            if retry and await self._stop_retry():
+                return
+            await self._tap(page.target)
+            while isinstance(page, NewDevice):
+                await asyncio.sleep(POLL)
+                page = await self._read("available devices")
         while isinstance(page, Devices) and page.host is None:
             await asyncio.sleep(POLL)
             page = await self._read("available devices")
+        if retry and await self._stop_retry():
+            return
         if not isinstance(page, Devices) or page.host is None:
             raise UnknownScreen("one available host")
         await self._tap(page.host)
 
     async def _dialog(self) -> Dialog | CancelOnly:
-        page = await self._read("Bluetooth settings")
-        if isinstance(page, NewDevice):
-            await self._tap(page.target)
-            while isinstance(page, NewDevice):
+        await self._unlocked()
+        await self._select()
+        if self.ends.host in self.bonds.devices:
+            while self.helper.passkey is None:
                 await asyncio.sleep(POLL)
-                page = await self._read("available devices")
-        await self._select(page)
-        old = self.ends.host in self.bonds.devices
+                if not await self._phone_bonded():
+                    if self.helper.passkey is None:
+                        await self._select(retry=True)
+                    break
         while True:
             await asyncio.sleep(POLL)
             self._open()
@@ -221,13 +246,6 @@ class Session:
                 return page
             if not isinstance(page, Devices):
                 raise UnknownScreen("a pairing dialog")
-            if old and self.helper.passkey is None:
-                now = await asyncio.to_thread(
-                    reread, self.link.name, self.bonds.address
-                )
-                if self.ends.host not in now.devices:
-                    old = False
-                    await self._select(await self._read("available devices"))
 
     async def _finish(self, point: Point) -> None:
         self.deadline = monotonic() + FINISH
@@ -257,10 +275,6 @@ class Session:
             while self.helper.moved is before:
                 self._check()
                 await asyncio.sleep(POLL)
-            await self._unlocked()
-            opened = await asyncio.to_thread(phone.open_bluetooth, self.link.name)
-            if not isinstance(opened, phone.Done):
-                raise CommandFailed()
             first = await self._dialog()
             while (key := self.helper.passkey) is None:
                 self._open()
