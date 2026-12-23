@@ -143,17 +143,13 @@ testers.runNixOSTest {
         return [row.split()[0] for row in rows.strip().splitlines()[1:]]
 
     def bonded(count):
-        try:
-            machine.wait_until_succeeds(
-                f"""jq -se '[.[] | select(.kind == "pairing" and .outcome == "bonded")] | length == {count}' {ledger}""",
-                timeout=180,
-            )
-            machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=60)
-        except Exception:
-            print(machine.execute(f"cat {status}; jq -c 'select(.kind == \"pairing\")' {ledger}")[1])
-            print(machine.execute("journalctl -u puppetroid -u puppetroid-audio -o cat | tail -80")[1])
-            print(machine.execute(f"{adb} shell dumpsys bluetooth_manager | grep -i -A4 'bonded devices'")[1])
-            raise
+        expected = ["started", "bonded"] * count
+        history = machine.wait_until_succeeds(
+            f"""jq -sce '[.[] | select(.kind == "pairing") | .outcome] | select(length >= {len(expected)})' {ledger}""",
+            timeout=180,
+        )
+        assert json.loads(history) == expected, history
+        machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=60)
         assert (devices := phone_bonds()) == [host], devices
         peers = machine.succeed("bluetoothctl devices Bonded")
         assert [row.split()[1] for row in peers.splitlines()] == [phone], peers
