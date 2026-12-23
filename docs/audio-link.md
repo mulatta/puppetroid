@@ -30,8 +30,8 @@ says "read", "inferred", or "not tried".
 
 | Process | User | Does | Can open a Bluetooth socket |
 | --- | --- | --- | --- |
-| `puppetroid serve`, the owner | `puppetroid` | Decides: when the link is up, which call has audio, when to pair, whether the passkeys match | No |
-| `puppetroid-audio.service`, the helper | `puppetroid-audio` | Keeps the link as the owner wants it, answers BlueZ's pairing questions, and moves samples | No |
+| `puppetroid serve`, the owner | `puppetroid` | Decides: when the link is up, which call has audio, when to pair, whether the passkeys match | Yes. Its unit has no such filter, and it drives the phone over adb anyway |
+| `puppetroid-audio.service`, the helper | `puppetroid-audio` | Keeps the link as the owner wants it, answers BlueZ's pairing questions, and moves samples | No, once U2 has taken `io_uring` from [the sandbox](#who-can-reach-the-link) |
 | `puppetroid-bluealsa.service`, BlueALSA 4.3.1 | `puppetroid-bluealsa` | Speaks the hands-free profile, holds the AT channel and SCO, codes mSBC | Yes, with no capability |
 | `bluetooth.service`, BlueZ 5.87 | root | Holds the controller, the bond and its key | Yes |
 
@@ -47,12 +47,12 @@ its own, `puppetroid-audio`, and depends on `dbus-fast`. The owner keeps having 
 dependency.
 
 The helper sends no command to the phone, and the sandbox and the bus enforce it.
-Its unit allows the address family `AF_UNIX` only. The bus policy does not allow
-it `org.bluez.ProfileManager1`, which hands out an AT channel, or
-`org.bluealsa.RFCOMM1`, which sends any AT command. The bus also refuses a call to
-them that names no interface. BlueALSA itself sends the commands of the handshake,
-the volume, the codec, and the battery level. It has code for no other command.
-Read in its source.
+Its unit allows the address family `AF_UNIX` only, and no `io_uring`. The bus
+policy does not allow it `org.bluez.ProfileManager1`, which hands out an AT
+channel, or `org.bluealsa.RFCOMM1`, which sends any AT command. The bus also
+refuses a call to them that names no interface. BlueALSA itself sends the commands
+of the handshake, the volume, the codec, and the battery level. It has code for no
+other command. Read in its source.
 
 ## When the link is up
 
@@ -71,10 +71,9 @@ does not know means down.
 
 **The wish expires.** The owner repeats `up` every 3 seconds for as long as it
 wants the link, and computes the wish anew each time. A helper that hears no `up`
-for 10 seconds goes down by itself. An owner that hangs, or that missed a change,
-therefore keeps a person's call on the host for about 10 seconds and not for good.
-SCO closed 8.4 to 10.0 seconds after the owner stopped, because the last `up` was
-up to 3 seconds old.
+for 10 seconds goes down by itself. An owner that hangs therefore keeps a person's
+call on the host for 7 to 10 seconds and not for good, because the last `up` is up
+to 3 seconds old. SCO closed 7.9 to 10.0 seconds after the owner stopped.
 
 Down means that the helper turns the controller off. SCO then closes, and Android
 moves the call to the phone. The phone cannot connect by itself, and the next
@@ -126,7 +125,7 @@ the call waits for that result.
 | --- | --- | --- |
 | Another call rings, or one of an app | Stays up | Goes on. `call.answer` for the other one is `busy` |
 | A person picks up or dials another call, or takes one in an app | Down until that call is over | Android puts it on hold, unless the app uses no Telecom. The adapter hears silence, and what it sent waits with its marks |
-| That call is over | Up again | Goes on when Android takes it off hold, which Android 14 did. Otherwise it ends after 10 seconds without audio |
+| That call is over | Up again | Goes on when it comes off hold. A call that stays [on hold](#a-call-on-hold) ends after 10 seconds |
 | The companion's link is lost | Down | The companion ends it after 30 seconds. When the owner is back sooner, the call goes on |
 | The owner restarts | Down. The helper exits with it | Nobody holds it any more, and it ends after 10 seconds without an audio connection |
 | No adapter holds a call any more | Down | |
@@ -135,11 +134,41 @@ This extends the rule for a second call in
 [design.md](design.md#the-audio-of-a-call): while the owner wants no link, a
 `stop` or a silent link ends no call, and the 10 seconds begin again when it wants
 the link again. A link that drops while the owner wants it still ends the held
-call.
+call. A call on hold has a clock of its own, which the next section describes.
 
-A held call that Android takes off hold, or that goes on without USB, is on the
-phone's own speaker and microphone until the link is back or the call ends. The
-other party then hears the room.
+A held call is on the phone's own speaker and microphone when it comes off hold,
+when it goes on without USB, and beside the call of an app that uses no Telecom,
+because Android does not put it on hold then. The other party hears the room until
+the link is back or the call ends.
+
+#### A call on hold
+
+Android keeps SCO open for a call that is only on hold, so chunks go on. They came
+for 18 seconds until the trial ended, and for 34 in an earlier one. The owner
+therefore counts no chunk as the audio of a call that is on hold.
+
+No clock runs while the call of a person explains the hold. A call in Telecom's
+list explains it, and so does the voice of an app that plays. The audio mode does
+not. Android leaves it at the app's while a call is only on hold, and it still was
+`MODE_IN_COMMUNICATION` 5 seconds after the app's call. The mode still keeps the
+link down, because the call of an app that hides may go on.
+
+Android took a held call off hold after a dialed call, and not after the call of an
+app. So the companion does it with `Call.unhold()`, once these hold for 2 seconds:
+
+- The call that put it on hold was in Telecom's list and is gone.
+- No other call is there, and no voice of an app plays.
+
+The call was active 2.1 seconds after the app's call was over, and SCO opened 2.0
+seconds after the owner wanted the link again. After the call of an app that hides
+from dialers the companion leaves the hold alone. It cannot see that such a call is
+over, and by its source Android would put a call that goes on on hold, or end it.
+
+The 10 seconds are for every call that is still on hold. They begin when no call of
+a person explains the hold any more, whether the owner wants the link or not. They
+stop when the call comes off hold, and it then has 10 seconds again for its first
+chunk. A call beside a hidden app that plays no voice therefore ends while the person
+still talks in that app.
 
 ### What the companion reports
 
@@ -150,10 +179,11 @@ gets no event for any of them, and `busy` for a `call.answer` beside one.
 | Report | When | What the owner does |
 | --- | --- | --- |
 | `dialing` | From the moment Android hands over a call that a person dials | The call is a person's |
-| `held` | Android put a call on hold | It carries no audio of this call, also when it knows of no other one |
+| `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run |
 | `app`, a mark on a call | An app has a call, such as a messenger | While it rings, the link of a held call stays up. After that the call is a person's. The owner never answers or ends it, and the companion refuses to |
 
-The companion learns of an app's call in three ways:
+The companion learns of an app's call in three ways, and uses all three all the
+time:
 
 1. **From Telecom**, which most apps for calls use. The companion declares
    `METADATA_INCLUDE_SELF_MANAGED_CALLS`. Android 14 then hands it these calls and
@@ -161,10 +191,10 @@ The companion learns of an app's call in three ways:
    a mute or a change of the route by the companion would reach the app's call, so
    it does none of them.
 2. **From the audio mode.** An app may hide its calls from dialers, or use no
-   Telecom. `MODE_IN_COMMUNICATION` shows both, as long as no phone call is
-   active.
-3. **From what plays.** Beside an active phone call the mode stays that of the
-   phone call. The playback callback of Android still names a player with
+   Telecom. `MODE_IN_COMMUNICATION` shows both, as long as no phone call rings or
+   is active.
+3. **From what plays.** Beside a phone call that rings or is active the mode is that
+   of the phone call. The playback callback of Android still names a player with
    `USAGE_VOICE_COMMUNICATION`.
 
 Each one came within 0.4 seconds of the tap on the emulator, and none of the last
@@ -172,8 +202,12 @@ two during a phone call alone. An app that uses no Telecom and plays its voice a
 something else is not seen. Whether the vendor's build plays such a sound in a
 phone call is not checked. It would take the link down in every call, so U7 looks.
 
-Android took a held call off hold after a dialed call, and not after a call of an
-app. The held call then ends after 10 seconds.
+Android plays a tone of its own with this usage after a phone call, from 0.4 or
+0.6 seconds after its end for about a second. So a voice that begins within 2
+seconds after the end of a phone call counts only when it still plays after them.
+Otherwise a `call.answer` in that second would get `busy`. Any other sound that an
+app plays as the voice of a call takes the link down while it plays. A voice
+message that a person holds to his ear may be one, which is inferred.
 
 ### Testing the link
 
@@ -206,7 +240,7 @@ the host, and the holder of a call beside it:
 | He dials during a test | The same. He misses the start of the ringing tone | SCO opened 0.3 to 1.1 seconds after the dial |
 | USB falls silent without an error | 6 seconds more | The companion's link counts as down only then |
 | The helper, BlueALSA or BlueZ hangs | Up to about 10 seconds | Their watchdogs need that long |
-| The owner hangs | About 10 seconds | The wish has to expire |
+| The owner hangs | 7 to 10 seconds | The wish has to expire |
 
 ## The states of the link
 
@@ -214,7 +248,7 @@ The helper holds one state, and tells the owner each change.
 
 | State | Meaning | Left when |
 | --- | --- | --- |
-| `starting` | Waits up to 10 seconds for the bus names of BlueZ and BlueALSA | Both are there: `unbonded` or `down`. Otherwise the helper exits |
+| `starting` | Waits up to 10 seconds for BlueZ, then 10 for the owner, then 10 for the owner's first wish and BlueALSA together. The controller is off from the first step on | All are there: `unbonded` or `down`. Otherwise the helper exits |
 | `unbonded` | No phone is bonded, or more than one, and the controller is off | The owner asks for a pairing: `pairing` |
 | `pairing` | The host is pairable for at most 120 seconds | BlueZ reports the bond of the confirmed phone: `down`. A refusal, an error, the time, or 30 seconds after a confirmation without a bond: `unbonded` |
 | `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away` |
@@ -253,9 +287,9 @@ The helper learns the rest from the bus signals of BlueZ and BlueALSA.
 direction.
 
 The owner holds the audio that has not left. The helper writes one chunk for each
-chunk that it reads. When more than 60 milliseconds wait in the pipe, it drops the
-chunk and counts it, so little waits behind the owner and `clear` of an adapter
-needs no call to BlueALSA. When the owner sent silence in place of a tone, the
+chunk that it reads. It drops a chunk that would make more than 100 milliseconds
+wait in the pipe, and counts it, so little waits behind the owner and `clear` of an
+adapter needs no call to BlueALSA. When the owner sent silence in place of a tone, the
 last sound arrived at the phone at most 31 milliseconds later. The helper opens
 the pipes anew for each call, so no sample of one call reaches the next.
 
@@ -297,7 +331,7 @@ phone. Each run of a device with an audio link reads:
 | Found | Action or finding |
 | --- | --- |
 | Bluetooth is off | Action: `cmd bluetooth_manager enable`. The next run reads the bonds |
-| The bonds of either side could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond |
+| The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. Without the phone's own address it also wants no link |
 | Both sides were read, and the phone and the host are not bonded to each other | Action: pair |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
 | The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
@@ -306,8 +340,9 @@ phone. Each run of a device with an audio link reads:
 
 The bonds could not be read when no helper is connected, when the output has no
 line `Bonded devices:`, or when a line below it holds no address. Android prints
-no such line while Bluetooth is off. The address `02:00:00:00:00:00` counts as
-none, because Android's API gives it in place of one that it hides.
+no such line while Bluetooth is off. The phone's own address could not be read when
+the setting is empty, `null`, or `02:00:00:00:00:00`, which Android's API gives in
+place of an address that it hides.
 
 A host without a controller counts as one that could not be read. The helper exits
 without one. BlueZ drops the devices of a controller that went away, so the helper
@@ -341,7 +376,8 @@ while a call is known.
    The title is the build's sentence with exactly the host's radio name in it.
    Each part that the owner reads or taps belongs to `com.android.settings`.
 5. When the two passkeys are equal and the box for contacts is off, the owner
-   sends `confirm` with this passkey and taps the button that confirms. Otherwise
+   reads the dialog a second time. When it still shows the same, the owner sends
+   `confirm` with this passkey and at once taps the button that confirms. Otherwise
    it sends `refuse` and taps the button that cancels.
 6. The helper closes the window in either case. A confirmed phone has 30 seconds
    to finish the bond.
@@ -372,8 +408,8 @@ while a call is known.
 - **BlueZ closes the window** when the helper dies and does not come back. It ends
   the pairing as soon as it has no agent, by its source, and the discovery by its
   timer. BlueZ makes the host pairable for a new agent, so the controller is off
-  before a helper registers one. BlueZ refuses to set `Discoverable` while the
-  controller is off, so the helper ends it before.
+  before a helper registers one. The helper turns the controller off at its start
+  and when it stops, and that ends the discovery too.
 - **The buttons are found by ID**, `android:id/button1` and `android:id/button2`,
   with the package of the ID, because AOSP's page for a bonded device has a button
   `button1` that forgets it. The texts of a page before the dialog belong to a
@@ -414,12 +450,16 @@ BlueZ and the owner say.
 
 **The controller goes off with the helper.** BlueALSA keeps the only AT channel of
 the phone busy. Once it is gone and the controller is still on, any local user can
-open that channel and dial. A built helper that waited for its owner with the
-controller on let one do so. The helper therefore turns the controller off before
-it waits for the owner, and an `ExecStopPost=` of its unit does so after each end
-of the helper, a `SIGKILL` among them. When systemd stops both units, BlueALSA
-goes first, and the controller was off 0.07 seconds later. A BlueZ that hangs or
-died cannot turn it off, and then the next helper does.
+open that channel and dial. He still can for the moment until the controller is
+off, as [Who can reach the link](#who-can-reach-the-link) says. A built helper
+that waited for its owner with the controller on let one do so. The helper
+therefore turns the controller off before it waits for the owner, and an
+`ExecStopPost=` of its unit does so after each end of the helper, a `SIGKILL`
+among them. When systemd stops both units, BlueALSA goes first, and the controller
+was off 0.07 seconds later. A BlueZ that hangs or died cannot turn it off for the
+helper. BlueZ's own unit therefore turns it off too when it stops, with an
+`ExecStopPost=` of `hciconfig hci0 down`. Without that the radio was on after a
+hung BlueZ came back.
 
 BlueALSA has `BindsTo=` on the helper and not the other way round, because
 `Restart=` starts no unit again that `BindsTo=` stopped.
@@ -466,11 +506,9 @@ This is what each user may call:
 | `puppetroid-bluealsa` | Everything. It registers the profile | Owns the name |
 | `puppetroid-audio` | `Adapter1`, `Device1`, `AgentManager1`, `Properties`, `ObjectManager` | `PCM1`, `Properties`, `ObjectManager` |
 
-**Every local user still hears the signals.** The table holds for calls. A user
-without any right got the phone's address, each connection, and each start and
-stop of SCO from the bus, and so learned when an adapter had a call. The policy
-should close this with a rule on `receive_sender`, if the two bus daemons that
-NixOS has both honour it. That is being tried.
+The same policy hides the signals: root and `puppetroid-bluealsa` hear those of
+BlueZ, `puppetroid-audio` hears those of both, and nobody else hears any.
+dbus-broker and the classic daemon both honour it.
 
 The policy that BlueALSA ships lets the group `audio` call it, so the module takes
 only the program from that package.
@@ -483,21 +521,53 @@ goes on, by its source. The host's device tree sets the routing, so nothing is
 lost. The VM's controller is no Broadcom chip, so the first run on the host
 checks it, also after the controller was off and on again.
 
-**A local user outside a sandbox reaches the phone only while the link is up.**
-The kernel gives any user a Bluetooth socket and needs no key from him.
+**A local user can place calls through the phone.** So can a service on the host
+that may open Bluetooth sockets. The kernel gives any user such a socket and needs no
+key from him. A user with no privilege who tried again and again got this:
 
-| A user with no privilege | Link down | Link up |
+| Moment | Opens an RFCOMM socket to the phone and dials |
+| --- | --- |
+| The link is down | `No route to host` |
+| The link comes up, for each answer and each test, until BlueALSA has the AT channel | He dialed, in each of 18 starts |
+| The link is ready, or carries a call | `Device or resource busy` |
+| The owner takes the link down | He did not dial, in 13 tries |
+| The helper, BlueALSA or the owner ends while the link is up, until the controller is off | He dialed, in each of 47 tries |
+
+His tries also delayed the next `idle`, which came after up to 4.7 seconds. While
+the link is up he may also open an L2CAP socket to PSM 3, which carries RFCOMM,
+and speak RFCOMM over it himself. The socket connected, and a dial over it was not
+tried. He cannot turn the controller on.
+
+puppetroid does not close this, because it does not own the sessions and the other
+services of the host. [boundary.md](boundary.md) lists it.
+
+**The units of the adapters need one more line.** The sandbox denies them the
+address family, and `socket()` fails. It allows `io_uring`, which is in
+`@system-service` and opens sockets that the filter does not see. systemd's manual
+says so. In the VM a unit with this sandbox dialed that way. With
+`~io_uring_setup:EPERM` in `SystemCallFilter=` it did not. U2 adds that line. Without
+`:EPERM` systemd kills a program that only looks whether the host has `io_uring`.
+
+**On a host with other users, or with services that run other people's code, the
+operator should close it**, with two settings:
+
+- `RestrictAddressFamilies=~AF_BLUETOOTH` on each unit that runs their code. A
+  process hands the filter on to its children.
+- `kernel.io_uring_disabled=2` as a sysctl, which turns `io_uring` off for the whole
+  host. `SystemCallFilter=~io_uring_setup:EPERM` on the same units does it for them
+  alone, and was tried on the unit above only.
+
+| Unit | Covers | Does not cover |
 | --- | --- | --- |
-| Opens an RFCOMM socket to the phone and dials | `No route to host` | `Device or resource busy` |
-| Opens an L2CAP socket to PSM 3, which carries RFCOMM | `No route to host` | Connected |
-| Turns the controller on | `Operation not permitted` | |
+| `sshd.service`, or `sshd@.service` where each connection starts one, which was not tried | A login over SSH and all that it starts. systemd moves the login to a scope of its own, and the filter stays | A service of the user, which `systemd-run --user` also starts. The user's manager is no child of the login |
+| `user@.service` | The user's manager and each of his services | The login |
+| `getty@.service`, cron, a CI runner, and each other service of that kind | Itself and what it starts, a login at the console among it. Read, not tried | |
 
-This holds as long as BlueALSA has the AT channel, or the controller is off. See
-[When a part dies or hangs](#when-a-part-dies-or-hangs) for the moments between.
-
-The second row stays open. Whoever speaks RFCOMM over such a socket himself may
-send the phone a dial command while a call, a test or a pairing is on. This was
-not tried. [Choices](#choices) has a way to close it.
+With the first two units and the sysctl, neither a login over SSH nor a user
+service got a Bluetooth socket. Neither had `NoNewPrivs`, which would stop `sudo`.
+A session and a user's manager that run already keep what they had until they
+start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
+`SystemCallArchitectures=native` on the same units stops it.
 
 ## What the audit holds
 
@@ -505,7 +575,7 @@ not tried. [Choices](#choices) has a way to close it.
 | --- | --- | --- |
 | `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`: `answer`, `test`, `call over`, `person`, `unknown calls`, `wish expired`, or what failed |
 | `audio_link` with `event` `audio` | SCO starts and stops | The rate, the milliseconds, the bytes each way, and the ID of the call or null |
-| `pairing` | A pairing starts and ends | `outcome`: `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. One more `pairing` record says that the bond of a stranger was removed |
+| `pairing` | A pairing starts and ends | `outcome`: `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. One more `pairing` record says that the bond of a stranger was removed. No `tell` carries that yet, and U5 adds one |
 
 - No record, log line or `status.json` holds a passkey, a Bluetooth address, or
   audio. The adb commands of a run are recorded already, and the owner cuts the
@@ -551,10 +621,11 @@ over all of their states.
 
 [`spec/audio_link.qnt`](../spec/audio_link.qnt) has two calls, which adapters
 answer and which persons answer and dial, the answer that waits for the link, the
-test, calls of apps, and an owner that notices each change late or not at all. The
-helper and its stack die and hang, the link drops, the bond is lost, USB is lost,
-and the owner hangs and restarts. At most three of these happen in one run, which
-gives 21180 states.
+test, calls of apps, and an owner that notices each change late or not at all. A
+call may stay on hold for good, with chunks that go on and an audio mode that
+still is the app's. The helper and its stack die and hang, the link drops, the
+bond is lost, USB is lost, and the owner hangs and restarts. At most three of
+these happen in one run, which gives 27168 states.
 
 | Property | Meaning |
 | --- | --- |
@@ -582,10 +653,10 @@ It has 6398 states.
 | `aMissingBondIsMade` | A missing bond is made in the end |
 
 The two test files show a trace for each rule left out, and TLC finds a property
-that breaks without it. The one exception is that the owner wants no link as soon
-as it does not know the calls. The expiry of the wish now covers it, 10 seconds
-later. The properties that promise that something happens rest on these
-assumptions:
+that breaks without it. The expiry of the wish replaces none of these rules. An
+owner that lives and has lost USB repeats its wish, so it has to want no link as
+soon as it does not know the calls. The properties that promise that something
+happens rest on these assumptions:
 
 - Every process goes on, except for `aPersonGetsTheCall`, which needs nothing of
   the owner. The helper does what the owner wants and counts the age of the wish,
@@ -621,6 +692,7 @@ which `spec/call.qnt` has, and the write turn, which `spec/write_turn.qnt` has.
 | --- | --- |
 | Nothing but Python | The helper's states against a fake bus. The owner's wish for the link for each set of known calls, the answer that waits, and each row of its table. The passkey comparison, the reading of the dialog and of `dumpsys`, from hand-made texts. The records, and that no address or passkey reaches a log |
 | The VM check `audio-link`, with the fake phone | Each row of the fake phone's table, against the product's helper and the owner, who is refused by the bus and the sandbox, and a radio that is off while no helper or no owner runs |
+| The VM check `audio-link-classic-bus` | The bus policy again, for calls and for signals, with the classic bus daemon in place of dbus-broker |
 | The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. A stranger with the passkey in his name gets no bond. It answers a call through the link, and leaves a call that a person answers, dials, or takes in an app on the phone |
 | The real phone, one session of about 15 minutes | One UI's pages, the IDs of the buttons and of the passkey, and the package, the bond made by the owner, and the details screen for contacts and messages |
 | The real phone, a few calls | The time from `call.answer` to audio, and how long the phone rings. The operator hears a tone of a test adapter. A call answered by hand, one dialed by hand and one taken in a messenger during a held call, have their audio on the phone. Whether the build plays `USAGE_VOICE_COMMUNICATION` in a phone call |
@@ -641,11 +713,11 @@ Each has a default, and nothing waits for an answer.
 | The link between calls | Down, and the radio off. Each answer waits for the link, and a fault shows in a test and not at once | Up all the time. An answer waits for nothing. A person's call then sounds on the host until the owner notices it, which never happens for a call that it cannot see, and a dialed call, an emergency call among them, begins there |
 | The link when USB is lost in a held call | Down at once, or after the 6 seconds that a silent USB link takes. The other party hears the room for up to 30 seconds, until the companion ends the call | Up for those 30 seconds. The adapter goes on, and so does the audio of a call that a person takes meanwhile |
 | The held call when a person takes another one | It waits on hold and goes on | The owner ends it. Its other party does not wait |
-| A held call after the call of an app | It ends after 10 seconds, because Android leaves it on hold | The companion takes it off hold. Not tried |
+| A held call after the call of an app | The companion takes it off hold after 2 seconds, and one that stays on hold ends after 10 | It always ends after 10 seconds. The companion then never touches a hold |
 | The limit of an answer | 10 seconds | Longer, once the phone's ring is measured. A person then has less time after a refusal |
-| Down | The controller is off | The controller stays on and only the profile is disconnected. A start is saved, and any local user can then dial through the bonded phone at any time |
+| Down | The controller is off | The controller stays on and only the profile is disconnected. A start is saved, and any local user can then dial through the bonded phone at any time, and not only when the link comes up or a part dies |
 | Who asks for the pairing | The phone, as decided: the host opens a window and the owner picks the host on the phone | The host. It worked with Android 14, and the host is then never discoverable. It is unsafe as it is: BlueZ bonds a device that says it has no screen without asking its agent, so whoever answers with the phone's address was bonded and nobody was asked. The rule that only a confirmed phone counts should drop him, which was not tried this way round |
 | The phone's microphone and speaker when the link is lost in a call | Left on. The other party hears the room until the call ends | The companion mutes the phone. A companion that dies while it is muted leaves the next call of a person muted, and this phone has no screen of a call to unmute it |
 | Other bonds of the phone | A finding | Remove them on the screen. A person's earphones would be lost |
-| Raw Bluetooth sockets of people on the host while the link is up | Left open, and written in [boundary.md](boundary.md) | `RestrictAddressFamilies=~AF_BLUETOOTH` on the host's `sshd` closes them for each login over SSH. It reaches past puppetroid, so the operator decides |
+| Bluetooth sockets of other users and services of the host, who can dial when the link comes up or a part dies | Left open, and written in [boundary.md](boundary.md). It reaches past puppetroid, so the operator decides | Closed with `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service`, `user@.service` and the other services that run other people's code, and `kernel.io_uring_disabled=2`. Recommended for a host with other users. See [Who can reach the link](#who-can-reach-the-link) |
 | The ring signal and the caller's number over Bluetooth | Not taken | A patch to BlueALSA that hands them out without the way to send |

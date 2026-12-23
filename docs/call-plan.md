@@ -156,9 +156,9 @@ of that.
 
 So "only the owner holds the link" needs each of these. K2 and K4b add them.
 
-- The adapters' units allow no `AF_BLUETOOTH` in `RestrictAddressFamilies`.
-  The chat adapters' units already allow `AF_UNIX`, `AF_INET` and
-  `AF_INET6` only.
+- The adapters' units allow no `AF_BLUETOOTH` in `RestrictAddressFamilies`, and no
+  `io_uring`, which opens sockets past that filter. The chat adapters' units
+  already allow `AF_UNIX`, `AF_INET` and `AF_INET6` only.
 - A D-Bus policy lets only root, the stack's user, and the helper's user call
   `org.bluez`, and only the helper's user call the stack. BlueZ, which runs as
   root, calls back into the stack for its profile and nothing else.
@@ -174,8 +174,9 @@ These stay open after all of that, and K0 writes them into
 [boundary.md](boundary.md).
 
 - Root on the host.
-- A local user outside a sandboxed unit, such as an operator, who can still
-  open a Bluetooth socket.
+- A local user or a service outside a sandboxed unit, such as an operator, who can
+  still open a Bluetooth socket. He can place calls through the phone each time the
+  link comes up or a part of it dies.
 - The bond key on the host's disk. Whoever reads it can pose as the host.
 - Anyone in radio range, who may try to connect, and who may bond first
   while a pairing window is open. Attacks that weaken the session key of
@@ -185,8 +186,9 @@ These stay open after all of that, and K0 writes them into
   commands. `dumpsys bluetooth_manager` lists the bonds, so reconcile reports
   one and removes none.
 - Another process on the host while the audio link is up. The kernel refuses it
-  a second serial channel, and lets it connect one layer below. While the link is
-  down the host's radio is off, and nobody reaches the phone.
+  the serial channel only while BlueALSA has it, and lets it connect one layer
+  below. While the link is down the host's radio is off, and nobody reaches the
+  phone.
 
 Pairing compares the passkey that both sides show. hermes-phone-hfp accepts
 the pairing without the comparison, and this plan does not. The owner can read
@@ -560,36 +562,58 @@ U1 to U3 bring the link up.
       and the D-Bus policy, moved from dots into puppetroid's module. The check
       shows that every user but the helper's is refused by BlueALSA, that
       `RFCOMM1` is closed to all, and that the helper opens no Bluetooth socket.
+      `sandbox.nix` gets `~io_uring_setup:EPERM`, and the check shows that a unit
+      with it opens no Bluetooth socket through `io_uring` either.
 - [ ] U3, the helper: the states of the link, the samples, the frame `tell` and
       the watchdog. It sends no command, and a second instance does not start. It
       exits when BlueZ goes away, and systemd starts it again. The controller is
       off while the owner wants no link, 10 seconds after the owner last said that
-      it wants one, and whenever no helper runs. A window takes the confirmed phone
-      only. The check runs the handshake against the
-      fake phone, with a link that drops, with a phone that stops answering in the
-      handshake, and with each part killed and stopped. The link comes up for the
-      next call after each of them.
+      it wants one, and whenever no helper runs. The owner of this unit repeats
+      the wish that it holds and does not compute it anew. No product code may
+      want the link up before U5 compares the bonded address with the phone's own,
+      because until then the bond of a stranger that a dead helper left is taken
+      for the phone. A window takes the confirmed phone only. The check runs the
+      handshake against the fake phone, with a link that drops, with a phone that
+      stops answering in the handshake, and with each part killed and stopped. The
+      link comes up for the next call after each of them.
 
 U4 to U6 give the link to the owner.
 
 - [ ] U4, the owner's side: the wish for the link from all known calls, repeated
-      every 3 seconds, `call.answer` that reserves the call and waits for the link,
-      a `call.end` that withdraws it, a held call that waits while the owner wants
-      no link, the test of the link, and the records of the audio link and its
-      audio. The owner wants no link while the helper's phone is not the phone of
-      the device. The companion reports a call that a person dials, one that is on
-      hold, and the calls of apps, and it answers and ends none of an app. Unit
-      tests check each, `spec/call.qnt` gains the wait, and the VM check `calls`
-      shows that a dialed call and the call of a test app are reported before they
-      are active. A `stop` during a person's call ends no call any more.
+      and computed anew every 3 seconds, `call.answer` that reserves the call and
+      waits for the link, a `call.end` that withdraws it, a held call that waits
+      while a person has a call, the test of the link, and the records of the
+      audio link and its audio. A host gets U4 only together with U5. The
+      companion reports a call that a person dials, one that is on hold, and the
+      calls of apps, and it answers and ends none of an app. It takes a call off
+      hold when the listed call of a person is gone for 2 seconds. Unit tests
+      check each, `spec/call.qnt` gains the wait, and the VM check `calls` shows
+      that a dialed call and the call of a test app are reported before they are
+      active. A `stop` during a person's call ends no call any more. The tests of
+      a call on hold show each of these:
+      - A call on hold with chunks that go on ends 10 seconds after the person's
+        call, and so does one without chunks and one whose link the owner keeps
+        down.
+      - A call that comes off hold within the 10 seconds goes on, and has 10 seconds
+        again for its first chunk.
+      - No clock runs while a person's call is listed or an app's voice plays, and
+        an audio mode alone does not stop it.
+      - In the VM check `calls`, the companion takes the call off hold after the call
+        of a test app that Telecom lists. It leaves the hold alone after one that
+        hides, and while the test app still has its call.
+      - A tone within 2 seconds after a phone call is reported as no app's call, and
+        a voice that goes on is.
 - [ ] U5, the declaration: a device that declares the audio link has Bluetooth on
       and is bonded to its host. The declaration says that a bond exists and never
       holds its key. Both sides make the key when they pair, and the phone takes
       none from outside without root. The key stays in BlueZ's state on the host.
       Reconcile turns Bluetooth on. It reports a missing bond, bonds that it could
       not read, a host without a controller among them, a bond with any device but
-      the host, and contact or message access that is on for the host. Unit tests
-      check each finding.
+      the host, and contact or message access that is on for the host. The owner
+      compares the address of the helper's phone with the phone's own, and wants no
+      link while they differ or the phone's own cannot be read. A new `tell` says
+      that the helper removed the bond of a stranger, and the audit records it. Unit
+      tests check each finding.
 - [ ] U6, the pairing, as an action of reconcile that runs only when the bond is
       missing. The owner makes the host pairable for a limited time, opens the
       phone's Bluetooth settings under the write turn, picks the host, and
@@ -598,7 +622,8 @@ U4 to U6 give the link to the owner.
       screen belong to the vendor's build, so a screen that does not match is a
       finding and not a guess. Unit tests show that a passkey that differs is
       refused on both sides, that a dialog without a node for the passkey is
-      refused whatever name it shows, that an answer for one passkey confirms no
+      refused whatever name it shows, that a dialog that changed before the tap is
+      refused, that an answer for one passkey confirms no
       other, and that a bond that exists or that could not be read starts no
       pairing. The VM check `audio-bond` pairs with the Android 14 emulator, again
       after the host lost its bond, and with a stranger beside the phone who has the

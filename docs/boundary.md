@@ -182,14 +182,21 @@ after that.
 
 - **Root on the host.** Root can open a Bluetooth socket to the phone, as it
   can reach the adb server.
-- **A local user outside a sandboxed unit.** The kernel creates a Bluetooth
-  socket for any user and asks for no capability. The planned sandbox covers
-  the adapters' units, so a user such as an operator can still open one. The
-  planned link turns the host's radio off while no adapter has a call. In a VM
-  such a user then reached nothing. During a call he can open a channel to the
-  phone below the one that carries commands, and speak that protocol himself. He
-  also hears the signals of the Bluetooth services on the system bus, which name
-  the phone's address and say when a call has audio.
+- **A local user or a service outside a sandboxed unit.** The kernel creates a
+  Bluetooth socket for any user and asks for no capability. So an operator, or a
+  service of the host that may open such a socket, can place calls through the
+  phone. In a VM a user with no privilege did so each time the planned link came up,
+  as it does for each answer and each test, and each time a part of it died, until
+  the radio was off. While the link was ready he was refused, and while it was down
+  the radio was off and he reached nothing. While it is up he can also open a channel
+  below the one that carries commands. puppetroid does not close this. The operator
+  can, with a setting on `sshd`, `user@.service` and the other services that run
+  other people's code. [Who can reach the
+  link](audio-link.md#who-can-reach-the-link) has it, and it is recommended on a
+  host with other users.
+- **The adapters' units.** Their sandbox denies the address family of Bluetooth. It
+  still allows `io_uring`, which opens such a socket past that filter, and in the VM
+  a unit with this sandbox dialed. The planned module takes `io_uring` away.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may
