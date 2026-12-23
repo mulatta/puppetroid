@@ -846,7 +846,7 @@ let
         hang_up()
 
     with subtest("a BlueZ that got stuck by itself is started again before an answer has waited too long"):
-        host.succeed("/run/current-system/specialisation/searching/bin/switch-to-configuration test", "systemctl restart bluetooth")
+        host.succeed("/run/current-system/specialisation/searching/bin/switch-to-configuration test")
         lose_the_phone_in_a_search()
         took, restarted = wish()
         show("BlueZ stuck by itself: seconds from up to idle", took)
@@ -854,7 +854,7 @@ let
         call()
         hang_up()
         idle()
-        host.succeed("/run/booted-system/bin/switch-to-configuration test", "systemctl restart bluetooth")
+        host.succeed("/run/booted-system/bin/switch-to-configuration test")
         reaches("idle")
 
     with subtest("a phone out of reach restarts nothing"):

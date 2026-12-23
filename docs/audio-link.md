@@ -551,8 +551,11 @@ same.
 - The module sets `RefreshDiscovery = false` too. Without it, BlueZ searches the
   phone again each time the link came up, and a test takes the link down at that
   moment. A radio that went off while BlueZ opened the channel of this search left
-  it stuck in 2 of 34 tries, with a fake phone that closes the channel after each
-  answer, and in none of 39 with the option.
+  it stuck in 31 of 176 tries, with a fake phone that closes the channel after each
+  answer and opens the next one 0.1 seconds late, and in none of 370 with the
+  option. A fake phone that keeps the channel open never left it stuck.
+- A deployment that changes the config or the unit of BlueZ restarts it, because it
+  reads its config only when it starts. A call that is on then loses its audio.
 - A helper that hears only `busy` for 3 seconds exits with the status 75. An
   `ExecStopPost=+` step of its unit restarts `bluetooth.service` for this status and
   no other. The helper needs no right for it, and it could cause no more than such

@@ -149,13 +149,18 @@ in
     services.dbus.packages = lib.mkAfter [ policy ];
 
     systemd.services = {
-      bluetooth.serviceConfig = {
-        # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
-        ExecStopPost = turnOff;
-        LimitCORE = 0;
-        Restart = "on-failure";
-        TimeoutStopSec = 5;
-        WatchdogSec = 10;
+      bluetooth = {
+        # bluetoothd reads its config only when it starts, and nixpkgs does not restart it for a change.
+        restartIfChanged = lib.mkForce true;
+        restartTriggers = [ config.environment.etc."bluetooth/main.conf".source ];
+        serviceConfig = {
+          # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
+          ExecStopPost = turnOff;
+          LimitCORE = 0;
+          Restart = "on-failure";
+          TimeoutStopSec = 5;
+          WatchdogSec = 10;
+        };
       };
 
       puppetroid.serviceConfig.ExecStartPost = [
