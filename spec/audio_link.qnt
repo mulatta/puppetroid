@@ -11,6 +11,7 @@ module audio_link {
 
   type World = {
     calls: Slot -> Phase,
+    appsMode: bool,
     asked: Slot,
     test: bool,
     usb: bool,
@@ -47,11 +48,15 @@ module audio_link {
 
   pure val PERSONS: Set[Phase] = Set("dialing", "person", "app")
 
-  pure def seesAPersonsCall(w: World): bool = or {
+  pure def explainsAHold(w: World): bool = or {
     w.someCall(Set("person")),
     rule("dialing_is_reported") and w.someCall(Set("dialing")),
     rule("app_calls_are_reported") and w.someCall(Set("app")),
+    not(rule("the_mode_explains_no_hold")) and w.appsMode,
   }
+
+  pure def seesAPersonsCall(w: World): bool =
+    w.explainsAHold() or (rule("app_calls_are_reported") and w.appsMode)
 
   pure def wants(w: World): bool = and {
     w.usb,
@@ -67,8 +72,20 @@ module audio_link {
   pure def heard(w: World): bool =
     w.link and w.host == "works" and w.someCall(Set("adapter"))
 
-  pure def moved(w: World, c: Slot, phase: Phase): World =
-    { ...w, calls: w.calls.set(c, phase) }
+  pure def countsAsHeard(w: World): bool = or {
+    w.heard(),
+    not(rule("a_hold_is_silence")) and w.link and w.host == "works" and w.someCall(Set("held")),
+  }
+
+  pure def moved(w: World, c: Slot, phase: Phase): World = {
+    val calls = w.calls.set(c, phase)
+    {
+      ...w,
+      calls: calls,
+      appsMode: if (Set("app", "dialing", "person", "adapter").contains(phase)) phase == "app"
+        else w.appsMode and SLOTS.exists(k => Set("app", "held").contains(calls.get(k))),
+    }
+  }
 
   pure def onHold(w: World): World =
     { ...w, calls: w.calls.keys().mapBy(c =>
@@ -82,6 +99,7 @@ module audio_link {
 
   action init = s' = {
     calls: SLOTS.mapBy(_ => "none"),
+    appsMode: false,
     asked: NOBODY,
     test: false,
     usb: true,
@@ -175,6 +193,7 @@ module audio_link {
     rule("the_wish_expires"),
     s.wanted,
     not(s.wants()),
+    s.usb or rule("unknown_is_down"),
     s' = { ...s, wanted: false },
   }
 
@@ -194,12 +213,12 @@ module audio_link {
   action ownerEnds(c: Slot): bool = all {
     s.usb,
     rule("silence_ends"),
-    not(s.heard()),
+    not(s.countsAsHeard()),
     or {
       s.calls.get(c) == "orphan",
       and {
         Set("adapter", "held").contains(s.calls.get(c)),
-        not(s.seesAPersonsCall()) or not(rule("a_held_call_waits")),
+        not(s.explainsAHold()) or not(rule("a_held_call_waits")),
       },
     },
     s' = {

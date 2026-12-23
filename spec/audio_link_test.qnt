@@ -55,6 +55,14 @@ module keeps_the_last_wish {
       .expect(aPersonIsOnTheHost(s))
       .then(ownerNotices)
       .fail()
+
+  run theOwnerRepeatsItsLastWishTest =
+    anAdaptersCall
+      .then(usbBreaks)
+      .then(personDials("b"))
+      .expect(aPersonIsOnTheHost(s))
+      .then(wishExpires)
+      .fail()
 }
 
 module no_word_of_a_dialed_call {
@@ -167,6 +175,50 @@ module waits_for_a_drop {
     anAdaptersCall
       .then(hostHangs)
       .expect(not(heard(s)))
+      .then(ownerEnds("a"))
+      .fail()
+}
+
+module a_hold_counts_as_audio {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_hold_is_silence")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+
+  run aCallLeftOnHoldNeverEndsTest =
+    anAdaptersCall
+      .then(personDials("b"))
+      .then(callEnds("b"))
+      .expect(and { s.link, not(heard(s)), not(s.someCall(PERSONS)) })
+      .then(ownerEnds("a"))
+      .fail()
+}
+
+module the_mode_explains_a_hold {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("the_mode_explains_no_hold")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAdaptersCall =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+
+  run aCallLeftOnHoldByAnAppNeverEndsTest =
+    anAdaptersCall
+      .then(personTakesAnAppsCall("b"))
+      .then(callEnds("b"))
+      .expect(not(s.someCall(PERSONS)))
       .then(ownerEnds("a"))
       .fail()
 }
@@ -313,12 +365,25 @@ module designed {
       .then(adapterDeclines)
       .expect(and { s.calls.get("a") == "none", s.asked == NOBODY })
 
-  run aHeldCallThatStaysOnHoldEndsTest =
+  run aCallOnHoldEndsWhileTheLinkIsUpTest =
     anAdaptersCall
       .then(personDials("b"))
       .then(callEnds("b"))
+      .expect(s.link)
       .then(ownerEnds("a"))
       .expect(s.calls.get("a") == "none")
+
+  run aCallOnHoldAfterAnAppsCallTest =
+    anAdaptersCall
+      .then(personTakesAnAppsCall("b"))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .then(callEnds("b"))
+      .expect(not(wants(s)))
+      .then(phoneResumes("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .expect(heard(s))
 
   run usbGoesAndTheLinkGoesTest =
     anAdaptersCall
