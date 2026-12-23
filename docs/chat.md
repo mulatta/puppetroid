@@ -184,16 +184,17 @@ channel passes it to the owner with the op that sends, so the owner's
 | `Retry(reason)` | `queued` again with the reason, tried again later |
 
 `chat.notification` returns `Retry` with `not_connected` when the owner
-connection had already ended, with `session_ended` when the companion
-restarted, after it forgot every target of that session, and with
-`no_reply_target` when the chat lost its target after the reply left the
-queue or the owner answered `unknown_key`. In the last case it forgets the
-target first, unless a notification was stored while the reply was on its
-way, because that one may have renewed the target.
+connection had already ended or the owner has no link to the phone, with
+`session_ended` when the companion restarted, after it forgot every target of
+that session, and with `no_reply_target` when the chat lost its target after
+the reply left the queue or the owner answered `unknown_key`. In the last case
+it forgets the target first, unless a notification was stored while the reply
+was on its way, because that one may have renewed the target.
 
 A channel gives `Failed` with `refused` when the owner refuses the request,
 with `too_long` when the request does not fit on a line of the socket, and
-otherwise with the reason of the owner.
+otherwise with the reason of the owner, except the reasons above that queue
+the reply again.
 
 A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
@@ -230,7 +231,7 @@ package `puppetroid-sms`. Its API and CLI are the ones above.
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
 | Chat name | The chat ID; the channel reads no contacts |
-| Files | Each part of an MMS other than text and SMIL, in its order, with its name. A picture within the limits is `ready`. See the next table |
+| Files | Each part of an MMS other than `text/plain` and SMIL, in its order, with its name. A picture within the limits is `ready`. See the next table |
 
 The core reads the parts of an MMS as it reads the files of a notification,
 and the channel gets the bytes with `sms.media`:
@@ -278,10 +279,10 @@ A reply goes to the chat ID with `sms.send` and the `ref` of its outbox item.
 `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
 `generic_failure` or `null_pdu` are the outbox's outcome; `not_connected`
 queues the reply again. Some senders are no number but a name. The CLI takes
-no such chat ID, so nobody can allow, alias or answer that chat, and only
-`messages` and `watch` on the host show it. A long reply leaves as one MMS
-where the carrier asks for one. Its outcome may take up to 180 seconds, and
-later replies wait for it.
+no such chat ID, so nobody can allow, alias or answer that chat. It shows only
+on the host, in `chats list`, `messages` and `watch`. A long reply leaves as
+one MMS where the carrier asks for one. Its outcome may take up to 180
+seconds, and later replies wait for it.
 
 A host declares the adapter with puppetroid's module and the adapter's own:
 
@@ -324,6 +325,7 @@ The `chats` command on the host decides what the API serves.
 | `chats deny <chat> --sender <key>` | Takes one allowed sender away |
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
+| `chats alias <chat> --clear` | Takes the alias away from the chat |
 | `chats export` | Prints the allowed chats and senders, the aliases and the clients as JSON |
 | `chats import` | Reads that JSON from standard input. See [Moving the rules to another store](#moving-the-rules-to-another-store) |
 | `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
@@ -517,7 +519,7 @@ token.
 | `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/outbox/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
-| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is not in the list |
+| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name, and its `last_message_ms` is then null |
 | `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias, without `can_reply` and `last_message_ms` |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
@@ -721,22 +723,21 @@ is `me`.
 An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
 state is `queued`, `sending`, `executed`, `failed`, or `unknown`. `unknown`
 means the reply was written to the owner and no outcome came back, so it may
-have reached the phone. A reply that the service could not write, because
-the owner connection had already ended, goes back to `queued` with
-`not_connected` and leaves again later. A reply that the owner did not send
-because the companion restarted, `session_ended`, goes back to `queued` too,
-and it waits with the other replies of that session for its chat's next
-notification. So does a reply to a removed notification whose action no
-longer runs. A repeated
-`client_key` with the same chat and text returns the existing item, and an
-alias counts as its chat's ID. The same `client_key` with another chat or
-text is refused with `idempotency_conflict`, so a client never takes the
-old item for its new text. An item that waits longer than
-`--reply-lifetime` fails as `expired`, and one for a chat without a reply
-target says `no_reply_target`. The store holds the failure before any client
-is told of it, so an item that was told as `expired` never leaves, and a
-client may send its text again under a new key. At most 10 replies leave
-per minute.
+have reached the phone. A reply that did not leave, because the owner
+connection had already ended or the owner has no link to the phone, goes back
+to `queued` with `not_connected` and leaves again later. A reply that the
+owner did not send because the companion restarted, `session_ended`, goes back
+to `queued` too, and it waits with the other replies of that session for its
+chat's next notification. So does a reply to a removed notification whose
+action no longer runs. A repeated `client_key` with the same chat and text
+returns the existing item, and an alias counts as its chat's ID. The same
+`client_key` with another chat or text is refused with `idempotency_conflict`,
+so a client never takes the old item for its new text. An item that waits
+longer than `--reply-lifetime` fails as `expired`, and one for a chat without
+a reply target says `no_reply_target`. The store holds the failure before any
+client is told of it, so an item that was told as `expired` never leaves, and
+a client may send its text again under a new key. At most 10 replies leave per
+minute.
 
 Only the client that answers in a chat queues a reply to it. For every other
 client, a reader of the chat included, `POST /v1/outbox` is refused with
@@ -821,9 +822,10 @@ does not show it, and an agent there sees chats and nothing of the phone.
   what to change. A chat that the client does not read answers the same for every
   reason: it is unknown, it is not allowed, or it belongs to another client. So
   does a file.
-- Each `messages` and each refused `send` writes the log line of
-  [a lookup](#lookups), or a line of the same form that starts with
-  `lookup after a position`.
+- Each `messages`, and each `send` that looks for newer messages, writes the
+  log line of [a lookup](#lookups), or a line of the same form that starts
+  with `lookup after a position`. A `send` that is queued writes it too, and a
+  repeated one does not.
 
 ### Position
 

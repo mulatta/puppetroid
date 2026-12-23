@@ -474,7 +474,7 @@ and the phone hold, and that is not measured yet.
 The service serves HTTP, an event stream and WebSockets with `aiohttp`. Only it and
 the helper of the audio link, which has `dbus-fast`, have a dependency. The owner,
 the chat core and `puppetroid-sms` get none, because the package `puppetroid-calls`
-alone has it, and neither of the other packages contains `call_service`.
+alone has it, and their packages do not contain `call_service`.
 
 | Candidate, version in the flake | Packages it adds | Why or why not |
 | --- | --- | --- |

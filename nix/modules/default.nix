@@ -185,7 +185,8 @@ let
         description = ''
           Let adapters read the phone's SMS store and send SMS. The owner
           installs the companion and grants it `READ_SMS`, `RECEIVE_SMS`, and
-          `SEND_SMS`. `false` revokes them.
+          `SEND_SMS`. `false` revokes them, unless the device sets
+          {option}`calls`, whose role brings them.
         '';
       };
       calls = mkOption {
@@ -278,9 +279,9 @@ let
           audio, and the owner ends the call when the audio link drops. If the
           bond is missing, the owner opens Bluetooth settings on the unlocked
           phone and pairs it with this host. Pairing replaces any old bond on
-          the host. The module runs BlueZ, BlueALSA and a helper, each as a
-          user of its own, and lets nobody else but root call BlueZ.
-          It needs {option}`calls`,
+          the host. The module runs BlueZ as root, and BlueALSA and a helper
+          each as a user of its own. Nobody but root and these two users can
+          call BlueZ. It needs {option}`calls`,
           one device of a host may set it, and an adapter's `requires` cannot
           set it. With `false` the calls carry no audio.
         '';
@@ -436,10 +437,11 @@ let
             };
             description = ''
               Popups the app is known to show, by name. Before each write of
-              a lease or of a `screen` adapter, the owner taps the `tap` of
-              the first popup whose `when` is on the screen, records the
-              tap with the name, and moves the version. A write with
-              `seen` is then refused with `stale` and the name. An
+              a lease or of a `screen` adapter, the owner closes the popups
+              whose `when` is on the screen, one after another and each at
+              most once: it taps the popup's `tap`, records the tap with the
+              name, and moves the version. A write with `seen` is then
+              refused with `stale` and the name of the last one. An
               adapter's `requires` cannot set it.
             '';
           };
@@ -683,8 +685,9 @@ in
           A keystore outside the store that holds the one key that signs the
           companion. Android refuses an update that another key signed, so a
           new key means uninstalling the companion from each phone. With
-          `null`, the owner installs no companion, and a device with an
-          app with `notifications` must already have it.
+          `null`, the owner installs no companion, and a device must already
+          have it when it sets {option}`lockOnUnplug`, {option}`sms` or
+          {option}`calls`, or has an app with `notifications`.
         '';
       };
       keystorePasswordFile = mkOption {
@@ -740,11 +743,14 @@ in
       description = ''
         Users who work on the phones without root. The module adds them to
         the group `puppetroid-operators`, which may open the owner's socket
-        and the CLI socket of each chat adapter and of the call service. The owner counts them as the
-        CLI, and its audit records each of their requests:
+        and the CLI socket of each chat adapter and of the call service, and
+        may start, stop and restart the services of these. The owner counts
+        them as the CLI, and its audit records each of their requests:
         `puppetroid observe`, `plan`, and `apply` read the phone's state,
         show what a run would change, and run reconcile now;
         `puppetroid shell [<device>] -- <argv>` runs a command on the phone;
+        `puppetroid run` reads and drives the screen with a script;
+        `puppetroid access` prints the rights of the adapters;
         `puppetroid audit verify` and `audit find` check and search the
         audit. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
         of such an adapter as the adapter's user, and the adapter's relay logs

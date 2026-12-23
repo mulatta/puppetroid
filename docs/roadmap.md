@@ -30,7 +30,9 @@ need no phone can start now.
 | M4 | Makes a token for the new client, deploys, and gives the agent its chats |
 | U7 of K4b | Deploys the audio link, places the test calls, and sets the carrier's forwarding for one of them |
 | K5 | Approves the test calls |
-| K7 | Reviews before the merge. K7 lets a client place calls that cost money |
+| K6 | Picks how a call goes back to the operator |
+| K7 | Reviews before the merge, and approves each test call. K7 lets a client place calls that cost money |
+| K8 | Approves the test calls |
 | K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
 | KakaoTalk's screen | Decides whether to start |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |

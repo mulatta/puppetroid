@@ -91,7 +91,7 @@ and has not confirmed each one.
 | `ringing` | An incoming call that nobody answered yet |
 | `active` | The two sides are connected |
 | `ended` | The call is over. `why` says who ended it |
-| `withdrawn` | The number of a ringing call was denied, and no client held it |
+| `withdrawn` | The number of the call was denied, and no client held the call. It says nothing of the call itself |
 | `failed` | No call was placed. `reason` says why |
 | `unknown` | The phone did not say whether it placed the call |
 
@@ -110,7 +110,7 @@ message is JSON.
 | --- | --- | --- |
 | Service to client | `start` with `rate` | The first message. The rate is the number of samples a second, 8000 or 16000, and the call's codec decides it. The audio has no header, so the client cannot tell it from the samples |
 | Service to client | `answered` | The other party picked up a call that the service placed |
-| Service to client | `mark` with `name` | The audio before this mark has left for the phone |
+| Service to client | `mark` with `name` | The audio before this mark has left for the phone, or `clear` dropped it |
 | Service to client | `ended` with `why` | The last message |
 | Client to service | `mark` with `name` | Asks for the mark above |
 | Client to service | `clear` | Drops the audio that has not left yet |
@@ -125,8 +125,9 @@ message is JSON.
   call that an adapter answered once the call has had no `call.audio` connection
   for 10 seconds, counted from the answer or from the last one that closed.
 - The host sets the longest time of a call. The service ends the call then.
-- The service buffers a limited time of audio. Past that, it closes the
-  WebSocket with an error and does not drop audio silently.
+- A client may send up to 50 seconds of audio ahead. The owner holds it, and
+  the service counts it. Past that, the service closes the WebSocket with an
+  error and does not drop audio silently.
 
 ## A conversation
 

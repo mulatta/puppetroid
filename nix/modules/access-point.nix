@@ -17,8 +17,9 @@ in
 {
   options.puppetroid.accessPoint = {
     enable = lib.mkEnableOption ''
-      a Wi-Fi access point that is the only network of one declared phone.
-      Without it, the phone joins whatever network its `wifi` labels name.
+      a Wi-Fi access point for one declared phone. The phone also keeps its
+      mobile data, the networks that a person saved, and the networks that
+      its other `wifi` labels name.
       hostapd, systemd-networkd, dnsmasq, and an nftables table run the access
       point, not the owner: the owner parses what the phone sends, so it gets
       no network capability, and it only reads the SSID and passphrase as

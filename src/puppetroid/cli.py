@@ -408,9 +408,10 @@ def _call(args: argparse.Namespace) -> int:
 
 
 DESCRIPTION = """\
-Work on the phones that a puppetroid owner holds. Each command goes to the
-owner, which runs it and records it in its audit. Only --direct goes around
-the owner, and only while it is stopped."""
+Work on the phones that a puppetroid owner holds. Each command that works on a
+phone goes to the owner, which runs it and records it in its audit. Only
+--direct goes around the owner, and only while it is stopped. access --config
+reads a file here, and an adapter's CLI works on the adapter's own store."""
 
 SHELL_USAGE = """\
 puppetroid shell [--socket SOCKET] [device] -- argv ...
@@ -426,8 +427,8 @@ RUN_FUNCTIONS = """\
 The script is Python, and d is the phone. The run holds one lease of the
 device, and each function sends one op to the owner. The audit keeps the
 script and each op. A function that fails stops the script: the lease closes
-and the exit status is 1. A function waits for nothing, so wait before a tap
-on a screen that still loads.
+and the exit status is 1. Only the wait functions, exists(timeout=...) and
+scroll.to wait for a node, so wait before a tap on a screen that still loads.
 
   d.app_start(package_name=None, url=None)
                                start the app's launcher activity, or open a link
@@ -436,6 +437,11 @@ on a screen that still loads.
   d.long_click(x, y)           hold a point for 1 second
   d.swipe(fx, fy, tx, ty, duration=0.275)
   d.nodes(all=False)           read the screen: a list of nodes
+  d.wait_idle(timeout=10)      wait until the screen comes to rest; false when
+                               it did not
+  d.info  d.window_size()  d.app_current()
+                               read the size of the window and the app in front
+  d.last_toast                 read the text of the last toast
 
   d(text=..., description=..., resourceId=..., className=...,
     packageName=..., instance=...) names a node, and it has:
@@ -449,7 +455,8 @@ on a screen that still loads.
   .child(text=..., ...)        name a node under this one
   .scroll.to(text=..., ...)    scroll this list until a node under it is in
                                view; true when it is
-  .scroll.horiz.to(...)        the same for a list that scrolls sideways"""
+  .scroll.horiz.to(...)        the same for a list that scrolls sideways;
+                               .scroll.vert is the default"""
 
 
 def _wrappers(builtins: frozenset[str]) -> list[str]:

@@ -28,9 +28,10 @@ These rules have consequences that the rest of the design follows.
 - No server on the phone accepts requests from the network. The companion
   talks to the host over USB only.
 - A write whose result is unknown is reported as unknown. Nothing retries it.
-- Screen control uses the uiautomator server, which runs only while the owner
-  works on the screen and for `serverIdle` seconds after an op outside a lease.
-  An accessibility service in an app would outlive the host's control and is
+- Screen control uses the uiautomator server. It runs from the first screen op
+  of a lease to the end of the lease, during a screen op outside a lease and
+  for `serverIdle` seconds after it, and while the owner pairs the phone. An
+  accessibility service in an app would outlive the host's control and is
   visible to other apps by name, so the design does not use one.
 
 ## The host is the trust base
@@ -195,8 +196,10 @@ below stay open after that.
   other people's code. [Who can reach the
   link](audio-link.md#who-can-reach-the-link) has it, and it is recommended on a
   host with other users.
-- **The adapters' units** cannot open such a socket. Their sandbox denies the
-  address family of Bluetooth, and `io_uring`, which opens one past that filter.
+- **The units that the module makes for adapters** cannot open such a socket.
+  Their sandbox denies the address family of Bluetooth, and `io_uring`, which
+  opens one past that filter. An adapter whose own module defines its service
+  has to set the same sandbox there.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may

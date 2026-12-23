@@ -76,7 +76,10 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     for command, does in (
         ("allow", "let clients see and answer the calls of this number from now on"),
-        ("deny", "keep the next calls of this number from every client"),
+        (
+            "deny",
+            "keep the calls of this number from every client, also one that rings now",
+        ),
     ):
         commands.add_parser(command, help=does).add_argument(
             "number",

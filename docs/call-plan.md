@@ -19,7 +19,7 @@ Bluetooth socket. The owner sends no operation over the audio link.
                          └─ forwarded ─▶ this phone's SIM
 
                                       ┌─ USB ─▶ companion, default dialer:
- agent adapter ─▶ owner.sock ─▶ owner ┤          see, answer, end
+ call service  ─▶ owner.sock ─▶ owner ┤          see, answer, end
    call.* ops, and the audio          └─ helper ◀─ Bluetooth ─▶ phone:
                                                  audio both ways. No
                                                  call operation
@@ -36,9 +36,9 @@ left. K3 is closed. Its first call carried the audio both ways over Bluetooth, s
 U7, on the real phone, is next.
 
 [The audit](design.md#the-audit) records every op, so the first call an agent
-answers is already audited. The agent is an adapter like
-[the MCP adapter](design.md#the-mcp-adapter). It has its own user and its own
-`requires`, and it holds no lease while a model thinks.
+answers is already audited. The adapter is [the call service](calls.md), with its
+own user and its own `requires`. The agent is a client of its API and holds no
+lease.
 
 ## Decisions
 
@@ -156,9 +156,10 @@ of that.
 
 So "only the owner holds the link" needs each of these. K2 and K4b add them.
 
-- The adapters' units allow no `AF_BLUETOOTH` in `RestrictAddressFamilies`, and no
-  `io_uring`, which opens sockets past that filter. The chat adapters' units
-  already allow `AF_UNIX`, `AF_INET` and `AF_INET6` only.
+- The units that the module makes for adapters allow no `AF_BLUETOOTH` in
+  `RestrictAddressFamilies`, and no `io_uring`, which opens sockets past that
+  filter. The chat adapters' units already allow `AF_UNIX`, `AF_INET` and `AF_INET6`
+  only.
 - A D-Bus policy lets only root, the stack's user, and the helper's user call
   `org.bluez`, and only the helper's user call the stack. BlueZ, which runs as
   root, calls back into the stack for its profile and nothing else.
@@ -167,8 +168,9 @@ So "only the owner holds the link" needs each of these. K2 and K4b add them.
   compares it with the phone's own address.
 - The host is not pairable and not discoverable. The owner opens a pairing
   window for a limited time, when the declared bond is missing.
-- The host and the phone both refuse the contact and the message profiles,
-  which a phone may offer during pairing.
+- The host offers no contact and no message profile. The owner confirms a pairing
+  only while contact sharing is off in the phone's dialog, and reports `ACCESS` when
+  the phone allows the host its contacts or messages.
 
 These stay open after all of that, and K0 writes them into
 [boundary.md](boundary.md).
@@ -509,11 +511,11 @@ payload.
   audio connection already, and with `no_audio_link` when no helper is
   connected.
 - The connection closes when the call ends. When the adapter closes it, the call
-  goes on and the adapter may open another one. How long a call may go on
-  without one is the call service's rule.
+  goes on, and the adapter has 10 seconds to open another one. The owner then ends
+  the call as `unattended`.
 - The owner ends an answered call when the audio link drops, and when the link
-  carries no audio 10 seconds after the call became active. This holds on a
-  device that declares the audio link. Without it, a call keeps today's rules.
+  carries no audio for 10 seconds while the call is active. This holds on a device
+  that declares the audio link. Without it, a call keeps today's rules.
 
 The helper is the other end. It connects to a socket of its own that only its
 user may open, and speaks the same frames: `start` when SCO is up, `audio` both
@@ -617,9 +619,9 @@ U4 to U6 give the link to the owner.
       not read, a host without a controller among them, a bond with any device but
       the host, and contact or message access that is on for the host. The owner
       compares the address of the helper's phone with the phone's own, and wants no
-      link while they differ or the phone's own cannot be read. A new `tell` says
-      that the helper removed the bond of a stranger, and the audit records it. Unit
-      tests check each finding.
+      link while they differ or the bonds of either side cannot be read. A new
+      `tell` says that the helper removed the bond of a stranger, and the audit
+      records it. Unit tests check each finding.
 - [x] U6, the pairing, as an action of reconcile that runs only when the bond is
       missing. The owner makes the host pairable for a limited time, opens the
       phone's Bluetooth settings under the write turn, picks the host, and

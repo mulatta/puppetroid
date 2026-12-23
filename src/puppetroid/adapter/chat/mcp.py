@@ -86,11 +86,12 @@ SEND = (
     " the message, as in sent."
 )
 SENT = (
-    "Get the state of a message that you sent, by the id that send gave. queued"
-    " and sending: it has not left yet, and reason says what it waits for."
-    " executed: the app on the phone took it. failed: it was not sent. To try"
-    " again, call messages, then send with the new position. unknown: it may have"
-    " been sent, so do not send it again."
+    "Get the state of a message that you sent, by the id that send gave. queued:"
+    " it has not left yet, and reason says what it waits for, or is null when it"
+    " only waits for its turn. sending: it is on its way to the phone, so ask"
+    " again. executed: the app on the phone took it. failed: it was not sent. To"
+    " try again, call messages, then send with the new position. unknown: it may"
+    " have been sent, so do not send it again."
 )
 
 

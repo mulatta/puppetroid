@@ -72,11 +72,14 @@ Otherwise the owner wants it down. It computes this anew from all known calls
 after each change, and keeps no memory of single events. So whatever the owner
 does not know means down.
 
-**The wish expires.** The owner repeats `up` every 3 seconds for as long as it
-wants the link, and computes the wish anew each time. A helper that hears no `up`
-for 10 seconds goes down by itself. An owner that hangs therefore keeps a person's
-call on the host for 7 to 10 seconds and not for good, because the last `up` is up
-to 3 seconds old. SCO closed 7.9 to 10.0 seconds after the owner stopped.
+**The wish expires.** The owner repeats `up` every 3 seconds for as long as it wants
+the link, and computes the wish anew each time. A helper that hears no `up` for 10
+seconds goes down by itself. An owner that hangs therefore keeps a person's call on
+the host for at most 10 seconds and not for good. It can be less, because the last
+`up` is up to 3 seconds old, and because the helper also ends when the owner leaves
+64,000 bytes of audio unread. In the check `audio-link-faults`, SCO closed 7.8
+seconds after the owner stopped in a call at 8 kHz, and 4.1 seconds after in one at
+16 kHz.
 
 Down means that the helper turns the controller off. SCO then closes, and Android
 moves the call to the phone. The phone cannot connect by itself, and the next
@@ -266,7 +269,7 @@ the host, and the holder of a call beside it:
 | He dials during a test | The same. He misses the start of the ringing tone | SCO opened 0.3 to 1.1 seconds after the dial |
 | USB falls silent without an error | 6 seconds more | The companion's link counts as down only then |
 | The helper, BlueALSA or BlueZ hangs | Up to about 10 seconds | Their watchdogs need that long |
-| The owner hangs | 7 to 10 seconds | The wish has to expire |
+| The owner hangs | At most 10 seconds | The wish has to expire, or 64,000 unread bytes end the helper first |
 
 ## The states of the link
 
@@ -277,7 +280,7 @@ The helper holds one state, and tells the owner each change.
 | `starting` | Waits up to 10 seconds for BlueZ, then for a controller without a limit, then 10 seconds for the owner, then 10 for the owner's first wish and BlueALSA together. The controller is off from the first step on | All are there: `unbonded` or `down`. Otherwise the helper exits |
 | `unbonded` | No phone is bonded, or more than one, and the controller is off | The owner asks for a pairing: `pairing` |
 | `pairing` | The host is pairable for at most 120 seconds | BlueZ reports the bond of the confirmed phone: `down`. A refusal, an error, the time, or 30 seconds after a confirmation without a bond: `unbonded` |
-| `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away` |
+| `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away`. The owner asks for a pairing: `pairing`. The bond is gone: `unbonded` |
 | `away` | The controller is on, and the profile is not connected | BlueALSA has a PCM: `handshake` |
 | `handshake` | Connected, and the phone has not answered on the AT channel | The phone answers the first command, `AT+BRSF`. The helper reports `idle` or, if SCO already carries audio, `carrying`. The rest of the handshake is then under way |
 | `idle` | Ready for a call | SCO starts: `carrying` |
@@ -363,7 +366,7 @@ phone. Each run of a device with an audio link reads:
 | Found | Action or finding |
 | --- | --- |
 | Bluetooth is off | Action: `cmd bluetooth_manager enable`. The next run reads the bonds |
-| The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. Without the phone's own address it also wants no link |
+| The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. It wants no link until a run has read both sides |
 | Both sides were read, and the phone and the host are not bonded to each other | The owner [pairs the phone](#pairing). A missing bond that the run leaves in place gives `DIFFERS` on `audioLink.bond` |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
 | The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
@@ -675,7 +678,7 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 | Record | Written when | Holds |
 | --- | --- | --- |
 | `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`. For a wish it is `answer`, `test`, `call over`, `person`, `unknown calls`, `no bond`, or `config changed`. For `ready` and `lost` it is the helper's reason, or the state of the link |
-| `audio_link` with `event` `audio` | SCO starts and stops | The rate, the milliseconds, the bytes each way, and the ID of the call or null |
+| `audio_link` with `event` `audio` | SCO starts and stops | `why`, which is `start` or `stop`, the rate, the ID of the call or null, and the milliseconds and the bytes each way, which are 0 at the start |
 | `pairing` | A pairing starts and ends | `outcome`: `started`, `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. The owner records `stranger removed` each time the helper reports such a removal |
 
 - No record, log line or `status.json` holds a passkey, a Bluetooth address, or
@@ -695,7 +698,7 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 | BlueZ on, not powered at boot, every plugin excluded, no pairing by default | The module |
 | The bus policy for `org.bluez` and the check of its order | The module, as the table above |
 | BlueALSA with mSBC, and its unit | The module, with a user of its own in place of root, and no `CAP_NET_RAW` |
-| The policy that lets root call all of `org.bluealsa` | Nowhere. The owner's journal and the audit have each state of the link |
+| The policy that lets root call all of `org.bluealsa` | Nowhere. The owner's journal has each state of the link, and the audit has when it was ready or lost |
 | The device tree overlay that sends SCO to the host, and its check | Stays in dots. It belongs to that board |
 
 ## What the prototype showed
@@ -792,10 +795,10 @@ which `spec/call.qnt` has, and the write turn, which `spec/write_turn.qnt` has.
 | Needs | What it checks |
 | --- | --- |
 | Nothing but Python | The helper's states against a fake bus. The owner's wish for the link for each set of known calls, the answer that waits, and each row of its table. The passkey comparison, the reading of the dialog and of `dumpsys`, from hand-made texts. The records, and that no address or passkey reaches a log |
-| The VM check `audio-link`, with the fake phone | Each row of the fake phone's table, against the product's helper and the owner, who is refused by the bus and the sandbox, and a radio that is off while no helper or no owner runs |
+| The VM check `audio-link`, with the fake phone | The pairing and the strangers, the link up and down, a tone in each direction with each codec, and who is refused by the bus and the sandbox, against the product's helper and owner |
 | The VM check `audio-link-classic-bus` | The bus policy again, for calls and for signals, with the classic bus daemon in place of dbus-broker |
-| The VM check `audio-link-faults`, with the fake phone | Each part that is killed or hangs in a call, a phone that leaves, a BlueZ that is stuck, and a crash that leaves no memory on the disk |
-| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. A stranger with the passkey in his name gets no bond. It answers a call through the link, and leaves a call that a person answers, dials, or takes in an app on the phone |
+| The VM check `audio-link-faults`, with the fake phone | Each part that is killed or hangs in a call, a phone that leaves, a BlueZ that is stuck, a radio that is off while no helper or no owner runs, and a crash that leaves no memory on the disk |
+| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. It picks the host and not a nearby device whose name is the host's name and six digits. It answers a call through the link, and leaves a call that a person answers, dials, or takes in an app on the phone |
 | The real phone, one session of about 15 minutes | One UI's pages, the IDs of the buttons and of the passkey, and the package, the bond made by the owner, and the details screen for contacts and messages |
 | The real phone, a few calls | The time from `call.answer` to audio, and how long the phone rings. The operator hears a tone of a test adapter. A call answered by hand, one dialed by hand and one taken in a messenger during a held call, have their audio on the phone. Whether the build plays `USAGE_VOICE_COMMUNICATION` in a phone call |
 | The real phone, an hour | Drops on the air. See below |

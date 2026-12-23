@@ -22,7 +22,7 @@ The bootstrapped state makes a phone a pet, not cattle. It is closer to a
 database server than to a stateless machine: its configuration is declared,
 its data is protected, and its health is checked all the time.
 
-Three roles use a phone:
+Four roles use a phone:
 
 | Role | What it is | Where it runs | Reaches the phone |
 | --- | --- | --- | --- |
@@ -48,13 +48,15 @@ revert, reports `REVERTED`, and applies that item less often.
 puppetroid does these things:
 
 - Converge a phone to its declared apps, permissions, app ops, system
-  settings, and input method.
+  settings, input method, Wi-Fi networks, Do Not Disturb, and panel.
 - Record, for each phone, the items it could not converge and the reason for
   each, together with the health that adapters report.
 - Run the operations that adapters request on a phone, one writer at a time,
   and return the screen to its idle state after each lease.
 - Pass the notifications of chosen apps to adapters, with the files that their
   messages carry, and run a notification's reply action for them.
+- Let adapters read and send SMS, and see, answer and end calls, with the
+  audio of a call over Bluetooth.
 - Lock a phone when it loses USB power, if its declaration asks for that.
 - Let an operator and an agent drive the screen, each through the same ops as
   an adapter.
@@ -107,7 +109,7 @@ The flake packages the contract:
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-audio`, `packages.bluealsa` | The [helper](#the-audio-of-a-call) of the audio link, which depends on `dbus-fast`, and BlueALSA with the wideband codec. Both are for Linux |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](adapters.md) for an adapter's tests, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.screen`, the functions of [a macro](#a-macro) and their error `Failed`, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](adapters.md) for an adapter's tests, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -226,6 +228,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
       appops.package.RUN_IN_BACKGROUND = "allow";
       notifications = true;
     };
+    claims = [ "notifications/com.example.messenger" ];
     chat = {
       enable = true;
       clients.first = {
@@ -469,11 +472,11 @@ The module writes the device and adapter options to
 shape that reconcile reads: `apps.<pkg>` holds `state` and `apk` alone, and
 each app's permissions, app ops, and notifications go to the device's
 `permissions.<pkg>`, `appops.<pkg>`, and `notifications` list. An app without
-a `state` is `{}` under `apps`. The check `module-eval` holds this
-lowering. An adapter with grants has `grants.<macro>`, with `app`, `tap` and
-`text` as the option names them, and an adapter without grants has no such
-key. The owner puts `<app>:id/` in front of each ID when it parses the
-config, and Nix leaves the IDs as they are. The file starts with `"version": 1`, and
+a `state` is `{}` under `apps`. The check `module-eval` holds this lowering.
+An adapter with grants has `grants.<macro>`, with `app`, `tap` and `text` as
+the option names them, and an adapter without grants has no such key. The
+owner puts `<app>:id/` in front of each ID when it parses the config, and Nix
+leaves the IDs as they are. The file has `"version": 1` at its top level, and
 puppetroid refuses a version it does not know.
 
 ### Access point
@@ -488,10 +491,12 @@ On, the host's Wi-Fi interface serves one WPA2 network for one station. The
 phone named by `device` is that station. It gets an address and this host as
 its resolver, and its traffic to public addresses leaves through `uplink`
 behind the host's address. The host logs these connections in the kernel log
-with the prefix `puppetroid-ap new: `. It names a TCP or UDP destination again
-only after an hour, and it writes at most one line a second for all other
-protocols. With `logQueries` dnsmasq logs each query. The phone reaches no
-service of the host other than DHCP and DNS, and no private address.
+with the prefix `puppetroid-ap new: `. It names a TCP or UDP destination, an
+address with a port, again only after an hour. It logs about 20 new
+destinations a second at most, and a connection past that limit passes without
+a line. All other protocols get about one line a second at most. With
+`logQueries` dnsmasq logs each query. The phone reaches no service of the host
+other than DHCP and DNS, and no private address.
 
 | Option | Rule |
 | --- | --- |
@@ -501,7 +506,7 @@ service of the host other than DHCP and DNS, and no private address.
 | `address` | This host's address on the access point with its prefix length, `10.203.0.1/24` by default |
 | `countryCode`, `channel` | The regulatory domain, and a 5 GHz channel outside the radar bands |
 | `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-<device>-access_point-ssid` and `wifi-<device>-access_point-psk`, the way it gets any `wifi` label, so the SSID and passphrase are named once |
-| `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones |
+| `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones. By default `1.1.1.1` and `8.8.8.8` |
 | `logQueries` | `true` logs each query of the phone and its answer to the journal of `dnsmasq.service` |
 
 The access point runs as hostapd, systemd-networkd, dnsmasq, and the nftables
@@ -617,7 +622,7 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Bluetooth, with an audio link | `settings get global bluetooth_on`, `settings get secure bluetooth_address`, `dumpsys bluetooth_manager` | Whether Bluetooth is on, the phone's own address, and its bonds with what each may reach. See [the bond](audio-link.md#the-bond) |
 | Devices | `adb track-devices` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: the serial, a tab, and the state |
 
-The parsers must avoid three traps:
+The parsers must avoid four traps:
 
 - `dumpsys package <pkg>` prints thousands of lines. The first part is the
   activity, receiver, and service resolver tables. An updated system app
@@ -1292,12 +1297,12 @@ opens a lease and calls [the phone ops](#phone-ops) inside it.
   `idleScreen`. A reload that drops the user from `operators` ends it too.
 - Its `lease` records name the peer `cli:<uid>`, and the record of each op
   inside it names the lease's device.
-- `script` is the text of the script that the lease is for, at most 16 KiB
-  in UTF-8. A `lease.open` that brings one is written as a `maintenance`
-  record that holds the script as given, like the `stdin` of `device.shell`,
-  because the operator typed it. A script that types a message therefore
-  puts that text into the audit, while the `input.text` record of the same
-  text holds only its hash.
+- `script` is the text of the script that the lease is for, at most 16 KiB in
+  UTF-8. A `lease.open` that brings one is written as a `maintenance` record
+  that holds the script as given, like the `stdin` of `device.shell`, because
+  the operator typed it. A script that types a message therefore puts that
+  text into the audit, while the `input.text` record of the same text holds
+  only its keyed hash and its length.
 - The answer names that record's id in `record`. The caller sends
   `run:<id>` as the `ref` of each op that follows, so one value finds every
   record of a run.
@@ -1408,22 +1413,22 @@ Nothing is tapped or typed in any of these cases.
 
 Each write takes `then`, optional. With `then` `read`, the owner waits after
 the write until the screen comes to rest, as `screen.wait` until `idle` does,
-for `rest` whole seconds: 5 by default, from 0 to the timeout of the lease,
-or outside a lease to the device's `leaseTimeout`. It then reads every node,
-as `screen.read` with `all` does, before it gives the turn back. The result
-holds, beside the outcome, `screen`: `nodes`, `package`, `version`, and
-`rested`, which says whether the screen came to rest within `rest`. A screen
-still changing at the end is read anyway, because the caller would read it
-next. `version` is the count after the write, the one that a `screen.read`
-right after it returns, so a caller outside a lease sends it as `seen` with
-its next write. A failed write reads too: nothing was written, and the screen shows why. A
-write whose outcome is `unknown`, or that was refused with `stale`, reads
-nothing, except a `stale` for a [known popup](#known-popups), which reads the
-screen after the popup closed. When the wait or the read after the write
-gets no answer, the op still answers its outcome, without `screen`, and the
-next op starts the server anew, as after `unknown`. A `screen` too large for
-the response is left out with `unread` `too_large`, see above. `rest`
-without `then` is an error.
+for `rest` whole seconds, from 0 to the timeout of the lease, or outside a
+lease to the device's `leaseTimeout`. The default is 5, or that limit when it
+is lower. It then reads every node, as `screen.read` with `all` does, before
+it gives the turn back. The result holds, beside the outcome, `screen`:
+`nodes`, `package`, `version`, and `rested`, which says whether the screen
+came to rest within `rest`. A screen still changing at the end is read anyway,
+because the caller would read it next. `version` is the count after the write,
+the one that a `screen.read` right after it returns, so a caller outside a
+lease sends it as `seen` with its next write. A failed write reads too:
+nothing was written, and the screen shows why. A write whose outcome is
+`unknown`, or that was refused with `stale`, reads nothing, except a `stale`
+for a [known popup](#known-popups), which reads the screen after the popup
+closed. When the wait or the read after the write gets no answer, the op still
+answers its outcome, without `screen`, and the next op starts the server anew,
+as after `unknown`. A `screen` too large for the response is left out with
+`unread` `too_large`, see above. `rest` without `then` is an error.
 
 The wait ends with a quiet second, so five seconds fit a screen that draws for
 about four. A web view on a real phone showed all but two of its nodes 4.4
@@ -1842,6 +1847,9 @@ A grant does not stop these at all:
 The gate compares the grant that the lease holds with the one in the config at
 each request. After a reload that changed or removed the grant, each op of the
 open lease is refused except `lease.close`, and the adapter opens a new one.
+When the reload removed the adapter's last grant, the owner refuses
+`lease.close` too, and the lease ends when its connection closes or at its
+timeout.
 
 ### Media of a message
 
@@ -1919,8 +1927,8 @@ The bytes are kept in two places:
 
 | Where | How | Until |
 | --- | --- | --- |
-| The phone | A file in the companion's cache directory | The owner's `ack` covers the notification, the notification is dropped as the oldest of 500, or the file is dropped as the oldest past `media.maxTotalBytes`. A companion that starts deletes what an earlier process left |
-| The owner | In memory, with the notification. Never on disk | Every adapter that reads the package acknowledged the notification, the notification is dropped as the oldest of 500, the file is the oldest past `media.maxTotalBytes`, or `media.maxAge` passed |
+| The phone | A file in the companion's cache directory | The owner's `ack` covers the notification, the notification is dropped as the oldest of 500, or the file is dropped as the oldest past `media.maxTotalBytes`. A new process of the companion deletes what an earlier one left when it reads its first file |
+| The owner | In memory, with the notification. Never on disk | Every adapter that reads the package acknowledged this notification and each older one of the session, the notification is dropped as the oldest of 500, the file is the oldest past `media.maxTotalBytes`, or it is older than `media.maxAge` when the owner next looks: when a notification arrives, an adapter subscribes or reads a file, or the limits change |
 
 An adapter that connects later gets the event with its file for as long as
 both rows hold. The total counts the files of one device. The companion
@@ -2474,7 +2482,7 @@ The owner does one of three things with the call that an adapter holds:
 | The held call | When | Audio | What ends it for want of audio |
 | --- | --- | --- | --- |
 | Carries | The owner knows the calls, none is a person's, the two ends have a bond, and the held call is not on hold | Both ways | A link that drops, or 10 seconds without a chunk |
-| Waits | The companion's link is down, a call of a person explains the hold, a person has a call and the held one is not on hold, or the last run found no bond that both ends share | None. The holder hears nothing, the link gets silence, and what the adapter sent waits with its marks | Nothing. A link that stops or drops ends no call |
+| Waits | The companion's link is down, a call of a person explains the hold, a person has a call and the held one is not on hold, or the owner knows of no bond that both ends share, because the last run found none or could not read them, or because the helper no longer reports it | None. The holder hears nothing, the link gets silence, and what the adapter sent waits with its marks | Nothing. A link that stops or drops ends no call |
 | Is left on hold | It is on hold, and no call of a person explains it any more, also beside an app that only the audio mode shows | None. A chunk does not count, because Android sends some for a call on hold too | 10 seconds in this state |
 
 The 10 seconds begin anew each time the held call goes from one row to another. So a
@@ -2683,20 +2691,20 @@ the device's apps declares `notifications`, or the device declares `sms` or
    holds.
 2. It starts the companion with a new random token and the name, through the
    shell's standard input, so neither is in the host's process list.
-3. It accepts one connection and removes the reverse with
-   `adb reverse --remove`, also when no connection came. When the 15 seconds
-   of the next step end while adb still makes the reverse, the owner waits for
-   adb and removes the reverse then. The connection that
-   adbd already passed on stays open, so while the link is up no socket of
-   that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 10 within 15
-   seconds. The token is good for that one connection. A companion of
-   another version fails here, and the owner logs the version. Where the
+3. It accepts one connection and removes the reverse with `adb reverse
+   --remove`, also when no connection came. Steps 1 to 3 have 15 seconds
+   together. When they end while adb still makes the reverse, the owner waits
+   for adb and removes the reverse then. The connection that adbd already
+   passed on stays open, so while the link is up no socket of that name exists
+   on the phone.
+4. The first line must be `hello` with that token and `version` 10 within
+   another 15 seconds. The token is good for that one connection. A companion
+   of another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
-   matches. An owner that is older than the companion does not get that
-   match, because the versionCode of an APK is a floor and Android refuses a
-   lower one. Its link stays down until the owner is new again or the
-   companion is uninstalled.
+   matches. An owner that is older than the companion does not get that match,
+   because the versionCode of an APK is a floor and Android refuses a lower
+   one. Its link stays down until the owner is new again or the companion is
+   uninstalled.
 5. The `keys` lines must follow, up to the one with `last`, within another 15
    seconds. Until then the link is not up, and a reply gets `not_connected`.
 
@@ -3015,7 +3023,7 @@ with [Handoff](#handoff). `spec/write_turn.qnt` already models them.
 | --- | --- | --- | --- |
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, `notifications.act`, a phone op outside a lease, or the end of `serverIdle`. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | The holder of the lease, an adapter or a CLI peer, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, or the lease timeout: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
+| `leased` | The holder of the lease, an adapter or a CLI peer, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, the lease timeout, or a new config that drops the operator or no longer registers the adapter on the device: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
@@ -3246,7 +3254,7 @@ where stays in the store of the adapter that sent it, and `ref` points there.
 Each record is one JSON object on one line:
 
 ```json
-{"id":1042,"time":1797750116.653,"prev":"sha256:…","kind":"op","peer":"adapter:sms","device":"phone","op":"sms.send","args":{"address":"h:a3f9…","text":"h:77c1…","text_len":42},"ref":"outbox:57","result":"executed","ms":812}
+{"id":1042,"time":1797750116.653,"prev":"sha256:…","kind":"op","peer":"adapter:sms","device":"phone","op":"sms.send","args":{"address":"h:a3f9…","text":"h:77c1…","text_len":42},"ref":"outbox:57","result":"executed","ms":812,"claim":"sms"}
 ```
 
 | Field | Content |
@@ -3256,7 +3264,9 @@ Each record is one JSON object on one line:
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
 | `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
 
-A field that has no value is left out. The other fields depend on `kind`:
+A field that has no value is left out, except `call` in an `audio_link` record
+with `event` `audio`, which is null without a call. The other fields depend on
+`kind`:
 
 | Kind | When | Fields |
 | --- | --- | --- |
@@ -3265,7 +3275,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
-| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
+| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |
 | `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
@@ -3363,7 +3373,9 @@ The fields of an `adb` record:
   the host's process list, is recorded the same way. The input of
   `device.shell` is not a command line but the operator's script, which the
   op's `maintenance` record holds, so the `adb` record of `run_shell` leaves
-  it out.
+  it out. The commands that start the uiautomator server and the panel's
+  scrcpy server, and the one that waits for the boot, are recorded as one
+  line. None of them holds a private word.
 - `status` is the exit status. A command that ran past its timeout gives
   `timed out`, one that adb could not start gives `error:` and the error, and
   one that keeps running, such as the uiautomator server or the panel's
@@ -3448,21 +3460,21 @@ places:
   owner does not wait for journald. A datagram that journald's queue has no
   room for is a record that could not be written there.
 
-The owner does not wait for journald with its log lines either, and neither
-does the service of a chat adapter. Each of them writes a log line to its
-standard error, which journald reads from a stream socket, in one `pwritev2`
-call with `RWF_NOWAIT`. A line that the socket has no room for is dropped.
-The next line that the socket takes follows a line that says how many lines
-were dropped. When the socket takes only a part of a line, the rest of that
-line goes out before any later line, and a line that arrives before then is
-dropped. Three kinds of output on the same standard error still wait for
-journald: a traceback that Python prints, an exception that asyncio reports
-because no code handled it, and the output of the adb server, which inherits
-the owner's standard error. Only a socket or a pipe is written without
-waiting. A regular file or a terminal gets a write that waits, since a file
-system may answer `RWF_NOWAIT` with "try again" for a write it would only
-delay, and the line would be lost. So does every file on a system without
-`RWF_NOWAIT`, such as macOS.
+The owner does not wait for journald with its log lines either, and neither do
+the services of the chat adapters, the call service and the audio helper. Each
+of them writes a log line to its standard error, which journald reads from a
+stream socket, in one `pwritev2` call with `RWF_NOWAIT`. A line that the
+socket has no room for is dropped. The next line that the socket takes follows
+a line that says how many lines were dropped. When the socket takes only a
+part of a line, the rest of that line goes out before any later line, and a
+line that arrives before then is dropped. Three kinds of output on the same
+standard error still wait for journald: a traceback that Python prints, an
+exception that asyncio reports because no code handled it, and the output of
+the adb server, which inherits the owner's standard error. Only a socket or a
+pipe is written without waiting. A regular file or a terminal gets a write
+that waits, since a file system may answer `RWF_NOWAIT` with "try again" for a
+write it would only delay, and the line would be lost. So does every file on a
+system without `RWF_NOWAIT`, such as macOS.
 
 A line that is removed or changed breaks the chain at the record after it.
 The last line of the newest file has no record after it, so only the owner,
@@ -3481,14 +3493,14 @@ A record that journald does not take is still written to the file, and the
 owner logs the failure. The owner never waits for journald, and a full
 journal refuses nothing.
 
-While the month's file takes no record, for example on a full disk, the
-owner refuses each new request for an op that takes the write turn, writes
-inside a lease, or acts on a channel:
+While the month's file takes no record, for example on a full disk, the owner
+refuses each new request for an op that takes the write turn, writes the
+screen, or acts on a channel:
 
 | Kind | Ops |
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
-| Writes inside a lease | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
 | Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end`, `call.audio` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
@@ -3558,11 +3570,12 @@ gets an answer, and an adapter gets an error.
 | `audit.find` | `value`: a number or a text | `hash`: the keyed hash of `value`. `found`: the number of records that name it. Before the result, an event `{"event": "record", "line": …}` for each record, with its line as the file holds it |
 
 - `audit.verify` reads the files of the months kept, in order, up to the
-  record that the owner wrote last when the request came, and checks that
-  line against that record too. A record whose `prev` is not the hash of the
-  line before it shows that the line before it was changed, when the two ids
-  follow each other, or else that the ids between them are missing. A line
-  that is not a JSON record is named by the id after the last good one.
+  record that the owner wrote last when the request came, and checks that line
+  against that record too. A record whose `prev` is not the hash of the line
+  before it shows that the line before it was changed, when the two ids follow
+  each other, or else that the ids between them are missing. A line that is
+  not a JSON record is named by the id after the last good one. When it is the
+  first line of the files, no good one comes before it, and `id` is null.
 - The first record in the files points to a line that the retention deleted.
   That is no break when the record lies in the oldest month that the
   retention keeps, the third month before the newest file. In a later month
@@ -3625,7 +3638,8 @@ adapter these libraries beside [macros](#a-macro):
   [The audio of a call](#the-audio-of-a-call).
 - `puppetroid.adapter.mcp` serves a list of tools over MCP. See
   [the MCP adapter](#the-mcp-adapter).
-
+- `puppetroid.adapter.stderr` writes a log line to standard error without
+  waiting for its reader.
 - `puppetroid.adapter.testing` has a fake owner for the adapter's tests. See
   [Testing an adapter](#testing-an-adapter).
 
@@ -4098,16 +4112,18 @@ restores it when scrcpy exits, so it fights reconcile over a declared setting.
 
 ## Package
 
-The package `puppetroid` holds the owner and the CLI. It runs every effect on
-the phone: it starts adb, reads and writes the phone, schedules reconcile,
-serves the socket, and writes `status.json`. The adapters, the call service and
-the helper of the audio link are packages of their own, see
-[the contract](#the-contract). The Nix module writes what the owner needs, and
-[systemd and udev](#systemd-and-udev) lists the rest:
+The package `puppetroid` holds the owner, the CLI and the MCP adapter of the
+screen. The owner runs every effect on the phone: it starts adb, reads and
+writes the phone, schedules reconcile, serves the socket, and writes
+`status.json`. The other adapters, the call service and the helper of the
+audio link are packages of their own, see [the contract](#the-contract). The
+Nix module writes what the owner needs, and [systemd and
+udev](#systemd-and-udev) lists the rest:
 
 - `/etc/puppetroid/config.json`
-- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`, and
-  whose `ExecStartPre` signs the companion when a keystore is set
+- the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`,
+  and whose `ExecStartPre` applies the udev rule to the phones that are
+  plugged in and signs the companion when a keystore is set
 - the udev rule that gives the owner's user access to Android USB devices
 
 The package wraps its executable so that `PATH` starts with the external tools
@@ -4299,7 +4315,7 @@ Two files configure the CLI, and they have different owners:
 
 | File | Whose | What it holds |
 | --- | --- | --- |
-| `/etc/puppetroid/config.json` | The owner's, written by the Nix module | The devices, adapters and operators of this host. `observe`, `plan`, `apply` and `serve` read it |
+| `/etc/puppetroid/config.json` | The owner's, written by the Nix module | The devices, adapters and operators of this host. `serve` reads it, and so do `observe`, `plan` and `apply` with `--direct` |
 | `$XDG_CONFIG_HOME/puppetroid/hosts.json`, by default `~/.config/puppetroid/hosts.json` | The operator's | The hosts the CLI forwards commands to. Only the CLI reads it |
 
 The second file has its own name and shape, so an owner that runs without
@@ -4363,7 +4379,7 @@ place that says where commands go.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK`, `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK`, `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). Before each start, an `ExecStartPre=` step runs `udevadm trigger` as root for the Android devices that are plugged in, so that the udev rule below holds for them too. With a companion keystore, another one signs the companion |
 | `puppetroid-<name>.service` | Runs a chat adapter, an MCP adapter or the call service as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
@@ -4391,7 +4407,7 @@ These parts are designed above, and no code of them exists:
 
 | Decision | Recommendation |
 | --- | --- |
-| One turn per kind of work | A device has one write turn, which orders reconcile, leases, `device.shell`, and `notifications.act`. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
+| One turn per kind of work | A device has one write turn, which orders reconcile, leases, `device.shell`, `notifications.act`, phone ops outside a lease, and the stop of a warm server. The call ops and the SMS ops take no turn, so a call or a text message does not wait for a screen lease. Another kind of work that needs a turn of its own changes the order rules of [the write turn](#the-write-turn), so the Quint model changes first. Not decided |
 | What an adapter may touch | An adapter with [`grants`](#the-screen-of-a-macro) acts in one app, on the IDs that its file lists. Every adapter whose `requires` sets `screen`, such as the MCP adapter, and the CLI can act on the whole screen of its device. A run on a real phone found actions that cannot be taken back: a map app's "전화" button on a place calls the number outside the `calls` claim and its records, and shopping apps have "구매". The operator keeps the capability open for now and has deferred a limit |
 | Matching by part of a text | A selector matches whole values. Add a field for a prefix or a pattern when an adapter cannot do without one |
 | The number of items in a list | A list can report how many items it holds, which would let an adapter count new rows whose texts are equal. Whether apps report it is not checked. Add a field to a node if they do |
@@ -4410,7 +4426,7 @@ These parts are designed above, and no code of them exists:
 | Permissions that overlap app ops | Fail Nix evaluation when one item is declared on both sides. The list of overlapping items does not exist yet |
 | adb and uiautomator timeouts | 60 seconds for an adb command, for a call to the uiautomator server, and for its start, 120 for the server's `scrollTo`, and 300 for `install` and for the wait for boot. The numbers have no evidence behind them yet |
 | The numbers of the phone ops | A long press holds for 1 second, a wait asks the server every half second, and a swipe lasts at most 10 seconds. The numbers have no evidence behind them yet |
-| The package of a node | A selector can match on `package`, and a node in a result does not say its package. An adapter that reads a dialog of another app in front cannot tell. Add the field when an adapter needs it |
+| The package of a node | A selector can match on `package`, and a node in a result does not say its package. `screen.read` names only the package of the first node, which is the app of the window it read. Add the field to a node when an adapter needs it for each |
 | The `REVERTED` threshold | Start with 3 consecutive runs. The number has no evidence behind it yet |
 | The udev rule | systemd sets `ID_DEBUG_APPLIANCE=android` on a real phone with USB debugging on, and on a host the rule gives the phone the group `puppetroid`. No person joins the group `puppetroid`, so only the owner opens the phone. A person logged in at the host's seat still gets access through uaccess. Closing that needs a rule that runs before `73-seat-late.rules`, which a file in `services.udev.packages` can do. Not decided |
 | A person at the phone | With `panel = "off"`, a person who wakes the phone with its power key sees the screen for at most 10 seconds. Using the phone by hand then takes a handoff or `panel = "on"`. Leaving a panel on until the phone sleeps again, or until a time without input, would let a person use it. Not decided |

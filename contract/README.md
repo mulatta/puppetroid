@@ -11,7 +11,7 @@ one side fails a test until the other side and the file agree again.
 | --- | --- | --- |
 | `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
-| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
+| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
@@ -117,9 +117,9 @@ Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 [socket section](../docs/design.md#the-socket) says what each op does and
 returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
-version, the peers of each op, and the audit rules of its arguments from
-there. The adapter package carries it too, for
-[the fake owner](../docs/design.md#testing-an-adapter) of the adapters' tests.
+version, the peers, the claim and the turn of each op, and the audit rules of
+its arguments from there. The adapter package carries it too, for [the fake
+owner](../docs/design.md#testing-an-adapter) of the adapters' tests.
 
 `version` is the protocol of the socket. An adapter names it in `hello`,
 and the CLI sends it as `protocol` with each request. A CLI request without
@@ -194,7 +194,8 @@ error `adapter '<name>' holds no claim <key>`:
 | `notifications` | `notifications/<package>`, where the package is that of the notification that `session` and `key` name, as the companion posted it |
 
 The owner keeps the package of the 500 keys that the companion posted last,
-removed ones included, for the session of the link that is up. When the key is
+for the session of the link that is up. Each link starts with the keys that
+were not removed, and a key that is removed later stays. When the key is
 outside that map, the link is down, or `session` is another one, the owner
 names no claim and sends nothing, and the op answers `unknown_key`,
 `not_connected`, or `session_ended` whatever the adapter claims. A `cli` peer
