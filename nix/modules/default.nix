@@ -619,6 +619,7 @@ let
       }
       // lib.optionalAttrs d.audioLink.enable {
         audioLink = config.systemd.services.puppetroid-audio.serviceConfig.User;
+        radioName = d.audioLink.name;
       }
     ) cfg.devices;
     adapters = lib.mapAttrs (

@@ -407,10 +407,17 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         keep_apps = fields.pop("keepApps", [])
         popups[name] = _popups(fields.pop("popups", {}), f"{where}.popups")
         audio_link = fields.pop("audioLink", None)
+        radio_name = None
+        if audio_link is not None:
+            radio_name = _string(
+                fields.pop("radioName", "puppetroid"), f"{where}.radioName"
+            )
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,30}", radio_name):
+                raise ConfigError(f"{where}.radioName: invalid Bluetooth name")
         desired = _device(fields, where, name, environ, apk)
         devices[name] = replace(
             desired,
-            audio_link=audio_link is not None,
+            radio_name=radio_name,
             keep_apps=_keep_apps(keep_apps, f"{where}.keepApps", desired.unlisted),
         )
         if audio_link is not None:

@@ -97,7 +97,7 @@ class Desired:
     idle_screen: IdleScreen | None = None
     sms: bool = False
     calls: bool = False
-    audio_link: bool = False
+    radio_name: str | None = None
     screen: bool = False
 
     @property
@@ -517,7 +517,7 @@ def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Findi
     ]
     if desired.dnd and desired.dnd != observed.dnd:
         actions.append(SetDnd(desired.dnd, observed.dnd))
-    if desired.audio_link:
+    if desired.radio_name:
         if observed.bluetooth is None:
             findings.append(Finding(EnableBluetooth.path, Reason.COMMAND_FAILED))
         elif not observed.bluetooth:
@@ -558,7 +558,7 @@ def paths(desired: Desired) -> frozenset[str]:
     if desired.sms:
         items |= {f"permissions.{COMPANION}.{p}" for p in SMS_PERMISSIONS}
     for path, declared in (
-        (EnableBluetooth.path, desired.audio_link),
+        (EnableBluetooth.path, desired.radio_name),
         ("wifi", desired.wifi),
         ("inputMethod", desired.input_method),
         ("panel", desired.panel),

@@ -242,7 +242,7 @@ def observe(phone: Phone, desired: Desired) -> Observed:
         dnd=read_dnd(phone) if desired.dnd else None,
         wifi=read_suggestions(phone) if desired.wifi else frozenset(),
         listeners=read_listeners(phone) if desired.listener else frozenset(),
-        bluetooth=read_bluetooth(phone) if desired.audio_link else None,
+        bluetooth=read_bluetooth(phone) if desired.radio_name else None,
         admin_active=read_admin(phone),
         dialers=read_dialers(phone)
         if desired.calls or COMPANION in apps
@@ -285,7 +285,7 @@ def plan(
 ) -> dict[str, list[dict[str, Any]]]:
     observed = observe(phone, desired)
     actions, findings = diff(desired, observed)
-    if desired.audio_link:
+    if desired.radio_name:
         bonds = read_bonds(phone, observed, findings)
         findings += bond.findings(bonds, ends)
     return {
@@ -401,7 +401,7 @@ def reconcile(
     phone: Phone, desired: Desired, ends: Ends | None = None
 ) -> list[Finding]:
     outcome = reconcile_run(phone, desired)
-    if desired.audio_link:
+    if desired.radio_name:
         return outcome.findings + bond.findings(outcome.bonds, ends)
     return outcome.findings
 

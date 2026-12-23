@@ -380,6 +380,7 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
   (map
     (config: {
       link = (json config).devices.phone1.audioLink or null;
+      name = (json config).devices.phone1.radioName or null;
       acl = map (
         command: lib.last (lib.splitString "/bin/" command)
       ) config.systemd.services.puppetroid.serviceConfig.ExecStartPost or [ ];
@@ -388,22 +389,28 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
     [
       agent
       (sounding { })
-      (sounding { operators = [ "alice" ]; })
+      (sounding {
+        operators = [ "alice" ];
+        devices.phone1.audioLink.name = "Desk";
+      })
     ]
   )
   [
     {
       link = null;
+      name = null;
       acl = [ ];
       failed = [ ];
     }
     {
       link = "puppetroid-audio";
+      name = "puppetroid";
       acl = [ "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock" ];
       failed = [ ];
     }
     {
       link = "puppetroid-audio";
+      name = "Desk";
       acl = [
         "setfacl -m g:puppetroid-operators:rw /run/puppetroid/owner.sock"
         "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock"

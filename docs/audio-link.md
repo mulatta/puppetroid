@@ -534,7 +534,7 @@ puppetroid.devices.phone1 = {
 
 `audioLink.enable` replaced `audioLink = "<user>"`, which no host had set. The
 module makes the user, so nobody names it. The config file of the
-owner keeps its key `audioLink` with the user's name.
+owner keeps the helper's user in `audioLink` and the host's name in `radioName`.
 
 The declaration names no key. Both sides make the bond key when they pair, and it
 stays in BlueZ's state under `/var/lib/bluetooth`. A host that loses that state

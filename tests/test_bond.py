@@ -49,7 +49,7 @@ class Radio(FakePhone):
 class Bond(unittest.TestCase):
     def setUp(self):
         self.phone = Radio()
-        self.desired = Desired(audio_link=True)
+        self.desired = Desired(radio_name="Desk")
 
     def findings(self, ends: Ends | None = ENDS) -> list[Finding]:
         return reconcile(self.phone, self.desired, ends)
@@ -59,13 +59,13 @@ class Bond(unittest.TestCase):
             {
                 "version": 1,
                 "devices": {
-                    "a": {"calls": True, "audioLink": "helper"},
+                    "a": {"calls": True, "audioLink": "helper", "radioName": "Desk"},
                     "b": {"calls": True},
                 },
             }
         )
-        self.assertTrue(config.devices["a"].audio_link)
-        self.assertFalse(config.devices["b"].audio_link)
+        self.assertEqual(config.devices["a"].radio_name, "Desk")
+        self.assertIsNone(config.devices["b"].radio_name)
         self.assertEqual(reconcile(self.phone, Desired()), [])
         self.assertTrue(self.phone.answers.keys().isdisjoint(self.phone.reads))
 
