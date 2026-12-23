@@ -180,7 +180,7 @@ testers.runNixOSTest {
 
     with subtest("the command leaves a maintenance record without its output"):
         check_audit(machine, f"cli:{alice}", lambda: Counter(), {"maintenance"}, [])
-        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         shells = [r for r in records if r["kind"] == "maintenance"]
         assert [(r["peer"], r["device"], r["op"], r["args"], r["result"]) for r in shells] == [
             (f"cli:{alice}", "phone", "device.shell", {"argv": sdk}, "exit 0"),
@@ -220,7 +220,7 @@ testers.runNixOSTest {
         assert status == 3, status
         refused = machine.fail(as_user("carol", "puppetroid --local shell -- id 2>&1"))
         assert "Permission denied" in refused, refused
-        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         shells = [r for r in records if r["kind"] == "maintenance"][-3:]
         assert [(r["peer"], r["args"], r["result"]) for r in shells] == [
             (f"cli:{alice}", {"argv": sdk}, "exit 0"),
@@ -400,7 +400,7 @@ testers.runNixOSTest {
         status, planned = machine.execute(as_user("alice", "puppetroid plan phone"))
         assert (status, planned) == (0, "phone: no changes\n"), (status, planned)
 
-        records = [json.loads(line) for line in machine.succeed("journalctl -t puppetroid-audit -o cat").splitlines()]
+        records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         mine = [r for r in records if r["kind"] == "op" and r["peer"] == f"cli:{alice}" and r["op"].startswith("device.")]
         assert [(r["op"], r["device"], r["result"], r.get("count")) for r in mine] == [
             ("device.observe", "phone", "ok", None),
@@ -505,7 +505,7 @@ testers.runNixOSTest {
         shown = machine.succeed(as_user("alice", f"puppetroid-invented outbox show {item}"))
         assert shown.rstrip("\n").split("\t") == [item, chat, "first", "executed", "-", text], shown
 
-        records = machine.succeed("journalctl -t puppetroid-audit -o cat")
+        records = "\n".join(whole_lines(machine, "journalctl -t puppetroid-audit -o cat"))
         assert text not in records, records
         finds = [r for r in map(json.loads, records.splitlines()) if r.get("op") == "audit.find"]
         assert [r["peer"] for r in finds] == [f"cli:{alice}"] * 2, finds

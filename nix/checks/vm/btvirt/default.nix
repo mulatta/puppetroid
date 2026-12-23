@@ -3,7 +3,11 @@ bluez.overrideAttrs (old: {
   pname = "btvirt";
   outputs = [ "out" ];
   # Unpatched, btvirt shows the passkey 0 in every pairing and mixes up a second phone with one that left.
-  patches = (old.patches or [ ]) ++ [ ./pairing.patch ];
+  # It also tells nobody that a peer was killed, where a real controller reports a timeout.
+  patches = (old.patches or [ ]) ++ [
+    ./pairing.patch
+    ./lost-peer.patch
+  ];
   # Linux turns SCO flow control on for virtual controllers alone, and loses its only credit when a call ends.
   postPatch = (old.postPatch or "") + ''
     substituteInPlace emulator/btdev.c --replace-fail 'btdev->commands[10] |= BIT(4);' ""

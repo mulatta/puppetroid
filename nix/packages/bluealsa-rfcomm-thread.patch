@@ -1,0 +1,56 @@
+diff --git a/src/ba-rfcomm.c b/src/ba-rfcomm.c
+index 032050b..112b7ac 100644
+--- a/src/ba-rfcomm.c
++++ b/src/ba-rfcomm.c
+@@ -1211,6 +1211,8 @@ static void *rfcomm_thread(struct ba_rfcomm *r) {
+ 	sigfillset(&sigset);
+ 	pthread_sigmask(SIG_SETMASK, &sigset, NULL);
+ 
++	pthread_setname_np(pthread_self(), "ba-rfcomm");
++
+ 	struct ba_transport * const t_sco = r->sco;
+ 	struct at_reader reader = { .next = NULL };
+ 	struct pollfd pfds[] = {
+@@ -1693,20 +1695,21 @@ struct ba_rfcomm *ba_rfcomm_new(struct ba_transport *sco, int fd) {
+ 
+ 	pthread_cond_init(&r->codec_selection_cond, NULL);
+ 
++	r->ba_dbus_path = g_strdup_printf("%s/rfcomm", sco->d->ba_dbus_path);
++	bluealsa_dbus_rfcomm_register(r);
++
++	/* The thread frees this structure when the link is lost, which can happen
++	 * before pthread_create() returns. Do not access it afterwards. */
++	sco->sco.rfcomm = r;
++
+ 	if ((err = pthread_create(&r->thread, NULL, PTHREAD_FUNC(rfcomm_thread), r)) != 0) {
+ 		error("Couldn't create RFCOMM thread: %s", strerror(err));
+ 		r->thread = config.main_thread;
++		sco->sco.rfcomm = NULL;
++		errno = err;
+ 		goto fail;
+ 	}
+ 
+-	const char *name = "ba-rfcomm";
+-	pthread_setname_np(r->thread, name);
+-	debug("Created new RFCOMM thread [%s]: %s",
+-			name, ba_transport_debug_name(sco));
+-
+-	r->ba_dbus_path = g_strdup_printf("%s/rfcomm", sco->d->ba_dbus_path);
+-	bluealsa_dbus_rfcomm_register(r);
+-
+ 	return r;
+ 
+ fail:
+diff --git a/src/ba-transport.c b/src/ba-transport.c
+index 9af593b..710c963 100644
+--- a/src/ba-transport.c
++++ b/src/ba-transport.c
+@@ -600,7 +600,7 @@ struct ba_transport *ba_transport_new_sco(
+ 	bluealsa_dbus_pcm_register(&t->sco.pcm_mic);
+ 
+ 	if (rfcomm_fd != -1) {
+-		if ((t->sco.rfcomm = ba_rfcomm_new(t, rfcomm_fd)) == NULL)
++		if (ba_rfcomm_new(t, rfcomm_fd) == NULL)
+ 			goto fail;
+ 	}
+ 

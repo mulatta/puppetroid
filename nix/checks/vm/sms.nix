@@ -148,7 +148,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
-    import json
+    ${builtins.readFile ./helpers/audit-check.py}
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     events = "/var/lib/sms-adapter/events.jsonl"
@@ -191,7 +191,12 @@ testers.runNixOSTest {
 
     def row(kind, body):
         found = f"map(select(.type == \"{kind}\" and .body == \"{body}\")) | first"
-        return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
+        try:
+            return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
+        except Exception:
+            print(machine.execute(f"{adb} shell content query --uri content://sms --projection _id:type:body | tail -n 5")[1])
+            print(machine.execute(f"{adb} logcat -b all -d | grep -iE 'sms|messaging|puppetroid' | tail -n 300")[1])
+            raise
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -369,7 +374,7 @@ testers.runNixOSTest {
         assert (record["peer"], record["result"], record["claim"]) == ("adapter:sms", "executed", "sms"), record
         mine = row("sent", "puppetroid-chat-sent")
         assert (mine["table"], mine["address"], mine["media"]) == ("sms", "${sender}", []), mine
-        journal = machine.succeed("journalctl -t puppetroid-audit -o cat")
+        journal = "\n".join(whole_lines(machine, "journalctl -t puppetroid-audit -o cat"))
         assert "puppetroid-chat-sent" not in journal and "${sender}" not in journal
         _, echoed = streamed("puppetroid-chat-sent")
         assert (echoed["sender"], echoed["sender_key"]) == ("me", None), echoed
