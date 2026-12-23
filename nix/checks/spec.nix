@@ -69,21 +69,21 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify call_service.qnt --main call_service_as_coded --backend tlc \
     --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds aHeldCallIsServed \
     --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds
-  for m in up_by_default radio_stays_on answers_at_once keeps_the_last_wish no_word_of_a_dialed_call waits_for_a_drop never_tested designed; do
+  for m in up_by_default radio_stays_on answers_at_once keeps_the_last_wish no_word_of_a_dialed_call no_word_of_an_apps_call the_wish_lasts ends_the_held_call pairs_at_any_time waits_for_a_drop never_tested designed; do
     quint test audio_link_test.qnt --main $m
   done
   reached audio_link.qnt audio_link_designed
   quint verify audio_link.qnt --main audio_link_designed --backend tlc \
-    --invariants theLinkHasAReason noAnswerWithoutTheLink
+    --invariants theLinkHasAReason noAnswerWithoutTheLink aHeldCallOutlivesAPersonsCall noPairingStartsInACall
   for t in aPersonGetsTheCall anAnsweredCallHasAudioOrEnds theHostIsReadyAgain aReadyHostTakesTheAnswer aFaultIsFound; do
     quint verify audio_link.qnt --main audio_link_designed --backend tlc --temporal $t
   done
-  for m in no_comparison a_yes_for_anyone only_the_helper_closes designed; do
+  for m in no_comparison a_name_is_read any_bond_counts any_phone_will_do a_yes_for_anyone only_the_helper_closes designed; do
     quint test pairing_test.qnt --main $m
   done
   reached pairing.qnt pairing_designed
-  quint verify pairing.qnt --main pairing_designed --backend tlc --invariants noStrangerIsBonded
-  for t in theWindowCloses aMissingBondIsMade; do
+  quint verify pairing.qnt --main pairing_designed --backend tlc --invariants noStrangerGetsTheLink
+  for t in theWindowCloses noStrangerStaysBonded aMissingBondIsMade; do
     quint verify pairing.qnt --main pairing_designed --backend tlc --temporal $t
   done
   touch $out

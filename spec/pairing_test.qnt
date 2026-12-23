@@ -7,7 +7,43 @@ module no_comparison {
       .then(strangerStandsBetween)
       .then(ownerCompares)
       .then(answerArrives)
-      .expect(not(noStrangerIsBonded))
+      .expect(not(noStrangerGetsTheLink))
+}
+
+module a_name_is_read {
+  import pairing(MAX_BREAKS = 3, LEFT_OUT = Set("the_name_is_no_passkey")).* from "./pairing"
+
+  run aNameThatHoldsThePasskeyBondsTheStrangerTest =
+    init
+      .then(ownerPairs)
+      .then(strangerShows(1, NONE, 1))
+      .then(ownerCompares)
+      .then(answerArrives)
+      .expect(not(noStrangerGetsTheLink))
+}
+
+module any_bond_counts {
+  import pairing(MAX_BREAKS = 3, LEFT_OUT = Set("only_the_confirmed_one_counts")).* from "./pairing"
+
+  run aStrangerThatNobodyConfirmedGetsTheLinkTest =
+    init
+      .then(ownerPairs)
+      .then(strangerBondsUnasked)
+      .expect(not(noStrangerGetsTheLink))
+      .then(helperRemovesAStranger)
+      .fail()
+}
+
+module any_phone_will_do {
+  import pairing(MAX_BREAKS = 3, LEFT_OUT = Set("the_owner_knows_the_phone")).* from "./pairing"
+
+  run theNextHelperTakesTheStrangerTest =
+    init
+      .then(ownerPairs)
+      .then(strangerBondsUnasked)
+      .then(helperDies)
+      .then(helperStarts)
+      .expect(not(noStrangerGetsTheLink))
 }
 
 module a_yes_for_anyone {
@@ -22,7 +58,7 @@ module a_yes_for_anyone {
       .then(ownerPairs)
       .then(strangerAsks)
       .then(answerArrives)
-      .expect(not(noStrangerIsBonded))
+      .expect(not(noStrangerGetsTheLink))
 }
 
 module only_the_helper_closes {
@@ -65,7 +101,7 @@ module designed {
   run differentPasskeysBondNobodyTest =
     init
       .then(ownerPairs)
-      .then(strangerStandsBetween)
+      .then(strangerShows(1, 2, 1))
       .then(ownerCompares)
       .then(answerArrives)
       .expect(and { s.bond == "none", not(s.window) })
@@ -76,6 +112,46 @@ module designed {
       .then(strangerAsks)
       .then(ownerCompares)
       .fail()
+
+  run aNameThatHoldsThePasskeyBondsNobodyTest =
+    init
+      .then(ownerPairs)
+      .then(strangerShows(1, NONE, 1))
+      .then(ownerCompares)
+      .then(answerArrives)
+      .expect(and { s.bond == "none", not(s.window) })
+
+  run aStrangerThatNobodyConfirmedIsRemovedTest =
+    init
+      .then(ownerPairs)
+      .then(strangerBondsUnasked)
+      .expect(noStrangerGetsTheLink)
+      .then(helperRemovesAStranger)
+      .expect(s.bond == "none")
+
+  run aStrangerIsRemovedAlsoByTheNextHelperTest =
+    init
+      .then(ownerPairs)
+      .then(strangerBondsUnasked)
+      .then(helperDies)
+      .then(helperStarts)
+      .expect(noStrangerGetsTheLink)
+      .then(helperRemovesAStranger)
+      .expect(s.bond == "none")
+
+  run aPhoneWithAnOldBondIsBondedInOneWindowTest =
+    init
+      .then(ownerPairs)
+      .then(phoneAsks)
+      .then(ownerCompares)
+      .then(answerArrives)
+      .then(bondIsLost)
+      .then(ownerPairs)
+      .then(phoneDropsItsOldBond)
+      .then(phoneAsks)
+      .then(ownerCompares)
+      .then(answerArrives)
+      .expect(s.bond == "phone")
 
   run nobodyAsksBesideAnotherTest =
     init
