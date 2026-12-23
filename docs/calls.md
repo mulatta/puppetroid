@@ -39,6 +39,7 @@ puppetroid.adapters.calls = {
 | `clients.<client>.tokenHash` | The SHA-256 of the client's token, as [the chat API](chat.md#api) has it |
 | `longestCall` | The seconds after its answer at which the service ends a call, 180 by default |
 | `country` | The calling code of the numbers that the phone shows with a single leading `0`, such as `+82`. `null` by default. See [Numbers](#numbers) |
+| `others` | What happens to a call of no allowed number. `ring`, the default, lets it ring on. `decline` declines it and needs `country`. See [Calls of others](#calls-of-others) |
 
 A device without `audioLink` has no audio. A client can answer a call there, but
 the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.
@@ -55,7 +56,8 @@ API changes or shows the list.
 | `puppetroid calls list` | Prints each allowed number |
 
 A call from any other number, or one that shows no number, reaches no client by
-any route. The service does nothing with it, so it rings on.
+any route. The service does nothing with it, so it rings on, unless
+[`others`](#calls-of-others) is `decline`.
 
 The same number has several forms. The list holds one of them, and the service
 brings the number of a call to that form and compares it as a whole:
@@ -80,6 +82,42 @@ brings the number of a call to that form and compares it as a whole:
 
 The list is the file `state.db` in `/var/lib/puppetroid-calls`. It holds the numbers
 in clear and nothing else. No log line holds a number or audio.
+
+### Calls of others
+
+With `others = "decline"`, the service declines a ringing call whose number is
+not on the list, is hidden, or cannot be read as a number. It does so as soon as
+it hears of the call, also of one that already rings when the service starts. It
+asks again every second while the call still rings.
+
+- Everybody who is not on the list is declined, such as a doctor, a courier, or
+  emergency services that call back. An empty list declines every call, and so
+  does a lost one: the service makes a new list when `state.db` is gone.
+- Allow the numbers first and let each of them call once with `ring`. The log says
+  `call <id> rings` for a call that is allowed, and `a call rings that no client is
+  served` for one that `decline` would decline. A wrong `country` makes an allowed
+  number look like another one.
+- The phone tells the number once, when the call begins to ring. If Android learns
+  the number only later, the call counts as hidden. Nobody checked whether that
+  happens on a phone.
+- A call that a person answered goes on, also when the person was faster than the
+  decline. The last of the [four open cases](#who-ends-a-call) is the exception.
+- The service decides when it hears of a call. `deny` lets a call of the number that
+  rings right now ring on. `allow` serves the next call of the number. For one that
+  rings right now, the service stops asking, but the phone may have declined it
+  already. After the service lost the owner, it hears of a ringing call anew.
+- Without the USB link or the service, a call rings on. A service that cannot read
+  the list stops without declining, and systemd starts it again after 5 seconds.
+  For a hidden number, or a call that it already asked about, it only stops asking.
+- The phone may ring for a moment before the decline. What the caller hears depends
+  on the carrier, and nobody checked it.
+- The service learns of no call inside another app, such as a messenger, so such a
+  call rings as before.
+
+The log says that a call was declined. In [the owner's audit](design.md#the-audit)
+the call ends with `adapter` as `why`, as after a client's decline, and the request
+`call.end` has the `ref` `not_allowed`, which a client's does not have. A decline of a
+person at the phone ends with `other`. The audit has the number only as a hash.
 
 ## API
 
@@ -297,8 +335,8 @@ These rules leave four cases open:
   the call. It goes on until the other party or a person at the phone ends it. This
   was tried on the Android 14 emulator.
 - Between a person's tap and the moment Android reports the call as active, the
-  phone still takes the call for a ringing one. An `end` of a client that arrives
-  then declines the call that the person just answered.
+  phone still takes the call for a ringing one. An `end` of a client, or the decline
+  of `others`, that arrives then declines the call that the person just answered.
 
 ## An example client
 
@@ -349,7 +387,9 @@ that is left out. The model takes the rules of the owner from
 [its own model](design.md#the-write-turn): an answered call without an audio
 connection ends. It assumes that the phone hangs up at some point when it is asked
 without end, and that the device has an `audioLink`. It leaves out the audio, the
-length of each wait, a second call, the USB link, and the four cases above.
+length of each wait, a second call, the USB link, and the four cases above. It also
+leaves out the decline of `others`, which the owner and the phone treat as the
+decline of a client that the model has.
 
 ### The audio
 
