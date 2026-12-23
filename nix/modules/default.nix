@@ -651,6 +651,7 @@ in
     ./calls.nix
     ./chat.nix
     ./mcp.nix
+    ./sms.nix
   ];
 
   options.puppetroid = {

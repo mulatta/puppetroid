@@ -219,7 +219,7 @@ package `puppetroid-sms`. Its API and CLI are the ones above.
 
 | Thing | Is |
 | --- | --- |
-| Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`: the channel drops the `0` and puts the value of `PUPPETROID_SMS_NATIONAL`, such as `+82`, in front. Without that variable, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
+| Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`: the channel drops the `0` and puts the value of the option `sms.country`, such as `+82`, in front. Without that option, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
 | Group MMS | The chat of one number. The companion reads one address of an MMS: the sender of one the phone received, and the first recipient of one it sent |
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
@@ -282,6 +282,7 @@ A host declares the adapter with puppetroid's module and the adapter's own:
 imports = [ puppetroid.nixosModules.default puppetroid.nixosModules.sms ];
 puppetroid.adapters.sms = {
   device = "phone1";
+  sms.country = "+82";
   chat = {
     enable = true;
     clients.first = {
@@ -290,13 +291,13 @@ puppetroid.adapters.sms = {
     };
   };
 };
-systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL = "+82";
 ```
 
 `nixosModules.sms` sets `package` and the claim `sms`, which implies
-`requires.sms`. The variable reaches
-only `serve`, the one command that reads numbers from the phone; the CLI
-takes a chat ID as `chats list` prints it.
+`requires.sms`. `sms.country` becomes the variable `PUPPETROID_SMS_NATIONAL` of
+the service. It reaches only `serve`, the one command that reads numbers from the
+phone. The CLI takes a chat ID as `chats list` prints it. A change of the country
+gives the later messages of a national number another chat ID.
 
 ## Chats, senders, aliases, and clients
 

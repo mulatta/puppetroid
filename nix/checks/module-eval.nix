@@ -191,6 +191,24 @@ let
 
   relay = operated.systemd.services."puppetroid-invented-cli@".serviceConfig;
 
+  texting =
+    country:
+    machine {
+      adapters.sms = {
+        device = "phone1";
+        package = invented;
+        claims = [ "sms" ];
+        chat = {
+          enable = true;
+          clients.first = {
+            tokenHash = hash "0";
+            send = true;
+          };
+        };
+        sms = { inherit country; };
+      };
+    };
+
   texts = machine {
     adapters.texts = {
       device = "phone1";
@@ -694,6 +712,25 @@ assert expect "an adapter without chat"
     units = [ ];
     user = false;
   };
+assert expect "the country of an SMS adapter's numbers, unset unless the host sets it"
+  (map
+    (
+      country:
+      (texting country).systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL or null
+    )
+    [
+      null
+      "+82"
+    ]
+  )
+  [
+    null
+    "+82"
+  ];
+assert lib.assertMsg (
+  !(builtins.tryEval (texting "82")
+    .systemd.services.puppetroid-sms.environment.PUPPETROID_SMS_NATIONAL).success
+) "a country without a + passes evaluation";
 assert expect "a chat adapter's client that does not say whether it may send"
   (builtins.tryEval
     (chat { clients.second.tokenHash = hash "1"; })

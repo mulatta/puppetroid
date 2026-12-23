@@ -70,6 +70,7 @@ testers.runNixOSTest {
         };
         adapters.sms = {
           device = "phone";
+          sms.country = "+1";
           chat = {
             enable = true;
             clients.first = {
@@ -80,10 +81,7 @@ testers.runNixOSTest {
         };
       };
 
-      systemd.services.puppetroid-sms = {
-        wantedBy = lib.mkForce [ ];
-        environment.PUPPETROID_SMS_NATIONAL = "+1";
-      };
+      systemd.services.puppetroid-sms.wantedBy = lib.mkForce [ ];
 
       users.users.sms-adapter = {
         isSystemUser = true;

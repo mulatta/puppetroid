@@ -311,6 +311,7 @@ command. A unit test checks that file against the CLI's parser.
 | `screenMcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |
 | `screenMcp.clients.<client>.tokenHash` | As `chat.clients`. The adapter keeps the refs and the screens it showed for each client, and several conversations may share one |
 | `calls.enable`, `calls.listen`, `calls.clients.<client>.tokenHash`, `calls.longestCall`, `calls.country`, `calls.others` | Run `bin/puppetroid-<name> serve` from `package` as [the call service](calls.md#declaring-it), with the service, the user and the command that a chat adapter gets. It needs the claim `calls`, and an adapter sets one of `chat`, `screenMcp` and `calls`, or Nix evaluation fails |
+| `sms.country` | The calling code that the [SMS adapter](chat.md) puts in place of the leading `0` of a national number, such as `+82`. `null` by default |
 | `chat.maxFileBytes`, `chat.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
 
 The options were called `conversation` before. A host that still sets
