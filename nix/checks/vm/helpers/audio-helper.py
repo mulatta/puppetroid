@@ -16,6 +16,7 @@ async def main():
     reader, writer = await asyncio.open_unix_connection(SOCKET)
     writer.write(frames.encode(Start(RATE)))
     heard = 0
+    sounds = False
     while True:
         said = VOICE if heard >= until else SILENCE
         writer.write(frames.encode(Audio(said)))
@@ -24,7 +25,10 @@ async def main():
             spoken = await frames.read(reader)
         if spoken is None:
             sys.exit("the owner closed the audio link")
-        if any(spoken.samples):
+        if any(spoken.samples) is not sounds:
+            sounds = not sounds
+            print("sound begins" if sounds else "sound ends", flush=True)
+        if sounds:
             heard += 1
             if heard in (1, until):
                 print(f"chunks with sound: {heard}", flush=True)

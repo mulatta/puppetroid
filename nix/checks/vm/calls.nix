@@ -13,6 +13,7 @@
 }:
 let
   caller = "5550111";
+  dialed = "5550333";
   testPackage = "puppetroid.testapp";
   rounds = 5;
   token = "a test token";
@@ -263,6 +264,9 @@ testers.runNixOSTest {
             if record["kind"] == "call" and record["call"] == call
         ]
 
+    def last_call():
+        return [r for r in records() if r["kind"] == "call"][-1]
+
     def front():
         return machine.succeed(f"{owned} shell dumpsys activity activities | grep -m1 ResumedActivity")
 
@@ -286,6 +290,26 @@ testers.runNixOSTest {
         assert len(answers) == 1 + len(steps) and answers[-1]["result"]["met"], answers
         assert "${testPackage}" in front(), front()
         machine.succeed(f"{owned} shell logcat -d -s PuppetroidTestApp | grep -q 'typed: {text}$'")
+
+    def voip(do):
+        machine.succeed(f"{owned} shell am start -n ${testPackage}/.Voip --es do {do}")
+
+    def take_in_app(ring):
+        voip(ring)
+        machine.wait_until_succeeds(f"{owned} shell dumpsys telecom | grep -q 'TC@.*state=RINGING'", timeout=30)
+        taken = now()
+        voip("answer")
+        return taken
+
+    def dial():
+        machine.succeed(f"{owned} shell am start -a android.intent.action.CALL -d tel:${dialed}")
+
+    def hang_up_by_hand():
+        machine.succeed(f"{owned} shell input keyevent KEYCODE_ENDCALL")
+
+    def telecom_calls():
+        dumped = machine.succeed(f"{owned} shell dumpsys telecom | grep -oE 'TC@[0-9]+, state=[A-Z_]+' | sort -u || true")
+        return sorted(line.split("state=")[1] for line in dumped.split() if "state=" in line)
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
@@ -406,6 +430,52 @@ testers.runNixOSTest {
         assert rang["number"] == "${caller}", rang
         wait_for_call_state(idle)
 
+    with subtest("a call that a person dials reaches no adapter, and the audit has it from its start"):
+        start("dialed", ["expect", "ringing"], ["end"], ["expect", "ended"])
+        dial()
+        wait_for_call_state(off_hook)
+        machine.wait_until_succeeds("tail -n 5 /var/lib/puppetroid/audit/*.jsonl | grep -q '\"event\":\"dialed\"'", timeout=30)
+        person = last_call()["call"]
+        machine.sleep(5)
+        hang_up_by_hand()
+        wait_for_call_state(idle)
+        ring()
+        rang, _, _ = said("dialed", 3)
+        assert rang["number"] == "${caller}" and rang["call"] != person, rang
+        began, picked_up, over = recorded(person)
+        assert (began, picked_up) == ({"event": "dialed"}, {"event": "answered"}), (began, picked_up)
+        assert over.pop("ms") > 0 and over == {"event": "ended", "why": "other"}, over
+        wait_for_call_state(idle)
+
+    with subtest("the call of an app reaches no adapter and no record, and an answer beside it is busy"):
+        start(
+            "app",
+            ["expect", "ringing"],
+            ["answer"],
+            ["expect", "ended"],
+            ["expect", "ringing"],
+            ["answer"],
+            ["expect", "active"],
+            ["end"],
+            ["expect", "ended"],
+        )
+        known = {r["call"] for r in records() if r["kind"] == "call"}
+        take_in_app("ring")
+        machine.sleep(2)
+        assert telecom_calls() == ["ACTIVE"], telecom_calls()
+        ring()
+        rang, busy = said("app", 2)
+        assert (rang["number"], busy["outcome"], busy["reason"]) == ("${caller}", "failed", "busy"), (rang, busy)
+        give_up()
+        said("app", 3)
+        voip("end")
+        machine.sleep(2)
+        ring()
+        *_, again, answered, _, _, ended = said("app", 8)
+        assert (answered["outcome"], ended["call"]) == ("executed", again["call"]), (answered, ended)
+        assert {r["call"] for r in records() if r["kind"] == "call"} - known == {rang["call"], again["call"]}
+        wait_for_call_state(idle)
+
     with subtest("the taps of another adapter's lease reach its app while a call rings and while it is active"):
         start(
             "beside",
@@ -460,11 +530,16 @@ testers.runNixOSTest {
             lines = machine.succeed(f"cat {files}").splitlines()
             return Counter(entry["op"] for entry in map(json.loads, lines) if "op" in entry)
 
-        check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}"])
-        assert "${caller}" not in machine.succeed("journalctl -u puppetroid -o cat")
-        found = machine.succeed("printf %s ${caller} | puppetroid audit find").splitlines()
+        check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}", "${dialed}"])
+        logged = machine.succeed("journalctl -u puppetroid -o cat")
+        assert "${caller}" not in logged and "${dialed}" not in logged
+        found, dialed = [
+            [json.loads(line) for line in machine.succeed(f"printf %s {number} | puppetroid audit find").splitlines()]
+            for number in ("${caller}", "${dialed}")
+        ]
         calls = [record for record in records() if record["kind"] == "call"]
-        assert [json.loads(line) for line in found] == calls and len(calls) >= 3 * ${toString rounds}, (len(found), len(calls))
+        assert found == [r for r in calls if r not in dialed] and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
+        assert [r["event"] for r in dialed] == ["dialed", "answered", "ended"], dialed
 
     def helper(until):
         machine.execute("systemctl stop helper")
@@ -478,9 +553,6 @@ testers.runNixOSTest {
             " -E CALLS_URL=http://127.0.0.1:7443 -E 'CALLS_TOKEN=${token}' ${client}"
         )
         machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
-
-    def last_call():
-        return [r for r in records() if r["kind"] == "call"][-1]
 
     with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
         machine.succeed("/run/current-system/specialisation/service/bin/switch-to-configuration test")
@@ -513,6 +585,62 @@ testers.runNixOSTest {
         assert 9 <= took <= 20, took
         ended = last_call()
         assert (ended["peer"], ended["why"]) == ("adapter:calls", "unattended"), ended
+
+    def heard(what):
+        return int(machine.succeed(f"journalctl -u helper -o cat | grep -c '^{what}$' || true"))
+
+    def wait_until_heard(what, count):
+        machine.wait_until_succeeds(f"[ $(journalctl -u helper -o cat | grep -c '^{what}$') -ge {count} ]", timeout=60)
+
+    def talking():
+        begun = heard("sound begins")
+        ring()
+        wait_until_heard("sound begins", begun + 1)
+        return begun + 1, heard("sound ends")
+
+    def goes_on(name, begun):
+        wait_until_heard("sound begins", begun + 1)
+        machine.wait_until_succeeds(f"grep -q \"'why': 'client'\" /run/{name}.txt", timeout=60)
+        wait_for_call_state(idle)
+        ended = last_call()
+        assert (ended["peer"], ended["why"]) == ("adapter:calls", "adapter"), ended
+
+    with subtest("the audio of a call waits while a person has a call that he dialed, and goes on after it"):
+        machine.wait_for_open_port(7443)
+        helper(100000)
+        client("beside-dialed")
+        begun, ended = talking()
+        dial()
+        wait_until_heard("sound ends", ended + 1)
+        machine.sleep(12)
+        assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+        assert heard("sound begins") == begun
+        hang_up_by_hand()
+        goes_on("beside-dialed", begun)
+        machine.succeed("systemctl stop beside-dialed")
+
+    with subtest("the audio of a call waits for the call of an app, and goes on when the companion took it off hold"):
+        client("beside-app")
+        begun, ended = talking()
+        take_in_app("ring")
+        wait_until_heard("sound ends", ended + 1)
+        machine.sleep(12)
+        assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
+        assert heard("sound begins") == begun
+        voip("end")
+        goes_on("beside-app", begun)
+
+    with subtest("a call on hold beside an app that hides its call ends after 10 s, and the call of the app goes on"):
+        begun, ended = talking()
+        taken = take_in_app("ring_hidden")
+        machine.wait_until_succeeds("grep -q \"'why': 'audio_link'\" /run/beside-app.txt", timeout=60)
+        took = now() - taken
+        print(f"the call ended {took:.1f} s after the app's call was taken")
+        assert 9 <= took <= 20, took
+        assert last_call()["why"] == "audio_link", last_call()
+        assert telecom_calls() == ["ACTIVE"], telecom_calls()
+        voip("end")
+        machine.succeed("systemctl stop beside-app")
 
     with subtest("an owner that starts anew ends the call that the last one answered"):
         machine.wait_for_open_port(7443)
