@@ -4066,10 +4066,12 @@ forwards and runs scrcpy through them. It follows scrcpy's tunnel guide
 ```sh
 ssh -o ExitOnForwardFailure=yes -N \
   -L 5038:/run/puppetroid/handoff/<device>.sock \
-  -L 27183:localhost:27183 <host>
+  -L <port>:localhost:<port> <host>
 ADB_SERVER_SOCKET=tcp:localhost:5038 \
-  scrcpy -s <serial> --force-adb-forward -m 1024 --max-fps 15 -b 2M --no-audio
+  scrcpy -s <serial> --force-adb-forward -p <port> -m 1024 --max-fps 15 -b 2M --no-audio
 ```
+
+`<port>` is the scrcpy port that `handoff.take` returned.
 
 These facts were measured on the test phone with plain adb, before the owner
 existed:
@@ -4400,7 +4402,7 @@ These parts are designed above, and no code of them exists:
 | Which apps' media the companion reads | It reads the files of every notification, and the owner drops those that no adapter reads. Sending the companion the packages of `notifications` would save those reads. It would also lose the files that arrive before the first link of a companion that just started. Add it when a phone runs an app that posts large files to no adapter |
 | One file in several notifications | An app that lists every unread message posts the same picture again with each new message, and each copy counts toward `media.maxTotalBytes` until its notification is acknowledged. Keeping one copy per URI needs a count of the notifications that name it. Add it if adapters lose files to the total |
 | A version floor against an adapter's supported versions | A newer app version satisfies a floor, but an adapter's parser may not read it yet. An adapter may need to declare the range it supports. Not decided |
-| What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to port 27183 while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later. The write turn model assumes that an operator writes only the device of its handoff |
+| What the relay lets through | The relay passes the whole adb server, so an operator in a handoff can reach every phone on the host, and any local user can connect to the handoff's scrcpy port while scrcpy runs. Accept both for now: operators are trusted, and the host serves no other users. Filtering adb requests by serial is possible later. The write turn model assumes that an operator writes only the device of its handoff |
 | The handoff timeout | Long enough for an SMS verification. Start with 30 minutes; no number has evidence behind it yet |
 | A browser view | An operator with only a phone cannot run scrcpy. A web viewer that the owner runs during a handoff would cover that. Add it if handoffs from a phone become common |
 | The default of `leaseTimeout` | 60 seconds, short enough that reconcile is not held off for long. The number has no evidence behind it yet |
