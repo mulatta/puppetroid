@@ -187,14 +187,17 @@ after that.
   the adapters' units, so a user such as an operator can still open one. The
   planned link turns the host's radio off while no adapter has a call. In a VM
   such a user then reached nothing. During a call he can open a channel to the
-  phone below the one that carries commands, and speak that protocol himself.
+  phone below the one that carries commands, and speak that protocol himself. He
+  also hears the signals of the Bluetooth services on the system bus, which name
+  the phone's address and say when a call has audio.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may
   bond first while a pairing window is open. The plan keeps the host not
   pairable and not discoverable outside a window that the owner opens for a
   limited time when the declared bond is missing. The owner confirms a pairing
-  only when both sides show the same passkey. Attacks that weaken the session key
+  only when both sides show the same passkey, and drops every other bond that is
+  made meanwhile. Attacks that weaken the session key
   of classic Bluetooth are published. Whether the phone and the chip's firmware
   are patched against them is unverified.
 - **Another hands-free device bonded to the phone.** It has the same

@@ -2365,7 +2365,10 @@ holder hears nothing, the link gets silence, and what the adapter sent waits wit
 its marks. The silence of the link does not count in that time. Once the call of
 the person is over, the held call goes on, and the link has 10 seconds again to
 bring audio. A link that drops still ends the held call, also during the call of
-the person, and so does the lack of an audio connection. The owner asks Android
+the person, and so does the lack of an audio connection. The first of the two is
+planned to change with U4 of [call-plan.md](call-plan.md): the owner then takes the
+link down itself for a person's call, so a `stop` ends no call while the audio is
+paused. See [During a held call](audio-link.md#during-a-held-call). The owner asks Android
 for nothing here. Android puts the first call on hold when a person picks up the
 second, and it is not tried whether it takes the first one back by itself.
 
