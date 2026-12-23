@@ -91,18 +91,31 @@ async def beat() -> None:
 async def turn_off(bus: Bus) -> None:
     async with asyncio.timeout(OFF):
         if await bus.has(BLUEZ):
-            await bus.quiet()
+            await bus.meet()
+            if bus.adapters():
+                await bus.quiet()
 
 
 async def carry(path: Path) -> None:
     bus = await Bus.system()
-    async with asyncio.timeout(START):
-        await bus.quiet()
-    async with asyncio.timeout(START):
-        owner = await Owner.connect(path)
-    notify("READY=1")
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(beat())
+        async with asyncio.timeout(START):
+            await bus.meet()
+        try:
+            async with asyncio.timeout(START):
+                await bus.arrive()
+        except TimeoutError:
+            log("the helper waits for a bluetooth controller")
+            notify("READY=1")
+            await bus.arrive()
+            # BlueALSA takes no controller that came after its own start.
+            raise Broken("a bluetooth controller came") from None
+        async with asyncio.timeout(START):
+            await bus.quiet()
+        async with asyncio.timeout(START):
+            owner = await Owner.connect(path)
+        notify("READY=1")
         async with asyncio.timeout(START):
             wanted = await owner.wanted()
             await bus.appear()

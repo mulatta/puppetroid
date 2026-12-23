@@ -752,6 +752,58 @@ let
             said = [e["state"] for e in owner("events") if e["what"] == "link" and e["t"] > since]
             print("states", said)
             assert "unbonded" not in said and link()["bonded"], (said, link())
+            call()
+            hang_up()
+            owner("want", "down")
+            reaches("down")
+
+    with subtest("without a controller the helper waits, and BlueZ ends well"):
+        owner("want", "down")
+        reaches("down")
+        def leave():
+            since = now()
+            host.succeed("systemctl stop phone btvirt")
+            until("a helper that waits", lambda: "waits for a bluetooth controller" in host.succeed("journalctl -u puppetroid-audio -o cat -n 3"))
+            host.wait_for_unit("puppetroid-bluealsa.service")
+            time.sleep(1)
+            return since
+        def returns():
+            host.succeed("systemctl start btvirt phone")
+            host.wait_for_file("/run/phone/ask.sock")
+            until("a helper", lambda: link()["state"] == "down")
+            call()
+            hang_up()
+            owner("want", "down")
+            reaches("down")
+        leave()
+        before = unit("MainPID", "puppetroid-audio")
+        time.sleep(10)
+        assert before == unit("MainPID", "puppetroid-audio")
+        returns()
+        since = leave()
+        host.succeed("systemctl stop bluetooth")
+        said = host.succeed(f"journalctl -b -o short-monotonic -u bluetooth -u puppetroid-audio | awk -F'[][]' '$2 > {since}'")
+        print(said)
+        assert "bluetooth.service: Failed" not in said, said
+        returns()
+
+    with subtest("the radio goes off with BlueZ when its controller is not the first one"):
+        owner("want", "down")
+        reaches("down")
+        host.succeed("systemctl stop puppetroid-audio phone btvirt")
+        host.succeed("systemd-run --unit first ${btvirt}/bin/btvirt -l1")
+        host.wait_until_succeeds("hciconfig hci0", timeout=10)
+        host.succeed("systemctl start btvirt")
+        host.wait_until_succeeds("busctl tree org.bluez --list | grep -x /org/bluez/hci1", timeout=10)
+        host.succeed("systemctl stop first")
+        host.succeed("busctl set-property org.bluez /org/bluez/hci1 org.bluez.Adapter1 Powered b true")
+        assert "UP RUNNING" in host.succeed("hciconfig hci1")
+        host.succeed("systemctl kill -s KILL bluetooth")
+        until("the radio is off", lambda: "DOWN" in host.succeed("hciconfig hci1"), 5)
+        host.succeed("systemctl stop btvirt")
+        host.succeed("systemctl start btvirt phone puppetroid-audio")
+        host.wait_for_file("/run/phone/ask.sock")
+        until("a helper", lambda: link()["state"] == "down")
 
     with subtest("the bond and the link outlive a restart of the host"):
         host.succeed("sync")

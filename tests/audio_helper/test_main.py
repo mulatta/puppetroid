@@ -3,12 +3,15 @@ import contextlib
 import os
 import socket
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from clock import Clock
-from fakebluez import FakeBluez
+from fakebluez import FIRST, FakeBluez, controller
 from fakeradio import HOST, PHONE, FakeRadio
 
 from puppetroid.audio_helper import main
+from puppetroid.audio_helper.bus import Bus
 from puppetroid.audio_helper.errors import Broken
 from puppetroid.audio_helper.link import Link, Side
 from puppetroid.tell import Want
@@ -60,6 +63,52 @@ class AnOwnerThatHangs(unittest.IsolatedAsyncioTestCase):
             end.close()
 
 
+class NoController(unittest.IsolatedAsyncioTestCase):
+    loop_factory = Clock
+
+    async def carry(self, bluez: FakeBluez) -> asyncio.Task[None]:
+        async def system() -> Bus:
+            return bluez.bus()
+
+        for patch in (
+            mock.patch.object(main.Bus, "system", system),
+            mock.patch.object(main, "notify", self.notified.append),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return asyncio.create_task(main.carry(Path("/nowhere/audio.sock")))
+
+    def setUp(self) -> None:
+        self.notified: list[str] = []
+
+    async def test_a_controller_that_comes_late_starts_the_helper_and_bluealsa_anew(
+        self,
+    ):
+        bluez = FakeBluez({})
+        carrying = await self.carry(bluez)
+        await asyncio.sleep(9)
+        self.assertNotIn("READY=1", self.notified)
+        await asyncio.sleep(120)
+        self.assertFalse(carrying.done())
+        self.assertIn("READY=1", self.notified)
+        bluez.says(FIRST, "InterfacesAdded", FIRST, controller())
+        with self.assertRaises(ExceptionGroup) as ended:
+            await asyncio.wait_for(carrying, 5)
+        self.assertIsInstance(main.causes(ended.exception)[0], Broken)
+
+    async def test_a_controller_that_comes_soon_is_taken_before_bluealsa_starts(self):
+        bluez = FakeBluez({})
+        carrying = await self.carry(bluez)
+        await asyncio.sleep(5)
+        bluez.says(FIRST, "InterfacesAdded", FIRST, controller())
+        await asyncio.sleep(1)
+        self.assertFalse(carrying.done())
+        self.assertNotIn("READY=1", self.notified)
+        self.assertIn(("Powered", False), bluez.did)
+        carrying.cancel()
+        await asyncio.wait({carrying})
+
+
 class TheEnd(unittest.IsolatedAsyncioTestCase):
     loop_factory = Clock
 
@@ -79,6 +128,7 @@ class TheEnd(unittest.IsolatedAsyncioTestCase):
         bluez = FakeBluez()
         bluez.there = False
         self.assertLess(await self.took(bluez), 0.1)
+        self.assertLess(await self.took(FakeBluez({})), 0.1)
         bluez = FakeBluez()
         bluez.hangs = True
         self.assertLess(await self.took(bluez), 5)

@@ -6,7 +6,7 @@ from clock import Clock
 from fakebluez import FIRST, SECOND, FakeBluez, controller, device
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
-from puppetroid.audio_helper.bus import Agent
+from puppetroid.audio_helper.bus import DBUS, Agent, Bus
 from puppetroid.audio_helper.errors import Broken
 from puppetroid.audio_helper.link import Link, Pcm, Side
 from puppetroid.tell import Pair, Want
@@ -18,28 +18,35 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
     def link(self) -> Link:
         return Link(FakeRadio(), lambda _: None, HOST, Want.DOWN)
 
+    async def met(self, bluez: FakeBluez) -> Bus:
+        bus = bluez.bus()
+        await bus.meet()
+        await bus.quiet()
+        return bus
+
     async def test_the_radio_goes_off_and_no_window_stays(self):
         bluez = FakeBluez({FIRST: controller(powered=True)})
-        await bluez.bus().quiet()
+        await self.met(bluez)
         self.assertEqual(bluez.did, [("Powered", False), ("Pairable", False)])
 
     async def test_a_change_that_is_under_way_is_waited_for(self):
         bluez = FakeBluez()
         bluez.busy = 3
-        await bluez.bus().quiet()
+        await self.met(bluez)
         self.assertEqual(bluez.did, [("Powered", False), ("Pairable", False)])
 
     async def test_a_bond_of_another_controller_is_nobodys(self):
         for adapter, found in ((FIRST, True), (SECOND, False)):
             with self.subTest(adapter=adapter):
-                bus = FakeBluez(
-                    {
-                        FIRST: controller(),
-                        SECOND: controller(),
-                        f"{adapter}/dev": device(adapter, PHONE.address),
-                    }
-                ).bus()
-                await bus.quiet()
+                bus = await self.met(
+                    FakeBluez(
+                        {
+                            FIRST: controller(),
+                            SECOND: controller(),
+                            f"{adapter}/dev": device(adapter, PHONE.address),
+                        }
+                    )
+                )
                 await bus.appear()
                 link = self.link()
                 await bus.serve(link)
@@ -47,8 +54,7 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(link.strangers, {})
 
     async def test_a_bond_that_appears_without_a_question_is_a_strangers(self):
-        bus = FakeBluez().bus()
-        await bus.quiet()
+        bus = await self.met(FakeBluez())
         await bus.appear()
         link = self.link()
         await bus.serve(link)
@@ -58,12 +64,33 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_controller_that_is_gone_is_told_from_a_bond_that_is_gone(self):
         bluez = FakeBluez()
-        bus = bluez.bus()
-        await bus.quiet()
+        bus = await self.met(bluez)
         await bus.present()
         bluez.objects = {}
         with self.assertRaisesRegex(Broken, "controller went away"):
             await bus.present()
+
+    async def test_a_host_without_a_controller_is_waited_for(self):
+        bluez = FakeBluez({})
+        bus = bluez.bus()
+        await bus.meet()
+        waiting = asyncio.create_task(bus.arrive())
+        await asyncio.sleep(120)
+        self.assertFalse(waiting.done())
+        bluez.says(FIRST, "InterfacesAdded", FIRST, controller())
+        await asyncio.wait_for(waiting, 1)
+        await bus.quiet()
+        self.assertEqual(bluez.did, [("Powered", False), ("Pairable", False)])
+
+    async def test_a_bluez_that_goes_away_ends_the_wait_for_a_controller(self):
+        bluez = FakeBluez({})
+        bus = bluez.bus()
+        await bus.meet()
+        waiting = asyncio.create_task(bus.arrive())
+        await asyncio.sleep(5)
+        bluez.says("/", "NameOwnerChanged", "org.bluez", ":1.1", "", sender=DBUS)
+        with self.assertRaisesRegex(Broken, "BlueZ went away"):
+            await asyncio.wait_for(waiting, 1)
 
     async def test_a_cancel_of_bluez_ends_the_question(self):
         link = self.link()

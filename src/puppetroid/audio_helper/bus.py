@@ -96,12 +96,18 @@ class Bus:
             await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
         )
 
-    async def quiet(self) -> None:
+    async def meet(self) -> None:
         await self._find(BLUEZ)
-        adapters = sorted(path for path, kind in self.objects if kind == ADAPTER)
-        if not adapters:
-            raise Broken("this host has no bluetooth controller")
-        self.adapter = adapters[0]
+
+    def adapters(self) -> list[str]:
+        return sorted(path for path, kind in self.objects if kind == ADAPTER)
+
+    async def arrive(self) -> None:
+        while not self.adapters():
+            await self._listen(APPEAR)
+
+    async def quiet(self) -> None:
+        self.adapter = self.adapters()[0]
         for name in ("Powered", "Pairable"):
             await self._clear(name)
 
@@ -159,9 +165,12 @@ class Bus:
                     await self._call(
                         service, path, PROPERTIES, "GetAll", "s", interface
                     )
-            done, _ = await asyncio.wait({self.broken}, timeout=PING)
-            if done:
-                self.broken.result()
+            await self._listen(PING)
+
+    async def _listen(self, seconds: float) -> None:
+        done, _ = await asyncio.wait({self.broken}, timeout=seconds)
+        if done:
+            self.broken.result()
 
     async def power(self, on: bool) -> None:
         # BlueZ refuses a change of the power while an earlier one is under way.

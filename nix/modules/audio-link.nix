@@ -20,6 +20,8 @@ let
     UMask = "0077";
   };
 
+  bluez = lib.getExe' config.hardware.bluetooth.package;
+
   allow =
     service: interfaces:
     lib.concatMapStrings (interface: ''
@@ -68,6 +70,12 @@ let
         ]}
       </policy>
     </busconfig>
+  '';
+
+  turnOff = pkgs.writeShellScript "turn-the-controllers-off" ''
+    for controller in $(${bluez "hciconfig"} | ${lib.getExe pkgs.gnused} -n 's/^\(hci[0-9]*\):.*/\1/p'); do
+      ${bluez "hciconfig"} "$controller" down
+    done
   '';
 
   others = [
@@ -133,7 +141,7 @@ in
     systemd.services = {
       bluetooth.serviceConfig = {
         # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
-        ExecStopPost = "${lib.getExe' config.hardware.bluetooth.package "hciconfig"} hci0 down";
+        ExecStopPost = turnOff;
         Restart = "on-failure";
         TimeoutStopSec = 5;
         WatchdogSec = 10;

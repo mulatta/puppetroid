@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from typing import Any, cast
 
 from dbus_fast import Message, MessageType, Variant
@@ -6,6 +7,7 @@ from dbus_fast.aio import MessageBus
 
 from puppetroid.audio_helper.bus import ADAPTER, BLUEZ, DEVICE, Bus
 
+NAME = ":1.1"
 FIRST, SECOND = "/org/bluez/hci0", "/org/bluez/hci1"
 
 
@@ -32,18 +34,37 @@ def device(adapter: str, address: str) -> dict[str, dict[str, Variant]]:
 
 class FakeBluez:
     def __init__(self, objects: dict[str, Any] | None = None) -> None:
-        self.objects = objects or {FIRST: controller()}
+        self.objects = {FIRST: controller()} if objects is None else objects
         self.there = True
         self.hangs = False
         self.busy = 0
         self.did: list[tuple[str, object]] = []
         self.opening: asyncio.Future[Message] | None = None
+        self.receive: Callable[[Message], None] | None = None
 
     def bus(self) -> Bus:
         return Bus(cast(MessageBus, self))
 
-    def add_message_handler(self, _: object) -> None:
-        pass
+    def add_message_handler(self, receive: Callable[[Message], None]) -> None:
+        self.receive = receive
+
+    def says(self, path: str, member: str, *body: object, sender: str = NAME) -> None:
+        assert self.receive is not None
+        self.receive(
+            Message(
+                message_type=MessageType.SIGNAL,
+                sender=sender,
+                path=path,
+                interface="org.freedesktop.DBus.Properties",
+                member=member,
+                signature="s",
+                body=list(body),
+            )
+        )
+
+    def turned(self, on: bool, sender: str = NAME) -> None:
+        power = {"Powered": Variant("b", on)}
+        self.says(FIRST, "PropertiesChanged", ADAPTER, power, [], sender=sender)
 
     def export(self, *_: object) -> None:
         pass
@@ -53,7 +74,7 @@ class FakeBluez:
             case "NameHasOwner":
                 return self.reply("b", message.body[0] != BLUEZ or self.there)
             case "GetNameOwner":
-                return self.reply("s", ":1.1")
+                return self.reply("s", NAME)
             case "GetManagedObjects" if message.destination == BLUEZ:
                 return self.reply("a{oa{sa{sv}}}", self.objects)
             case "GetManagedObjects":
@@ -69,7 +90,10 @@ class FakeBluez:
             case "Get" if message.path not in self.objects:
                 return self.refusal("org.freedesktop.DBus.Error.UnknownObject")
             case "Set":
-                self.did.append((message.body[1], message.body[2].value))
+                name, value = message.body[1], message.body[2].value
+                self.did.append((name, value))
+                if name == "Powered":
+                    self.turned(value)
         return Message(message_type=MessageType.METHOD_RETURN, reply_serial=1)
 
     @staticmethod
