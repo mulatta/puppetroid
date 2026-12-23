@@ -32,6 +32,9 @@ DOWN = LinkState.DOWN
 class Helper(unittest.IsolatedAsyncioTestCase):
     loop_factory = Clock
 
+    def setUp(self) -> None:
+        self.repeats = True
+
     async def start(
         self,
         bonded: Phone | None = PHONE,
@@ -50,13 +53,23 @@ class Helper(unittest.IsolatedAsyncioTestCase):
         for phone in on_disk:
             self.link.found(phone)
         self.running = asyncio.create_task(self.link.run())
-        self.expelling = asyncio.create_task(self.link.expel())
+        self.others = [
+            asyncio.create_task(self.link.expel()),
+            asyncio.create_task(self.repeat(self.link)),
+        ]
         self.addAsyncCleanup(self.stop)
         await self.wait()
         return self.radio
 
+    async def repeat(self, link: Link) -> None:
+        while True:
+            await asyncio.sleep(3)
+            if self.repeats and link.wanted is Want.UP:
+                link.told(Want.UP)
+
     async def stop(self) -> None:
-        self.expelling.cancel()
+        for other in self.others:
+            other.cancel()
         self.running.cancel()
         with contextlib.suppress(asyncio.CancelledError, Broken):
             await self.running
@@ -223,6 +236,41 @@ class Wanted(Helper):
             self.said()[-2:],
             [Ends(HOST, None), Moved(LinkState.UNBONDED, "the bond is gone")],
         )
+
+
+class Wish(Helper):
+    async def test_a_wish_that_the_owner_does_not_repeat_ends_after_10_seconds(self):
+        radio = await self.start(wanted=Want.UP)
+        radio.pcms(running=True)
+        await self.wait(60)
+        self.assertEqual(self.frames(), [Start(16000)])
+        self.repeats = False
+        self.link.told(Want.UP)
+        await self.wait(9.9)
+        self.assertTrue(radio.on)
+        await self.wait(0.2)
+        self.assertFalse(radio.on)
+        self.assertEqual(self.frames(), [Start(16000), Stop()])
+        self.assertEqual(
+            self.last(), Moved(DOWN, "the owner did not repeat its wish for the link")
+        )
+        await self.want(Want.UP)
+        self.assertEqual(self.last(), Moved(IDLE))
+
+    async def test_the_first_wish_ends_too(self):
+        self.repeats = False
+        radio = await self.start(wanted=Want.UP)
+        await self.wait(10)
+        self.assertFalse(radio.on)
+
+    async def test_a_wish_that_was_taken_back_does_not_end_a_later_one(self):
+        self.repeats = False
+        radio = await self.start(wanted=Want.UP)
+        await self.wait(5)
+        await self.want(Want.DOWN)
+        await self.want(Want.UP)
+        await self.wait(9)
+        self.assertTrue(radio.on)
 
 
 class PairingWindow(Helper):

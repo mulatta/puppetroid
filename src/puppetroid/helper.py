@@ -27,6 +27,8 @@ from .tell import (
 if TYPE_CHECKING:
     from .owner import Owner
 
+REPEAT = 3
+
 
 def resolve_helpers(
     audio_links: Mapping[str, str], peers: Peers, uid_of: Lookup = uid_of
@@ -63,6 +65,7 @@ class AudioLink:
         self.name = name
         self.wanted = Want.DOWN
         self.helper: Helper | None = None
+        self.again: asyncio.TimerHandle | None = None
 
     def plug(self, end: End) -> None:
         self.helper = Helper(end, Moved(LinkState.STARTING))
@@ -70,11 +73,19 @@ class AudioLink:
 
     def unplug(self) -> None:
         self.helper = None
+        self.want(self.wanted)
 
     def want(self, wanted: Want) -> None:
         self.wanted = wanted
-        if self.helper is not None:
-            self.helper.end.send(tell(wanted))
+        if self.again is not None:
+            self.again.cancel()
+            self.again = None
+        if self.helper is None:
+            return
+        self.helper.end.send(tell(wanted))
+        if wanted is Want.UP:
+            loop = asyncio.get_running_loop()
+            self.again = loop.call_later(REPEAT, self.want, wanted)
 
     def ask(self, message: Pair | Confirm | Refuse) -> bool:
         if self.helper is None:

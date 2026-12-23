@@ -22,6 +22,7 @@ from ..tell import (
 from .errors import Broken, Refused
 from .samples import Pipe, Pump
 
+WISH = 10
 RETRY = 1
 LOOK = 0.02
 FINISH = 30
@@ -143,7 +144,6 @@ class Link:
     ):
         self.radio = radio
         self.send = send
-        self.wanted = wanted
         self.host = host
         self.on = False
         self.bonds: dict[str, Phone] = {}
@@ -157,7 +157,8 @@ class Link:
         self.pump: Pump | None = None
         self.why: str | None = None
         self.moved = asyncio.Event()
-        self.moved.set()
+        self.expiry: asyncio.TimerHandle | None = None
+        self._want(wanted)
 
     def found(self, phone: Phone) -> None:
         self.bonds[phone.path] = phone
@@ -195,8 +196,7 @@ class Link:
     def told(self, message: ToHelper) -> None:
         match message:
             case Want():
-                self.wanted = message
-                self._move()
+                self._want(message)
             case Pair(seconds):
                 self.strangers |= self.bonds
                 self.bonds = {}
@@ -239,6 +239,20 @@ class Link:
     def admits(self, device: str) -> bool:
         phone = self._phone()
         return phone is not None and device == phone.path and self.wanted is Want.UP
+
+    def _want(self, wanted: Want) -> None:
+        self.wanted = wanted
+        if self.expiry is not None:
+            self.expiry.cancel()
+            self.expiry = None
+        if wanted is Want.UP:
+            loop = asyncio.get_running_loop()
+            self.expiry = loop.call_later(WISH, self._expire)
+        self._move()
+
+    def _expire(self) -> None:
+        self.wanted = Want.DOWN
+        self._move("the owner did not repeat its wish for the link")
 
     def _pending(self, passkey: str) -> Question | None:
         question = self.window.question if self.window else None

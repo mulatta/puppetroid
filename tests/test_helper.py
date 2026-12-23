@@ -2,6 +2,7 @@ import asyncio
 import json
 import unittest
 from typing import Any
+from unittest import mock
 
 from fakecompanion import WAIT, Phone
 from test_call_audio import CHUNK, LINKED, RATE, Linked, tone
@@ -219,6 +220,25 @@ class Socket(Linked):
         connected.writer.close()
         await self.logged("audio helper left")
         self.assertEqual(await (await self.helper()).told(), Want.UP)
+
+    async def test_the_owner_repeats_its_wish_for_the_link_and_no_other(self):
+        self.assertEqual(helper.REPEAT, 3)
+        with mock.patch.object(helper, "REPEAT", 0.01):
+            connected = await self.helper()
+            self.assertEqual(await connected.told(), Want.DOWN)
+            link = self.owner.audio_links["phone"]
+            link.want(Want.UP)
+            for _ in range(5):
+                self.assertEqual(await connected.told(), Want.UP)
+            link.want(Want.DOWN)
+            while await connected.told() is Want.UP:
+                pass
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(connected.told(), 0.1)
+            link.want(Want.UP)
+            connected.writer.close()
+            await self.logged("audio helper left")
+            self.assertIsNone(link.again)
 
     async def test_the_owner_knows_what_the_helper_says_and_answers_it(self):
         connected = await self.helper()
