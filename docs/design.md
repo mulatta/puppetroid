@@ -2355,7 +2355,9 @@ behind it and the bond.
 The owner and the helper have one more frame, which no adapter sends or gets:
 `tell`, byte 6, with a JSON object of at most 1024 bytes. The helper tells the
 state of the link with it, the two addresses, and the passkey of a pairing. The
-owner tells which link it wants, and answers a passkey.
+owner tells which link it wants, and answers a passkey. It repeats the wish for a
+link every 3 seconds, and the helper takes the link down after 10 seconds without
+one, so an owner that hangs leaves no radio on.
 [`tell.py`](../src/puppetroid/tell.py) holds each object. The owner wants the link
 down until a later change gives it a reason, so today no call has audio yet.
 
@@ -4232,8 +4234,8 @@ place that says where commands go.
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
 | `/run/puppetroid/audio.sock` | Owned by `puppetroid:puppetroid` with mode 0600. With `audioLink.enable`, an `ExecStartPost=` step of the unit adds an ACL entry that gives the helper's user read and write. See [The audio of a call](#the-audio-of-a-call) |
-| `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
-| `bluetooth.service` | With `audioLink.enable`, on and not powered at boot, with every plugin excluded, `Restart=on-failure` and a watchdog. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The build fails when another package of the host names either in a bus policy |
+| `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. The helper turns the controller off when it starts, and an `ExecStopPost=` step does when it ends in any way. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
+| `bluetooth.service` | With `audioLink.enable`, on and not powered at boot, with every plugin excluded, `Restart=on-failure` and a watchdog. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The same users hear the signals, and nobody else does: root and BlueALSA those of BlueZ, the helper those of both. The build fails when another package of the host names either in a bus policy |
 | `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter or of the call service, and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
