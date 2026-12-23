@@ -47,6 +47,7 @@ class App:
             dropped=0,
         )
         self.say(type="keys", keys=[], last=True)
+        self.say(type="calls", calls=[])
         self.serving = asyncio.create_task(self.serve(reader))
         return ours
 
@@ -55,7 +56,15 @@ class App:
         self.writer.write(json.dumps(message).encode() + b"\n")
 
     def tell(self, state: str, **more: Any) -> None:
-        self.say(type="call", call=f"c{self.calls}", state=state, number=NUMBER, **more)
+        self.say(
+            type="call",
+            call=f"c{self.calls}",
+            state=state,
+            number=NUMBER,
+            dialed=False,
+            app=False,
+            **more,
+        )
 
     def ring(self, codec: str) -> None:
         self.codec = codec
