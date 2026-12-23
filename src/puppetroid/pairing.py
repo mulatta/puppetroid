@@ -40,6 +40,27 @@ class CancelOnly:
 type View = NewDevice | Devices | Dialog | CancelOnly
 
 
+@dataclass(frozen=True, slots=True)
+class _Labels:
+    connected: str
+    new: str
+    available: str
+    question: str
+
+
+_LABELS = (
+    _Labels(
+        "Connected devices", "Pair new device", "Available devices", "Pair with {}?"
+    ),
+    _Labels(
+        "연결된 기기",
+        "새 기기와 페어링",
+        "사용할 수 있는 기기",
+        "{}과(와) 페어링하시겠습니까?",
+    ),
+)
+
+
 def _target(node: Node) -> Point | None:
     left, top, right, bottom = node.bounds
     if not node.enabled or not (0 <= left < right and 0 <= top < bottom):
@@ -65,7 +86,7 @@ def _dialog(screen: Sequence[Node], name: str) -> Dialog | CancelOnly | None:
     cancel = one("android:id/button2")
     if (
         title is None
-        or title.text != f"Pair with {name}?"
+        or title.text not in (labels.question.format(name) for labels in _LABELS)
         or key is None
         or not PASSKEY.fullmatch(key.text)
         or contacts is None
@@ -98,15 +119,18 @@ def view(screen: Sequence[Node], name: str) -> View | None:
     ):
         return None
     page = bars[0].text or bars[0].desc
+    for labels in _LABELS:
+        if page in (labels.connected, labels.new):
+            break
+    else:
+        return None
     rows = [n for n in screen if n.res_id == "android:id/title"]
-    if page == "Connected devices":
-        links = [n for n in rows if n.text == "Pair new device"]
+    if page == labels.connected:
+        links = [n for n in rows if n.text == labels.new]
         if len(links) != 1 or (target := _target(links[0])) is None:
             return None
         return NewDevice(target)
-    if page != "Pair new device":
-        return None
-    headings = [i for i, row in enumerate(rows) if row.text == "Available devices"]
+    headings = [i for i, row in enumerate(rows) if row.text == labels.available]
     if len(headings) != 1:
         return None
     hosts = [i for i, row in enumerate(rows) if row.text == name]
