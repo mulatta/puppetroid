@@ -225,8 +225,8 @@ async def _serve(
             audio_link.plug(wire)
             told = partial(_told, audio_link, partial(line.received, link))
             lost = await socket.carried(reader, wire, told)
-            audio_link.unplug()
             line.unplug(link)
+            audio_link.unplug()
             log(f"{name}: audio helper left: {lost or 'it closed the connection'}")
         break
     writer.close()

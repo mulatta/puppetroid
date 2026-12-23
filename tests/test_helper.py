@@ -11,6 +11,7 @@ from test_bond import ADDRESS, DUMP, ENDS, HOST, OTHER, PHONE, Radio, devices
 from test_call_audio import CHUNK, LINKED, RATE, Linked, tone
 from test_calls import companion
 
+from puppetroid import audio as audio_module
 from puppetroid import companion as companion_module
 from puppetroid import helper
 from puppetroid.adapter import Connection, calls, frames
@@ -183,6 +184,24 @@ class Socket(Linked):
         again = await self.helper()
         again.send(Start(RATE))
         await again.exchange(tone(CHUNK))
+
+    async def test_an_intentional_stop_after_bond_loss_does_not_end_the_call(self):
+        with mock.patch.object(audio_module, "WAIT", 0.15):
+            agent, phone, connected = await self.carrying()
+            audio = await self.opened(agent)
+            connected.tell(Ends(HOST, None))
+            self.assertEqual(await connected.told(), Want.DOWN)
+            self.assertEqual(await connected.exchange(tone(CHUNK)), bytes(CHUNK))
+            connected.send(Stop())
+            await self.quiet(phone)
+            await self.quiet(phone)
+            connected.tell(ENDS)
+            self.assertEqual(await connected.told(), Want.UP)
+            connected.send(Start(RATE))
+            await connected.exchange(tone(CHUNK, 8))
+            self.assertEqual(
+                await self.frames(audio, 2), [Start(RATE), Audio(tone(CHUNK, 8))]
+            )
 
     async def test_a_helper_that_breaks_the_protocol_loses_the_link(self):
         for broken in (

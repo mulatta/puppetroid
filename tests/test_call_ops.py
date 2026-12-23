@@ -83,8 +83,10 @@ class OwnerSocket(unittest.IsolatedAsyncioTestCase):
         server = await listen(owner, self.socket)
         self.addAsyncCleanup(server.wait_closed)
         self.addCleanup(server.close)
-        self.addCleanup(owner.on_devices, {})
         owner.on_devices({SERIAL: "device"})
+
+    async def asyncTearDown(self) -> None:
+        self.owner.on_devices({})
 
     def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
         return Outcome([])

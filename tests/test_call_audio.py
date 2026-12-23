@@ -46,11 +46,15 @@ class Linked(OwnerSocket):
 
     async def up(self) -> Phone:
         phone = await super().up()
+        if self.fake_helper and len(self.companion.starts) == 1:
+            phone.calls()
+        await self.plug_helper()
+        return phone
+
+    async def plug_helper(self) -> None:
         link = self.owner.audio_links.get("phone")
         if self.fake_helper and link is not None and link.helper is None:
             await self.owner.settle()
-            if len(self.companion.starts) == 1:
-                phone.calls()
 
             def sent(frame: frames.Frame) -> None:
                 if frame == tell(Want.UP):
@@ -63,7 +67,6 @@ class Linked(OwnerSocket):
             link.plug(end)
             link.bonds = Bonds(ADDRESS, frozenset({HOST}), frozenset())
             link.told(tell(ENDS))
-        return phone
 
     def link(self) -> FakeLink:
         line = self.owner.companions["phone"].line
@@ -71,6 +74,7 @@ class Linked(OwnerSocket):
         return FakeLink(line)
 
     async def sounding(self) -> FakeLink:
+        await self.plug_helper()
         link = self.link()
         link.start(RATE)
         self.assertEqual(await link.exchange(b"\x07\x07"), bytes(2))

@@ -598,7 +598,7 @@ class Companion:
                 if message.get("state") != "ended":
                     state = _call_state(message)
                     self._seen(id, self.calls.setdefault(id, described), *state)
-                    self._share_line()
+                    self.refresh_link()
                     return
                 cause, ms = message.get("cause"), message.get("ms")
                 if cause not in WHYS or not isinstance(ms, int | None):
@@ -608,7 +608,7 @@ class Companion:
                 if cause == "host" and call.ending is not None:
                     why = call.ending.by
                 self._ended(id, call, why, ms)
-                self._share_line()
+                self.refresh_link()
             case "calls":
                 listed = [
                     (*_described(call), _call_state(call), _flag(call, "answered"))
@@ -630,7 +630,7 @@ class Companion:
                 if self.unlisted is not None:
                     self.unlisted.cancel()
                     self.unlisted = None
-                self._share_line()
+                self.refresh_link()
             case other:
                 raise LinkError(f"unknown message type {other!r}")
 
@@ -667,11 +667,6 @@ class Companion:
     @staticmethod
     def _peer(call: Call) -> str | None:
         return None if call.holder is None else label(AdapterUser(call.holder))
-
-    def _share_line(self) -> None:
-        if self.line is not None:
-            self.line.take(self._turn())
-        self.refresh_link()
 
     async def test_link(self) -> bool:
         if (
@@ -742,16 +737,17 @@ class Companion:
         else:
             link.want(Want.DOWN, "call over")
 
-    def _turn(self) -> Turn:
+        if self.line is not None:
+            self.line.take(self._turn(link.wanted))
+
+    def _turn(self, wanted: Want) -> Turn:
         calls = self.calls.values()
         if self.unlisted is not None:
             return Turn.WAITS
         holds = [call.explained for call in calls if call.ours and call.state == "held"]
         if holds:
             return Turn.WAITS if all(holds) else Turn.LEFT_ON_HOLD
-        if any(call.taken and not call.ours for call in calls):
-            return Turn.WAITS
-        return Turn.CARRIES
+        return Turn.CARRIES if wanted is Want.UP else Turn.WAITS
 
     def disconnected(self) -> None:
         self.listed = None
@@ -763,7 +759,7 @@ class Companion:
         if self.unlisted is None:
             loop = asyncio.get_running_loop()
             self.unlisted = loop.call_later(CALL_GRACE, self._close_audio)
-            self._share_line()
+            self.refresh_link()
 
     def _close_audio(self) -> None:
         if self.line is None:
@@ -829,7 +825,7 @@ class Companion:
             self.pending = None
         self.audio_link = link
         self.line = Line() if link is not None else None
-        self._share_line()
+        self.refresh_link()
         for id, call in self.calls.items():
             call.audio.release()
             self._begin_audio(id, call)
@@ -838,6 +834,8 @@ class Companion:
             self._close_audio()
 
     def audio_call(self) -> str | None:
+        if self.line is None or self.line.turn is not Turn.CARRIES:
+            return None
         for id, call in self.calls.items():
             if call.answered and call.state == "active":
                 return id
@@ -1042,7 +1040,7 @@ class Companion:
         elif outcome == EXECUTED or self.link is link:
             call.answered = True
             self._begin_audio(id, call)
-        self._share_line()
+        self.refresh_link()
         return outcome
 
     async def end_for_adapter(self, id: str, held: bool = False) -> Outcome:
