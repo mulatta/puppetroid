@@ -7,6 +7,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   chmod -R u+w spec
   cd spec
   export HOME=$TMPDIR
+  port=$((10000 + RANDOM % 20000))
+  quint() {
+    if [ "$1" = verify ]; then
+      set -- "$@" --server-endpoint "localhost:$port"
+    fi
+    command quint "$@"
+  }
   for m in no_wait no_persist no_confirm no_popup_stop no_unplug_count late_version chosen as_today; do
     quint test write_turn_test.qnt --main $m
   done
