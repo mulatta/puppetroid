@@ -223,16 +223,28 @@ class PairOwner(Linked):
         self.assertEqual(self.taps(), [])
         self.assertEqual(self.server.log[-2:], ["home", "stop"])
 
-    async def test_only_a_dropped_old_bond_allows_one_more_tap(self):
+    async def drop_old_bond_on_first_tap(self):
         await self.listed_calls()
         self.radio.answers[DUMP] = devices(HOST)
         self.passkey = ""
+        original = self.server.call
+
+        def click(method, args, timeout):
+            if method == "click" and not self.taps():
+                self.radio.answers[DUMP] = devices()
+            return original(method, args, timeout)
+
+        self.enterContext(mock.patch.object(self.server, "call", click))
+
+    async def test_only_a_dropped_old_bond_allows_one_more_tap(self):
+        await self.drop_old_bond_on_first_tap()
         loop = asyncio.get_running_loop()
 
         def pages():
             yield PAGE
-            self.radio.answers[DUMP] = devices()
-            yield [SEARCH, AVAILABLE, replace(ROW, enabled=False)]
+            if self.radio.reads.count(SETTINGS) == 1:
+                yield [replace(PAIR, text="OK")]
+            yield [CONNECTED, NEW]
             yield [SEARCH, AVAILABLE, replace(ROW, enabled=False)]
             yield PAGE
             loop.call_soon_threadsafe(self.linked.told, tell(Asked("001234")))
@@ -241,8 +253,40 @@ class PairOwner(Linked):
 
         self.screens.side_effect = pages()
         self.assertEqual(await self.reconcile(), [])
-        self.assertEqual(self.taps(), [[50, 90], [50, 90], [80, 90]])
+        self.assertEqual(self.taps(), [[50, 90], [50, 40], [50, 90], [80, 90]])
+        self.assertEqual(self.radio.reads.count(SETTINGS), 2)
         self.assertEqual(self.messages.count(Pair(120)), 1)
+
+    async def test_a_question_during_the_new_scan_prevents_a_second_host_tap(self):
+        await self.drop_old_bond_on_first_tap()
+        loop = asyncio.get_running_loop()
+
+        def pages():
+            yield PAGE
+            yield [SEARCH, AVAILABLE]
+            loop.call_soon_threadsafe(self.linked.told, tell(Asked("001234")))
+            yield PAGE
+            yield DIALOG
+            yield DIALOG
+
+        self.screens.side_effect = pages()
+        self.assertEqual(await self.reconcile(), [])
+        self.assertEqual(self.taps(), [[50, 90], [80, 90]])
+
+    async def test_a_restored_bond_during_the_new_scan_stops_selection(self):
+        await self.drop_old_bond_on_first_tap()
+
+        def pages():
+            yield PAGE
+            yield [SEARCH, AVAILABLE]
+            self.radio.answers[DUMP] = devices(HOST)
+            yield PAGE
+            yield []
+
+        self.screens.side_effect = pages()
+        await self.reconcile()
+        self.assertEqual(self.taps(), [[50, 90]])
+        self.assertIn(CancelPairing(), self.messages)
 
     def during_second_read(self, change: Callable[[], object]):
         loop = asyncio.get_running_loop()
