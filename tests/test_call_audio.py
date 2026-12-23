@@ -625,6 +625,41 @@ class Unseen(Linked):
         phone.call("c7", "ended", NUMBER, cause="host", ms=900)
         self.assertEqual(await self.event(agent), calls.Ended("c7", "link"))
 
+    async def test_breaks_without_a_list_count_from_the_first(self):
+        _, phone, _, audio = await self.talking()
+        closing = asyncio.create_task(self.gone(audio))
+        while not closing.done():
+            phone.close()
+            await asyncio.sleep(0.05)
+            phone = await self.up()
+        await closing
+
+    async def test_a_link_that_stays_away_keeps_the_first_cause_of_the_end(self):
+        agent, phone, link, audio = await self.talking()
+        await self.cut(phone)
+        link.drop()
+        await self.gone(audio)
+        await asyncio.sleep(0.5)
+        phone = await self.up()
+        self.listed(phone, "active", answered=True)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "audio_link"))
+
+    async def test_a_link_that_stays_away_leaves_the_call_a_person_answered(self):
+        for said in ({"answered": False}, {}):
+            with self.subTest(said=said):
+                phone = await self.up()
+                phone.call("c7", "ringing", NUMBER)
+                phone.call("c7", "active", NUMBER)
+                await self.quiet(phone)
+                await self.cut(phone)
+                await asyncio.sleep(0.5)
+                phone = await self.up()
+                self.listed(phone, "active", **said)
+                await self.quiet(phone)
+                phone.close()
+
     async def lost_answer(self) -> tuple[Connection, Phone]:
         phone = await self.up()
         await self.sounding()
