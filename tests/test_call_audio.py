@@ -1,6 +1,7 @@
 import asyncio
 import json
 import unittest
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -15,7 +16,7 @@ from puppetroid import companion
 from puppetroid.adapter import Connection, Refused, calls, connect, frames
 from puppetroid.adapter.calls import CallAudio, Failed
 from puppetroid.adapter.frames import Audio, Mark, Start
-from puppetroid.bond import Bonds
+from puppetroid.bond import Bonds, Policy
 from puppetroid.tell import LinkState, Moved, Want, tell
 
 RATE = 8000
@@ -65,7 +66,9 @@ class Linked(OwnerSocket):
             end = mock.Mock()
             end.send.side_effect = sent
             link.plug(end)
-            link.bonds = Bonds(ADDRESS, frozenset({HOST}), frozenset())
+            link.bonds = Bonds(
+                ADDRESS, frozenset({HOST}), MappingProxyType({HOST: Policy.FORBIDDEN})
+            )
             link.told(tell(ENDS))
 
     def link(self) -> FakeLink:

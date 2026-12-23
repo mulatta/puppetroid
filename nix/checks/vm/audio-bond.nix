@@ -138,9 +138,15 @@ testers.runNixOSTest {
     status = "/var/lib/puppetroid/phone/status.json"
     ledger = "/var/lib/puppetroid/audit/metadata-*.jsonl"
 
-    def phone_bonds():
-        rows = machine.succeed(f"{adb} shell dumpsys bluetooth_manager | sed -n '/Bonded devices:/,/^$/p'")
-        return [row.split()[0] for row in rows.strip().splitlines()[1:]]
+    def check_phone_bond():
+        rows = machine.succeed(
+            f"{adb} shell dumpsys bluetooth_manager | sed -n '/Bonded devices:/,/^$/p; /^Metadata:/,/^$/p'"
+        )
+        devices, metadata = rows.split("Metadata:")
+        assert [row.split()[0] for row in devices.strip().splitlines()[1:]] == [host], devices
+        masked = "XX:XX:XX:XX" + host[-6:]
+        policy, = [row for row in metadata.splitlines() if row.strip().startswith(masked + " ")]
+        assert "|PBAP=-1|" in policy and "|MAP=-1|" in policy, policy
 
     def bonded(count):
         expected = ["started", "bonded", ["up", "test"], ["ready", "idle"], ["down", "call over"]] * count
@@ -153,7 +159,7 @@ testers.runNixOSTest {
         )
         assert json.loads(history) == expected, history
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=60)
-        assert (devices := phone_bonds()) == [host], devices
+        check_phone_bond()
         peers = machine.succeed("bluetoothctl devices Bonded")
         assert [row.split()[1] for row in peers.splitlines()] == [phone], peers
         controller = machine.succeed("bluetoothctl show")
@@ -178,7 +184,7 @@ testers.runNixOSTest {
     with subtest("the owner pairs again when only the host loses its bond"):
         machine.succeed("bluetoothctl power on")
         machine.succeed(f"bluetoothctl remove {phone}")
-        assert (devices := phone_bonds()) == [host], devices
+        check_phone_bond()
         bonded(2)
 
     telecom = f"{adb} shell dumpsys telecom"

@@ -1,16 +1,24 @@
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from enum import Enum, auto
+from types import MappingProxyType
 
 from .model import Finding, Reason
 from .tell import ADDRESS, Ends
+
+
+class Policy(Enum):
+    ALLOWED = auto()
+    FORBIDDEN = auto()
+    UNSET = auto()
 
 
 @dataclass(frozen=True, repr=False)
 class Bonds:
     address: str
     devices: frozenset[str]
-    access: frozenset[str]
+    policies: Mapping[str, Policy | None]
 
     def matches(self, ends: Ends) -> bool:
         return ends.phone == self.address and ends.host in self.devices
@@ -42,17 +50,46 @@ def parse_bonds(address: str, text: str) -> Bonds:
     following = next((row for row in lines if row), "")
     if following and not re.fullmatch(r"[^:]+:", following):
         raise ValueError("unclear end of bond list")
-    access: set[str] = set()
+    return Bonds(address, frozenset(devices), _policies(text, devices))
+
+
+def _policy(row: str) -> Policy | None:
+    rest = row.partition("{profile connection policy(")[2]
+    values, closed, _ = rest.partition(")")
+    policies = sorted(
+        value for value in values.split("|") if value.startswith(("PBAP=", "MAP="))
+    )
+    if "PBAP=100" in policies or "MAP=100" in policies:
+        return Policy.ALLOWED
+    if not closed or len(policies) != 2:
+        return None
+    messages, contacts = policies
+    if messages == "MAP=0" and contacts == "PBAP=0":
+        return Policy.FORBIDDEN
+    if messages in ("MAP=0", "MAP=-1") and contacts in ("PBAP=0", "PBAP=-1"):
+        return Policy.UNSET
+    return None
+
+
+def _policies(text: str, devices: set[str]) -> Mapping[str, Policy | None]:
+    addresses: dict[str, list[str]] = {}
+    for device in devices:
+        addresses[device] = [device]
+        masked = "XX:XX:XX:XX" + device[-6:]
+        addresses.setdefault(masked, []).append(device)
+
+    policies: dict[str, Policy | None] = {}
     for row in _after(text, "Metadata:"):
         if not row:
             break
-        before, sep, rest = row.partition("{profile connection policy(")
-        if not sep:
-            continue
-        policies = rest.partition(")")[0].split("|")
-        if "PBAP=100" in policies or "MAP=100" in policies:
-            access.add(before.strip().partition(" ")[0].upper())
-    return Bonds(address, frozenset(devices), frozenset(access))
+        candidates = addresses.get(row.split(maxsplit=1)[0].upper(), [])
+        policy = _policy(row) if len(candidates) == 1 else None
+        for device in candidates:
+            if device not in policies or policy is Policy.ALLOWED:
+                policies[device] = policy
+            elif policies[device] is not Policy.ALLOWED:
+                policies[device] = None
+    return MappingProxyType(policies)
 
 
 def findings(bonds: Bonds | None, ends: Ends | None) -> list[Finding]:
@@ -73,10 +110,9 @@ def findings(bonds: Bonds | None, ends: Ends | None) -> list[Finding]:
         )
     if ends.host not in bonds.devices:
         return found
-    suffix = ends.host[-6:]
-    masked = "XX:XX:XX:XX" + suffix in bonds.access
-    if masked and any(device.endswith(suffix) for device in others):
+    policy = bonds.policies.get(ends.host)
+    if policy is None:
         found.append(Finding("audioLink.access", Reason.COMMAND_FAILED))
-    elif masked or ends.host in bonds.access:
+    elif policy is Policy.ALLOWED:
         found.append(Finding("audioLink.access", Reason.ACCESS, "allowed", "off"))
     return found

@@ -366,7 +366,8 @@ phone. Each run of a device with an audio link reads:
 | Both sides were read, and the phone and the host are not bonded to each other | The owner [pairs the phone](#pairing). A missing bond that the run leaves in place gives `DIFFERS` on `audioLink.bond` |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
 | The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
-| The phone allows the host contacts or messages | Finding `ACCESS` |
+| The host's profile policy allows PBAP or MAP | Finding `ACCESS` on `audioLink.access` |
+| The owner cannot read the host's profile policies | Finding `COMMAND_FAILED` on `audioLink.access` |
 | No helper is connected, or the last test failed | Finding `NO_LINK` |
 
 The bonds could not be read when no helper is connected, when the output has no
@@ -380,14 +381,29 @@ without one and does not connect to the owner. BlueZ drops the devices of a
 controller that went away, so the helper asks BlueZ for the controller before it
 reports that a bond is gone.
 
-The host offers the hands-free service only, so the phone has nothing to connect
-contacts or messages to. The owner reports `ACCESS` when the host has
-`PBAP=100` or `MAP=100` in the `Metadata:` section of `dumpsys`. Android 14
-shows only the last two bytes of each address there, read in the source. If
-another bond matches the same bytes, the owner reports `COMMAND_FAILED` for
-access. The owner does not read the switches on the device details screen.
-U7 checks on the phone that both switches are off after pairing and compares
-them with the policies in `dumpsys`.
+The host offers only the hands-free service. It has no service for contacts or
+messages. When the phone lists the host as bonded, the owner checks the host's
+profile policies in `Metadata:` in the same `dumpsys bluetooth_manager` output.
+Neither access finding changes the bond or the audio route.
+
+The owner reports `ACCESS` for `PBAP=100` or `MAP=100` in a row that identifies
+the host. These values allow connections for contacts or messages. An explicit
+grant takes precedence even if another policy is missing or conflicts.
+
+A single row that identifies the host and lists both profiles once with
+values of `0` or `-1` gives no access finding. Android uses `0` for a
+forbidden connection and `-1` for an unknown policy. The Android 14 emulator
+reports `PBAP=-1` and `MAP=-1` after pairing.
+
+Otherwise the owner reports `COMMAND_FAILED`. This includes missing or
+unreadable policies and ambiguous addresses. Android 14 masks all but the
+last two bytes of each address. If those bytes match two bonds, the owner
+cannot identify the host from that row.
+
+A clean run does not confirm that sharing is off. Android 14 stores the
+contact and message permissions separately from the connection policies.
+The owner does not read those permissions. U7 checks the sharing switches
+on the phone after pairing and compares them with the policies in `dumpsys`.
 
 ### Pairing
 
