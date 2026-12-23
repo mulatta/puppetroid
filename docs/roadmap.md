@@ -9,7 +9,7 @@ checked.
 | --- | --- | --- |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M4 |
 | Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](control-plan.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), U7 of K4b and K6, and [call-api-plan.md](call-api-plan.md), the calls of K5 on the phone and K7 to K9 |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), the live checks of K2, U7 of K4b and K6, and [call-api-plan.md](call-api-plan.md), the calls of K5 on the phone and K7 to K9 |
 
 ## Order
 
@@ -55,13 +55,12 @@ measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
 
 | Item | State |
 | --- | --- |
-| Measure on the real phone: `sms.read` of 1,000 rows, and the first read of the whole SMS store | Can run now. The 1,000 rows should take less than 2 seconds |
+| Read an MMS store in less time | On the emulator, `sms.read` took 0.05 seconds for 1,000 SMS, and 8 to 11 seconds for 1,000 MMS. The limit was 2 seconds. The companion asks Android for the address and the parts of each MMS, one MMS at a time. The owner gives up after 30 seconds, so a phone that is slower and holds many MMS may never finish its first read. A limit on the MMS of one read would keep each read short. The real phone holds too few rows for this measure. Its first read of the whole store took 0.4 seconds for 10 rows |
 | Measure on the real phone: horizontal swipes, and the changes of a screen over MCP | Can run now |
 | The stream with 3 readers | It took 1.50 and 1.79 times as long as before several clients could read one chat, and the limit was 1.5. It was merged with that known. Speed it up when a third reader comes |
 | Notification latency and reply time with the audit and the claims, and the time until a new SMS row reaches the stream | Never measured. The limits were 10 % and 10 ms more than without, and 2 seconds |
 | Back up the message stores | No store has a backup, and root on the host reads them in clear |
-| Find why the `calls` and `companion` checks fail now and then | One cause in `companion`, an ID that the check used twice for an MMS, is fixed. The cause in `calls` is not known |
-| Find why other checks failed once and passed when they ran again | In `sms` and in `companion`, a text message did not reach the adapter within the time limit. In `audio-link`, BlueALSA crashed. In `audio-link-faults`, the helper still reported `idle` after the phone was gone. No cause is known |
+| Find why the first call or text of a run gets lost | It happened to the emulator in three runs of `calls` and in one of `sms`. Nothing in Android's log showed the call. The first call or text of 84 fresh emulators arrived, 48 of them after 90 seconds at rest. Both checks print Android's log when it happens again |
 | Narrow root on the phone's host | A change of the host's configuration. Only the operator's hardware-backed key logs in as root, and no key of a host that runs agents does. The operator chose no touch for that key when it deploys, and accepted the risk. The operator's account leaves `wheel` and joins `puppetroid.operators` and `systemd-journal`, which cover the everyday tasks. A mistake locks the operator out, so a login at the console comes first |
 | Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](boundary.md#the-phone-acts-without-the-host) |
 | Whether a host turns on the MCP adapter for the screen | Open |

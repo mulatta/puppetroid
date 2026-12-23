@@ -199,7 +199,8 @@ An event carries the whole call each time something in it changed. The stream
 begins with the calls that ring or are on, so a client that connects again learns
 what is on now. It does not repeat what the client missed. A client that lost
 its stream during a call reads how the call ended from `GET /v1/calls/<id>`. A
-comment line comes every 15 seconds when nothing else does.
+comment line comes every 15 seconds when nothing else does. The service ends a
+stream whose client left 100 events unread, and the client connects again.
 
 A call whose number was denied while nobody held it is gone for the clients. The
 service reads the list at each request and at each change of a call, so every
@@ -297,7 +298,7 @@ The call stays the client's for 5 seconds:
 | 1009 | | The client sent a message of more than 1 MiB. A client that still sends may see the connection reset instead |
 | 4001 | `replaced` | The client opened another WebSocket for the call |
 | 4002 | `too_much_audio` | The client sent more than 50 seconds of audio that has not left. The service drops no part of it silently |
-| 4003 | `audio_lost` | The owner closed the audio and the service knows of no end of the call. This happens after more than 1000 marks that have not come back, or when the USB link to the phone stayed away for 30 seconds |
+| 4003 | `audio_lost` | The owner closed the audio and the service knows of no end of the call. This happens after more than 1000 marks that have not come back, when the USB link to the phone stayed away for 30 seconds, or when the Bluetooth link came back at another rate |
 | 4004 | `too_slow` | The client did not take audio for 3 seconds. The code may not reach it, because the connection is full |
 
 ### Errors
@@ -470,10 +471,10 @@ and the phone hold, and that is not measured yet.
 
 ### The library
 
-The service serves HTTP, an event stream and WebSockets with `aiohttp`. It is the
-only part of puppetroid with a dependency. The owner, the chat core and
-`puppetroid-sms` get none, because the package `puppetroid-calls` alone has it, and
-neither of the other packages contains `call_service`.
+The service serves HTTP, an event stream and WebSockets with `aiohttp`. Only it and
+the helper of the audio link, which has `dbus-fast`, have a dependency. The owner,
+the chat core and `puppetroid-sms` get none, because the package `puppetroid-calls`
+alone has it, and neither of the other packages contains `call_service`.
 
 | Candidate, version in the flake | Packages it adds | Why or why not |
 | --- | --- | --- |

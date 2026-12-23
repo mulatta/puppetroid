@@ -109,10 +109,12 @@ if __name__ == "__main__":
   that the adapter needs. It needs no right.
 - `phone.screen("add")` takes the phone for the macro `macro.add` of the file
   and gives it back at the end of the block, also after an error. No other
-  adapter acts on the phone in between. The block may last 60 seconds unless the
-  host sets another limit. After that each function raises `Refused`.
+  adapter works on the screen in between. An SMS or a reply to a notification
+  that another adapter sends still leaves. The block may last 60 seconds
+  unless the host sets another limit. After that each function raises
+  `Refused`.
 - `d(resourceId="note")` names a node by its short ID and sends nothing. It also
-  takes `text`, `description` and `className`.
+  takes `text`, `description`, `className`, `packageName` and `instance`.
 
 These functions of `d` send a request, and each one needs `await`:
 
@@ -126,13 +128,14 @@ These functions of `d` send a request, and each one needs `await`:
 | `d(…).set_text("milk")` | Replaces the text of a field |
 | `d(…).get_text()` | The text of the node itself |
 | `d(…).nodes()` | The nodes under the node, at any depth, without the node itself. Each one is a dictionary with `text`, `desc` and `res_id` |
-| `d.nodes()` | The same for every node of the app |
+| `d.nodes()` | The same for every node of the app. Both leave out a node without a text, a description and an ID, unless you pass `all=True` |
 | `d(…).scroll.to(text="milk")` | Scrolls the list until a node with that text is in view. True when it is |
 | `d.press("back")`, `d.press("home")` | Presses a key |
 
 In a dictionary of `nodes()`, `res_id` is the whole ID, such as
-`com.example.notes:id/list`. Only `wait`, `wait_gone` and `scroll.to` wait. Wait
-for a node before you use it, because an app needs time after each act.
+`com.example.notes:id/list`. Only `wait`, `wait_gone`, `scroll.to`,
+`exists(timeout=…)` and `d.wait_idle` wait. Wait for a node before you use it,
+because an app needs time after each act.
 [Run](design.md#run) has the full list. It shows the functions without `await`,
 because a script of `puppetroid run` needs none.
 
@@ -216,14 +219,14 @@ on. Without a path it makes a socket of its own, and `owner.path` names it.
 | Name | What it is |
 | --- | --- |
 | `shown`, `show(screen)` | The screen that the phone shows now. Without `shown`, the phone starts on its launcher |
-| `after` | A dictionary from an act to the screen that follows it. An act that it does not name leaves the screen as it is, except that `app.start` brings the app to the front and `home` shows the launcher |
+| `after` | A dictionary from an act to the screen that follows it. An act that it does not name leaves the screen as it is, except that `app.start` brings the app to the front, `home` shows the launcher, and `input.text` puts its text into the field |
 | `delay` | The seconds between an act and its screen in `after`. The phone shows the old screen until then. A test with `delay=0.2` fails when the macro forgets to wait |
 | `done` | The acts that reached the phone, in order |
 | `toast` | The text of the last toast, or `None` |
 | `refuse` | A dictionary from an op to the error that the owner answers it with, such as `{"input.tap": "the lease timed out"}` |
 
 `done` and `after` write an act as a tuple. A node is named by its short
-resource ID, or by its text when it has no ID:
+resource ID, or else by its text, its description or its class:
 
 | Function of `d` | The act |
 | --- | --- |
@@ -234,8 +237,9 @@ resource ID, or by its text when it has no ID:
 | `d(…).scroll.to(…)` | `("screen.scroll", "list", "vertical")` |
 
 `Screen(app, *views)` is what the app in front shows. `View(res_id, text)` is one
-node. It also takes `desc`, `class_name`, `enabled`, `checked`, `selected`,
-`children`, and `package` for a node of another app.
+node. It also takes `desc`, `class_name`, `bounds`, `clickable`,
+`long_clickable`, `enabled`, `checkable`, `checked`, `selected`, `children`, and
+`package` for a node of another app.
 
 This class for `test_notes.py` has a test for another app that comes to the front,
 and one that expects a refusal. The second one needs an empty table
@@ -277,7 +281,8 @@ says why. A test can go wrong in these ways:
 | `Refused: adapter '…' has no grant '…'` | `puppetroid.toml` has no table `macro.<name>` |
 | `Failed: … failed: no_match` | The screen has no such node at that moment. `get_text` gives it as `screen.wait failed` |
 | `Failed: … failed: ambiguous` | Several nodes match. Name one with more keys, or with `instance` |
-| `Failed: … failed: outside_grant` | `press("back")` or `scroll` while another app is in front |
+| `Failed: … failed: outside_grant` | `press("back")`, `scroll`, `d.info` or `d.last_toast` while another app is in front |
+| `Failed: … failed: disabled` | The node is not enabled |
 | `wait` takes its whole timeout and gives false | The node never came, or another app is in front. A macro sees no node of another app. Check `after` |
 
 A wait for a node that never comes takes its real time. For a test of that case,
@@ -299,7 +304,9 @@ puppetroid run -c 'for node in d.nodes(): print(node["res_id"], node["text"])'
 
 Then register the adapter in the NixOS configuration of the host. The name is
 the one that `connect` uses, and the program runs as the user
-`puppetroid-notes`:
+`puppetroid-notes`. puppetroid starts a program only for the chat, screen MCP
+and call options, so define a service of your own for `notes.py`, with `User =
+"puppetroid-notes"`, and `after` and `requires` on `puppetroid.service`:
 
 ```nix
 puppetroid.adapters.notes = {

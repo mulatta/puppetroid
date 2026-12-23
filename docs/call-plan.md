@@ -21,9 +21,8 @@ Bluetooth socket. The owner sends no operation over the audio link.
                                       ┌─ USB ─▶ companion, default dialer:
  agent adapter ─▶ owner.sock ─▶ owner ┤          see, answer, end
    call.* ops, and the audio          └─ helper ◀─ Bluetooth ─▶ phone:
-                                                 audio both ways. Ring,
-                                                 caller ID and call state
-                                                 read, nothing sent
+                                                 audio both ways. No
+                                                 call operation
 ```
 
 The audit holds, for each call, its start and end, its duration, the other
@@ -220,7 +219,7 @@ the operator may take another way.
 
 | ID | Repository | Change | Depends on | Real phone, with approval |
 | --- | --- | --- | --- | --- |
-| K0 | puppetroid | Rule 2 of `boundary.md`, and the call rows of `audit-plan.md` | | No |
+| K0 | puppetroid | Rule 2 of `boundary.md` | | No |
 | K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
 | K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
 | K3 | dots, removed after | The prototype on an existing stack. Closed after its first call | K1, K2 | Yes, every row |
@@ -237,8 +236,9 @@ the phone's screen. K2 changes dots, and the operator deploys it.
 
 ## The record
 
-A `call` record is written when a call rings, when an adapter answers it, and
-when it ends. The values below are made by hand.
+A `call` record is written when a call rings or is dialed, when it becomes
+active, whoever answered it, and when it ends. The values below are made by
+hand.
 
 ```json
 {"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200,"audio_in":2947200,"audio_out":2947200}
@@ -248,8 +248,10 @@ when it ends. The values below are made by hand.
   `audit find` computes. A call without a number has no `number`.
 - `peer` is the adapter that holds the call. A call that nobody answered has
   none.
-- `why` says who ended the call: the adapter, the other party, the owner
-  after the audio link dropped, or the companion after its link dropped.
+- `why` says who ended the call: `adapter`, `remote` for the other party,
+  `audio_link` for the owner after the audio link dropped, `unattended` for the
+  owner when no adapter took the audio, `link` for the companion after its link
+  dropped, or `other`.
 - `ms` is the time from the answer to the end.
 - `audio_in` and `audio_out` count the bytes of audio from the phone and to
   it. The narrowband codec, as 16-bit samples at 8 kHz, gives 16,000 bytes a
@@ -275,9 +277,9 @@ path that works, K0 is taken back together with this plan.
       that declares calls has Bluetooth on. The items that stay open under
       [Who can reach a hands-free link](#who-can-reach-a-hands-free-link)
       become items of "What the host does not control".
-- [x] Edits: in `docs/audit-plan.md`, the row "A call over Bluetooth to the
-      phone" and the Open item about it point to this plan. The call goes
-      through the owner and is recorded, once K4b lands.
+- [x] Edits: in the audit's plan, a page since removed, the row "A call over
+      Bluetooth to the phone" and the Open item about it point to this plan.
+      The call goes through the owner and is recorded, once K4b lands.
 - [x] Edits: every sentence about a part that is not built says "planned".
 - [x] Live: none. `nix build .#checks.<system>.formatting` passes.
 
@@ -293,7 +295,7 @@ leaves it there, or what number a forwarded call shows.
 | --- | --- | --- |
 | `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null |
 | `call.answer` | `call`: the ID from a `ringing` event | `outcome`: `executed`, `failed` with a reason, or `unknown`, as a reply has. The adapter then holds the call |
-| `call.end` | `call` | `outcome`. On a ringing call it declines. An end names one call, so a repeated end ends nothing else |
+| `call.end` | `call`, and `held` to end only a call that the adapter holds | `outcome`. On a ringing call it declines. An end names one call, so a repeated end ends nothing else |
 
 The ops need `hello` with an adapter whose `requires` sets `calls`, as the
 SMS ops need `sms`.

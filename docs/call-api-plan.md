@@ -47,11 +47,12 @@ and has not confirmed each one.
 - **Incoming calls come first.** The operator's own number calls the phone, and
   the agent answers. The carrier's forwarding comes after that works. Outgoing
   calls use the same audio and come last.
-- **The operator allows each number whose calls are answered.** The service keeps
-  the list beside its store, and a command on the host changes it, as
-  `chats allow` does for chats. A call from another number rings on, and the
-  service answers nothing. What the service does with a forwarded call is decided
-  once U7 has shown what number such a call has.
+- **The operator allows each number whose calls are answered.** The service
+  keeps the list beside its store, and a command on the host changes it, as
+  `chats allow` does for chats. A call from another number rings on, or the
+  service declines it, as [the host chose](calls.md#calls-of-others). The
+  service never answers it. What the service does with a forwarded call is
+  decided once U7 has shown what number such a call has.
 - **The service makes speech from text, if anything does.** The first version
   takes a recording. The owner never sees text.
 
@@ -90,6 +91,7 @@ and has not confirmed each one.
 | `ringing` | An incoming call that nobody answered yet |
 | `active` | The two sides are connected |
 | `ended` | The call is over. `why` says who ended it |
+| `withdrawn` | The number of a ringing call was denied, and no client held it |
 | `failed` | No call was placed. `reason` says why |
 | `unknown` | The phone did not say whether it placed the call |
 
@@ -243,7 +245,8 @@ the operator and follows K9.
 
 - [ ] First: prove on the emulator that the companion, as the default dialer,
       places a call without a screen, and that Android reports the moment at
-      which the other party picks up.
+      which the other party picks up. The second part failed there: the emulator
+      reported `ACTIVE` before anybody picked up, so `ACTIVE` proves no answer.
 - [ ] Builds: `call.dial` with a number, behind the claim `calls`. The answer has
       the call's ID, or a reason of [the states](#the-states-of-a-call). The
       adapter that dialed holds the call, as the one that answered does. The

@@ -67,8 +67,9 @@ puppetroid does not do these things:
 
 - Know any specific app. Adapters do, and most live in their own
   repositories. This repository holds [the contract](#the-contract) that they
-  build on, a test adapter and a test app for its own checks, and the SMS
-  adapter `puppetroid-sms`, which needs no app code.
+  build on, a test adapter and a test app for its own checks, the SMS
+  adapter `puppetroid-sms`, and [the call service](calls.md)
+  `puppetroid-calls`. The last two need no app code.
 - Serve consumers. An adapter opens whatever API its consumers need. The MCP
   adapter for the screen is one of that kind, and it ships in this repository.
 - Decide which operations to run in which order, such as exploring a phone
@@ -102,10 +103,11 @@ The flake packages the contract:
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
+| `packages.puppetroid-calls`, `nixosModules.calls` | [The call service](calls.md), which depends on `aiohttp`, and a module that registers it as the adapter `calls` with the claim `calls` |
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-audio`, `packages.bluealsa` | The [helper](#the-audio-of-a-call) of the audio link, which depends on `dbus-fast`, and BlueALSA with the wideband codec. Both are for Linux |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](#call-ops) as typed events and outcomes, `puppetroid.adapter.mcp`, which answers [MCP](#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](adapters.md) for an adapter's tests, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](#the-socket) |
 
 ## Assumptions
 
@@ -301,7 +303,6 @@ command. A unit test checks that file against the CLI's parser.
 | `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](#the-socket) |
 | `rights` | The adapter's `puppetroid.toml`, a path. `null` is the default. See [The adapter's file](#the-adapters-file) |
 | `grants.<macro>` | What one macro of the adapter may do on the screen: `app`, the package that it works in, and `tap` and `text`, lists of the resource IDs that it may tap and fill, without the `<app>:id/` in front. Empty by default. `rights` sets it from the adapter's file, and an adapter without the file sets it here. Grants beside `screen = true` in `requires`, which `screenMcp.enable` sets too, fail Nix evaluation and parsing. The owner holds each lease of the adapter to one grant, see [The screen of a macro](#the-screen-of-a-macro) |
-
 | `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
 | `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
 | `chat.clients.<client>.tokenHash` | The SHA-256 of a client's bearer token, as `sha256:<hex>`. At least one client is declared. A client name matches `[a-z][a-z0-9-]{0,31}`, and two clients do not share a hash, or Nix evaluation fails |
@@ -321,9 +322,10 @@ An adapter's service sets `After=` and `Requires=` on `puppetroid.service` and
 runs as the adapter's `user`. For a chat adapter the module writes
 that service:
 
-- `ExecStart=` runs `puppetroid-<name> serve` with `--listen`, one `--client
-  <client>=<hash>` for each client, `--reply-lifetime`, `--max-file-bytes`,
-  and `--max-total-bytes`.
+- `ExecStart=` runs `puppetroid-<name> serve` with `--listen`,
+  `--client <client>=<hash>` for each client that may send,
+  `--reader <client>=<hash>` for each other client, `--reply-lifetime`,
+  `--max-file-bytes`, and `--max-total-bytes`.
 - `StateDirectory=puppetroid-<name>` with mode `0700`, the core's default
   state directory, and `UMask=0077`.
 - The sandbox: no capabilities, `ProtectSystem=strict`, `ProtectHome`,
@@ -392,11 +394,11 @@ the group of the store, for these reasons:
   the store stays readable by the adapter's user alone.
 
 With `operators` set, the module also turns on polkit and adds a rule that
-lets the group `puppetroid-operators` start, stop and restart each
-`puppetroid-<name>.service` with `systemctl`. The rule names each chat
-adapter's service and the three verbs, so an operator cannot stop the owner,
-another unit, or the CLI socket, and cannot `kill` the adapter. An operator
-resets an account without root:
+lets the group `puppetroid-operators` start, stop and restart the
+`puppetroid-<name>.service` of each chat adapter and of the call service with
+`systemctl`. The rule names these services and the three verbs, so an operator
+cannot stop the owner, another unit, or the CLI socket, and cannot `kill` the
+adapter. An operator resets an account without root:
 
 ```sh
 systemctl stop puppetroid-<name>.service
@@ -447,13 +449,14 @@ runtime permission. An adapter whose app needs one sets
 | Option | Rule |
 | --- | --- |
 | `enable` | Turns on the owner, its socket, and the udev rule |
+| `package`, `audioHelper.package` | The package of the owner and the CLI, and the one of the audio link's helper. The flake's module sets both |
 | `adbKeyFile` | A file outside the store that holds the private key that the phones authorized, as `adb keygen` writes it. The owner's unit loads it as the credential `adb-key`, and the owner names it to the adb server alone. With `null`, the default, adb makes a key of its own in the owner's home. See [The adb key](#the-adb-key) |
 | `audit.hashKeyFile` | A file outside the store that holds the key with which the owner hashes a number or a text in an [audit record](#the-audit). The owner's unit loads it as the credential `audit-hash-key`. With `null`, the default, the owner picks a random key each time it starts |
 | `interval` | Seconds between scheduled reconcile runs. The default is 300 |
 | `operators` | Users who work on the phones without root. The module adds them to the group `puppetroid-operators`, writes them to `config.json`, and puts `puppetroid` on the PATH. The owner counts them as [the CLI](#the-socket), and each chat adapter and the call service open [a CLI socket](#adapter-options) to them. An adapter's user is no operator, or Nix evaluation fails |
 | `companion.apk` | The unsigned APK of the [companion](#the-companion). The flake's module sets it to the `companion` package of `x86_64-linux` |
 | `uiautomator.apk` | The APK of [the uiautomator server](#the-uiautomator-server). The flake's module sets it to the `uiautomator` package of `x86_64-linux`. The owner's unit gets its path in `PUPPETROID_UIAUTOMATOR_APK`, also on a machine without adapters, because [the CLI](#a-lease-of-the-cli) opens leases too |
-| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device with an app with `notifications` must already have it, or it gets the finding `NOT_INSTALLABLE` |
+| `companion.keystoreFile`, `companion.keystorePasswordFile` | The keystore that signs the companion and the file that holds its password. Both are strings outside the store, and both are set or both are `null`. See [The companion's signing key](#the-companions-signing-key). With `null`, the default, the owner has no companion to install, so a device that needs it, for an app's `notifications`, `lockOnUnplug`, `sms` or `calls`, must already have it, or it gets the finding `NOT_INSTALLABLE` |
 
 A machine declares only the phones that are plugged into it, so a device has
 no host field. The owner and the adapters of a phone run on the machine that
@@ -484,10 +487,11 @@ unit, package, kernel setting, firewall table, assertion, or credential.
 On, the host's Wi-Fi interface serves one WPA2 network for one station. The
 phone named by `device` is that station. It gets an address and this host as
 its resolver, and its traffic to public addresses leaves through `uplink`
-behind the host's address. The host logs the first connection to each
-destination in the kernel log with the prefix `puppetroid-ap new: `, and with
-`logQueries` dnsmasq logs each query. The phone reaches no service of the host
-other than DHCP and DNS, and no private address.
+behind the host's address. The host logs these connections in the kernel log
+with the prefix `puppetroid-ap new: `. It names a TCP or UDP destination again
+only after an hour, and it writes at most one line a second for all other
+protocols. With `logQueries` dnsmasq logs each query. The phone reaches no
+service of the host other than DHCP and DNS, and no private address.
 
 | Option | Rule |
 | --- | --- |
@@ -610,7 +614,8 @@ The formats below were checked on a Samsung phone that runs Android 14
 | Dialer role | `cmd role get-role-holders --user 0 android.app.role.DIALER`, when the device declares `calls` or the companion is on the phone | The packages that hold the role, joined by `;`, or an empty line. [If the command is unknown](calls.md#android-versions), the owner checks that `am get-current-user` returns `0` and reads a package name or `null` from `telecom get-default-dialer`. Checked on API 30, 31, and 34 emulators only |
 | Do Not Disturb | `settings get global zen_mode` | One number: `0` off, `1` priority, `2` none, `3` alarms. Any other text is an error. Read from the Android 14 source and checked on the emulator, not yet on a phone |
 | Panel | `dumpsys SurfaceFlinger --displays` | One block for each physical display, with a line `powerMode=<mode>`. A Samsung phone prints `ON`, `OFF`, or `DOZE`, and the Android 14 emulator prints `On` and `Off`. The panel is `off` when every display is off in either case, and `on` otherwise |
-| Devices | `adb track-devices -l` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: `<serial> <state> usb:<path> product:<p> model:<m> device:<d> transport_id:<n>` |
+| Bluetooth, with an audio link | `settings get global bluetooth_on`, `settings get secure bluetooth_address`, `dumpsys bluetooth_manager` | Whether Bluetooth is on, the phone's own address, and its bonds with what each may reach. See [the bond](audio-link.md#the-bond) |
+| Devices | `adb track-devices` | A stream of blocks. Each block is a 4-digit hex length and then one line per device: the serial, a tab, and the state |
 
 The parsers must avoid three traps:
 
@@ -669,22 +674,27 @@ class Desired:
     idle_screen: Literal["home"] | None
     sms: bool
     calls: bool
+    radio_name: str | None
+    screen: bool
 
 @dataclass(frozen=True)
 class Observed:
     apps: Mapping[Package, AppState]
     permissions: Mapping[tuple[Package, Permission], bool]
+    install_permissions: AbstractSet[tuple[Package, Permission]]
     appops: Mapping[tuple[Package, Scope, str], str]
-    settings: Mapping[tuple[Namespace, str], str | None]
+    unreadable_appops: Mapping[tuple[Package, Scope, str], str]
+    settings: Mapping[tuple[Namespace, str], str]
     input_method: str | None
     panel: Literal["on", "off"] | None
     dnd: Literal["off", "priority", "alarms", "none"] | None
     wifi: AbstractSet[str]
     listeners: AbstractSet[str]
     admin_active: bool
+    bluetooth: bool | None
     dialers: AbstractSet[Package]
 
-Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | AllowListener | PutSetting | SetInputMethod | SetDnd | SetPanel | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin | AddRoleHolder | RemoveRoleHolder
+Action = Install | Uninstall | Enable | Disable | Grant | Revoke | SetAppOp | AllowListener | PutSetting | SetInputMethod | SetDnd | SetPanel | EnableBluetooth | AddWifi | RemoveWifi | ActivateAdmin | DeactivateAdmin | AddRoleHolder | RemoveRoleHolder
 
 @dataclass(frozen=True)
 class Finding:
@@ -692,10 +702,11 @@ class Finding:
     reason: Reason
     current: str | None
     desired: str | None
+    detail: str | None
 
 def diff(desired: Desired, observed: Observed) -> tuple[list[Action], list[Finding]]: ...
-def observe(device: Device) -> Observed: ...
-def apply(device: Device, action: Action) -> None: ...
+def observe(phone: Phone, desired: Desired) -> Observed: ...
+def apply(phone: Phone, action: Action) -> None: ...
 ```
 
 - The config JSON, the environment, adb output, and requests on the owner's
@@ -715,8 +726,8 @@ def apply(device: Device, action: Action) -> None: ...
   active, then app actions (install, enable, disable, and uninstall), then
   the dialer role, then
   permissions, app ops, the notification listener, and activating the admin,
-  then the input method, then settings and Do Not Disturb, then Wi-Fi, then
-  the panel. Each
+  then the input method, then settings and Do Not Disturb, then Bluetooth
+  and Wi-Fi, then the panel. Each
   action type names its phase. When an app action or a role action ran,
   reconcile reads the state again and computes `diff` again before the next
   phase, because an install can reset the app's permissions and app ops, and
@@ -813,7 +824,7 @@ def apply(device: Device, action: Action) -> None: ...
 | `NO_SERIAL` | The credential `serial-<name>` is missing or empty |
 | `NO_SECRET` | A credential that an item needs, such as a Wi-Fi SSID or passphrase, is missing or empty |
 | `NOT_RUNTIME` | The declaration would change a permission that is not a runtime permission of the installed package. It is an install-time permission or one the package does not request, and `pm` cannot change it |
-| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications` and for `lockOnUnplug`, the companion is not on the phone and this run does not install it |
+| `NO_PACKAGE` | A permission is declared `grant`, or an app op `allow` or `foreground`, for a package that is not on the phone, and this run does not install it. For an app's `notifications`, `lockOnUnplug`, `sms` and `calls`, the companion is not on the phone and this run does not install it |
 | `LOCKED` | The keyguard blocks pairing. The owner leaves the phone locked |
 | `UNKNOWN_SCREEN` | The owner could not identify the expected Bluetooth page or dialog and tapped nothing on it |
 | `OTHER_BOND` | A phone with an audio link has bonds with other devices. The current value counts them |
@@ -854,9 +865,10 @@ ends on an unplugged phone and the owner still has to stop the server or
 restore `idleScreen`, the turn is held until the phone is back. In that time
 the owner writes `DEVICE_GONE` to `status.json` without a run.
 
-When a read fails, other than the read of an app op, the run ends with
-`COMMAND_FAILED` for the device. The result also keeps the finding of each
-action that had already failed.
+When a read fails, the run ends with `COMMAND_FAILED` for the device. The
+result also keeps the finding of each action that had already failed. Three
+reads do not end the run. An app op, the state of Bluetooth and the list of
+bonds each give a `COMMAND_FAILED` on their own item.
 
 Each step acts on the phone's current state, not on the record of an earlier
 run. So wherever an earlier run stopped, the next run finishes the work.
@@ -880,6 +892,8 @@ remains. The owner is the only writer of the file. The file holds:
   while the owner cannot write that file. The owner rewrites the file when
   the state starts and when it ends. See
   [When the file cannot be written](#when-the-file-cannot-be-written).
+- `configError`, the error of a config that the owner could not load, until
+  one loads.
 
 ### Reverts
 
@@ -1343,17 +1357,16 @@ be newer than that, when the owner refused it at a reload.
 
 ### Phone ops
 
-A phone op reads or changes the screen. Each one runs while its caller
-holds the write turn, because
-[the uiautomator server](#the-uiautomator-server) runs only then. The CLI
-needs a lease. An adapter whose `requires` sets `screen` either opens a lease
-or takes the turn for one op, see
-[A phone op outside a lease](#a-phone-op-outside-a-lease). An adapter with
-grants needs a lease, and its grant limits each op, see
-[The screen of a macro](#the-screen-of-a-macro). The
-owner turns each op into calls to that server, except `app.start`, which goes
-over adb. An adapter never sees those calls, so the server can change without
-a new protocol version.
+A phone op reads or changes the screen. Each one runs while its caller holds
+the write turn, so that no other party moves the screen under it. [The
+uiautomator server](#the-uiautomator-server) says when its server runs. The
+CLI needs a lease. An adapter whose `requires` sets `screen` either opens a
+lease or takes the turn for one op, see [A phone op outside a
+lease](#a-phone-op-outside-a-lease). An adapter with grants needs a lease, and
+its grant limits each op, see [The screen of a macro](#the-screen-of-a-macro).
+The owner turns each op into calls to that server, except `app.start`, which
+goes over adb. An adapter never sees those calls, so the server can change
+without a new protocol version.
 
 The screen of a phone op is the window in front. The status bar, a keyboard,
 and a window of another app are not part of it. A node that is scrolled out of
@@ -1456,10 +1469,12 @@ shows one, and a toast such as one that says a slot is taken may be all
 that answers a tap. The server learns of a toast only from the
 accessibility event that Android sends when the toast shows, and keeps the
 text of the last one while it runs. A lease keeps the server from its first
-phone op to its end, and an op outside a lease starts a server that has
-seen no toast. So `screen.toast` reads a toast back only inside a lease,
-after the write of the same lease that showed it. Outside a lease it
-answers null unless a toast shows during that one op. It gives the last
+phone op to its end. So inside a lease `screen.toast` reads a toast back
+after the write of the same lease that showed it. An op outside a lease
+starts a server that has seen no toast, and `screen.toast` answers null there
+unless a toast shows during that one op. With `serverIdle` above 0 the op may
+find a server that an earlier op left running, and then it can read a toast
+from the time of that op. It gives the last
 toast, not a new one, so a script that wants the toast of one tap reads
 before and after it.
 
@@ -1983,8 +1998,8 @@ A row is one SMS or one MMS:
 | `address` | The other party: the sender of a received row, the recipient of a sent SMS, and the first recipient of a sent MMS. Null when the store has none |
 | `date` | Milliseconds since the epoch. The store keeps the date of an MMS in seconds, and the companion multiplies it |
 | `type` | `inbox` or `sent` |
-| `body` | The text. For an MMS, its text parts joined by line breaks, or null when it has none. A text past 30000 characters is cut there, so that one row always fits on a line of the link |
-| `media` | For an MMS, its parts other than text and SMIL, each `{"part", "mime", "name"}`: the part's `_id`, its content type, and its file name or null. Empty for an SMS |
+| `body` | The text. For an MMS, its `text/plain` parts joined by line breaks, or null when it has none. A text past 30000 characters is cut there, so that one row always fits on a line of the link |
+| `media` | For an MMS, its parts other than `text/plain` and SMIL, each `{"part", "mime", "name"}`: the part's `_id`, its content type, and its file name or null. Empty for an SMS |
 
 The companion reads each table in the order of its ids and merges the two by
 date. The rows of one read are therefore the first rows of each table after
@@ -2357,7 +2372,7 @@ The audio of a call is in one of three states, which
 
 | State | Meaning | Left when |
 | --- | --- | --- |
-| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, 10 seconds that it is [left on hold](#a-call-of-a-person-beside-a-held-one), or 10 seconds without an audio connection |
+| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, 10 seconds that it is [left on hold](#a-call-of-a-person-beside-a-held-one), 10 seconds without an audio connection, 30 seconds without the companion's link, or the end of the call |
 | Carrying | Audio goes both ways, unless the call waits for a person's call or is on hold | The link drops or brings no `audio` for 10 seconds, the call is left on hold for 10 seconds, 10 seconds pass without an audio connection, the companion's link stays away for 30 seconds, or the call ends |
 | Ended | The call ended, or lost its audio for good | Never |
 
@@ -2458,8 +2473,8 @@ The owner does one of three things with the call that an adapter holds:
 
 | The held call | When | Audio | What ends it for want of audio |
 | --- | --- | --- | --- |
-| Carries | The owner knows the calls, none is a person's, and the held call is not on hold | Both ways | A link that drops, or 10 seconds without a chunk |
-| Waits | The companion's link is down, a call of a person explains the hold, or a person has a call and the held one is not on hold | None. The holder hears nothing, the link gets silence, and what the adapter sent waits with its marks | Nothing. A link that stops or drops ends no call |
+| Carries | The owner knows the calls, none is a person's, the two ends have a bond, and the held call is not on hold | Both ways | A link that drops, or 10 seconds without a chunk |
+| Waits | The companion's link is down, a call of a person explains the hold, a person has a call and the held one is not on hold, or the last run found no bond that both ends share | None. The holder hears nothing, the link gets silence, and what the adapter sent waits with its marks | Nothing. A link that stops or drops ends no call |
 | Is left on hold | It is on hold, and no call of a person explains it any more, also beside an app that only the audio mode shows | None. A chunk does not count, because Android sends some for a call on hold too | 10 seconds in this state |
 
 The 10 seconds begin anew each time the held call goes from one row to another. So a
@@ -2563,7 +2578,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `keys` | `keys`: each notification that the companion posted in this session and that was not removed since, as `key` and `package`. `last`: false when another `keys` line follows. Sent on each link right after `hello` |
 | Phone to host | `posted` | `seq`, `package`, `key`, `tag`, `post_time`, `title`, `text`, `messages`, `truncated`, `is_group`, `shortcut_id`, `shortcut_label`, `extras`, `actions` |
 | Phone to host | `piece` | `stream`, `data`, and on the last one `last` and `sha256`. See below |
-| Phone to host | `result` | `id`, `outcome` |
+| Phone to host | `result` | `id`, `outcome`, and `reason` when it is `failed` |
 | Phone to host | `removed` | `package`, `key`, `reason`. The owner uses `package` to find the adapters and does not pass it on |
 | Phone to host | `rows` | `id`, and `rows` or `error`. See [SMS ops](#sms-ops) |
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](#sms-ops) |
@@ -2579,7 +2594,7 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
 | Host to phone | `part` | `id`, `part`, `offset`, as `sms.media` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
-| Host to phone | `answer`, `end` | `id`, `call`. The companion answers each with one `result` |
+| Host to phone | `answer`, `end` | `id`, `call`, and on an `end` that must only decline, `decline` as `true`. The companion answers each with one `result` |
 | Host to phone | `ping` | None. Every 2 seconds |
 | Host to phone | `piece`, `share` | See [Files and shares](#files-and-shares). Not built yet |
 
@@ -2766,8 +2781,8 @@ service and see the link stay up. Without the service, the owner closed the
 link three times in that time. A real phone is not checked yet, and a vendor's
 battery manager may treat the service in another way.
 
-The APK contains only Java code and the admin's policy file, so one build runs
-on every phone. nixpkgs has no
+The APK contains only Java code and XML resources, the admin's policy and the
+icon, so one build runs on every phone. nixpkgs has no
 `aapt2` for ARM Linux. A configuration for an ARM host takes the unsigned APK
 from the packages of `x86_64-linux`, so it needs a builder or a cache for that
 system. The host signs the APK at start, as
@@ -2928,7 +2943,8 @@ CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetro
 
 The server runs while a party holds the write turn, and for `serverIdle`
 seconds after a phone op outside a lease. The first phone op of a lease
-starts it, and the end of the lease always stops it. A
+starts it, and the end of the lease always stops it. A reconcile run that
+[pairs an audio link](audio-link.md#pairing) starts one and stops it. A
 [phone op outside a lease](#a-phone-op-outside-a-lease) starts it unless one
 runs, and with `serverIdle` at 0, the default, stops it before it gives the
 turn back.
@@ -3238,7 +3254,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, or `adb` |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
 
 A field that has no value is left out. The other fields depend on `kind`:
 
@@ -3253,6 +3269,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
+| `audio_link`, `pairing` | The audio link changes, and a pairing starts or ends | See [the audio link](audio-link.md#what-the-audit-holds) |
 
 The fields of an `op` record:
 
@@ -3260,7 +3277,8 @@ The fields of an `op` record:
   owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
   operator entry left the config while its connection was open.
 - `device` is the device of the peer's adapter. For a CLI peer it is the
-  request's `device` argument, and a request without one has none. An op
+  request's `device` argument, or the only device of the owner when an op that
+  needs one names none. Any other request without the argument has none. An op
   inside [a lease of the CLI](#a-lease-of-the-cli) names the lease's device.
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
@@ -3274,7 +3292,7 @@ The fields of an `op` record:
   | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
-  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, and `input.text`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
+  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
   | Count | The number of entries | The `findings` of `health.report` |
   | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
@@ -3282,9 +3300,11 @@ The fields of an `op` record:
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
   `not met`, a `screen.scroll` that is `done` gives `found` or `not found`,
-  `device.shell` gives `exit` and the status, and an op without an outcome
-  gives `ok`. A refusal is `error:` and the error that the caller got. A request whose connection closed before
-  its answer is `cancelled`.
+  `device.shell` gives `exit` and the status, `audit.verify` gives `intact` or
+  `broken: id` and the ID, `audit.find` gives `found` or `not found`, and an op
+  without an outcome gives `ok`. A refusal is `error:` and the error that the
+  caller got. A request whose connection closed before its answer is
+  `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`
   and `device.reconcile`. What a read returned is never recorded, and
@@ -3354,7 +3374,8 @@ The fields of an `adb` record:
   it, the `ended` record of the lease whose end stopped the uiautomator
   server and pressed home, or the `server` record of the stop of a warm
   server. A command that opens the companion link, checks
-  the panel between runs, or runs for `device.shell` has no parent. The
+  the panel between runs, or runs for a request outside a lease, such as
+  `device.shell` or `device.plan`, has no parent. The
   `maintenance` record of a `device.shell` lists its commands in `adb`, and
   they are never counted as repeats.
 
@@ -3704,8 +3725,8 @@ closes on its own does not move the version, and a tap at its old point
 lands on what lies under it. A selector that no longer matches fails with
 `no_match` and touches nothing.
 No tool reaches `device.shell`, and the owner refuses that op to every
-adapter. No tool reads a toast, because each tool call starts a server
-that has seen none, see [Phone ops](#phone-ops).
+adapter. No tool reads a toast. The server that a tool call starts has seen
+none, see [Phone ops](#phone-ops).
 
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
 and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
@@ -3765,9 +3786,9 @@ requests of several conversations.
   an answer it did not get.
 - `wait`, `wait_idle` and `info` show no screen, so they give no name. The
   name the agent has stays good after them, because they write nothing.
-- A `stale` answer, a write of `unknown` outcome and a write whose screen was
-  not read give no name, and their text says to call `nodes`. A write that
-  failed shows the screen and its new name.
+- A `stale` answer without a `popup`, a write of `unknown` outcome and a write
+  whose screen was not read give no name, and their text says to call `nodes`.
+  A write that failed shows the screen and its new name.
 
 A write that succeeded shows only the lines that changed since the screen it
 names, as Playwright's MCP server and agent-browser do for a page. The
@@ -4075,9 +4096,12 @@ restores it when scrcpy exits, so it fights reconcile over a declared setting.
 
 ## Package
 
-puppetroid is one Python package with one CLI. The package runs every effect:
-it starts adb, reads and writes the phone, schedules reconcile, serves the
-socket, and writes `status.json`. The Nix module produces data only:
+The package `puppetroid` holds the owner and the CLI. It runs every effect on
+the phone: it starts adb, reads and writes the phone, schedules reconcile,
+serves the socket, and writes `status.json`. The adapters, the call service and
+the helper of the audio link are packages of their own, see
+[the contract](#the-contract). The Nix module writes what the owner needs, and
+[systemd and udev](#systemd-and-udev) lists the rest:
 
 - `/etc/puppetroid/config.json`
 - the `puppetroid.service` unit, whose `ExecStart` runs `puppetroid serve`, and
@@ -4108,7 +4132,7 @@ one it does not know.
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
+| `puppetroid observe [<device>]` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, the panel, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read |
 | `puppetroid plan [<device>]` | Prints actions and findings. Exits 0 when nothing differs, 2 when something differs, and 1 on error |
 | `puppetroid apply [<device>]` | Asks the owner for a reconcile run now, waits for it, and prints its findings. Exits 0 when it converged, 2 when findings are left, and 1 on error |
 | `puppetroid access` | Asks the owner for the rights of the adapters and prints one right on each line, such as `messenger on phone1: macro send taps submit_button`. The lines are sorted by adapter, so `diff` compares two outputs. `--config <file>` prints the rights of a `config.json` on this machine, such as one that is not deployed yet, and asks no owner. It reads the rights alone, so the APKs and the credentials that the config names need not exist here. It refuses rights that the owner would refuse |
@@ -4301,7 +4325,8 @@ The CLI picks where a command runs before anything else:
    phone's host itself.
 
 `access --config` always runs here, because it reads a file of this machine, and
-it takes no `--host`. `serve` and `adapter-cli` always run here too. The host's units and the
+it takes no `--host`. `serve`,
+`adapter-cli` and `adapter-mcp` always run here too. The host's units and the
 adapters' wrappers start them, and an operator's `hosts.json` on the host
 must not send them elsewhere.
 
@@ -4336,7 +4361,7 @@ place that says where commands go.
 
 | Piece | What it does |
 | --- | --- |
-| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK` when an adapter is declared, and with `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
+| `puppetroid.service` | Runs `puppetroid serve` as the user `puppetroid`, with `PUPPETROID_UIAUTOMATOR_APK`, `Type=notify`, `RuntimeDirectory=puppetroid`, `StateDirectory=puppetroid`, and `reloadTriggers` on the config JSON. `LoadCredential=` loads each file of [Secrets and credentials](#secrets-and-credentials). With a companion keystore, an `ExecStartPre=` step signs the companion |
 | `puppetroid-<name>.service` | Runs a chat adapter, an MCP adapter or the call service as its user, after and with `puppetroid.service`. See [Adapter options](#adapter-options) |
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
@@ -4344,7 +4369,7 @@ place that says where commands go.
 | `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. The helper turns the controller off when it starts, and an `ExecStopPost=` step does when it ends in any way. Without a controller it waits for one. When BlueZ answers only that it is busy, the helper exits with the status 75, and one more step then restarts BlueZ. Neither unit nor `bluetooth.service` writes a core dump. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
 | `bluetooth.service` | With `audioLink.enable`, on and not powered at boot, with every plugin excluded, `Restart=on-failure` and a watchdog. BlueZ does not search the services of a phone by itself, and an `ExecStopPost=` step turns off each controller that is there. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The same users hear the signals, and nobody else does: root and BlueALSA those of BlueZ, the helper those of both. The build fails when another package of the host names either in a bus policy |
 | `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter or of the call service, and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
-| polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart each `puppetroid-<name>.service` and nothing else |
+| polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart the `puppetroid-<name>.service` of each chat adapter and of the call service, and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
 
 ## Not built yet

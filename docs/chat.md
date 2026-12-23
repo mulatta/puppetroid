@@ -40,7 +40,7 @@ puppetroid.adapter.chat.notification.App(name, title, parse, kind, truncated)
 | Field | Is |
 | --- | --- |
 | `name` | The adapter's name. The CLI is `puppetroid-<name>`, its default state directory is `/var/lib/puppetroid-<name>`, and it says `hello` to the owner under this name unless `serve --adapter` names another |
-| `title` | The app's name for people. The CLI's help and the finding of a changed account use it |
+| `title` | The app's name for people. The CLI's help, the MCP instructions and the finding of a changed account use it |
 | `parse` | Turns a `posted` event into a `Parsed` or a `ParseFailure`. An event that holds no message, such as a summary, is an empty `Parsed` |
 | `kind` | Names the kind of a message from its text, such as `text` or a kind of picture that the app posts as a fixed phrase. The API sends it as `message_kind` |
 | `truncated` | Tells whether the app cut a message's text. The API sends it as `truncated` |
@@ -58,13 +58,13 @@ allowed. Each `Message` carries a chat ID, an account ID or none, a message
 ID, a sender, a sender key or none, the text, the time in milliseconds,
 whether the chat is a group, and the chat's name. IDs are strings.
 
-The parser decides which fields name the chat, the account, and the
-message. The parts of a `posted` event that puppetroid defines are read by
-`puppetroid.adapter.notifications`: `reply_target` finds the action that
-takes free-form text, `actions` lists the actions, and `offered_file` reads
-the `media` of an entry. `chat.notification.offered_file` gives the same
-file in the core's terms, for `Parsed.files`. The channel finds the reply
-target itself, so a parser does not return it.
+The parser decides which fields name the chat, the account, and the message.
+The parts of a `posted` event that puppetroid defines are read by
+`puppetroid.adapter.notifications`: `reply_target` finds the first action that
+takes an input, `actions` lists the actions, and `offered_file` reads the
+`media` of an entry. `chat.notification.offered_file` gives the same file in
+the core's terms, for `Parsed.files`. The channel finds the reply target
+itself, so a parser does not return it.
 
 An adapter's entry point is one line:
 
@@ -88,6 +88,7 @@ puppetroid.adapters.example = {
     permissions."android.permission.POST_NOTIFICATIONS" = "grant";
     notifications = true;
   };
+  claims = [ "notifications/com.example.messenger" ];
   chat = {
     enable = true;
     listen = "127.0.0.1:7441";
@@ -101,9 +102,10 @@ puppetroid.adapters.example = {
 
 The module makes the user `puppetroid-example`, the service
 `puppetroid-example` with the state directory `/var/lib/puppetroid-example`,
-and the command `puppetroid-example` that runs the CLI as that user. An
-adapter's own NixOS module, when it has one, only sets `package` and
-`requires` and leaves the rest to the host. See
+and the command `puppetroid-example` that runs the CLI as that user. Without
+the claim the adapter reads the chats, and the owner refuses each reply. An
+adapter's own NixOS module, when it has one, only sets `package`, `claims`
+and `requires` and leaves the rest to the host. See
 [Adapter options](design.md#adapter-options).
 
 ## The service
@@ -189,6 +191,10 @@ queue or the owner answered `unknown_key`. In the last case it forgets the
 target first, unless a notification was stored while the reply was on its
 way, because that one may have renewed the target.
 
+A channel gives `Failed` with `refused` when the owner refuses the request,
+with `too_long` when the request does not fit on a line of the socket, and
+otherwise with the reason of the owner.
+
 A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
 cannot take one. The channel's tables define the view `sendable`, the chats
@@ -268,13 +274,14 @@ puppetroid-sms chats allow +821000000009 --client first
 
 The operator's `send` reaches any one number, with or without a client.
 
-A reply goes to the chat ID with `sms.send` and the `ref` of its outbox
-item. `executed`, `unknown` and `failed` with `no_service`, `radio_off`,
+A reply goes to the chat ID with `sms.send` and the `ref` of its outbox item.
+`executed`, `unknown` and `failed` with `no_service`, `radio_off`,
 `generic_failure` or `null_pdu` are the outbox's outcome; `not_connected`
-queues the reply again. A reply to a chat whose ID is no single number,
-such as an address that is no number, waits as `read_only` until it
-expires. A long reply leaves as one MMS where the carrier asks for one. Its
-outcome may take up to 180 seconds, and later replies wait for it.
+queues the reply again. Some senders are no number but a name. The CLI takes
+no such chat ID, so nobody can allow, alias or answer that chat, and only
+`messages` and `watch` on the host show it. A long reply leaves as one MMS
+where the carrier asks for one. Its outcome may take up to 180 seconds, and
+later replies wait for it.
 
 A host declares the adapter with puppetroid's module and the adapter's own:
 
@@ -452,9 +459,9 @@ puppetroid-sms messages --chat +821000000001 --since 2026-12-01 -q 택배
   without the option.
 - `--json` prints each message as a line of the JSON that the API sends.
 
-A message is written by someone else, so a line of text never holds a
-control character. `messages` and `watch` print one as an escape, such as
-`\n` or `\x1b`, and a backslash as `\\`.
+A message is written by someone else, so `messages` and `watch` print a control
+character of a text or a sender's name as an escape, such as `\n` or `\x1b`,
+and a backslash as `\\`.
 
 `watch` starts at the store's last `seq` and prints each message that the
 store takes after it, in the order of the stream, until it is interrupted.
@@ -510,8 +517,8 @@ token.
 | `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
 | `GET /v1/outbox/<id>` | Returns an item of the client |
 | `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
-| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat |
-| `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias |
+| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is not in the list |
+| `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias, without `can_reply` and `last_message_ms` |
 | `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
 | `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
 
@@ -562,7 +569,8 @@ client reads the pages of a lookup and then opens the stream with
 - The stream after the position holds exactly the messages with a higher
   `seq`.
 
-A cursor of another generation finds nothing.
+A cursor from before an `account reset` finds nothing. It does not name its
+generation, so a client drops its cursors when `Store-Generation` changes.
 
 `q` finds its text anywhere in a message, also inside a word and across
 spaces, and does not tell upper case from lower case. The store keeps the
@@ -792,7 +800,7 @@ tools and the shapes of their answers, and a test checks the service against it.
 | --- | --- | --- |
 | `chats` | | The chats that the client reads, as `GET /v1/chats` does |
 | `messages` | `chat`, `q`, `since`, `until`, `after`, `limit` | `messages`, the oldest first, `position`, and `more` |
-| `file` | `id` | A picture as an image, a UTF-8 text file as `text`, and the `name`, `mime` and `size` of any file |
+| `file` | `id` | A picture as an image, with its `name`, `mime` and `size`. The service keeps no other kind of file |
 | `send` | `chat`, `text`, `after` | The [outbox item](#the-outbox), or `not_sent` with the newer messages |
 | `sent` | `id` | The outbox item as it is now |
 

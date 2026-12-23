@@ -17,17 +17,19 @@
 
 These rules have consequences that the rest of the design follows.
 
-- The phone has no network path other than the one the host gives it. It has
-  no second Wi-Fi network and no mobile data.
-- The host has no spare path to the phone. When USB is lost the phone locks,
-  and screen control stops until USB is back. The audio link is no
-  spare path, because the owner sends no operation over it. A lost USB cable
-  ends an agent's call too. The companion ends a call that an adapter
-  answered, once its link to the owner has been down for a grace time.
+- The phone has no network path other than the one the host gives it. The
+  access point provides that path. puppetroid leaves mobile data and the Wi-Fi
+  networks that a person saved as they are, so a person turns them off.
+- The host has no spare path to the phone. When USB is lost, screen control
+  stops until USB is back, and a phone with `lockOnUnplug` locks. The audio
+  link is no spare path, because the owner sends no operation over it. A lost
+  USB cable ends an agent's call too. The companion ends a call that an
+  adapter answered, once its link to the owner has been down for a grace time.
 - No server on the phone accepts requests from the network. The companion
   talks to the host over USB only.
 - A write whose result is unknown is reported as unknown. Nothing retries it.
-- Screen control uses the uiautomator server, which runs only during a lease.
+- Screen control uses the uiautomator server, which runs only while the owner
+  works on the screen and for `serverIdle` seconds after an op outside a lease.
   An accessibility service in an app would outlive the host's control and is
   visible to other apps by name, so the design does not use one.
 
@@ -112,7 +114,7 @@ treats it. An item is added here when it is found.
   | Whether developer options are on      | yes       | yes                | yes                   |
 
   The uiautomator server shows only that accessibility is in use, and only
-  during a lease. An enabled accessibility service shows its package, its
+  while it runs. An enabled accessibility service shows its package, its
   class, and what it can do. Package visibility does not hide it. A service
   that is installed and off is hidden from an app that cannot see its
   package, and it appears to every app once it is on.

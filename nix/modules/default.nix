@@ -707,8 +707,7 @@ in
       defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.uiautomator";
       description = ''
         The APK of the uiautomator server, which the owner runs on a phone
-        during a lease. The owner's unit gets it only when an adapter is
-        declared.
+        to read and change its screen.
       '';
     };
     adbKeyFile = mkOption {
