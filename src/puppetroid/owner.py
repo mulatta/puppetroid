@@ -897,6 +897,7 @@ class Owner:
             return Finding(path, Reason.REVERTED, "missing", "present")
         companion = link.companion
         listed = companion.listed
+        ended = companion.calls_ended
         turn = self.turns[name]
         connection = turn.connection
 
@@ -906,6 +907,7 @@ class Owner:
                 and self.devices.get(name) is desired
                 and turn.connection == connection
                 and companion.listed is listed
+                and companion.calls_ended == ended
                 and not companion.calls
             )
 
@@ -922,12 +924,17 @@ class Owner:
         try:
             await self._write(pairing.require_unlocked, name)
             check()
-            self.audit.record(PairingRecord(name, "started"))
-            counts[path] = counts.get(path, 0) + 1
+        except pairing.Locked:
+            return Finding(path, Reason.LOCKED)
+        except (CommandFailed, ValueError, OSError):
+            return Finding(path, Reason.COMMAND_FAILED)
+        self.audit.record(PairingRecord(name, "started"))
+        counts[path] = counts.get(path, 0) + 1
+        try:
             try:
                 server = await self._start_server(name, check)
                 await self._write(pairing.require_unlocked, name)
-                if await self._write(pairing.reread, name) != bonds:
+                if await self._write(pairing.reread, name, bonds.address) != bonds:
                     raise CommandFailed()
                 session = pairing.Session(
                     link, agent, ends, bonds, desired.radio_name, server.call, current
@@ -939,12 +946,8 @@ class Owner:
                         await self._write(self.home, name)
             finally:
                 await self._confirm_stop(name)
-            now = await self._write(pairing.reread, name)
-            if (
-                not current()
-                or link.helper is not agent
-                or now.address != bonds.address
-            ):
+            now = await self._write(pairing.reread, name, bonds.address)
+            if not current() or link.helper is not agent:
                 raise CommandFailed()
             link.bonds = now
             if result == "confirmed":
@@ -1003,7 +1006,19 @@ class Owner:
             link.bonds = outcome.bonds
             if outcome.observed and self.devices.get(name) is desired:
                 failure = await self._pair(link, desired, hold)
-                findings = findings + bond.findings(link.bonds, link.ends)
+                seen = link.bonds
+                if (
+                    failure is not None
+                    and seen is None
+                    and outcome.bonds is not None
+                    and self.devices.get(name) is desired
+                    and self.turns[name].connection == connection
+                ):
+                    with contextlib.suppress(CommandFailed, ValueError, OSError):
+                        seen = await self._write(
+                            pairing.reread, name, outcome.bonds.address
+                        )
+                findings = findings + bond.findings(seen, link.ends)
                 if failure is not None:
                     findings = [f for f in findings if f.path != failure.path] + [
                         failure

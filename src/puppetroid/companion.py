@@ -420,6 +420,7 @@ class Companion:
         self.takers: AbstractSet[str] = frozenset()
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
+        self.calls_ended = 0
         self.line: Line | None = None
         self.audio_link: AudioLink | None = None
         self.listed: Up | None = None
@@ -866,6 +867,7 @@ class Companion:
                 return talk
 
     def _ended(self, id: str, call: Call, why: str, ms: int | None) -> None:
+        self.calls_ended += 1
         self.calls.pop(id, None)
         if (
             call.holder is not None

@@ -8,7 +8,7 @@ from unittest import mock
 from fakeadb import FakeAdb
 from fakecompanion import WAIT
 from fakeserver import FakeServer
-from test_bond import ADDRESS, DUMP, ENDS, HOST, PHONE, Radio, devices
+from test_bond import ADDRESS, DUMP, ENDS, HOST, OTHER, PHONE, Radio, devices
 from test_call_audio import LINKED, Linked
 from test_calls import companion
 from test_pairing import (
@@ -175,6 +175,8 @@ class PairOwner(Linked):
         self.assertIn("LOCKED", [f.reason for f in await self.reconcile()])
         self.assertEqual(self.messages, [Want.DOWN])
         self.assertNotIn(SETTINGS, self.radio.reads)
+        self.written()
+        self.assertEqual(self.recorded.records("pairing"), [])
 
     async def test_different_digits_refuse_on_both_sides(self):
         await self.listed_calls()
@@ -441,3 +443,37 @@ class PairOwner(Linked):
         self.screens.side_effect = pages()
         self.assertEqual(await self.reconcile(), [])
         self.assertEqual(self.taps(), [[50, 90], [80, 90]])
+
+    async def test_a_call_that_ends_before_the_read_returns_still_interrupts(self):
+        await self.listed_calls()
+        loop = asyncio.get_running_loop()
+
+        async def ring():
+            await self.listed_calls("c7")
+            await self.listed_calls()
+
+        def pages():
+            yield PAGE
+            yield DIALOG
+            asyncio.run_coroutine_threadsafe(ring(), loop).result(WAIT)
+            yield DIALOG
+
+        self.screens.side_effect = pages()
+        await self.reconcile()
+        self.assertEqual(self.taps(), [[50, 90]])
+        self.assertIn(Refuse(self.passkey), self.messages)
+        self.assertEqual(self.server.log[-1], "stop")
+
+    async def test_an_unknown_screen_does_not_hide_other_bonds(self):
+        await self.listed_calls()
+
+        def pages():
+            self.radio.answers[DUMP] = devices(OTHER)
+            yield []
+
+        self.screens.side_effect = pages()
+        findings = await self.reconcile()
+        self.assertCountEqual(
+            [f.reason for f in findings], [Reason.UNKNOWN_SCREEN, Reason.OTHER_BOND]
+        )
+        self.assertFalse(self.linked.bonded())

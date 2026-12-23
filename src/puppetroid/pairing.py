@@ -142,9 +142,12 @@ def require_unlocked(name: str) -> None:
         raise CommandFailed()
 
 
-def reread(name: str) -> Bonds:
+def reread(name: str, address: str) -> Bonds:
     with reached(name) as device:
-        return phone_bonds(device)
+        bonds = phone_bonds(device)
+    if bonds.address != address:
+        raise CommandFailed()
+    return bonds
 
 
 @dataclass(repr=False)
@@ -216,9 +219,9 @@ class Session:
             if not isinstance(page, Devices):
                 raise UnknownScreen("a pairing dialog")
             if old and self.helper.passkey is None:
-                now = await asyncio.to_thread(reread, self.link.name)
-                if now.address != self.bonds.address:
-                    raise CommandFailed()
+                now = await asyncio.to_thread(
+                    reread, self.link.name, self.bonds.address
+                )
                 if self.ends.host not in now.devices:
                     old = False
                     await self._select(await self._read("available devices"))
