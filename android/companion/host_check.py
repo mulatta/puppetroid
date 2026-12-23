@@ -590,6 +590,13 @@ def read_part(peer: "Peer", id: str, part: int, size: int) -> bytes:
             return data
 
 
+def insert_sms(text: str) -> None:
+    shell(
+        f"content insert --uri content://sms/inbox --bind address:s:{SENDER}"
+        f" --bind body:s:'{text}'"
+    )
+
+
 def insert_row(box: int) -> None:
     shell(
         f"content insert --uri content://mms --bind msg_box:i:{box} --bind m_type:i:132"
@@ -947,11 +954,12 @@ def main() -> None:
         for table in EVERYTHING
     }
 
-    print("an SMS that arrives is announced as a row")
-    adb("emu", "sms", "send", SENDER, "puppetroid one")
+    print("an SMS added to the inbox is announced as a row")
+    shell("cmd appops set com.android.shell WRITE_SMS allow")
+    insert_sms("puppetroid one")
     first = peer.new_row("sms", newest["sms"])
-    adb("emu", "sms", "send", SENDER, "puppetroid two")
-    peer.new_row("sms", first["id"])
+    insert_sms("puppetroid two")
+    second = peer.new_row("sms", first["id"])
 
     print("a read returns rows oldest first and resumes from a pair of ids")
     (one,) = peer.rows("s2", newest, limit=1)
@@ -964,10 +972,10 @@ def main() -> None:
     }, one
     (two,) = peer.rows("s3", newest | {"sms": one["id"]})
     assert (two["body"], two["thread_id"]) == ("puppetroid two", one["thread_id"]), two
+    assert (one["id"], two["id"]) == (first["id"], second["id"])
     assert two["date"] >= one["date"], (one, two)
 
     print("an MMS in the store is a row with its text and its media parts")
-    shell("cmd appops set com.android.shell WRITE_SMS allow")
     shell(
         "content insert --uri content://mms --bind msg_box:i:1 --bind m_type:i:132"
         f" --bind date:l:{int(time.time())} --bind thread_id:l:{one['thread_id']}"
@@ -1232,13 +1240,10 @@ def main() -> None:
     print("a new link names the newest row, though it came while no link was up")
     newest = max(r["id"] for r in peer.rows("s6", EVERYTHING) if r["table"] == "sms")
     peer.close()
-    adb("emu", "sms", "send", SENDER, "puppetroid three")
-    deadline = time.monotonic() + 30
-    while "puppetroid three" not in shell(
+    insert_sms("puppetroid three")
+    assert "puppetroid three" in shell(
         "content query --uri content://sms --projection body"
-    ):
-        assert time.monotonic() < deadline, "the SMS never reached the store"
-        time.sleep(1)
+    )
     time.sleep(2)
     peer, _ = host.connect()
     peer.new_row("sms", newest)
