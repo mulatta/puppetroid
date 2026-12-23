@@ -31,10 +31,10 @@ party's number as a keyed hash, the adapter that took it, and how many bytes
 of audio went each way. It never holds the audio.
 
 K0, K1 and K4a are built, and K2 is built and deployed with three live checks
-left. The first call of K3 is done, and Bluetooth carried the audio both ways.
-Its results are under [What the first call showed](#what-the-first-call-showed).
-K4b is designed in [audio-link.md](audio-link.md). Its module and its helper are
-built, and nothing wants the link up yet.
+left. K3 is closed. Its first call carried the audio both ways over Bluetooth, see
+[What the first call showed](#what-the-first-call-showed). K4b is designed in
+[audio-link.md](audio-link.md). Its units U1 to U6 are built and checked in VMs.
+U7, on the real phone, is next.
 
 [The audit](design.md#the-audit) records every op, so the first call an agent
 answers is already audited. The agent is an adapter like
@@ -223,7 +223,7 @@ the operator may take another way.
 | K0 | puppetroid | Rule 2 of `boundary.md`, and the call rows of `audit-plan.md` | | No |
 | K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
 | K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
-| K3 | dots, removed after | The prototype on an existing stack | K1, K2 | Yes, every row |
+| K3 | dots, removed after | The prototype on an existing stack. Closed after its first call | K1, K2 | Yes, every row |
 | K4a | puppetroid | `call.audio` in the owner, against a fake audio link | K1 | No |
 | K4b | puppetroid | The helper, the bond and the module | K4a, and the first call of K3 | Yes, for U7 |
 | K5 | puppetroid | The call service, in [call-api-plan.md](call-api-plan.md) | K4b | Yes |
@@ -386,15 +386,18 @@ USB dongle, and the rest of the plan uses the dongle.
 
 K3 answers the hardware questions with the fastest existing stack. It proves
 what its table lists, for one phone and one host. It proves nothing about
-the product's code, which does not exist yet, and nothing about how well an
+the product's code, and nothing about how well an
 agent talks. Each row needs the real phone and the operator's approval.
 
 The prototype's stack has a dial API: BlueALSA's `RFCOMM1` interface, and
 `bluealsa-rfcomm` over it, send any AT command to the phone. Only a bus
 policy that lets root alone reach BlueALSA fences it. So the operator is
 present for each run, and nothing dials through that API. The prototype is
-not packaged in puppetroid and is removed from the host when K3 ends. The
-steps of each row are in [call-k3-runbook.md](call-k3-runbook.md).
+not packaged in puppetroid.
+
+K3 is closed after its first call. The product's stack replaces the prototype, so
+[U7](#k4b-the-helper-and-the-bond) runs P6 and P8 to P10 on that stack and measures
+the time of P7.
 
 The operator approves each of these before its row runs:
 
@@ -421,25 +424,22 @@ before P10, and before the run of P7 in which the companion answers.
 | P10 | What happens when the link drops in a call | The host's Bluetooth is turned off during a call. The row records where the phone sends the audio, and that the owner ends the call through the companion |
 | P11 | Can the owner check the pairing | The owner reads the passkey on the host and the one on the phone's pairing dialog, in a lease, and compares them |
 
-- [ ] Depends on: K1 and K2.
-- [ ] Builds: nothing that is kept.
-- [ ] Live: each row of the table, with its result written beside it.
-- [ ] Measure: each number that a row names, written into this document
-      with the date and the stack it was measured on.
+- [x] Depends on: K1 and K2.
+- [x] Builds: nothing that is kept.
+- [x] Live: P1 to P5 and P11, with the results and the gaps under
+      [What the first call showed](#what-the-first-call-showed).
 - [x] Measure: whether reconcile can read the phone's list of bonds, and
       which command turns the phone's Bluetooth on and reads it back.
       `dumpsys bluetooth_manager`, `cmd bluetooth_manager enable`, and
       `settings get global bluetooth_on`, all three on Android 14.
-- [ ] Measure: what a forwarded call shows as its number, and whether
-      anything marks it as forwarded.
 - [x] Result: the stack is chosen, in [The stack](#the-stack).
 
 ## The first call of K3 decides
 
 P11, P2, P3, P1, P4 and P5 need one pairing and one short call. They say
 whether the onboard chip carries the audio at all, and at which rate. K4b
-starts after them. The hour of P6, the restarts of P8 and the carrier's
-forwarding wait until an agent has held a conversation.
+started after them. The hour of P6, the restarts of P8 and the carrier's
+forwarding moved to U7.
 
 ### What the first call showed
 
@@ -653,7 +653,12 @@ U7 is on the real phone, with approval.
       start. They set the limit of an answer. The SCO routing of the host's chip is
       checked after a second start of the controller too.
 - [ ] U7, measure: the frames lost over an hour, which decides whether BlueALSA
-      stays.
+      stays. The access point and adb are in use during the call.
+- [ ] U7: P8 of K3 on the product's stack. After a restart of the phone, of the
+      host, and of BlueZ, and after the phone was out of range, the next test of the
+      link passes.
+- [ ] U7, measure: what a forwarded call shows as its number, and whether anything
+      marks it as forwarded. The operator sets the carrier's forwarding.
 
 ## K5 and K7 to K9: the API, dialing and the agent
 
@@ -703,7 +708,7 @@ operator picks one. Only the first needs nothing beyond K9.
 - **Where a call goes when this phone does not answer**, such as while the
   owner is down. The carrier decides, and what it does is unverified.
 - **Which calls the agent answers.** Whether a forwarded call can be told
-  from a call to this phone's own number is measured in K3.
+  from a call to this phone's own number is measured in U7.
 - **The agent.** Which realtime voice model. How the agent's own voice is
   kept from coming back to it as the caller's. How a caller interrupts it.
   What the agent may say and promise.

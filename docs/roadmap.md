@@ -9,28 +9,28 @@ checked.
 | --- | --- | --- |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M4 |
 | Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](control-plan.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), K3, K4b and K6, [audio-link.md](audio-link.md) for K4b, and [call-api-plan.md](call-api-plan.md), K5 and K7 to K9 |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), U7 of K4b and K6, and [call-api-plan.md](call-api-plan.md), the calls of K5 on the phone and K7 to K9 |
 
 ## Order
 
 ```text
  MCP      M4
- Calls    K3 ──┐
-          K4a ─┴─▶ K4b ─▶ K5 ─▶ K9 ─┬─▶ K7 ─▶ K8
-                                    └─▶ K6
+ Calls    U7 of K4b ─▶ K5 on the phone ─▶ K9 ─┬─▶ K7 ─▶ K8
+                                              └─▶ K6
 ```
 
-The calls wait for no other track. K4b needs only the first call of K3, which can
-start on any day on which the operator has time for it. K9 answers incoming calls
-first, and the parts of K5 and K9 that need no phone can start after K4a.
+The calls wait for no other track. The code of K4b and K5 is built, and what is left
+of both runs on the real phone. K9 answers incoming calls first. The parts of K9 that
+need no phone can start now.
 
 ## What waits for the operator
 
 | Task | What the operator does |
 | --- | --- |
 | M4 | Makes a token for the new client, deploys, and gives the agent its chats |
-| K3 | Opens the pairing window, places the test calls, and decides whether to read the caller's number |
-| K5, K7 | Reviews before the merge. K7 lets a client place calls that cost money |
+| U7 of K4b | Deploys the audio link, places the test calls, and sets the carrier's forwarding for one of them |
+| K5 | Approves the test calls |
+| K7 | Reviews before the merge. K7 lets a client place calls that cost money |
 | K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
 | KakaoTalk's screen | Decides whether to start |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
@@ -61,6 +61,7 @@ measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
 | Notification latency and reply time with the audit and the claims, and the time until a new SMS row reaches the stream | Never measured. The limits were 10 % and 10 ms more than without, and 2 seconds |
 | Back up the message stores | No store has a backup, and root on the host reads them in clear |
 | Find why the `calls` and `companion` checks fail now and then | One cause in `companion`, an ID that the check used twice for an MMS, is fixed. The cause in `calls` is not known |
+| Find why other checks failed once and passed when they ran again | In `sms` and in `companion`, a text message did not reach the adapter within the time limit. In `audio-link`, BlueALSA crashed. In `audio-link-faults`, the helper still reported `idle` after the phone was gone. No cause is known |
 | Narrow root on the phone's host | A change of the host's configuration. Only the operator's hardware-backed key logs in as root, and no key of a host that runs agents does. The operator chose no touch for that key when it deploys, and accepted the risk. The operator's account leaves `wheel` and joins `puppetroid.operators` and `systemd-journal`, which cover the everyday tasks. A mistake locks the operator out, so a login at the console comes first |
 | Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](boundary.md#the-phone-acts-without-the-host) |
 | Whether a host turns on the MCP adapter for the screen | Open |

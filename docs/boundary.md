@@ -9,9 +9,8 @@
    operation on the phone starts on the host and travels over USB. Call
    audio alone travels over a Bluetooth link that the owner holds, declares
    and audits, and no operation is sent over it. That link, the audio link,
-   is planned in [call-plan.md](call-plan.md) and designed in
-   [audio-link.md](audio-link.md). The owner's end of it is built, and nothing
-   that reaches the phone over Bluetooth is.
+   is described in [audio-link.md](audio-link.md). It is built, and its checks
+   run in VMs. It has not run on a real phone yet.
 3. There is no fallback path. A fallback acts when nobody expects it to, so
    a path that fails stays failed until the host is repaired. The trust
    boundary is what the host does to the phone.
@@ -21,7 +20,7 @@ These rules have consequences that the rest of the design follows.
 - The phone has no network path other than the one the host gives it. It has
   no second Wi-Fi network and no mobile data.
 - The host has no spare path to the phone. When USB is lost the phone locks,
-  and screen control stops until USB is back. The planned audio link is no
+  and screen control stops until USB is back. The audio link is no
   spare path, because the owner sends no operation over it. A lost USB cable
   ends an agent's call too. The companion ends a call that an adapter
   answered, once its link to the owner has been down for a grace time.
@@ -79,7 +78,7 @@ treats it. An item is added here when it is found.
   declared version is a floor, not a pin.
 - **Other radios.** Bluetooth, NFC, and Wi-Fi Direct stay available to the
   phone and to its apps unless a declared setting turns them off. A phone
-  that declares calls is planned to have Bluetooth on, because the audio
+  that declares the audio link has Bluetooth on, because the audio
   link of [audio-link.md](audio-link.md) is a Bluetooth link. The phone's radio
   then stays on between calls, and the host's does not.
 - **The time between two reconcile runs.** A setting that drifts stays
@@ -170,22 +169,22 @@ treats it. An item is added here when it is found.
   the owner next wrote to it. On the emulator that took more than 90
   seconds.
 
-### Who can reach the planned audio link
+### Who can reach the audio link
 
 The audio link is a Bluetooth hands-free link. Whoever holds a hands-free
 link to a phone can place a call, answer one, and end one, each with one AT
 command. The phone does not know which process sent the command. No such
 command is an op of the owner, and none reaches the audit.
-[audio-link.md](audio-link.md#who-can-reach-the-link) plans to keep the adapters'
-units and the other users of BlueZ away from the link. The items below stay open
-after that.
+[audio-link.md](audio-link.md#who-can-reach-the-link) says how the module keeps
+the adapters' units and the other users of BlueZ away from the link. The items
+below stay open after that.
 
 - **Root on the host.** Root can open a Bluetooth socket to the phone, as it
   can reach the adb server.
 - **A local user or a service outside a sandboxed unit.** The kernel creates a
   Bluetooth socket for any user and asks for no capability. So an operator, or a
   service of the host that may open such a socket, can place calls through the
-  phone. In a VM a user with no privilege did so each time the planned link came up,
+  phone. In a VM a user with no privilege did so each time the link came up,
   as it does for each answer and each test, and each time a part of it died, until
   the radio was off. While the link was ready he was refused, and while it was down
   the radio was off and he reached nothing. While it is up he can also open a channel
@@ -199,7 +198,7 @@ after that.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
 - **Anyone in radio range.** A person in range may try to connect, and may
-  bond first while a pairing window is open. The plan keeps the host not
+  bond first while a pairing window is open. The host is not
   pairable and not discoverable outside a window that the owner opens for a
   limited time when the declared bond is missing. The owner confirms a pairing
   only when both sides show the same passkey, and drops every other bond that is
@@ -207,7 +206,7 @@ after that.
   of classic Bluetooth are published. Whether the phone and the chip's firmware
   are patched against them is unverified.
 - **Another hands-free device bonded to the phone.** It has the same
-  commands. The planned reconcile reads the phone's list of bonds and reports
+  commands. Reconcile reads the phone's list of bonds and reports
   each other device. It removes none.
 
 ### People and content

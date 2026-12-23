@@ -51,7 +51,7 @@ and has not confirmed each one.
   the list beside its store, and a command on the host changes it, as
   `chats allow` does for chats. A call from another number rings on, and the
   service answers nothing. What the service does with a forwarded call is decided
-  once K3 has shown what number such a call has.
+  once U7 has shown what number such a call has.
 - **The service makes speech from text, if anything does.** The first version
   takes a recording. The owner never sees text.
 
@@ -234,7 +234,7 @@ the operator and follows K9.
 - [ ] Live, on the phone with approval: the operator calls, a test client answers,
       and the operator hears its tone. `clear` stops a long tone.
 - [ ] Measure: the time that the service and the owner add to the audio in each
-      direction, and the time from `clear` to silence. K3 gives the time of the
+      direction, and the time from `clear` to silence. U7 gives the time of the
       Bluetooth link alone, and the limit is set from it. With stand-ins for the
       phone and the client, the service adds 0.3 milliseconds each way, see
       [calls.md](calls.md#what-it-adds-in-time). The phone's host is not measured.
