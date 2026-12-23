@@ -469,7 +469,7 @@ testers.runNixOSTest {
         give_up()
         said("app", 3)
         voip("end")
-        machine.sleep(2)
+        machine.wait_until_succeeds(f"{owned} shell dumpsys audio | grep -q 'Actual mode = MODE_NORMAL'", timeout=30)
         ring()
         *_, again, answered, _, _, ended = said("app", 8)
         assert (answered["outcome"], ended["call"]) == ("executed", again["call"]), (answered, ended)
