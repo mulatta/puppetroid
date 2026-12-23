@@ -75,6 +75,7 @@ class Phone:
         self.connection: Connection | None = None
         self.gateway: Gateway | None = None
         self.codec: hfp.AudioCodec | None = None
+        self.ready = asyncio.Event()
         self.sco: ScoLink | None = None
         self.speaking: asyncio.Task[None] | None = None
         self.deaf = False
@@ -120,6 +121,8 @@ class Phone:
     def on_channel(self, channel: rfcomm.DLC) -> None:
         gateway = self.gateway = Gateway(channel, CONFIG)
         self.codec = None
+        self.ready = asyncio.Event()
+        gateway.on("slc_complete", self.ready.set)
         read = gateway._read_at
 
         def hear(data: bytes) -> None:
@@ -245,6 +248,7 @@ class Phone:
 
     async def call(self, name: str) -> None:
         assert self.gateway is not None and self.connection is not None
+        await asyncio.wait_for(self.ready.wait(), 5)
         codec = hfp.AudioCodec[name]
         self.gateway.send_ring()
         self.gateway.update_ag_indicator(hfp.AgIndicator.CALL, 1)
