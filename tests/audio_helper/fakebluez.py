@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any, cast
 
-from dbus_fast import Message, MessageType, Variant
+from dbus_fast import Message, MessageFlag, MessageType, Variant
 from dbus_fast.aio import MessageBus
 
 from puppetroid.audio_helper.bus import ADAPTER, BLUEZ, DEVICE, Bus
@@ -36,6 +36,7 @@ class FakeBluez:
     def __init__(self, objects: dict[str, Any] | None = None) -> None:
         self.objects = {FIRST: controller()} if objects is None else objects
         self.there = True
+        self.started = False
         self.hangs = False
         self.busy = 0
         self.unreached = ""
@@ -71,6 +72,9 @@ class FakeBluez:
         pass
 
     async def call(self, message: Message) -> Message:
+        if message.destination == BLUEZ and not self.there:
+            self.started = MessageFlag.NO_AUTOSTART not in message.flags
+            return self.refusal("org.freedesktop.DBus.Error.ServiceUnknown")
         match message.member:
             case "NameHasOwner":
                 return self.reply("b", message.body[0] != BLUEZ or self.there)

@@ -4,7 +4,7 @@ import os
 import re
 from typing import Any
 
-from dbus_fast import BusType, Message, MessageType, Variant
+from dbus_fast import BusType, Message, MessageFlag, MessageType, Variant
 from dbus_fast.aio import MessageBus
 from dbus_fast.annotations import DBusObjectPath, DBusStr, DBusUInt32
 from dbus_fast.errors import DBusError
@@ -282,6 +282,7 @@ class Bus:
             path=path,
             interface=interface,
             member=member,
+            flags=MessageFlag.NO_AUTOSTART,
             signature=signature,
             body=list(body),
         )

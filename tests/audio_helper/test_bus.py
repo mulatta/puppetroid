@@ -136,6 +136,14 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(DBusError):
             Agent(link).RequestAuthorization(OTHER.path)
 
+    async def test_a_question_to_a_bluez_that_is_stopped_does_not_start_it(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.there = False
+        with self.assertRaisesRegex(Broken, "controller went away"):
+            await bus.present()
+        self.assertFalse(bluez.started)
+
     async def test_a_cancel_of_bluez_ends_the_question(self):
         link = self.link()
         link.told(Pair(120))
