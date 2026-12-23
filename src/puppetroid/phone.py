@@ -342,6 +342,7 @@ def open_bluetooth(name: str) -> Outcome:
             phone,
             "-a",
             "android.settings.BLUETOOTH_SETTINGS",
+            "--activity-clear-task",
             "-p",
             "com.android.settings",
         )

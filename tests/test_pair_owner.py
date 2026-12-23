@@ -54,6 +54,7 @@ SETTINGS = (
     "0",
     "-a",
     "android.settings.BLUETOOTH_SETTINGS",
+    "--activity-clear-task",
     "-p",
     "com.android.settings",
 )
