@@ -2,6 +2,8 @@ import asyncio
 import unittest
 from unittest import mock
 
+from audio_helper import clock
+
 from puppetroid import audio
 from puppetroid.adapter.frames import Audio, Clear, Frame, Mark, Start, Stop
 from puppetroid.audio import CallAudio, Cause, Line, Lost, Talk
@@ -181,6 +183,8 @@ class Limits(Lines):
 
 
 class Ends(Lines):
+    loop_factory = clock.Clock
+
     async def test_a_link_that_stops_or_goes_ends_the_call_once(self):
         for name, drop in (
             ("stop", lambda: self.received(Stop())),

@@ -34,7 +34,7 @@ python3Packages.buildPythonApplication {
             ../../src/puppetroid/adapter/call_service
             ../../src/puppetroid/audio_helper
             ../../tests/adapter
-            ../../tests/audio_helper
+            (lib.fileset.difference ../../tests/audio_helper ../../tests/audio_helper/clock.py)
           ]
         );
   };
