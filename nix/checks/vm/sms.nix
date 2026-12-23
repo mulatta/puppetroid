@@ -191,7 +191,12 @@ testers.runNixOSTest {
 
     def row(kind, body):
         found = f"map(select(.type == \"{kind}\" and .body == \"{body}\")) | first"
-        return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
+        try:
+            return json.loads(machine.wait_until_succeeds(f"jq -sce '{found}' {events}", timeout=60))
+        except Exception:
+            print(machine.execute(f"{adb} shell content query --uri content://sms --projection _id:type:body | tail -n 5")[1])
+            print(machine.execute(f"{adb} logcat -b all -d | grep -iE 'sms|messaging|puppetroid' | tail -n 300")[1])
+            raise
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("systemctl start emulator.service")
