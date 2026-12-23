@@ -174,12 +174,15 @@ class Session:
         ):
             raise CommandFailed()
 
-    async def _read(self, expected: str) -> View:
+    async def _unlocked(self) -> None:
         self._open()
         await asyncio.to_thread(require_unlocked, self.link.name)
         self._open()
-        screen = await asyncio.to_thread(phone.read_screen, self.call)
+
+    async def _read(self, expected: str) -> View:
         self._open()
+        screen = await asyncio.to_thread(phone.read_screen, self.call)
+        await self._unlocked()
         page = view(screen, self.radio)
         if page is None:
             raise UnknownScreen(expected)
@@ -254,7 +257,7 @@ class Session:
             while self.helper.moved is before:
                 self._check()
                 await asyncio.sleep(POLL)
-            self._open()
+            await self._unlocked()
             opened = await asyncio.to_thread(phone.open_bluetooth, self.link.name)
             if not isinstance(opened, phone.Done):
                 raise CommandFailed()

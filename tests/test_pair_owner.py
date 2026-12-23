@@ -478,3 +478,38 @@ class PairOwner(Linked):
             [f.reason for f in findings], [Reason.UNKNOWN_SCREEN, Reason.OTHER_BOND]
         )
         self.assertFalse(self.linked.bonded())
+
+    async def test_a_lock_during_the_last_read_blocks_the_tap(self):
+        await self.listed_calls()
+
+        def pages():
+            yield PAGE
+            yield DIALOG
+            self.radio.answers[WINDOW] = "isKeyguardShowing=true"
+            yield DIALOG
+
+        self.screens.side_effect = pages()
+        self.assertIn(Reason.LOCKED, [f.reason for f in await self.reconcile()])
+        self.assertEqual(self.taps(), [[50, 90]])
+        self.assertIn(Refuse(self.passkey), self.messages)
+
+    async def test_a_lock_while_waiting_for_the_old_bond_stops_the_window(self):
+        await self.listed_calls()
+        self.radio.answers[DUMP] = devices(HOST)
+        self.passkey = ""
+        self.screens.side_effect = [PAGE, PAGE]
+        original = self.server.call
+
+        def click(method, args, timeout):
+            if method == "click":
+                self.radio.answers[WINDOW] = "isKeyguardShowing=true"
+            return original(method, args, timeout)
+
+        with (
+            mock.patch.object(self.server, "call", click),
+            mock.patch("puppetroid.pairing.WINDOW", 1),
+        ):
+            findings = await self.reconcile()
+        self.assertIn(Reason.LOCKED, [f.reason for f in findings])
+        self.assertEqual(self.taps(), [[50, 90]])
+        self.assertIn(CancelPairing(), self.messages)
