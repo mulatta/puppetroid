@@ -143,9 +143,12 @@ testers.runNixOSTest {
         return [row.split()[0] for row in rows.strip().splitlines()[1:]]
 
     def bonded(count):
-        expected = ["started", "bonded"] * count
+        expected = ["started", "bonded", ["up", "test"], ["ready", "idle"], ["down", "call over"]] * count
         history = machine.wait_until_succeeds(
-            f"""jq -sce '[.[] | select(.kind == "pairing") | .outcome] | select(length >= {len(expected)})' {ledger}""",
+            f"""jq -sce '[.[] |
+                if .kind == "pairing" then .outcome
+                elif .kind == "audio_link" and (.event | IN("up", "ready", "down")) then [.event, .why]
+                else empty end] | select(length >= {len(expected)})' {ledger}""",
             timeout=180,
         )
         assert json.loads(history) == expected, history
@@ -217,15 +220,20 @@ testers.runNixOSTest {
         machine.wait_until_succeeds("grep -q executed /run/calls", timeout=40)
         route("Bluetooth")
 
-    with subtest("a person takes an app call on the phone while the adapter waits on hold"):
+    with subtest("the adapter stays on hold past the 10 s unattended timeout during an app call"):
         machine.succeed(f"{app} ring")
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=RINGING'", timeout=30)
         machine.succeed(f"{app} answer")
+        machine.wait_until_succeeds(
+            f"{adb} shell dumpsys audio | grep 'Actual mode = MODE_IN_COMMUNICATION'", timeout=30
+        )
+        machine.sleep(12)
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=ON_HOLD'", timeout=30)
         route("Speaker")
         machine.succeed(f"{app} end")
         route("Bluetooth")
         machine.succeed(f"{adb} emu gsm cancel 5550111")
-        machine.wait_until_succeeds("grep -q ended /run/calls", timeout=30)
+        ended = machine.wait_until_succeeds("jq -ce 'select(.event == \"ended\")' /run/calls", timeout=30)
+        assert json.loads(ended)["why"] == "remote", ended
   '';
 }
