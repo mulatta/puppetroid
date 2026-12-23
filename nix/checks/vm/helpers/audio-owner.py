@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from puppetroid import companion, owner
+from puppetroid.bond import Bonds
 from puppetroid.reconcile import Outcome
-from puppetroid.tell import Confirm, Pair, Refuse, Want
+from puppetroid.tell import Confirm, Pair, Refuse, Want, tell
 
 PHONE = "/run/phone/ask.sock"
 NUMBER = "+15550100123"
@@ -23,11 +24,26 @@ def note(what: str, **more: Any) -> None:
     print(json.dumps(events[-1]), flush=True)
 
 
-async def phone(*op: object) -> None:
+async def phone(*op: object) -> dict[str, Any]:
     reader, writer = await asyncio.open_unix_connection(PHONE)
     writer.write(json.dumps(op).encode() + b"\n")
-    note("phone", op=op, answer=json.loads(await reader.readline()))
+    answer = json.loads(await reader.readline())
     writer.close()
+    if op != ("bonds",):
+        note("phone", op=op, answer=answer)
+    return answer
+
+
+def observe(*_: object) -> Outcome:
+    if not Path(PHONE).exists():
+        return Outcome([])
+    address, devices = asyncio.run(phone("bonds"))["ok"]
+    return Outcome([], bonds=Bonds(address, frozenset(devices), frozenset()))
+
+
+class NoUi(owner.Uiautomator):
+    def stop(self) -> None:
+        pass
 
 
 class App:
@@ -77,6 +93,7 @@ class App:
             if message["type"] == "ping":
                 self.say(type="pong")
             elif message["type"] == "answer":
+                note("answered")
                 self.say(type="result", id=message["id"], outcome="executed")
                 self.tell("active")
                 await phone("call", self.codec)
@@ -92,13 +109,30 @@ class App:
 
 
 async def control(app: App) -> None:
+    repeat: asyncio.TimerHandle | None = None
+
+    def want(wanted: Want) -> None:
+        nonlocal repeat
+        helper = owners[0].audio_links["phone"].helper
+        if helper is not None:
+            helper.end.send(tell(wanted))
+        if wanted is Want.UP:
+            repeat = asyncio.get_running_loop().call_later(3, want, wanted)
+
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal repeat
         op, *args = json.loads(await reader.readline())
         link = owners[0].audio_links["phone"]
         answer: object = None
+        if op in ("want", "ring", "pair") and repeat is not None:
+            repeat.cancel()
+            repeat = None
         match op:
             case "want":
-                link.want(Want(args[0]))
+                want(Want(args[0]))
+            case "observe":
+                await owners[0].reconcile_now("phone")
+                answer = link.bonded()
             case "pair":
                 answer = link.ask(Pair(args[0]))
             case "confirm":
@@ -146,7 +180,8 @@ async def main() -> int:
 
     real = partial(
         owner.Owner,
-        run=lambda *_: Outcome([]),
+        run=observe,
+        server=NoUi,
         open_link=app.open,
         boot=lambda _: None,
     )

@@ -193,7 +193,8 @@ let
 
 
     def call(codec="MSBC", seconds=2.0):
-        idle()
+        owner("want", "down")
+        reaches("down")
         before = now()
         owner("ring", codec)
         after(phone, "sco", before)
@@ -222,7 +223,7 @@ let
     def hang_up():
         owner("hang_up")
         until("the end of the audio", lambda: not phone("state")["sco"])
-        reaches("idle")
+        reaches("down")
 
 
     host.wait_for_unit("puppetroid-audio.service")
@@ -286,6 +287,7 @@ let
   parts.classic = ''
     assert pair()
     reaches("down")
+    assert owner("observe")
     idle()
     ${policy}
     call()
@@ -427,17 +429,32 @@ let
         assert bonds() == 1
         host.succeed("systemctl stop stranger")
 
+    with subtest("the adapter waits for idle and the caller can still give up"):
+        owner("want", "down")
+        reaches("down")
+        assert owner("observe")
+        reaches("down")
+        phone("deaf", True)
+        since = now()
+        owner("ring", "MSBC")
+        reaches("handshake", 8)
+        owner("hang_up")
+        reaches("down")
+        assert first(owner, "answered", since) is None
+        phone("deaf", False)
+
     with subtest("a call that is answered as soon as the link is idle has its audio"):
         for codec in ("MSBC", "CVSD"):
             owner("want", "down")
             reaches("down")
             until("nobody connected", lambda: not phone("state")["connected"])
             since = now()
-            owner("want", "up")
-            ready = link_was("idle", since)
             owner("ring", codec)
-            show(codec, "seconds from up to idle", ready, "to SCO", after(phone, "sco", since), "to the first samples", link_was("carrying", since))
+            ready = link_was("idle", since)
+            answered = after(owner, "answered", since)
+            show(codec, "seconds from ringing to idle", ready, "to answer", answered, "to SCO", after(phone, "sco", since), "to the first samples", link_was("carrying", since))
             hang_up()
+            until("the radio is off", lambda: not powered())
 
     with subtest("a tone crosses in each direction with each codec"):
         for codec, rate in (("MSBC", 16000), ("CVSD", 8000)):
@@ -559,8 +576,10 @@ let
   parts.faults = ''
     assert pair()
     reaches("down")
+    assert owner("observe")
 
     def back(what, since):
+        owner("want", "up")
         reaches("idle", 90)
         show(what, "| SCO closed after", first(phone, "sco gone", since), "| the call ended after", first(owner, "ended by the owner", since), "| the profile was back after", first(phone, "profile", since))
 
@@ -667,7 +686,8 @@ let
             show(codec, "seconds from an owner that hangs to the end of SCO", closed_after)
             assert closed_after is not None and closed_after < 10.5 and not on, (closed_after, on)
             host.fail("journalctl -u puppetroid-audio -o cat | grep Traceback")
-            reaches("idle")
+            reaches("down")
+            idle()
             host.succeed("systemctl restart puppetroid")
             reaches("down")
             host.succeed("systemctl restart tone")
@@ -814,6 +834,7 @@ let
         assert restarted and took < 10, (took, restarted)
         call()
         hang_up()
+        idle()
         host.succeed("/run/booted-system/bin/switch-to-configuration test", "systemctl restart bluetooth")
         reaches("idle")
 
@@ -888,7 +909,7 @@ let
             pid = unit("MainPID", part)[0]
             host.succeed(f"systemctl kill -s ABRT {part}")
             host.wait_until_succeeds(f"coredumpctl --no-legend list {pid} | grep -w none", timeout=20)
-            reaches("idle")
+            idle()
             owner("hang_up")
 
     with subtest("the bond and the link outlive a restart of the host"):
@@ -899,6 +920,7 @@ let
         host.wait_for_unit("tone.service")
         host.wait_for_file("/run/phone/ask.sock")
         until("the bond", lambda: link()["bonded"])
+        assert owner("observe")
         call()
         hang_up()
         print(unit("NRestarts", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth"))

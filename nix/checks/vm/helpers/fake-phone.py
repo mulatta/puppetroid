@@ -277,6 +277,13 @@ class Phone:
     async def answer_late(self, seconds: float) -> None:
         self.lag = seconds
 
+    async def bonds(self) -> tuple[str, list[str]]:
+        assert self.device.keystore is not None
+        devices = await self.device.keystore.get_all()
+        return self.device.public_address.to_string(False), [
+            name.removesuffix("/P") for name, _ in devices
+        ]
+
     async def state(self) -> dict[str, Any]:
         return {
             "connected": self.connection is not None,
@@ -336,6 +343,7 @@ async def main() -> None:
             "deaf": phone.turn_deaf,
             "lag": phone.answer_late,
             "state": phone.state,
+            "bonds": phone.bonds,
             "said": phone.list_said,
             "events": phone.list_events,
             "heard": phone.save_heard,
