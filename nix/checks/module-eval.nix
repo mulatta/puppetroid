@@ -135,6 +135,7 @@ let
     listen = "10.0.0.1:7443";
     longestCall = 60;
     country = "+82";
+    others = "decline";
     clients.second.tokenHash = hash "1";
   };
 
@@ -780,6 +781,7 @@ assert expect "the call service's unit"
       "60"
       "--country"
       "+82"
+      "--decline-others"
       "--client"
       "first=${hash "0"}"
       "--client"
@@ -791,12 +793,20 @@ assert expect "the call service's unit"
     ProtectSystem = "strict";
     CapabilityBoundingSet = "";
   };
-assert expect "the longest call and the country, unless the host sets them"
-  { inherit ((calls { }).puppetroid.adapters.calls.calls) longestCall country; }
+assert expect "the longest call, the country and the calls of others, unless the host sets them"
+  { inherit ((calls { }).puppetroid.adapters.calls.calls) longestCall country others; }
   {
     longestCall = 180;
     country = null;
+    others = "ring";
   };
+assert expect "a call service that declines others without knowing its country"
+  (failed (calls {
+    others = "decline";
+  }))
+  [
+    "puppetroid.adapters.calls.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\"."
+  ];
 assert expect "a call service without clients, without the claim, or beside chat"
   (map failed [
     (calls { clients = lib.mkForce { }; })

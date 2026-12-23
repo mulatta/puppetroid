@@ -55,6 +55,21 @@ in
                 With `null`, a call that shows such a number reaches no client.
               '';
             };
+            others = mkOption {
+              type = types.enum [
+                "ring"
+                "decline"
+              ];
+              default = "ring";
+              description = ''
+                What happens to a call whose number is not allowed, is hidden,
+                or cannot be read as a number. No client sees it. With `ring`,
+                it rings on. With `decline`, the service declines it as soon as
+                it hears of it, so nobody can reach a person at the phone
+                without being on the list, emergency services that call back
+                included. `decline` needs {option}`calls.country`.
+              '';
+            };
             clients = mkOption {
               type = types.attrsOf (
                 types.submodule {
@@ -98,6 +113,10 @@ in
             assertion = !a.chat.enable && !a.screenMcp.enable;
             message = "${at}: calls runs the service puppetroid-${name}, as chat and screenMcp do, so enable one of them.";
           }
+          {
+            assertion = a.calls.others == "decline" -> a.calls.country != null;
+            message = "${at}.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\".";
+          }
         ]
         ++ checkClients "${at}.calls" a.calls.clients
       ) adapters
@@ -127,6 +146,7 @@ in
               "--country"
               a.calls.country
             ]
+            ++ lib.optional (a.calls.others == "decline") "--decline-others"
             ++ lib.concatLists (
               lib.mapAttrsToList (client: c: [
                 "--client"

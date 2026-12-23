@@ -1,4 +1,5 @@
 {
+  lib,
   testers,
   runCommand,
   android-tools,
@@ -40,6 +41,21 @@ let
   audioHelper = writers.writePython3Bin "audio-helper" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/audio-helper.py
   );
+
+  service = {
+    imports = [ callsModule ];
+    puppetroid = {
+      devices.phone.audioLink = "audio-helper";
+      adapters.agent.claims = lib.mkForce [ ];
+      adapters.calls = {
+        device = "phone";
+        calls = {
+          enable = true;
+          clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+        };
+      };
+    };
+  };
 
   client = writers.writeBash "calls-client" ''
     exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/calls-client.py}
@@ -98,18 +114,13 @@ testers.runNixOSTest {
         };
       };
 
-      specialisation.service.configuration = {
-        imports = [ callsModule ];
-        puppetroid = {
-          devices.phone.audioLink = "audio-helper";
-          adapters.agent.claims = lib.mkForce [ ];
-          adapters.calls = {
-            device = "phone";
-            calls = {
-              enable = true;
-              clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
-            };
-          };
+      specialisation.service.configuration = service;
+
+      specialisation.declining.configuration = {
+        imports = [ service ];
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          others = "decline";
         };
       };
 
@@ -535,6 +546,26 @@ testers.runNixOSTest {
         machine.sleep(3)
         assert call_state() == ringing
         assert machine.succeed("cat /run/denied.txt") == ""
+        give_up()
+        wait_for_call_state(idle)
+
+    with subtest("with others = decline, the phone declines such a call and still rings for an allowed number"):
+        machine.succeed("/run/booted-system/specialisation/declining/bin/switch-to-configuration test")
+        machine.wait_for_open_port(7443)
+        client("declining")
+        placed = ring()
+        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'was declined'", timeout=30)
+        print(f"the call was over {now() - placed:.1f} s after the console placed it")
+        wait_for_call_state(idle)
+        ended = last_call()
+        assert "peer" not in ended and ended["why"] == "adapter", ended
+        ends = [r for r in records() if r.get("op") == "call.end"]
+        assert (ends[-1]["ref"], ends[-1]["args"]["call"]) == ("not_allowed", ended["call"]), ends[-1]
+        assert machine.succeed("cat /run/declining.txt") == ""
+        machine.succeed("puppetroid-calls allow ${caller}")
+        ring()
+        machine.wait_until_succeeds("grep -q \"'type': 'start'\" /run/declining.txt", timeout=60)
+        assert call_state() == off_hook
         give_up()
         wait_for_call_state(idle)
         for unit in ("puppetroid", "puppetroid-calls"):
