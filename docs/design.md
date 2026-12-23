@@ -1125,8 +1125,9 @@ A messenger was seen to need four of these fields:
 | `truncated` | The number of entries that the companion removed from the front of `messages` to keep the line under its limit | Otherwise the oldest entries go without a trace |
 
 `shortcut_id` and `shortcut_label` come from the conversation shortcut that
-Android ranks the notification with. An app that names a shortcut and does not
-publish it gives null for both.
+Android ranks the notification with. Both fields are null on API 30, where
+Android does not expose the shortcut to the listener. They are also null
+when the app names a shortcut without publishing it.
 
 The stream also tells an adapter when a notification of its packages goes
 away:

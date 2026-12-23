@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ShortcutInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
@@ -188,6 +189,9 @@ public final class Listener extends NotificationListenerService {
     }
 
     private static ShortcutInfo shortcut(String key, RankingMap ranking) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return null;
+        }
         Ranking entry = new Ranking();
         if (ranking == null || !ranking.getRanking(key, entry)) {
             return null;

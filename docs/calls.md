@@ -389,7 +389,8 @@ WebSocket or a timer that ends it.
 ### Android versions
 
 The default `companion` check runs the full suite on API 34. To test the
-dialer alone on the three emulator images, run this from the repository root.
+dialer with notification access on the three emulator images, run this from
+the repository root.
 
 ```sh
 nix build --no-link --impure --expr '
@@ -404,9 +405,12 @@ Android Telecom while an app call is active and after it ends.
 
 On the API 30 and 31 images, the owner's dialer query
 `cmd role get-role-holders --user 0 android.app.role.DIALER` exited with
-status 255. The dialer check leaves notification access off.
-On API 30, the notification listener crashes on an incoming call because
-`Ranking.getConversationShortcutInfo()` is missing.
+status 255.
+
+The check posts a chat notification before the first call. On API 30,
+the companion sends the messages with `shortcut_id` and `shortcut_label`
+set to `null`. Android added `Ranking.getConversationShortcutInfo()` in
+API 31.
 
 ### The model
 

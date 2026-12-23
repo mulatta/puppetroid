@@ -363,6 +363,12 @@ def call_compatibility(api: int) -> None:
     assert int(shell("getprop ro.build.version.sdk")) == api
     host = Host()
     peer, _ = host.connect()
+    print(f"API {api} delivers a chat notification")
+    shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat")
+    chat = peer.until(is_test_post)
+    assert chat["messages"][-1]["text"] == "알겠어요", chat
+    shortcut = (None, None) if api == 30 else (SHORTCUT, "친구")
+    assert (chat["shortcut_id"], chat["shortcut_label"]) == shortcut, chat
     without_dialer_role(peer)
 
     shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")

@@ -111,11 +111,11 @@ testers.runNixOSTest {
     machine.wait_until_succeeds("adb shell getprop sys.boot_completed | grep -x 1", timeout=300)
     machine.succeed(f"adb install {signed}")
     machine.succeed("adb install ${companion-test}")
-    ${lib.optionalString (callApiLevel == null) ''
+    ${lib.optionalString (lib.toInt apiLevel >= 33) ''
       machine.succeed("adb shell pm grant puppetroid.testapp android.permission.POST_NOTIFICATIONS")
-      machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
-      machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
     ''}
+    machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
+    machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
     print(machine.succeed("python3 ${../../../android/companion/host_check.py} ${../../../contract/companion.json} ${toString callApiLevel} 2>&1"))
   '';
 }
