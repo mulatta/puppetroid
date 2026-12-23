@@ -336,6 +336,17 @@ def open_url(name: str, url: str, package: str | None) -> Outcome:
         return _started(phone, *intent)
 
 
+def open_bluetooth(name: str) -> Outcome:
+    with reached(name) as phone:
+        return _started(
+            phone,
+            "-a",
+            "android.settings.BLUETOOTH_SETTINGS",
+            "-p",
+            "com.android.settings",
+        )
+
+
 def _started(phone: Adb, *intent: str) -> Outcome:
     try:
         started = phone.shell("am", "start", "-W", "--user", USER, *intent)

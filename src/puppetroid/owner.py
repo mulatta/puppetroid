@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from . import bond, credential, helper
+from . import bond, credential, helper, pairing
 from .adapter.request import CLOSED, TIMED_OUT, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
@@ -35,6 +35,7 @@ from .audit import (
     Journal,
     LeaseRecord,
     Ledger,
+    PairingRecord,
     PopupRecord,
     RunRecord,
     Scope,
@@ -67,7 +68,7 @@ from .reconcile import (
     snapshot,
 )
 from .socket import Untrusted, listen
-from .tell import Ends
+from .tell import Ends, LinkState
 from .turn import (
     RECONCILE,
     DeviceTurn,
@@ -530,15 +531,7 @@ class Owner:
                 lease.device, work, writes, lambda: turn.require(lease)
             )
 
-    async def _serve[T](
-        self,
-        name: str,
-        work: Callable[[Uiautomator], T],
-        writes: bool,
-        check: Callable[[], None],
-        seen: bool = False,
-        look: Callable[[Uiautomator], dict[str, Any]] | None = None,
-    ) -> tuple[T, int]:
+    async def _start_server(self, name: str, check: Callable[[], None]) -> Uiautomator:
         turn = self.turns[name]
         server = self.servers[name]
         while not turn.serving:
@@ -549,6 +542,19 @@ class Owner:
             await self._write(server.start)
             turn.server_started(connection)
             check()
+        return server
+
+    async def _serve[T](
+        self,
+        name: str,
+        work: Callable[[Uiautomator], T],
+        writes: bool,
+        check: Callable[[], None],
+        seen: bool = False,
+        look: Callable[[Uiautomator], dict[str, Any]] | None = None,
+    ) -> tuple[T, int]:
+        turn = self.turns[name]
+        server = await self._start_server(name, check)
         turn.server_may_run()
         connection = turn.connection
         try:
@@ -875,6 +881,97 @@ class Owner:
         self._touch()
         self._write_status(name)
 
+    async def _pair(
+        self, link: helper.AudioLink, desired: Desired, hold: frozenset[str]
+    ) -> Finding | None:
+        name = link.name
+        path = "audioLink.bond"
+        counts = self.reverts[name].counts
+        if link.bonded():
+            counts.pop(path, None)
+            return None
+        ends, bonds, agent = link.ends, link.bonds, link.helper
+        if ends is None or bonds is None or agent is None or desired.radio_name is None:
+            return None
+        if path in hold:
+            return Finding(path, Reason.REVERTED, "missing", "present")
+        companion = link.companion
+        listed = companion.listed
+        turn = self.turns[name]
+        connection = turn.connection
+
+        def current() -> bool:
+            return (
+                not self.stopping
+                and self.devices.get(name) is desired
+                and turn.connection == connection
+                and companion.listed is listed
+                and not companion.calls
+            )
+
+        def check() -> None:
+            if not current() or link.helper is not agent or link.ends != ends:
+                raise CommandFailed()
+
+        if (
+            listed is None
+            or not current()
+            or agent.moved.state not in (LinkState.DOWN, LinkState.UNBONDED)
+        ):
+            return None
+        try:
+            await self._write(pairing.require_unlocked, name)
+            check()
+            self.audit.record(PairingRecord(name, "started"))
+            counts[path] = counts.get(path, 0) + 1
+            try:
+                server = await self._start_server(name, check)
+                await self._write(pairing.require_unlocked, name)
+                if await self._write(pairing.reread, name) != bonds:
+                    raise CommandFailed()
+                session = pairing.Session(
+                    link, agent, ends, bonds, desired.radio_name, server.call, current
+                )
+                try:
+                    result = await session.run()
+                finally:
+                    if current():
+                        await self._write(self.home, name)
+            finally:
+                await self._confirm_stop(name)
+            now = await self._write(pairing.reread, name)
+            if (
+                not current()
+                or link.helper is not agent
+                or now.address != bonds.address
+            ):
+                raise CommandFailed()
+            link.bonds = now
+            if result == "confirmed":
+                if not link.bonded():
+                    self.audit.record(PairingRecord(name, "failed"))
+                    return None
+                counts.pop(path, None)
+                self.audit.record(PairingRecord(name, "bonded"))
+            else:
+                self.audit.record(PairingRecord(name, result))
+            return None
+        except pairing.Locked:
+            self.audit.record(PairingRecord(name, "refused"))
+            return Finding(path, Reason.LOCKED)
+        except pairing.UnknownScreen as e:
+            self.audit.record(PairingRecord(name, "unknown screen"))
+            return Finding(
+                path,
+                Reason.UNKNOWN_SCREEN,
+                detail=f"expected {e}",
+            )
+        except TimeoutError:
+            self.audit.record(PairingRecord(name, "timeout"))
+        except (CommandFailed, ValueError, OSError):
+            self.audit.record(PairingRecord(name, "failed"))
+        return Finding(path, Reason.COMMAND_FAILED)
+
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
         if name not in self.devices:
             return None
@@ -904,8 +1001,13 @@ class Owner:
         link = self.audio_links.get(name)
         if link is not None and connection == self.turns[name].connection:
             link.bonds = outcome.bonds
-            if outcome.observed:
+            if outcome.observed and self.devices.get(name) is desired:
+                failure = await self._pair(link, desired, hold)
                 findings = findings + bond.findings(link.bonds, link.ends)
+                if failure is not None:
+                    findings = [f for f in findings if f.path != failure.path] + [
+                        failure
+                    ]
         reverts = self.reverts.setdefault(name, Reverts())
         reverts.update(outcome)
         log(f"{name}: run ended with {len(findings)} finding(s)")

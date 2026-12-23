@@ -18,6 +18,7 @@ from .tell import (
     ADDRESS,
     PASSKEY,
     Asked,
+    CancelPairing,
     Confirm,
     Ends,
     LinkState,
@@ -167,7 +168,7 @@ class AudioLink:
         self.again = None
         self.companion.refresh_link()
 
-    def ask(self, message: Pair | Confirm | Refuse) -> bool:
+    def ask(self, message: Pair | CancelPairing | Confirm | Refuse) -> bool:
         if self.helper is None:
             return False
         self.helper.end.send(tell(message))

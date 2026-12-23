@@ -170,14 +170,18 @@ def read_bluetooth(phone: Phone) -> bool | None:
     return {"1": True, "0": False}.get(value)
 
 
+def phone_bonds(phone: Phone) -> bond.Bonds:
+    address = phone.shell("settings", "get", "secure", "bluetooth_address")
+    return bond.parse_bonds(address, phone.shell("dumpsys", "bluetooth_manager"))
+
+
 def read_bonds(
     phone: Phone, observed: Observed, failed: list[Finding]
 ) -> bond.Bonds | None:
     if not observed.bluetooth:
         return None
     try:
-        address = phone.shell("settings", "get", "secure", "bluetooth_address")
-        return bond.parse_bonds(address, phone.shell("dumpsys", "bluetooth_manager"))
+        return phone_bonds(phone)
     except (CommandFailed, ValueError, OSError):
         failed.append(Finding("audioLink.bond", Reason.COMMAND_FAILED))
         return None

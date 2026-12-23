@@ -435,6 +435,8 @@ class Reason(StrEnum):
     ACCESS = "ACCESS"
     NO_LINK = "NO_LINK"
     OTHER_BOND = "OTHER_BOND"
+    LOCKED = "LOCKED"
+    UNKNOWN_SCREEN = "UNKNOWN_SCREEN"
 
 
 @dataclass(frozen=True)

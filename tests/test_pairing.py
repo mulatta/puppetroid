@@ -53,10 +53,13 @@ class SettingsTests(unittest.TestCase):
             pairing.view([*screen, HOST], "Desk"), pairing.Devices(Point(50, 90))
         )
 
+    def test_a_disabled_row_is_still_waiting(self):
+        page = [SEARCH, AVAILABLE, replace(HOST, enabled=False)]
+        self.assertEqual(pairing.view(page, "Desk"), pairing.Devices(None))
+
     def test_no_tap_on_an_ambiguous_or_unusable_row(self):
         for screen in (
             [SEARCH, AVAILABLE, HOST, HOST],
-            [SEARCH, AVAILABLE, replace(HOST, enabled=False)],
             [SEARCH, AVAILABLE, replace(HOST, bounds=(0, 0, 0, 0))],
             [SEARCH, AVAILABLE, replace(HOST, package="other")],
             [SEARCH, HOST, AVAILABLE],

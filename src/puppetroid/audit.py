@@ -159,7 +159,16 @@ class AudioRecord:
 class PairingRecord:
     kind: ClassVar[str] = "pairing"
     device: str
-    outcome: Literal["stranger removed"]
+    outcome: Literal[
+        "stranger removed",
+        "started",
+        "bonded",
+        "passkeys differ",
+        "refused",
+        "unknown screen",
+        "timeout",
+        "failed",
+    ]
 
 
 @dataclass(frozen=True)
