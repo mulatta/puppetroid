@@ -656,7 +656,10 @@ U7 is on the real phone, with approval.
       stays. The access point and adb are in use during the call.
 - [ ] U7: P8 of K3 on the product's stack. After a restart of the phone, of the
       host, and of BlueZ, and after the phone was out of range, the next test of the
-      link passes.
+      link passes. Measure the time until it does.
+- [ ] U7, measure: the time that the Bluetooth link alone adds to the audio in each
+      direction. The limit of [K5](call-api-plan.md#k5-the-call-service) is set from
+      it.
 - [ ] U7, measure: what a forwarded call shows as its number, and whether anything
       marks it as forwarded. The operator sets the carrier's forwarding.
 
