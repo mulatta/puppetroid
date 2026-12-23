@@ -1074,7 +1074,7 @@ joins.
 | Op | What it does |
 | --- | --- |
 | `device.wait_ready` | Returns when the phone is connected and the adapter's `requires` items have no finding for the current config |
-| `notifications.subscribe` | Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that no adapter acknowledged |
+| `notifications.subscribe` | Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that this adapter has not acknowledged |
 | `notifications.ack` | Says that the adapter stored every notification up to a number, so the companion can drop them |
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](#the-write-turn), because an action may open an app. See [An action in the write turn](#an-action-in-the-write-turn) |
@@ -3092,11 +3092,11 @@ These failures have fixed exits:
 - **The phone is unplugged.** The state stays, and its timeouts keep running.
   A lease, or a planned handoff, whose timeout passes while the phone is away
   ends as usual. The reconcile of the planned `returning` waits for the phone
-  and starts again each time the phone reconnects, until one run ends. A
-  drain toward `idle` waits for the phone too, so `idleScreen` is restored
-  before anyone else gets the turn. A config without the device ends that
-  wait, and so will the planned `handoff.take`. Nothing waits when the lease
-  ran no op and the device has no `idleScreen`.
+  and starts again each time the phone reconnects, until one run ends. A drain
+  toward `idle` waits for the phone too, so `idleScreen` is restored before
+  anyone else gets the turn. A config without the device ends that wait, and
+  so will the planned `handoff.take`. Nothing waits when the lease ran no op,
+  no warm server ran when it opened, and the device has no `idleScreen`.
 - **An adapter dies.** Its connection closes and its lease ends. With the
   planned handoff, a handoff that it requested continues, and the adapter,
   once restarted, reads the state and waits.
@@ -4127,7 +4127,8 @@ udev](#systemd-and-udev) lists the rest:
 - the udev rule that gives the owner's user access to Android USB devices
 
 The package wraps its executable so that `PATH` starts with the external tools
-it calls. The package needs no tool from the host.
+it calls. On the phone's host it needs no other tool. On an operator's
+machine, [Hosts](#hosts) needs that machine's own `ssh`.
 
 One Python source builds the package `puppetroid`. A second package,
 `puppetroid-client`, is planned for [Remote view](#remote-view). The two
@@ -4136,7 +4137,7 @@ machine run different commands:
 
 | Package | Tools on `PATH` | Used on |
 | --- | --- | --- |
-| `puppetroid` | adb | The host. The NixOS module uses it |
+| `puppetroid` | adb | The phone's host, where the NixOS module uses it, and the operator's machine, for [Hosts](#hosts) |
 | `puppetroid-client`, planned | adb, scrcpy, ssh | The operator's machine, often macOS |
 
 scrcpy brings SDL and FFmpeg, which a headless host does not need. The
@@ -4198,8 +4199,9 @@ answers on the socket, they say that the owner is not running and exit 1.
 There is no command that lists records, because the log stack does that.
 
 When the phone answers with text that puppetroid cannot read, such as a
-`zen_mode` of `null` or a SurfaceFlinger dump with no display, the CLI prints
-one line and exits 1.
+`zen_mode` of `null` or a SurfaceFlinger dump with no display, `observe` and
+`plan` print one line and exit 1. `apply` prints the finding `COMMAND_FAILED`
+and exits 2, and with `--direct` it prints one line and exits 1.
 
 `plan`, `apply`, and `audit verify` print for people by default and print
 JSON with `--json`. `observe` always prints JSON, and with `--json` on one
@@ -4239,12 +4241,12 @@ EOF
   each op with the `ref` `run:<id>` of that record. It closes the lease when
   the script ends, raises, or exits. When the CLI dies, its connection
   closes, and the owner ends the lease.
-- The run waits for the write turn without a limit, and an interrupt gives
-  up its place. The lease lasts the device's `leaseTimeout`, or the seconds
-  of `--lease`, which the owner refuses above the device's
-  `cliLeaseTimeout`. The lease's record and the run's record keep the
-  length. A run that takes longer loses the lease, and its next function
-  fails.
+- The run waits for the write turn without a limit, and an interrupt gives up
+  its place. The lease lasts the device's `leaseTimeout`, or the seconds of
+  `--lease`, which the owner refuses above the device's `cliLeaseTimeout`. The
+  lease's record keeps the length, and the run's record keeps it when
+  `--lease` gave it. A run that takes longer loses the lease, and its next
+  function fails.
 - `d` is the phone. Its functions have the names of
   [uiautomator2](https://github.com/openatx/uiautomator2)'s client, so a
   script written for that client reads the same. The client itself is not

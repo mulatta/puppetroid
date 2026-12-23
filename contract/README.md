@@ -172,14 +172,15 @@ too. The owner works out which of these a connection is at each request, and
 answers the op when its `peers` names one of them. No handler checks the peer
 again, so who may call an op changes here and nowhere else.
 
-For an adapter with `grants`, `screen` opens the ops only as far as
-[the grant of its lease](../docs/design.md#the-screen-of-a-macro) goes. That
-limit is not in this file. `GRANTED` in `src/puppetroid/adapter/access.py`
-lists the arguments of each op that a grant allows, and
-`tests/test_grants.py` walks this file and fails when an op with the peer
-`screen` or one of its arguments has no rule there. The rows below that name an
-adapter with `screen` and no lease, or with `seen`, hold for the whole screen
-only.
+For an adapter with `grants`, `screen` opens the ops only as far as [the grant
+of its lease](../docs/design.md#the-screen-of-a-macro) goes. That limit is not
+in this file. `GRANTED` in `src/puppetroid/adapter/access.py` lists the
+arguments of each op that a grant allows, and the owner refuses every other
+argument to such an adapter. `tests/test_grants.py` walks this file. It fails
+when an op with the peer `screen`, other than `lease.open` and `lease.close`,
+has no entry there, or when the test's own tables of allowed and refused
+requests leave out an op or an argument. The rows below that name an adapter
+with `screen` and no lease, or with `seen`, hold for the whole screen only.
 
 `claim` marks an op that acts on a channel, and names the kind of claim it
 needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.
