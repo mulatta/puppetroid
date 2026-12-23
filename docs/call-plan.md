@@ -580,21 +580,16 @@ U1 to U3 bring the link up.
 
 U4 to U6 give the link to the owner.
 
-- [ ] U4, the owner's side: the wish for the link from all known calls, repeated
-      and computed anew every 3 seconds, `call.answer` that reserves the call and
-      waits for the link, a `call.end` that withdraws it, a held call that waits
-      while a person has a call, the test of the link, and the records of the
-      audio link and its audio. A host gets U4 only together with U5. The
-      companion reports a call that a person dials, one that is on hold, and the
-      calls of apps, and it answers and ends none of an app. It takes a call off
-      hold when the listed call of a person is gone for 2 seconds and the audio mode
-      did not change. Its lines about calls pass the files that wait in the queue of
-      the link. The list of a new link says which call is on hold and whether a
-      person's call explains it. Unit tests
-      check each, `spec/call.qnt` gains the wait, and the VM check `calls` shows
-      that a dialed call and the call of a test app are reported before they are
-      active. A `stop` during a person's call ends no call any more. The tests of
-      a call on hold show each of these:
+- [x] U4a, the calls of a person. The companion reports a call that a person dials,
+      one that is on hold and whether a person's call explains it, and the calls of
+      apps, and it answers and ends none of an app. It takes a call off hold when the
+      listed call of a person is gone for 2 seconds and the audio mode did not
+      change. Its lines about calls pass the files that wait in the queue of the
+      link. The owner carries nothing for a held call that waits or is on hold, ends
+      one that is left on hold, and ends none because the link stops during a person's
+      call. Unit tests check the owner's part, and `spec/call.qnt` has the dialed call
+      and the hold. The VM checks `companion` and `calls` show each of these:
+      - A dialed call and the call of a test app are reported before they are active.
       - A call on hold with chunks that go on ends 10 seconds after the person's
         call, and so does one without chunks and one whose link the owner keeps
         down.
@@ -602,11 +597,16 @@ U4 to U6 give the link to the owner.
         again for its first chunk.
       - No clock runs while a person's call is listed or an app's voice plays, and
         an audio mode alone does not stop it.
-      - In the VM check `calls`, the companion takes the call off hold after the call
-        of a test app that Telecom lists. It leaves the hold alone after one that
-        hides, and while the test app still has its call.
+      - The companion takes the call off hold after the call of a test app that
+        Telecom lists. It leaves the hold alone after one that hides, while the test
+        app still has its call, and when a hidden call begins within the 2 seconds.
       - A tone within 2 seconds after a phone call is reported as no app's call, and
         a voice that goes on is.
+- [ ] U4b, the wish for the link from all known calls, repeated and computed anew
+      every 3 seconds, `call.answer` that reserves the call and waits for the link, a
+      `call.end` that withdraws it, the test of the link, and the records of the audio
+      link and its audio. A host gets U4b only together with U5. Unit tests check
+      each, and `spec/call.qnt` gains the wait.
 - [ ] U5, the declaration: a device that declares the audio link has Bluetooth on
       and is bonded to its host. The declaration says that a bond exists and never
       holds its key. Both sides make the key when they pair, and the phone takes
@@ -643,6 +643,9 @@ U7 is on the real phone, with approval.
 - [ ] U7: P9 and P10 of K3 again, on the product's stack. A call that a person
       answers on the phone has its audio on the phone, and so have one that a person
       dials and one that he takes in an app during a held call.
+- [ ] U7, look at what the companion reports on this build: in a phone call alone, and
+      when a second call rings, no call of an app. After an app's call, the end of it
+      within a second, and the held call off hold.
 - [ ] U7, measure: the time from `call.answer` to audio, how long the phone rings
       before the carrier gives up, and the time that the host's controller needs to
       start. They set the limit of an answer. The SCO routing of the host's chip is

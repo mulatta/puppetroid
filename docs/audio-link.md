@@ -3,9 +3,10 @@
 The audio link brings the audio of a call that an adapter answered to the owner
 over Bluetooth. This document is the design for K4b of
 [call-plan.md](call-plan.md#k4b-the-helper-and-the-bond), which has the order of
-the units. The owner's end, the module and the helper are built, and
-[design.md](design.md#the-audio-of-a-call) describes them. When the owner wants the
-link, and how it makes the bond, is designed here and not built.
+the units. The owner, module and helper implement
+[the audio path](design.md#the-audio-of-a-call). The companion
+[reports calls](#what-the-companion-reports). The owner still needs to decide
+when to bring up the link and how to pair the phone with the host.
 
 A device declares the link. The owner then keeps the phone's Bluetooth on and
 keeps the phone bonded to its host. The link itself is down. The owner brings it
@@ -160,7 +161,7 @@ app. So the companion does it with `Call.unhold()`, once these hold for 2 second
 - No other call is there, and no voice of an app plays.
 - The audio mode did not change. It does when the call of an app that hides begins
   to ring, and `Call.unhold()` ended such a call that a person took within the 2
-  seconds. This rule was not tried.
+  seconds. With this rule the app's call went on, in the check `companion`.
 
 The call was active 2.1 seconds after the app's call was over, and SCO opened 2.0
 seconds after the owner wanted the link again. After the call of an app that hides
@@ -175,13 +176,14 @@ still talks in that app.
 
 ### What the companion reports
 
-Today the companion reports a call that rings, is active, or ended. It has to
-report three more things, and its version and that of its link rise. An adapter
-gets no event for any of them, and `busy` for a `call.answer` beside one.
+Beside a call that rings, is active, or ended, the companion reports three things.
+An adapter gets no event for any of them, and `busy` for a `call.answer` beside one,
+unless it is the call of an app that only rings.
+[design.md](design.md#calls-of-a-person) describes what is built.
 
 | Report | When | What the owner does |
 | --- | --- | --- |
-| `dialing` | From the moment Android hands over a call that a person dials | The call is a person's |
+| `dialing` | From the moment Android hands over a call that a person dials. A mark on each line of the call, `dialed`, says so to an owner that starts later | The call is a person's |
 | `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run. The list that a new link begins with says the same of each call on hold |
 | `app`, a mark on a call | An app has a call, such as a messenger | While it rings, the link of a held call stays up. After that the call is a person's. The owner never answers or ends it, and the companion refuses to |
 
@@ -195,7 +197,10 @@ time:
    it does none of them.
 2. **From the audio mode.** An app may hide its calls from dialers, or use no
    Telecom. `MODE_IN_COMMUNICATION` shows both, as long as no phone call rings or
-   is active.
+   is active. A phone whose Do Not Disturb silences the ring keeps the mode of the
+   app until the phone call stops ringing. So `call.answer` gets `busy` for a call
+   that rang during an app's call, also after the app's call is over. Tried on the
+   emulator, and not solved: a hidden call that goes on would look the same.
 3. **From what plays.** Beside a phone call that rings or is active the mode is that
    of the phone call. The playback callback of Android still names a player with
    `USAGE_VOICE_COMMUNICATION`.
@@ -239,7 +244,7 @@ the host, and the holder of a call beside it:
 | When | How long | Why |
 | --- | --- | --- |
 | He picks up a second call, or dials beside a held one | Up to about 0.5 seconds | The companion reported a change within 0.2 seconds in the check `calls`, and SCO closed 0.05 to 0.28 seconds after the owner let go |
-| The same, while the companion sends files of messages | Today the time that the queued files take. A program in place of the phone sent 24 MiB at 2 MiB a second, and the holder heard the call for 12.2 seconds | The link has one queue. U4 lets a line about a call pass the files that wait, so that only the `piece` under way is before it |
+| The same, while the companion sends files of messages | The time that the bytes on their way take. With a file of 16 MiB in the queue and a host that read 2 MiB a second, 2.9 MB came before the line on the emulator, in 1.4 seconds. With one queue the whole file came first, 22.1 MB | A line about a call passes the files that wait. The `piece` under way and what the sockets and adb hold are before it |
 | He picks up while an answer waits for the link | The same, when the link came up first | The link is up for the call that he takes |
 | He dials during a test | The same. He misses the start of the ringing tone | SCO opened 0.3 to 1.1 seconds after the dial |
 | USB falls silent without an error | 6 seconds more | The companion's link counts as down only then |
@@ -651,8 +656,6 @@ pairing dialog, the route of each call, calls of apps, and the time that an answ
 waits. Its samples do not come through.
 
 Neither can show the timing of a real chip, One UI's screens, or drops on the air.
-A person who picks up a second incoming call was not tried, because none rang on
-the emulator.
 
 ## The models
 

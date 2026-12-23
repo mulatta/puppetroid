@@ -111,8 +111,8 @@ asks again every second while the call still rings.
   For a hidden number, or a call that it already asked about, it only stops asking.
 - The phone may ring for a moment before the decline. What the caller hears depends
   on the carrier, and nobody checked it.
-- The service learns of no call inside another app, such as a messenger, so such a
-  call rings as before.
+- The owner tells the service of no call inside another app, such as a messenger, so
+  such a call rings as before.
 
 The log says that a call was declined. In [the owner's audit](design.md#the-audit)
 the call ends with `adapter` as `why`, as after a client's decline, and the request
@@ -233,13 +233,22 @@ message is JSON with a `type`.
 - The service pings every 5 seconds, and closes when no answer comes in 2.5. Most
   libraries answer a ping by themselves while the program reads.
 
-While a person at the phone talks in a second call, the held call is on hold, and
-nothing of the second call reaches the client. The WebSocket stays open and
-brings no audio, and what the client sends waits, with its marks. The audio goes
-on after the second call. `longestCall` counts on, and the call ends as
-`audio_link` when the Bluetooth link drops, or brings no audio for 10 seconds
-after the second call. The client gets events of the second call only when its
-number is allowed.
+While a person at the phone has a call of his own, Android puts the held call on
+hold, and nothing of the person's call reaches the client. The WebSocket stays open
+and brings no audio, and what the client sends waits, with its marks. `longestCall`
+counts on. The same holds for a call that he picks up, one that he dials, from the
+moment he dials it, and one that he takes in an app such as a messenger. A call that
+only rings changes nothing.
+
+The audio goes on once the held call comes off hold, at most about 2 seconds after
+the person's call. The call ends as `audio_link` when it stays on hold for 10
+seconds after that, or when the Bluetooth link then brings no audio for 10 seconds. A
+Bluetooth link that drops during the person's call ends nothing. The client gets
+events of the person's call only when he picked it up and its number is allowed.
+
+An app may hide its calls from the companion. A held call that Android put on hold
+for such a call ends after 10 seconds, unless the app's voice plays, because the
+companion cannot see when the app's call is over.
 
 The same happens while the USB link to the phone is down, because the owner then
 cannot know whose call is active. The audio goes on once the link is back. When
@@ -253,20 +262,11 @@ A part of a person's call may still reach the client, and the client's audio
 that call, in three cases:
 
 - The owner takes a USB link that falls silent for lost after 6 seconds.
-- The phone reports a call that a person dials only once it is active, so the
-  client may hear the ringback tone before that.
-- When a person picks up a second call, the line that says so waits behind the
-  files of messages that the companion already sends. In a test, a program in
-  place of the phone sent 24 MiB of files at 2 MiB a second, and the client heard
-  the second call for 12.2 seconds. On a phone the wait should be the size of the
-  queued files divided by the speed of USB. That is an inference and not measured.
-
-The audio also does not pause for a call in another app, such as a voice call of a
-messenger. The companion does not ask Android for the calls of other apps, and
-Android's documentation says that it then reports none. Nobody tried it on a
-phone. When the phone sends the audio of such a call over the Bluetooth link, the
-client hears it, and the client's audio goes into it. The audio link, K4b of
-[call-plan.md](call-plan.md), is not built and has to close this gap.
+- The phone reports a call a moment after it began. The line that says so passes the
+  files of messages that wait in the companion, and not what USB already carries.
+  See [The audio of a call](design.md#the-audio-of-a-call).
+- An app may use no Telecom, the part of Android that knows of calls, and play its
+  voice as another kind of sound. The companion does not see such a call.
 
 The service closes the WebSocket with one of these codes when something is wrong.
 The call stays the client's for 5 seconds:

@@ -2177,7 +2177,10 @@ The events:
 | `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
 | `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when an answered call ended because the link between the companion and the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
 
-Every adapter of the device that requires `calls` gets the events. One
+Every adapter of the device that requires `calls` gets the events. No event tells
+of a call that a person dials on the phone, or of a call in an app such as a
+messenger, and `call.answer`, `call.end` and `call.audio` know neither. A call that
+goes on hold and comes off it stays `active` for the adapters. One
 connection holds one call subscription, beside its other subscriptions. An
 event is not kept, so an adapter that subscribes late learns of a call that
 is on from the first events of its subscription and of nothing that ended
@@ -2205,22 +2208,20 @@ silent for 30 seconds on a link that is up counts as one that took the answer.
 a call for its own sends `held`, so that it does not decline one whose answer
 never reached the phone. The op waits for an answer of the same call that is on
 its way. When the link broke before the answer's result, it gets `not_connected`
-until the next link says who answered. A companion with a versionCode below 14
-does not say it, so an owner that started during a call then ends that call when
-an adapter asks.
+until the next link says who answered.
 
 A person may also pick up while an `end` that means to decline is on its way. The
 owner says in its request that it declines, and the companion does nothing when
 the call does not ring any more or has an answer of the owner. The adapter gets
-`not_holder`. A companion with a versionCode below 14 hangs up in this case.
+`not_holder`.
 
 | `reason` | Who decided | What happened |
 | --- | --- | --- |
 | `not_connected` | The owner | No link to the companion was up, or the link that is up has not said yet who answered the call |
-| `unknown_call` | The owner | The owner knows no call of that ID, because it never rang or it ended. A repeated `call.end` gets this, so it ends nothing else |
+| `unknown_call` | The owner | The owner knows no call of that ID that rang for the adapters, or the call ended. A repeated `call.end` gets this, so it ends nothing else |
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
 | `not_holder` | The owner | `call.end` named a call that a person answered, or with `held` one that rings and that nobody answered. No call ends |
-| `busy` | The owner | `call.answer` named a call while another call of the device is active or another answer is on its way. The owner sends nothing |
+| `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer is on its way. A call that a person dials, one on hold, and one of an app count. The owner sends nothing |
 | `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
 
 A call ends whatever happens to the owner. The companion ends a call that an
@@ -2232,8 +2233,7 @@ was down reaches the owner when the next link comes up, with its `why`. The
 companion keeps up to 16 such ends. When a new link lists the calls that are
 on, the owner ends each call that it knew and that the list leaves out, with
 `why` set to `other`. The list also says of each call whether the phone took an
-answer of the owner for it, in `answered`. A companion with a versionCode below
-14 does not say it. The owner then goes by what it knows.
+answer of the owner for it, in `answered`.
 
 `puppetroid.adapter.calls` wraps the call ops for an adapter in Python.
 `event` returns a `Ringing`, an `Active`, or an `Ended`, and `answer` and
@@ -2328,16 +2328,15 @@ An owner that starts during a call learns from the companion's list that the
 last owner answered it, and not for which adapter. No adapter can hold that call
 again, so it ends after the same 10 seconds. The owner does not give the call
 back to the adapter: its audio connection broke with the last owner, and
-[the call service](calls.md#who-ends-a-call) ends such a call by itself. With a
-companion that does not say who answered, the owner leaves such a call alone.
+[the call service](calls.md#who-ends-a-call) ends such a call by itself.
 
 The audio of a call is in one of three states, which
 [`audio.py`](../src/puppetroid/audio.py) holds:
 
 | State | Meaning | Left when |
 | --- | --- | --- |
-| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, or 10 seconds without an audio connection |
-| Carrying | Audio goes both ways | The link drops or brings no `audio` for 10 seconds, 10 seconds pass without an audio connection, the companion's link stays away for 30 seconds, or the call ends |
+| No audio yet | The call is not active, or the link brought nothing since it became active | The first `audio` of the link in the active call, a link that drops while the call is active, 10 seconds after the call became active, 10 seconds that it is [left on hold](#a-call-of-a-person-beside-a-held-one), or 10 seconds without an audio connection |
+| Carrying | Audio goes both ways, unless the call waits for a person's call or is on hold | The link drops or brings no `audio` for 10 seconds, the call is left on hold for 10 seconds, 10 seconds pass without an audio connection, the companion's link stays away for 30 seconds, or the call ends |
 | Ended | The call ended, or lost its audio for good | Never |
 
 The other end of the audio link is a helper, a process of its own that connects
@@ -2364,52 +2363,12 @@ down until a later change gives it a reason, so today no call has audio yet.
 A link drops when it sends `stop` or closes. The owner then closes the audio
 connection and ends the call through the companion, as `call.end` does. It does
 so only for a call that an adapter holds, so a call that a person answered on
-the phone goes on. A link that stays up and brings no `audio` for 10 seconds
-during a call counts as dropped. Bluetooth sends silence as packets too, so a gap
-is a fault and no pause of a speaker. The limit is the one for the start of a
-call: it leaves the link time to come back by itself, and the other party hears
+the phone goes on, and not while the call [waits for a person's
+call](#a-call-of-a-person-beside-a-held-one). A link that stays up and brings no
+`audio` for 10 seconds during a call counts as dropped. Bluetooth sends silence as
+packets too, so a gap is a fault and no pause of a speaker. The limit is the one for
+the start of a call: it leaves the link time to come back by itself, and the other party hears
 nothing for no longer than after an adapter died.
-
-A person may pick up a second call on the phone while an adapter holds one. The
-phone then sends the audio of that call over the same link. The owner carries no
-audio of the held call as long as a call that a person answered is active: the
-holder hears nothing, the link gets silence, and what the adapter sent waits with
-its marks. The silence of the link does not count in that time. Once the call of
-the person is over, the held call goes on, and the link has 10 seconds again to
-bring audio. A link that drops still ends the held call, also during the call of
-the person, and so does the lack of an audio connection. The first of the two is
-planned to change with U4 of [call-plan.md](call-plan.md): the owner then takes the
-link down itself for a person's call, so a `stop` ends no call while the audio is
-paused. See [During a held call](audio-link.md#during-a-held-call). The owner asks Android
-for nothing here. Android puts the first call on hold when a person picks up the
-second, and it is not tried whether it takes the first one back by itself.
-
-While the companion's link is down, the owner cannot know whose call is active,
-and the audio link may bring the call of a person. So the owner carries no audio
-of any call, as during a second call, from the moment it loses the link until the
-next link has listed the calls. A short break leaves the held call up. After 30
-seconds without that list, when the companion ends the call by itself, the owner
-takes the audio of the call for lost and closes its audio connection. The adapter
-then gets `no_audio_link` when it opens another one. If the next link still lists
-the call as one that the phone took for an adapter, the owner ends it, with `why`
-set to `link`.
-
-The owner knows less than the phone in five cases:
-
-- A link that falls silent counts as down after 6 seconds. The owner carries audio
-  until then.
-- The companion does not report a call that a person dials until it is active. The
-  holder may hear its ringback tone.
-- A line about a call waits behind the `piece` lines that the companion already
-  queued, because the link has one queue. The owner carries audio until the line
-  arrives. In a test, a program in place of the phone sent 24 MiB of files at 2 MiB
-  a second, and the holder heard the second call for 12.2 seconds. On a phone the
-  wait should be the size of the queued files divided by the speed of USB. That is
-  an inference and not measured.
-- A companion with a versionCode below 14 does not say who answered a call that a
-  new link lists. An active call without a holder then counts as one of a person.
-- A person's tap comes before Android says that the call is active. A `call.end`
-  that arrives in between still finds a ringing call and declines it.
 
 At most one `end` of a call is on its way. A `call.end` of the adapter and the
 owner's own end share it while it runs, and for 5 seconds after it was sent when
@@ -2447,6 +2406,54 @@ opens a second one, and returns a `CallAudio`, or `Failed` with the reason.
 closed the connection. `play` takes samples of any length, and `mark` and
 `clear` send their frames. A write to a closed connection raises
 `ConnectionError`.
+
+#### A call of a person beside a held one
+
+A person may have a call of his own on the phone while an adapter holds one. He
+picks up a second call, dials one, or takes one in an app. The phone then sends the
+audio of that call over the same link. A call counts as a person's when it does not
+only ring and the owner knows of no adapter that answered it. The companion reports
+each kind as soon as Android tells it, see [Calls of a person](#calls-of-a-person).
+
+The owner does one of three things with the call that an adapter holds:
+
+| The held call | When | Audio | What ends it for want of audio |
+| --- | --- | --- | --- |
+| Carries | The owner knows the calls, none is a person's, and the held call is not on hold | Both ways | A link that drops, or 10 seconds without a chunk |
+| Waits | The companion's link is down, a call of a person explains the hold, or a person has a call and the held one is not on hold | None. The holder hears nothing, the link gets silence, and what the adapter sent waits with its marks | Nothing. A link that stops or drops ends no call |
+| Is left on hold | It is on hold, and no call of a person explains it any more, also beside an app that only the audio mode shows | None. A chunk does not count, because Android sends some for a call on hold too | 10 seconds in this state |
+
+The 10 seconds begin anew each time the held call goes from one row to another. So a
+call that comes off hold has 10 seconds for its first chunk. The lack of an audio
+connection ends a held call in each row. The `ended` event says `audio_link` for a
+call that was left on hold.
+
+A link that stopped may come back at another rate. The owner then closes the audio
+connection, and the adapter opens another one and gets a new `start`.
+
+While the companion's link is down, the owner cannot know whose call is active,
+and the audio link may bring the call of a person. So the held call waits from the
+moment the owner loses the link until the next link has listed the calls. A short
+break leaves the held call up. After 30 seconds without that list, when the companion
+ends the call by itself, the owner takes the audio of the call for lost and closes its
+audio connection. The adapter then gets `no_audio_link` when it opens another one. If
+the next link still lists the call as one that the phone took for an adapter, the
+owner ends it, with `why` set to `link`.
+
+The owner knows less than the phone in four cases:
+
+- A link that falls silent counts as down after 6 seconds. The owner carries audio
+  until then.
+- A line about a call passes the files of messages that wait in the companion, and
+  not what is on its way already: the `piece` that the companion writes, and what
+  the sockets and adb hold. The owner carries audio until the line arrives. On the
+  emulator, with a file of 16 MiB in the queue and a host that read 2 MiB a second,
+  2.9 MB came before the line about a call, in 1.4 seconds. USB to a phone is not
+  measured.
+- An app may use no Telecom and play its voice as another kind of sound than a
+  call's. The companion does not see such a call.
+- A person's tap comes before Android says that the call is active. A `call.end`
+  that arrives in between still finds a ringing call and declines it.
 
 ### Files and shares
 
@@ -2523,8 +2530,8 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
-| Phone to host | `call` | `call`, `state` (`ringing`, `active`, or `ended`), `number` or null, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Call ops](#call-ops) |
-| Phone to host | `calls` | `calls`: each call that is on, as `call`, `state`, `number`, and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that the companion kept while the link was down |
+| Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Calls of a person](#calls-of-a-person) |
+| Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that the companion kept while the link was down |
 | Phone to host | `pong` | None. The answer to each `ping` |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
@@ -2628,7 +2635,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    adb and removes the reverse then. The connection that
    adbd already passed on stays open, so while the link is up no socket of
    that name exists on the phone.
-4. The first line must be `hello` with that token and `version` 9 within 15
+4. The first line must be `hello` with that token and `version` 10 within 15
    seconds. The token is good for that one connection. A companion of
    another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that
@@ -2768,6 +2775,52 @@ The role does more than hand over calls:
 Whether a person can still place a call on the phone, an emergency call
 among them, and whether a vendor's build gives the role back to its own
 dialer, is not checked.
+
+#### Calls of a person
+
+The companion reports every call of the phone, so that the owner can keep the audio
+of a person's call away from an adapter. It answers, ends, mutes and reroutes none
+of an app's, and shows nothing for it.
+
+| Call | How the companion learns of it | What it reports |
+| --- | --- | --- |
+| Rings, or a person picked it up | Telecom hands it over | `ringing`, then `active` |
+| A person dials it | Telecom hands it over when he dials | `dialing`, then `active`, with `dialed` |
+| Of an app that uses Telecom, which most apps for calls do | Telecom hands it over, because the companion declares `INCLUDE_SELF_MANAGED_CALLS` | The same states, with `app` |
+| Of an app that hides its calls from dialers, or uses no Telecom | The audio mode is `MODE_IN_COMMUNICATION`, or a player with the usage `USAGE_VOICE_COMMUNICATION` plays | One call for all of them, `active` with `app` and no number, until neither holds |
+
+The companion looks at the mode and the players only while it is the dialer. Beside a
+call that Telecom lists they show the same app a second time, as a call of its own.
+Android plays a tone of its own with that usage for about a second after a phone
+call. A voice that begins within 2 seconds after one therefore counts only when it
+still plays after them.
+
+A `held` line says in `explained` whether a call of a person explains the hold: another
+call of Telecom that does not only ring, or a voice that plays. The audio mode does
+not, because Android leaves it at the app's while a phone call is on hold.
+
+Android takes a call off hold by itself after a dialed one. After the call of an app,
+and after a second incoming one of another account, it did not on the emulator. The
+companion then does it with `Call.unhold()`, for a call that it answered for the
+owner, when all of this holds for 2 seconds:
+
+- The call that put it on hold was in Telecom's list, and no other call is there.
+- No voice plays.
+- The audio mode did not change since that call ended. It changes when the call of an
+  app that hides begins to ring, and to take the held call off hold would then put
+  the app's call on hold, or end it. The companion tries it once and not again.
+
+Android tells of a change of the mode since version 12. On Android 11 the companion
+leaves each hold alone.
+
+In the check `companion` on the Android 14 emulator, the answered call was active
+2.07 seconds after the call of an app that Telecom listed. The call of an app that
+hides, which a person took within the 2 seconds, went on.
+
+A phone whose Do Not Disturb silences the ring keeps the audio mode of an app until a
+phone call beside it stops ringing. A `call.answer` for a call that rang during an
+app's call therefore gets `busy` until it stops ringing, also when the app's call is
+over. This was tried on the emulator with Do Not Disturb at `none`.
 
 ### Locking on unplug
 
@@ -3064,15 +3117,19 @@ that takes no turn, such as `notifications.reply` and the call ops.
 that rings, is active, and ends, two adapters, a claim that a reload moves, an
 answer and a decline that travel while a person picks up, an end that the phone
 refuses or that has no effect, an audio link that drops or falls silent, a second
-call that a person picks up, also while the companion link is down, a companion
-link that breaks, and an owner that starts anew. TLC checks in 64983 states, in 8
-seconds, that:
+call that a person picks up or dials, also while the companion link is down, a hold
+that nothing ends, a companion link that breaks, and an owner that starts anew. TLC
+checks in 138349 states, in a minute, that:
 
 - only the adapter that holds an active call hears it, and only while it has the
   claim does it speak;
 - neither the owner nor an adapter ends a call that a person answered, and the
   owner does not carry it;
-- the holder of a call hears nothing of the second call;
+- the holder of a call hears nothing of the second call, nor of the time that it is
+  dialed;
+- no audio link that drops or falls silent during the second call ends the first;
+- a call that stays on hold after the second one ends, also when the audio link goes
+  on to sound;
 - an audio connection does not stay open over a companion link that stays away;
 - an answer on its way has its holder;
 - at most one end is on its way;
@@ -3084,11 +3141,10 @@ breaks a property without it. That each call ends assumes four things: the phone
 ends a call at some point when it is asked without end, it decides about each
 answer, the companion ends the call after its grace time, and the second call is
 over at some point. That a person's call is left alone does not hold after a
-companion gave no result on a link that stayed up, or with a companion of a
-versionCode below 14. At most two breaks of the companion link or starts of the
-owner happen in one call. The model leaves
-out the frames, the length of each wait, a third call, and a companion whose
-process Android kills during the call: it then forgets that it answered.
+companion gave no result on a link that stayed up. At most two breaks of the
+companion link or starts of the owner happen in one call. The model leaves out the
+frames, the length of each wait, a third call, and a companion whose process Android
+kills during the call: it then forgets that it answered.
 
 `spec/call_service.qnt` models [the call service](calls.md#the-model) on top of
 these rules.
@@ -3145,7 +3201,7 @@ A field that has no value is left out. The other fields depend on `kind`:
 | `maintenance` | The same, for a [maintenance op](#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
-| `call` | A call of the phone rings, becomes active, and ends, as the companion reports it | `device`, `event` (`ringing`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
+| `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped |
 | `popup` | The owner tapped a [known popup](#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
