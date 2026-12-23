@@ -11,7 +11,7 @@ from dbus_fast.errors import DBusError
 from dbus_fast.service import ServiceInterface, dbus_method
 
 from ..adapter.stderr import log
-from .errors import Broken, Refused
+from .errors import Broken, Busy, Refused
 from .link import Link, Pcm, Phone, Side
 from .samples import Pipe
 
@@ -31,6 +31,7 @@ CONNECT = 30
 START = 10
 PING = 3
 APPEAR = 0.2
+BUSY = "br-connection-busy"
 
 type Properties = dict[str, Any]
 
@@ -297,7 +298,8 @@ class Bus:
         if reply.message_type is MessageType.ERROR:
             text = str(reply.body[0]) if reply.body else ""
             why = reason(DBusError(reply.error_name or "unknown", text))
-            raise Refused(f"{named} refused {member}: {why}")
+            kind = Busy if why == BUSY else Refused
+            raise kind(f"{named} refused {member}: {why}")
         return reply
 
     def _break(self, why: str) -> None:

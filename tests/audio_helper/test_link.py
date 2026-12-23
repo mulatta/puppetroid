@@ -9,7 +9,7 @@ from clock import Clock
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
 from puppetroid.adapter.frames import Audio, Frame, Start, Stop, Tell
-from puppetroid.audio_helper.errors import Broken
+from puppetroid.audio_helper.errors import Broken, Stuck
 from puppetroid.audio_helper.link import Link, Phone, Side
 from puppetroid.tell import (
     Asked,
@@ -184,6 +184,36 @@ class Wanted(Helper):
         self.assertLess(at[0], 0.01)
         self.assertEqual({round(b - a, 1) for a, b in itertools.pairwise(at)}, {1.0})
         self.assertEqual(self.states(), [AWAY])
+
+    async def test_a_phone_that_stays_out_of_reach_does_not_end_the_helper(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        await self.wait(120)
+        self.assertEqual(len(radio.times("connect")), 121)
+        self.assertFalse(self.running.done())
+
+    async def test_a_bluez_that_is_only_busy_for_3_seconds_ends_the_helper(self):
+        radio = await self.start()
+        radio.busy = 1000
+        await self.want(Want.UP)
+        await self.wait(2.8)
+        self.assertFalse(self.running.done())
+        await self.wait(0.2)
+        self.assertTrue(self.running.done())
+        with self.assertRaises(Stuck):
+            self.running.result()
+
+    async def test_a_bluez_that_is_busy_for_a_moment_does_not_end_the_helper(self):
+        radio = await self.start(reachable=False)
+        for _ in range(5):
+            radio.busy = 3
+            await self.want(Want.UP)
+            await self.wait(6)
+        for _ in range(5):
+            radio.busy = 1000
+            await self.want(Want.DOWN)
+            await self.want(Want.UP)
+            await self.wait(2)
+        self.assertFalse(self.running.done())
 
     async def test_an_answer_that_brings_no_link_counts_as_a_failed_try(self):
         radio = await self.start()

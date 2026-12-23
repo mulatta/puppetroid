@@ -78,12 +78,16 @@ class Phone:
         self.sco: ScoLink | None = None
         self.speaking: asyncio.Task[None] | None = None
         self.deaf = False
+        self.lag = 0.0
         self.said: list[str] = []
         self.heard: list[tuple[float, bytes]] = []
         self.events: list[dict[str, Any]] = []
         self.tasks: set[asyncio.Task[None]] = set()
         channel = rfcomm.Server(device).listen(self.on_channel)
         device.sdp_service_records = {1: hfp.make_ag_sdp_records(1, channel, CONFIG)}
+        manager = device.l2cap_channel_manager
+        self.open_l2cap = manager.on_l2cap_connection_request
+        manager.on_l2cap_connection_request = self.on_l2cap_request
         device.on("connection", self.on_connection)
         device.on("sco_connection", self.on_sco)
 
@@ -101,6 +105,13 @@ class Phone:
         self.connection = connection
         self.note("connected")
         connection.on("disconnection", self.on_disconnection)
+
+    def on_l2cap_request(self, *request: Any) -> None:
+        if self.lag:
+            loop = asyncio.get_running_loop()
+            loop.call_later(self.lag, self.open_l2cap, *request)
+        else:
+            self.open_l2cap(*request)
 
     def on_disconnection(self, _: int) -> None:
         self.note("disconnected")
@@ -263,6 +274,9 @@ class Phone:
     async def turn_deaf(self, deaf: bool) -> None:
         self.deaf = deaf
 
+    async def answer_late(self, seconds: float) -> None:
+        self.lag = seconds
+
     async def state(self) -> dict[str, Any]:
         return {
             "connected": self.connection is not None,
@@ -320,6 +334,7 @@ async def main() -> None:
             "hang_up": phone.hang_up,
             "leave": phone.leave,
             "deaf": phone.turn_deaf,
+            "lag": phone.answer_late,
             "state": phone.state,
             "said": phone.list_said,
             "events": phone.list_events,

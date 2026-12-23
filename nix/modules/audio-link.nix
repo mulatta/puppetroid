@@ -78,6 +78,13 @@ let
     done
   '';
 
+  # BlueZ 5.87 can keep a search of the phone's services for good and then only says that it is busy. The helper ends with 75 for that.
+  restartStuck = pkgs.writeShellScript "restart-a-stuck-bluez" ''
+    if [ "$EXIT_STATUS" = 75 ]; then
+      ${lib.getExe' config.systemd.package "systemctl"} restart --no-block bluetooth.service
+    fi
+  '';
+
   others = [
     "root"
     "puppetroid"
@@ -132,6 +139,7 @@ in
         Name = audioLink.name;
         AlwaysPairable = false;
         Experimental = false;
+        ReverseServiceDiscovery = false;
       };
     };
 
@@ -172,7 +180,10 @@ in
         serviceConfig = sandbox // {
           Type = "notify";
           ExecStart = "${lib.getExe cfg.audioHelper.package} /run/puppetroid/audio.sock";
-          ExecStopPost = lib.getExe' cfg.audioHelper.package "puppetroid-audio-off";
+          ExecStopPost = [
+            (lib.getExe' cfg.audioHelper.package "puppetroid-audio-off")
+            "+${restartStuck}"
+          ];
           User = helper;
           Restart = "always";
           RestartSec = 1;

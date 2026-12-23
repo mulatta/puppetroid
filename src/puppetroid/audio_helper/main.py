@@ -12,7 +12,7 @@ from ..adapter.frames import Audio, Frame, FrameError, Tell
 from ..adapter.stderr import log
 from ..tell import Want, to_helper
 from .bus import BLUEZ, Bus
-from .errors import Broken, Refused
+from .errors import Broken, Refused, Stuck
 from .link import Link
 
 START = 10
@@ -20,6 +20,7 @@ OFF = 4
 BEAT = 3
 RETRY = 0.2
 MAX_UNREAD = 64000
+STUCK = 75
 
 
 def notify(message: str) -> None:
@@ -148,9 +149,10 @@ def run(work: Coroutine[Any, Any, None], failed: str) -> None:
     try:
         asyncio.run(work)
     except Exception as e:  # noqa: BLE001
-        for cause in causes(e):
+        found = causes(e)
+        for cause in found:
             log(f"{failed}: {explain(cause)}")
-        sys.exit(1)
+        sys.exit(STUCK if any(isinstance(cause, Stuck) for cause in found) else 1)
 
 
 def main() -> None:

@@ -19,11 +19,12 @@ from ..tell import (
     Want,
     tell,
 )
-from .errors import Broken, Refused
+from .errors import Broken, Busy, Refused, Stuck
 from .samples import Pipe, Pump
 
 WISH = 10
 RETRY = 1
+BUSY = 4
 LOOK = 0.02
 FINISH = 30
 GRACE = 5
@@ -409,14 +410,18 @@ class Link:
         self._end_window("nobody paired in time")
 
     async def _reach(self, phone: Phone) -> None:
-        reason = ""
+        reason, busy = "", 0
         while True:
             try:
                 await self.radio.connect(phone)
+                busy = 0
             except Refused as e:
+                busy = busy + 1 if isinstance(e, Busy) else 0
                 if str(e) != reason:
                     reason = str(e)
                     log(f"the phone was not reached: {reason}")
+                if busy == BUSY:
+                    raise Stuck("BlueZ is stuck, and systemd starts it again") from None
             await asyncio.sleep(RETRY)
 
     async def _greet(self, phone: Phone) -> None:

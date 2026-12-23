@@ -7,7 +7,7 @@ from fakebluez import FIRST, SECOND, FakeBluez, controller, device
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
 from puppetroid.audio_helper.bus import DBUS, Agent, Bus
-from puppetroid.audio_helper.errors import Broken
+from puppetroid.audio_helper.errors import Broken, Busy, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Side
 from puppetroid.tell import Pair, Want
 
@@ -91,6 +91,16 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         bluez.says("/", "NameOwnerChanged", "org.bluez", ":1.1", "", sender=DBUS)
         with self.assertRaisesRegex(Broken, "BlueZ went away"):
             await asyncio.wait_for(waiting, 1)
+
+    async def test_a_bluez_that_says_busy_is_told_from_a_phone_out_of_reach(self):
+        for text, kind in (("busy", Busy), ("page-timeout", Refused)):
+            with self.subTest(text=text):
+                bluez = FakeBluez()
+                bus = await self.met(bluez)
+                bluez.unreached = f"br-connection-{text}"
+                with self.assertRaisesRegex(Refused, text) as refused:
+                    await bus.connect(PHONE)
+                self.assertIs(type(refused.exception), kind)
 
     async def test_a_cancel_of_bluez_ends_the_question(self):
         link = self.link()

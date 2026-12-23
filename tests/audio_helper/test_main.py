@@ -12,7 +12,7 @@ from fakeradio import HOST, PHONE, FakeRadio
 
 from puppetroid.audio_helper import main
 from puppetroid.audio_helper.bus import Bus
-from puppetroid.audio_helper.errors import Broken
+from puppetroid.audio_helper.errors import Broken, Stuck
 from puppetroid.audio_helper.link import Link, Side
 from puppetroid.tell import Want
 
@@ -132,6 +132,22 @@ class TheEnd(unittest.IsolatedAsyncioTestCase):
         bluez = FakeBluez()
         bluez.hangs = True
         self.assertLess(await self.took(bluez), 5)
+
+
+class Status(unittest.TestCase):
+    def left(self, error: Exception) -> object:
+        async def carry() -> None:
+            async with asyncio.TaskGroup():
+                raise error
+
+        with self.assertRaises(SystemExit) as left:
+            main.run(carry(), "the helper exits")
+        return left.exception.code
+
+    def test_systemd_can_tell_a_bluez_that_is_stuck_from_each_other_end(self):
+        self.assertEqual(self.left(Stuck("BlueZ is stuck")), 75)
+        self.assertEqual(self.left(Broken("BlueZ went away")), 1)
+        self.assertEqual(self.left(ValueError()), 1)
 
 
 if __name__ == "__main__":

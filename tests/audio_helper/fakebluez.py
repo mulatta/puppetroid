@@ -38,6 +38,7 @@ class FakeBluez:
         self.there = True
         self.hangs = False
         self.busy = 0
+        self.unreached = ""
         self.did: list[tuple[str, object]] = []
         self.opening: asyncio.Future[Message] | None = None
         self.receive: Callable[[Message], None] | None = None
@@ -87,6 +88,8 @@ class FakeBluez:
             case "Set" if self.busy:
                 self.busy -= 1
                 return self.refusal(f"{BLUEZ}.Error.Busy")
+            case "ConnectProfile" if self.unreached:
+                return self.refusal(f"{BLUEZ}.Error.Failed", self.unreached)
             case "Get" if message.path not in self.objects:
                 return self.refusal("org.freedesktop.DBus.Error.UnknownObject")
             case "Set":
@@ -97,13 +100,13 @@ class FakeBluez:
         return Message(message_type=MessageType.METHOD_RETURN, reply_serial=1)
 
     @staticmethod
-    def refusal(name: str) -> Message:
+    def refusal(name: str, text: str = "refused") -> Message:
         return Message(
             message_type=MessageType.ERROR,
             reply_serial=1,
             error_name=name,
             signature="s",
-            body=["refused"],
+            body=[text],
         )
 
     @staticmethod

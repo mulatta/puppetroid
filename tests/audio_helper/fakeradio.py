@@ -3,7 +3,7 @@ import os
 import socket
 from dataclasses import dataclass
 
-from puppetroid.audio_helper.errors import Broken, Refused
+from puppetroid.audio_helper.errors import Broken, Busy, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Phone, Side
 from puppetroid.audio_helper.samples import Pipe
 
@@ -28,6 +28,7 @@ class FakeRadio:
         self.did: list[tuple[float, str]] = []
         self.on = False
         self.reachable = True
+        self.busy = 0
         self.there = True
         self.silent = False
         self.deaf = False
@@ -89,8 +90,11 @@ class FakeRadio:
 
     async def connect(self, phone: Phone) -> None:
         self.note("connect")
+        if self.busy:
+            self.busy -= 1
+            raise Busy("BlueZ refused ConnectProfile: br-connection-busy")
         if not self.reachable:
-            raise Refused("BlueZ refused ConnectProfile: br-connection-busy")
+            raise Refused("BlueZ refused ConnectProfile: br-connection-page-timeout")
         if not self.silent:
             self.pcms(rate=None)
 
