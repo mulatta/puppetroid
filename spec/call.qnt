@@ -11,6 +11,7 @@ module call {
   type World = {
     phase: str,
     taken: bool,
+    pending: Adapter,
     request: str,
     heard: bool,
     holder: Adapter,
@@ -53,7 +54,7 @@ module call {
   pure def lost(w: World): World = { ...w.closed(), audio: "ended" }
 
   pure def ended(w: World): World =
-    { ...w.lost(), phase: "ended", hold: false, toldHold: "no", request: "none", ends: 0, declining: false, asked: false }
+    { ...w.lost(), phase: "ended", hold: false, toldHold: "no", pending: NOBODY, request: "none", ends: 0, declining: false, asked: false }
 
   pure def disowned(w: World): World = {
     ...w.closed(),
@@ -98,6 +99,7 @@ module call {
   action init = s' = {
     phase: "ringing",
     taken: false,
+    pending: NOBODY,
     request: "none",
     heard: true,
     holder: NOBODY,
@@ -126,14 +128,38 @@ module call {
     cut: false,
   }
 
-  action answer(a: Adapter): bool = all {
+  def canAnswer(a: Adapter): bool = and {
     s.phase == "ringing",
-    Set(NOBODY, a).contains(s.holder),
+    s.unanswered(),
     a == s.claimant,
     s.usb,
+    s.pending == NOBODY,
     s.request == "none",
     not(s.aPersonTalks()),
-    s' = { ...s, holder: a, request: "sent", heard: true },
+  }
+
+  pure def sent(w: World, a: Adapter): World =
+    { ...w, pending: NOBODY, holder: a, request: "sent", heard: true }
+
+  action answerWithoutAudio(a: Adapter): bool = all {
+    canAnswer(a),
+    s' = s.sent(a),
+  }
+
+  action answer(a: Adapter): bool = all {
+    canAnswer(a),
+    s.seen(),
+    s' = { ...s, pending: a },
+  }
+
+  action linkIdle: bool = all {
+    s.pending != NOBODY,
+    s' = { ...s.sent(s.pending), link: "silent" },
+  }
+
+  action linkWaitFails: bool = all {
+    s.pending != NOBODY,
+    s' = { ...s, pending: NOBODY },
   }
 
   action phoneDecides: bool = all {
@@ -159,13 +185,14 @@ module call {
   }
 
   action adapterDies: bool = all {
-    s.request != "none",
-    s' = if (rule("answer_outlives_its_adapter")) s else { ...s, heard: false },
+    s.pending != NOBODY or s.request != "none",
+    s' = if (s.pending != NOBODY) { ...s, pending: NOBODY }
+      else if (rule("answer_outlives_its_adapter")) s else { ...s, heard: false },
   }
 
   action becomesActive: bool = all {
     s.phase == "ringing",
-    s' = { ...s, phase: "active" },
+    s' = { ...s, phase: "active", pending: NOBODY },
   }
 
   action open(a: Adapter): bool = all {
@@ -221,7 +248,7 @@ module call {
   action personTalksInASecondCall(by: str): bool = all {
     s.phase != "ended",
     s.second == "none",
-    s' = { ...s, hold: s.phase == "active" }.secondIs(by),
+    s' = { ...s, hold: s.phase == "active", pending: NOBODY }.secondIs(by),
   }
 
   action personPicksUpASecondCall: bool = personTalksInASecondCall("on")
@@ -292,6 +319,7 @@ module call {
     s.ends == 0 or not(rule("ends_are_shared")),
     s' = {
       ...s,
+      pending: NOBODY,
       ends: s.ends + 1,
       declining: declines and rule("decline_spares_an_answered_call"),
       asked: not(rule("asks_again")),
@@ -311,6 +339,12 @@ module call {
     s.holder == NOBODY or s.counted or not(rule("end_waits_for_who_answered")),
     s.phase == "ringing" or not(s.unanswered()) or not(rule("adapter_spares_a_person")),
     sendEnd(s.phase == "ringing" and s.unanswered()),
+  }
+
+  action adapterEndsIfHeld: bool = all {
+    s.claimant != NOBODY,
+    s.pending != NOBODY,
+    s' = { ...s, pending: NOBODY },
   }
 
   action endWorks: bool = all {
@@ -351,6 +385,7 @@ module call {
     s' = {
       ...s,
       usb: false,
+      pending: NOBODY,
       listing: "none",
       cuts: s.cuts + 1,
       request: "none",
@@ -366,6 +401,7 @@ module call {
     s' = {
       ...s.disowned(),
       usb: false,
+      pending: NOBODY,
       listing: "none",
       cuts: s.cuts + 1,
       request: "none",
@@ -402,42 +438,50 @@ module call {
   action step: bool = {
     nondet a = ADAPTERS.oneOf()
     any {
-      answer(a),
-      phoneDecides,
-      resultArrives,
-      resultNeverComes,
-      adapterDies,
-      becomesActive,
-      open(a),
-      close,
-      speak,
-      reload(a),
-      reload(NOBODY),
-      linkUp,
-      linkSounds,
-      linkGoesSilent,
-      linkDrops,
-      personPicksUpASecondCall,
-      personDialsASecondCall,
-      dialedCallIsAnswered,
-      secondCallEnds,
-      comesOffHold,
-      chunk,
-      waitIsOver,
-      unattendedIsOver,
-      linkStaysAway,
-      ownerEnds,
-      adapterEnds,
-      endWorks,
-      declineComesTooLate,
-      endFails,
-      endHasNoEffect,
-      otherPartyEnds,
-      usbDrops,
-      ownerRestarts,
-      usbUp,
-      listArrives,
-      graceIsOver,
+      any {
+        answer(a),
+        answerWithoutAudio(a),
+        linkIdle,
+        phoneDecides,
+        resultArrives,
+        becomesActive,
+        open(a),
+        linkSounds,
+        chunk,
+      },
+      any {
+        linkWaitFails,
+        resultNeverComes,
+        adapterDies,
+        close,
+        speak,
+        reload(a),
+        reload(NOBODY),
+        linkUp,
+        linkGoesSilent,
+        linkDrops,
+        personPicksUpASecondCall,
+        personDialsASecondCall,
+        dialedCallIsAnswered,
+        secondCallEnds,
+        comesOffHold,
+        waitIsOver,
+        unattendedIsOver,
+        linkStaysAway,
+        ownerEnds,
+        adapterEnds,
+        adapterEndsIfHeld,
+        endWorks,
+        declineComesTooLate,
+        endFails,
+        endHasNoEffect,
+        otherPartyEnds,
+        usbDrops,
+        ownerRestarts,
+        usbUp,
+        listArrives,
+        graceIsOver,
+      },
     }
   }
 
@@ -448,6 +492,13 @@ module call {
   val aHeldCallOutlivesASecondOne: bool = not(s.cut)
   val oneEndAtATime: bool = s.ends <= 1
   val anAnswerHasItsHolder: bool = s.request != "none" implies s.holder != NOBODY
+  val aReservationLeavesTheCallRinging: bool = s.pending != NOBODY implies and {
+    s.phase == "ringing",
+    s.seen(),
+    not(s.aPersonTalks()),
+    s.unanswered(),
+    s.request == "none",
+  }
   val noConnectionWithoutAudio: bool = s.audio == "ended" implies s.connected == NOBODY
 
   temporal ownerAndPhoneGoOn = and {
@@ -482,6 +533,7 @@ module call {
     always((not(s.seen()) and s.connected != NOBODY) implies
       eventually(s.seen() or s.connected == NOBODY))
 
+  val reachedAnswerThatWaits: bool = s.pending != NOBODY and s.link == "down"
   val reachedConversation: bool =
     s.link == "sounding" and held(s) and s.connected != NOBODY
   val reachedEndOverASecondLink: bool = and {

@@ -8,10 +8,10 @@ module no_holder_check {
   run anotherAdapterHearsTheCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(reload("reader"))
       .then(open("reader"))
@@ -29,10 +29,10 @@ module no_check_on_reload {
   run queuedAudioOutlivesTheClaimTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -51,9 +51,9 @@ module holder_after_a_refusal {
 
   run adapterHearsTheCallOfAPersonTest =
     init
-      .then(linkUp)
-      .then(linkSounds)
       .then(answer("agent"))
+      .then(linkIdle)
+      .then(linkSounds)
       .then(becomesActive)
       .then(open("agent"))
       .then(chunk)
@@ -62,6 +62,7 @@ module holder_after_a_refusal {
   run ownerEndsTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(phoneDecides)
       .then(resultArrives)
@@ -81,6 +82,7 @@ module lost_answer_counts {
   run ownerEndsTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(usbDrops)
       .then(unattendedIsOver)
@@ -101,7 +103,7 @@ module list_cuts_off_an_answer {
     init
       .then(usbDrops)
       .then(usbUp)
-      .then(answer("agent"))
+      .then(answerWithoutAudio("agent"))
       .then(phoneDecides)
       .then(listArrives)
       .expect(not(anAnswerHasItsHolder))
@@ -117,6 +119,7 @@ module answer_dies_with_its_adapter {
   run nobodyEndsTheCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(adapterDies)
       .then(phoneDecides)
       .then(resultArrives)
@@ -136,6 +139,7 @@ module silent_list {
   run nobodyEndsTheCallOfTheLastOwnerTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -157,10 +161,10 @@ module silence_at_the_start_only {
   run nobodyEndsACallThatFellSilentTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -180,6 +184,7 @@ module one_end_ever {
   run nobodyAsksAgainTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -201,6 +206,7 @@ module grace_skips_an_end {
   run nobodyEndsACallWhoseEndHadNoEffectTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -223,10 +229,10 @@ module two_ends {
   run linkDropsAfterTheAdapterEndedTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -276,6 +282,7 @@ module end_overtakes_the_answer {
   run adapterEndsTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(adapterEnds)
       .then(endWorks)
@@ -284,6 +291,7 @@ module end_overtakes_the_answer {
   run adapterEndsItBeforeTheListTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(usbDrops)
       .then(usbUp)
@@ -302,11 +310,11 @@ module second_call_is_carried {
   run holderHearsTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(personPicksUpASecondCall)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -323,11 +331,11 @@ module dialing_goes_unsaid {
   run holderHearsTheRingingToneTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(personDialsASecondCall)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -344,10 +352,10 @@ module second_call_counts_as_silence {
   run heldCallEndsForTheSilenceOfAnotherTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(personPicksUpASecondCall)
       .then(waitIsOver)
       .expect(s.audio == "ended")
@@ -363,10 +371,10 @@ module second_call_in_a_break_is_carried {
   run holderHearsTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -378,10 +386,10 @@ module second_call_in_a_break_is_carried {
   run holderHearsItUntilTheListTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -402,10 +410,10 @@ module a_hold_counts_as_audio {
   run nobodyEndsACallLeftOnHoldTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -426,10 +434,10 @@ module a_drop_ends_a_paused_call {
   run linkThatGoesDownForAPersonEndsTheHeldCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -447,8 +455,8 @@ module lost_link_keeps_the_audio {
 
   run nobodyTellsTheAdapterTest =
     init
-      .then(linkUp)
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(open("agent"))
       .then(usbDrops)
@@ -464,13 +472,105 @@ module as_coded {
     LEFT_OUT = Set(),
   ).* from "./call"
 
-  run anotherAdapterGetsNoAudioTest =
+  run answerWaitsForIdleTest =
+    init
+      .then(answer("agent"))
+      .expect(and { s.phase == "ringing", s.holder == NOBODY, s.request == "none" })
+      .then(linkIdle)
+      .expect(and { s.holder == "agent", s.request == "sent" })
+
+  run onlyOneAnswerWaitsTest =
+    init
+      .then(answer("agent"))
+      .then(reload("reader"))
+      .then(answer("reader"))
+      .fail()
+
+  run failedWaitLeavesTheCallRingingTest =
+    init
+      .then(answer("agent"))
+      .then(linkWaitFails)
+      .expect(and { s.phase == "ringing", s.holder == NOBODY, s.request == "none" })
+      .then(answer("agent"))
+      .then(linkIdle)
+      .then(phoneDecides)
+      .expect(s.taken)
+
+  run personPicksUpWhileTheAdapterWaitsTest =
+    init
+      .then(answer("agent"))
+      .then(becomesActive)
+      .expect(and { s.holder == NOBODY, s.isAPersons() })
+      .then(linkIdle)
+      .fail()
+
+  run callerGivesUpWhileTheAdapterWaitsTest =
+    init
+      .then(answer("agent"))
+      .then(otherPartyEnds)
+      .then(linkIdle)
+      .fail()
+
+  run secondCallCancelsTheWaitTest =
+    init
+      .then(answer("agent"))
+      .then(personDialsASecondCall)
+      .then(secondCallEnds)
+      .then(linkIdle)
+      .fail()
+
+  run lostUsbCancelsTheWaitTest =
+    init
+      .then(answer("agent"))
+      .then(usbDrops)
+      .then(usbUp)
+      .then(listArrives)
+      .then(linkIdle)
+      .fail()
+
+  run noWaitBeforeTheListTest =
+    init
+      .then(usbDrops)
+      .then(usbUp)
+      .then(answer("agent"))
+      .fail()
+
+  run waitDiesWithItsAdapterTest =
+    init
+      .then(answer("agent"))
+      .then(adapterDies)
+      .then(linkIdle)
+      .fail()
+
+  run endIfHeldWithdrawsWithoutDecliningTest =
+    init
+      .then(answer("agent"))
+      .then(adapterEndsIfHeld)
+      .expect(and { s.phase == "ringing", s.ends == 0 })
+      .then(linkIdle)
+      .fail()
+
+  run endWithdrawsAndDeclinesTest =
+    init
+      .then(answer("agent"))
+      .then(adapterEnds)
+      .expect(and { s.declining, s.request == "none", s.holder == NOBODY })
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run phoneGetsNoAnswerBeforeIdleTest =
     init
       .then(answer("agent"))
       .then(phoneDecides)
+      .fail()
+
+  run anotherAdapterGetsNoAudioTest =
+    init
+      .then(answer("agent"))
+      .then(linkIdle)
+      .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(reload("reader"))
       .then(open("reader"))
@@ -479,10 +579,10 @@ module as_coded {
   run adapterThatLostTheClaimLosesItsAudioTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -498,10 +598,10 @@ module as_coded {
   run linkThatDropsEndsTheCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -514,10 +614,10 @@ module as_coded {
   run linkThatFallsSilentEndsTheCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -531,10 +631,10 @@ module as_coded {
   run linkDropsAfterTheAdapterEndedTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -546,6 +646,7 @@ module as_coded {
   run endThatFailedIsAskedAgainTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -570,10 +671,10 @@ module as_coded {
   run callThatNobodyAttendsEndsTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -586,10 +687,10 @@ module as_coded {
   run callWithAnAudioConnectionIsAttendedTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(unattendedIsOver)
@@ -604,9 +705,9 @@ module as_coded {
 
   run personWhoWasFasterKeepsTheCallTest =
     init
-      .then(linkUp)
-      .then(linkSounds)
       .then(answer("agent"))
+      .then(linkIdle)
+      .then(linkSounds)
       .then(open("agent"))
       .then(becomesActive)
       .then(phoneDecides)
@@ -618,6 +719,7 @@ module as_coded {
   run lostAnswerWaitsForTheListTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(becomesActive)
       .then(usbDrops)
@@ -629,6 +731,7 @@ module as_coded {
   run lostAnswerOfAPersonsCallIsForgottenTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(usbDrops)
       .then(usbUp)
@@ -638,6 +741,7 @@ module as_coded {
   run answerOutlivesItsAdapterTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(adapterDies)
       .then(phoneDecides)
       .then(resultArrives)
@@ -650,6 +754,7 @@ module as_coded {
   run callOfTheLastOwnerEndsTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -664,6 +769,7 @@ module as_coded {
   run endThatWasLostGoesOverTheNextLinkTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
@@ -688,6 +794,7 @@ module as_coded {
     init
       .then(adapterEnds)
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(declineComesTooLate)
@@ -698,10 +805,10 @@ module as_coded {
   run heldCallGoesOnAfterTheCallOfAPersonTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -716,10 +823,10 @@ module as_coded {
   run breakOfTheLinkStopsTheAudioTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -730,10 +837,10 @@ module as_coded {
   run listOfTheNextLinkStartsTheAudioAgainTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -746,10 +853,10 @@ module as_coded {
   run listTellsOfTheSecondCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -763,10 +870,10 @@ module as_coded {
   run linkThatStaysAwayEndsTheCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -781,8 +888,8 @@ module as_coded {
 
   run linkThatStaysAwaySparesTheCallOfAPersonTest =
     init
-      .then(linkUp)
       .then(answer("agent"))
+      .then(linkIdle)
       .then(becomesActive)
       .then(open("agent"))
       .then(usbDrops)
@@ -796,10 +903,10 @@ module as_coded {
   run aSecondCallIsNoSilenceTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(personPicksUpASecondCall)
       .then(waitIsOver)
       .fail()
@@ -807,10 +914,10 @@ module as_coded {
   run aDialedCallIsPrivateTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -821,10 +928,10 @@ module as_coded {
   run heldCallWaitsForTheLinkAfterADialedCallTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -841,10 +948,10 @@ module as_coded {
   run callLeftOnHoldEndsThoughItsLinkSoundsTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -858,10 +965,10 @@ module as_coded {
   run noClockRunsWhileAPersonTalksTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)
@@ -872,10 +979,10 @@ module as_coded {
   run listOfTheNextLinkSaysThatACallIsLeftOnHoldTest =
     init
       .then(answer("agent"))
+      .then(linkIdle)
       .then(phoneDecides)
       .then(resultArrives)
       .then(becomesActive)
-      .then(linkUp)
       .then(linkSounds)
       .then(open("agent"))
       .then(chunk)

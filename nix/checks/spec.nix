@@ -60,7 +60,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   done
   reached call.qnt call_as_coded
   quint verify call.qnt --main call_as_coded --backend tlc \
-    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder oneEndAtATime noConnectionWithoutAudio \
+    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder aReservationLeavesTheCallRinging oneEndAtATime noConnectionWithoutAudio \
     --temporal noCallWithoutALink,noCallIsLeftOnHold,noCallWithoutAnAdapter,noConnectionWithoutThePhone
   for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call as_coded; do
     quint test call_service_test.qnt --main $m
