@@ -33,6 +33,7 @@ class Owner:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.reader = reader
         self.writer = writer
+        self.hangs = False
 
     @classmethod
     async def connect(cls, path: Path) -> "Owner":
@@ -43,18 +44,26 @@ class Owner:
                 await asyncio.sleep(RETRY)
 
     def send(self, frame: Frame) -> None:
+        if self.hangs:
+            return
         self.writer.write(frames.encode(frame))
         if self.writer.transport.get_write_buffer_size() > MAX_UNREAD:
-            raise Broken("the owner reads no frames")
+            self.hangs = True
+            self.writer.transport.abort()
 
     async def frame(self) -> Frame:
         try:
             frame = await frames.read(self.reader)
         except (FrameError, OSError) as e:
-            raise Broken(f"the connection to the owner broke: {e}") from None
+            raise Broken(
+                self._lost(f"the connection to the owner broke: {e}")
+            ) from None
         if frame is None:
-            raise Broken("the owner closed the connection")
+            raise Broken(self._lost("the owner closed the connection"))
         return frame
+
+    def _lost(self, why: str) -> str:
+        return "the owner reads no frames" if self.hangs else why
 
     async def wanted(self) -> Want:
         match await self.frame():

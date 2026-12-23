@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import os
 import re
 from typing import Any
 
@@ -37,6 +38,12 @@ type Properties = dict[str, Any]
 def reason(error: DBusError) -> str:
     known = re.fullmatch(r"br-connection-[a-z-]+", error.text)
     return error.text if known else error.type
+
+
+def _close_pipes(asked: asyncio.Task[Message]) -> None:
+    if not asked.cancelled() and asked.exception() is None:
+        for pipe in asked.result().unix_fds:
+            os.close(pipe)
 
 
 class Agent(ServiceInterface):
@@ -207,7 +214,12 @@ class Bus:
         return bool(features.value)
 
     async def open(self, pcm: Pcm) -> Pipe:
-        reply = await self._ask(ALSA, pcm.path, PCM, "Open")
+        asking = asyncio.create_task(self._ask(ALSA, pcm.path, PCM, "Open"))
+        try:
+            reply = await asyncio.shield(asking)
+        except asyncio.CancelledError:
+            asking.add_done_callback(_close_pipes)
+            raise
         samples, control = (reply.unix_fds[index] for index in reply.body)
         return Pipe(samples, control)
 
