@@ -6,6 +6,8 @@ from unittest import mock
 
 from fakecompanion import WAIT, Phone, described
 from fakelink import FakeLink
+from test_bond import ENDS, HOST
+from test_bond import PHONE as ADDRESS
 from test_call_ops import CONFIG, NUMBER, OwnerSocket
 
 from puppetroid import audio as audio_module
@@ -13,6 +15,8 @@ from puppetroid import companion
 from puppetroid.adapter import Connection, Refused, calls, connect, frames
 from puppetroid.adapter.calls import CallAudio, Failed
 from puppetroid.adapter.frames import Audio, Mark, Start
+from puppetroid.bond import Bonds
+from puppetroid.tell import LinkState, Moved, Want, tell
 
 RATE = 8000
 CHUNK = 320
@@ -38,6 +42,28 @@ def tone(size: int, start: int = 0) -> bytes:
 
 class Linked(OwnerSocket):
     config = LINKED
+    fake_helper = True
+
+    async def up(self) -> Phone:
+        phone = await super().up()
+        link = self.owner.audio_links.get("phone")
+        if self.fake_helper and link is not None and link.helper is None:
+            await self.owner.settle()
+            if len(self.companion.starts) == 1:
+                phone.calls()
+
+            def sent(frame: frames.Frame) -> None:
+                if frame == tell(Want.UP):
+                    asyncio.get_running_loop().call_soon(
+                        link.told, tell(Moved(LinkState.IDLE))
+                    )
+
+            end = mock.Mock()
+            end.send.side_effect = sent
+            link.plug(end)
+            link.bonds = Bonds(ADDRESS, frozenset({HOST}), frozenset())
+            link.told(tell(ENDS))
+        return phone
 
     def link(self) -> FakeLink:
         line = self.owner.companions["phone"].line
@@ -1064,14 +1090,11 @@ class PickedUp(Answering):
     async def test_a_second_answer_that_is_refused_keeps_the_holder(self):
         link = await self.sounding()
         agent, phone, answering, id = await self.answering()
-        again = asyncio.create_task(calls.answer(agent, "c7"))
-        second = await self.asked(phone, "answer", "c7")
+        self.assertEqual(await calls.answer(agent, "c7"), Failed("busy"))
         phone.send(type="result", id=id, outcome="executed")
         await answering
         phone.call("c7", "active", NUMBER)
         await self.event(agent)
-        phone.send(type="result", id=second["id"], outcome="failed", reason="no")
-        await again
         audio = await self.opened(agent)
         await link.exchange(b"\x05\x05")
         self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x05\x05")])
@@ -1086,15 +1109,13 @@ class PickedUp(Answering):
         phone.call("c7", "active", NUMBER)
         await self.ended_once(phone)
 
-    async def test_two_answers_that_were_taken_start_one_watch(self):
+    async def test_a_repeated_answer_starts_no_second_watch(self):
         link = await self.sounding()
         agent, phone, answering, id = await self.answering()
-        again = asyncio.create_task(calls.answer(agent, "c7"))
-        second = await self.asked(phone, "answer", "c7")
+        phone.send(type="result", id=id, outcome="executed")
+        await answering
+        self.assertEqual(await calls.answer(agent, "c7"), Failed("busy"))
         phone.call("c7", "active", NUMBER)
-        for request in (id, second["id"]):
-            phone.send(type="result", id=request, outcome="executed")
-        await asyncio.gather(answering, again)
         await self.opened(agent)
         for _ in range(6):
             await link.exchange(b"\x05\x05")

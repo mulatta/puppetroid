@@ -294,18 +294,22 @@ class Owner:
             self.servers[name] = self.server(name)
         self.reverts.clear()
         for name in self.companions.keys() - config.audio_links.keys():
-            self.companions[name].carry_audio(False)
+            self.companions[name].carry_audio(None)
         self.companions = {
             name: self.companions.get(name)
             or Companion(name, log, partial(self._status_changed, name), self.audit)
             for name, desired in self.devices.items()
             if desired.notifications or desired.sms or desired.calls
         }
+        self.audio_links = {
+            name: self.audio_links[name]
+            if self.helpers.get(name) == uid
+            else helper.AudioLink(self.companions[name], self.audit)
+            for name, uid in helpers.items()
+        }
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
-            companion.carry_audio(name in config.audio_links)
-            if companion.line and helpers.get(name) != self.helpers.get(name):
-                companion.line.unplug(companion.line.link)
+            companion.carry_audio(self.audio_links.get(name))
             companion.listened = self.devices[name].listener
             companion.feed.readers = {
                 adapter: spec.requires.notifications
@@ -325,11 +329,6 @@ class Owner:
         for companion in self.companions.values():
             companion.check_audio()
         self.helpers = helpers
-        self.audio_links = {
-            name: self.audio_links.get(name)
-            or helper.AudioLink(self.companions[name], self.audit)
-            for name in helpers
-        }
         self._match_phones()
         self._end_unregistered()
         self._sync_links()
@@ -797,8 +796,8 @@ class Owner:
         names = self._match_phones()
         for name in before - self.connected:
             self.turns[name].disconnected()
-            if name in self.audio_links:
-                self.audio_links[name].bonds = None
+            if name in self.companions:
+                self.companions[name].disconnected()
         unmanaged = len(new - names.keys())
         if unmanaged:
             log(f"{unmanaged} connected phone(s) match no declared device")

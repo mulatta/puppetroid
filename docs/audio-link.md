@@ -5,8 +5,8 @@ over Bluetooth. This document is the design for K4b of
 [call-plan.md](call-plan.md#k4b-the-helper-and-the-bond), which has the order of
 the units. The owner, module and helper implement
 [the audio path](design.md#the-audio-of-a-call). The companion
-[reports calls](#what-the-companion-reports). The owner still needs to decide
-when to bring up the link and how to pair the phone with the host.
+[reports calls](#what-the-companion-reports). The owner decides when to bring
+up the link. Automatic pairing is still planned.
 
 A device declares the link. The owner then keeps the phone's Bluetooth on and
 keeps the phone bonded to its host. The link itself is down. The owner brings it
@@ -86,9 +86,9 @@ start of the radio begins without a stuck attempt of the last one.
 
 `call.answer` waits for the link:
 
-1. The owner refuses at once as today, with `unknown_call`, `not_ringing`, `busy`,
+1. The owner refuses at once with `unknown_call`, `not_ringing`, `busy`,
    or `not_connected`. It answers `no_audio_link` when no helper is connected or
-   the helper reports no bond.
+   the two sides do not report a matching bond.
 2. It reserves the call for this adapter. A second `call.answer`, for this call or
    another one, gets `busy` until the first one has its outcome.
 3. It wants the link up. The call rings on.
@@ -106,6 +106,10 @@ start of the radio begins without a stuck attempt of the last one.
 | The adapter closes its connection | Withdrawn. The phone got no answer | Down |
 | The adapter sends `call.end` for it with `held` | Withdrawn. The call rings on | Down |
 | The adapter sends `call.end` for it without `held` | Withdrawn. The owner then declines the call | Down |
+
+When `call.end` withdraws an answer, `call.answer` returns `failed` with reason
+`rejected` and detail `withdrawn`. With `held`, the end gets `not_holder`.
+Without `held`, it gets the result of the decline.
 
 Once the answer is on its way to the companion, the rules of
 [design.md](design.md#call-ops) hold as before.

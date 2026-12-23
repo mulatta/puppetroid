@@ -2195,6 +2195,15 @@ link broke, or 30 seconds passed, before the companion's result. `executed`
 does not say that the call is active or ended. The adapter waits for the
 event.
 
+With `audioLink`, the owner reserves one ringing call and waits up to 10 seconds
+for the helper to report `idle`. The phone keeps ringing. A second answer gets
+`busy`, even for the same call. If the adapter disconnects before the owner sends
+the answer, the owner withdraws it. A `call.end` for the reserved call also
+withdraws the answer. With `held`, the end gets `not_holder` and the call keeps
+ringing. Without `held`, the owner asks the phone to decline it.
+[The wait for the link](audio-link.md#an-adapter-answers) lists the outcomes.
+Without `audioLink`, the owner sends the answer at once.
+
 An adapter holds a call once its `call.answer` was not refused. A person may
 pick up on the phone while the answer is on its way. The companion then refuses
 it, the call has no holder, and the owner carries none of its audio. The answer
@@ -2225,6 +2234,8 @@ the call does not ring any more or has an answer of the owner. The adapter gets
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
 | `not_holder` | The owner | `call.end` named a call that a person answered, or with `held` one that rings and that nobody answered. No call ends |
 | `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer is on its way. A call that a person dials, one on hold, and one of an app count. The owner sends nothing |
+| `no_audio_link` | The owner | The helper is absent, the two ends do not report a matching bond, or the link took too long |
+| `rejected` | The owner | A `call.end` withdrew the answer before the owner sent it. The `detail` is `withdrawn` |
 | `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
 
 A call ends whatever happens to the owner. The companion ends a call that an
@@ -2369,8 +2380,9 @@ It reports each unconfirmed bond that BlueZ removes. The owner records
 The owner tells which link it wants, and answers a passkey. It repeats the wish for a
 link every 3 seconds, and the helper takes the link down after 10 seconds without
 one, so an owner that hangs leaves no radio on.
-[`tell.py`](../src/puppetroid/tell.py) holds each object. The owner wants the link
-down until a later change gives it a reason, so today no call has audio yet.
+[`tell.py`](../src/puppetroid/tell.py) holds each object. The owner checks
+[which calls need the link](audio-link.md#when-the-link-is-up) each time the
+list changes and before each repeat.
 
 A link drops when it sends `stop` or closes. The owner then closes the audio
 connection and ends the call through the companion, as `call.end` does. It does

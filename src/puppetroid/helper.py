@@ -82,13 +82,23 @@ class AudioLink:
         self.stream: Stream | None = None
         self.audit = audit
         self.wanted = Want.DOWN
+        self.idle = False
         self.helper: Helper | None = None
-        self.bonds: Bonds | None = None
+        self._bonds: Bonds | None = None
         self.again: asyncio.TimerHandle | None = None
 
     @property
     def ends(self) -> Ends | None:
         return self.helper.ends if self.helper is not None else None
+
+    @property
+    def bonds(self) -> Bonds | None:
+        return self._bonds
+
+    @bonds.setter
+    def bonds(self, bonds: Bonds | None) -> None:
+        self._bonds = bonds
+        self.companion.refresh_link()
 
     def bonded(self) -> bool:
         ends = self.ends
@@ -97,13 +107,14 @@ class AudioLink:
     def plug(self, end: End) -> None:
         self.audit.record(AudioLinkRecord(self.name, "connected"))
         self.helper = Helper(end, Moved(LinkState.STARTING))
-        self.want(self.wanted)
+        end.send(tell(Want.DOWN))
+        self.companion.refresh_link()
 
     def unplug(self) -> None:
         self.stop()
         self.audit.record(AudioLinkRecord(self.name, "closed"))
         self.helper = None
-        self.want(self.wanted)
+        self.companion.refresh_link()
 
     def audio(self, frame: Frame) -> None:
         match frame:
@@ -134,8 +145,13 @@ class AudioLink:
                 )
             )
 
-    def want(self, wanted: Want) -> None:
-        self.wanted = wanted
+    def want(self, wanted: Want, why: str) -> None:
+        if self.wanted is wanted and (wanted is Want.DOWN or self.again is not None):
+            return
+        if self.wanted is not wanted:
+            self.wanted = wanted
+            self.idle = False
+            self.audit.record(AudioLinkRecord(self.name, wanted.value, why))
         if self.again is not None:
             self.again.cancel()
             self.again = None
@@ -144,7 +160,11 @@ class AudioLink:
         self.helper.end.send(tell(wanted))
         if wanted is Want.UP:
             loop = asyncio.get_running_loop()
-            self.again = loop.call_later(REPEAT, self.want, wanted)
+            self.again = loop.call_later(REPEAT, self._repeat)
+
+    def _repeat(self) -> None:
+        self.again = None
+        self.companion.refresh_link()
 
     def ask(self, message: Pair | Confirm | Refuse) -> bool:
         if self.helper is None:
@@ -165,6 +185,7 @@ class AudioLink:
                     self.audit.record(
                         AudioLinkRecord(self.name, event, why or state.value)
                     )
+                self.idle = self.wanted is Want.UP and state is LinkState.IDLE
                 self.helper.moved = moved
                 self.helper.passkey = None
                 because = "" if why is None else f": {why}"
@@ -175,6 +196,7 @@ class AudioLink:
                 self.audit.record(PairingRecord(self.name, "stranger removed"))
             case Asked(passkey):
                 self.helper.passkey = passkey
+        self.companion.refresh_link()
 
 
 def _told(

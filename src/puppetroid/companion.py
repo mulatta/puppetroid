@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from time import monotonic
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .adb import Adb, connect
 from .audio import CallAudio, Cause, Line, State, Talk, Turn
@@ -20,6 +20,10 @@ from .model import COMPANION, Finding
 from .peer import AdapterUser, label
 from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
+from .tell import Want
+
+if TYPE_CHECKING:
+    from .helper import AudioLink
 
 NAME = "puppetroid-"
 VERSION = 10
@@ -33,6 +37,7 @@ SEND_TIMEOUT = 180
 RETRY = 5
 END_AGAIN = 5
 CALL_GRACE = 30
+LINK_WAIT = 10
 LIMIT = 500
 CONNECTED = ("active", "held")
 OUTCOMES = ("executed", "failed")
@@ -163,6 +168,17 @@ class Ending:
 
 
 @dataclass
+class Reservation:
+    id: str
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    refused: Outcome | None = None
+
+    def withdraw(self, reason: Outcome) -> None:
+        self.refused = reason
+        self.changed.set()
+
+
+@dataclass
 class Call:
     number: str | None
     dialed: bool = False
@@ -189,7 +205,7 @@ class Call:
 
     @property
     def taken(self) -> bool:
-        return self.ours or self.state not in (None, "ringing")
+        return self.dialed or self.ours or self.state not in (None, "ringing")
 
 
 def _described(call: Message) -> tuple[str, Call]:
@@ -404,6 +420,9 @@ class Companion:
         self.followers: dict[str, set[asyncio.Queue[Message]]] = {}
         self.calls: dict[str, Call] = {}
         self.line: Line | None = None
+        self.audio_link: AudioLink | None = None
+        self.listed: Up | None = None
+        self.pending: Reservation | None = None
         self.unlisted: asyncio.TimerHandle | None = None
         self.tasks: set[asyncio.Task[Any]] = set()
         self.keys: dict[str, dict[str, str]] = {}
@@ -575,6 +594,7 @@ class Companion:
                 if message.get("state") != "ended":
                     state = _call_state(message)
                     self._seen(id, self.calls.setdefault(id, described), *state)
+                    self._share_line()
                     return
                 cause, ms = message.get("cause"), message.get("ms")
                 if cause not in WHYS or not isinstance(ms, int | None):
@@ -584,6 +604,7 @@ class Companion:
                 if cause == "host" and call.ending is not None:
                     why = call.ending.by
                 self._ended(id, call, why, ms)
+                self._share_line()
             case "calls":
                 listed = [
                     (*_described(call), _call_state(call), _flag(call, "answered"))
@@ -601,6 +622,7 @@ class Companion:
                     lost = call.audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
+                self.listed = up
                 if self.unlisted is not None:
                     self.unlisted.cancel()
                     self.unlisted = None
@@ -623,7 +645,6 @@ class Companion:
         if was_connected and state not in CONNECTED:
             return
         call.state, call.explained = state, explained
-        self._share_line()
         self._begin_audio(id, call)
         if call.app or was_connected or state == before:
             return
@@ -646,6 +667,31 @@ class Companion:
     def _share_line(self) -> None:
         if self.line is not None:
             self.line.take(self._turn())
+        self.refresh_link()
+
+    def refresh_link(self) -> None:
+        link = self.audio_link
+        if link is None:
+            return
+        pending = self.pending
+        if pending is not None:
+            refused = self._refusal(pending.id)
+            if refused:
+                pending.withdraw(refused)
+                self.pending = None
+            elif link.idle:
+                pending.changed.set()
+        calls = self.calls.values()
+        if self.listed is None:
+            link.want(Want.DOWN, "unknown calls")
+        elif any(call.taken and not call.ours for call in calls):
+            link.want(Want.DOWN, "person")
+        elif not link.bonded():
+            link.want(Want.DOWN, "no bond")
+        elif self.pending or any(call.holder is not None for call in calls):
+            link.want(Want.UP, "answer")
+        else:
+            link.want(Want.DOWN, "call over")
 
     def _turn(self) -> Turn:
         calls = self.calls.values()
@@ -658,7 +704,13 @@ class Companion:
             return Turn.WAITS
         return Turn.CARRIES
 
+    def disconnected(self) -> None:
+        self.listed = None
+        if self.audio_link is not None:
+            self.audio_link.bonds = None
+
     def _lose_the_list(self) -> None:
+        self.listed = None
         if self.unlisted is None:
             loop = asyncio.get_running_loop()
             self.unlisted = loop.call_later(CALL_GRACE, self._close_audio)
@@ -713,12 +765,18 @@ class Companion:
             await self.end_call(id, by)
             await asyncio.sleep(END_AGAIN)
 
-    def carry_audio(self, declared: bool) -> None:
-        if declared == (self.line is not None):
+    def carry_audio(self, link: "AudioLink | None") -> None:
+        if link is self.audio_link:
             return
         if self.line is not None:
             self.line.close()
-        self.line = Line() if declared else None
+        if self.audio_link is not None:
+            self.audio_link.want(Want.DOWN, "config changed")
+        if self.pending is not None:
+            self.pending.withdraw(NO_AUDIO_LINK)
+            self.pending = None
+        self.audio_link = link
+        self.line = Line() if link is not None else None
         self._share_line()
         for id, call in self.calls.items():
             call.audio.release()
@@ -763,7 +821,6 @@ class Companion:
         self.calls.pop(id, None)
         if self.line is not None:
             self.line.finished(call.audio)
-        self._share_line()
         if not call.app:
             self._record(
                 CallRecord(
@@ -874,31 +931,73 @@ class Companion:
         call = self.calls.get(id)
         return call if call is not None and call.shown else None
 
-    async def answer_call(self, adapter: str, id: str) -> Outcome:
-        link, call = self.link, self._shown_call(id)
-        if not isinstance(link, Up):
+    def _refusal(self, id: str) -> Outcome | None:
+        if not isinstance(self.link, Up) or (self.audio_link and self.listed is None):
             return NOT_CONNECTED
+        call = self._shown_call(id)
         if call is None:
             return UNKNOWN_CALL
         if any(other.taken for other in self.calls.values() if other is not call):
             return BUSY
         if call.state != "ringing":
             return NOT_RINGING
+        if call.ours:
+            return BUSY
+        if self.audio_link and not self.audio_link.bonded():
+            return NO_AUDIO_LINK
+        return None
+
+    async def answer_call(self, adapter: str, id: str) -> Outcome:
+        if self.pending is not None:
+            return BUSY
+        if refused := self._refusal(id):
+            return refused
+        link = self.link
+        assert isinstance(link, Up)
+        call = self.calls[id]
+        audio = self.audio_link
+        if audio is not None:
+            self.pending = pending = Reservation(id)
+            self.refresh_link()
+            try:
+                async with asyncio.timeout(LINK_WAIT):
+                    while pending.refused is None and not audio.idle:
+                        await pending.changed.wait()
+                        pending.changed.clear()
+                if pending.refused:
+                    return pending.refused
+                self.pending = None
+            except TimeoutError:
+                return NO_AUDIO_LINK
+            finally:
+                if self.pending is pending:
+                    self.pending = None
+                    self.refresh_link()
         call.holder = adapter
-        call.answering = self._spawn(self._answer_call(link, id, call))
+        reply = _ask(link, {"type": "answer", "call": id}, "result", REPLY_TIMEOUT)
+        call.answering = self._spawn(self._answer_call(link, id, call, reply))
         return await asyncio.shield(call.answering)
 
-    async def _answer_call(self, link: Up, id: str, call: Call) -> Outcome:
-        outcome = await _result(link, {"type": "answer", "call": id})
+    async def _answer_call(
+        self, link: Up, id: str, call: Call, reply: Awaitable[Message | None]
+    ) -> Outcome:
+        outcome = _outcome(await reply)
         if outcome["outcome"] == "failed":
             if not call.answered:
                 self._disown(call)
         elif outcome == EXECUTED or self.link is link:
             call.answered = True
             self._begin_audio(id, call)
+        self._share_line()
         return outcome
 
     async def end_for_adapter(self, id: str, held: bool = False) -> Outcome:
+        if self.pending is not None and self.pending.id == id:
+            self.pending.withdraw(
+                {"outcome": "failed", "reason": "rejected", "detail": "withdrawn"}
+            )
+            self.pending = None
+            self.refresh_link()
         call = self._shown_call(id)
         if call is not None and call.answering is not None:
             await asyncio.wait({call.answering})
@@ -1029,7 +1128,10 @@ async def _end(link: Up, id: str, declines: bool, earlier: Ending | None) -> Out
 
 
 async def _result(link: Up, request: Message) -> Outcome:
-    answer = await _ask(link, request, "result", REPLY_TIMEOUT)
+    return _outcome(await _ask(link, request, "result", REPLY_TIMEOUT))
+
+
+def _outcome(answer: Message | None) -> Outcome:
     if answer is None:
         return UNKNOWN
     if answer["outcome"] == "executed":
@@ -1040,13 +1142,18 @@ async def _result(link: Up, request: Message) -> Outcome:
     return result
 
 
-async def _ask(
+def _ask(
     link: Up, request: Message, answer: str, timeout: float
-) -> Message | None:
+) -> Awaitable[Message | None]:
     id = secrets.token_hex(8)
     future: asyncio.Future[Message | None] = asyncio.get_running_loop().create_future()
     link.replies[id] = future
     link.send(request | {"id": id})
+    return _reply(link, id, answer, timeout)
+
+
+async def _reply(link: Up, id: str, answer: str, timeout: float) -> Message | None:
+    future = link.replies[id]
     try:
         message = await asyncio.wait_for(future, timeout)
     except TimeoutError:
