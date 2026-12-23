@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from .owner import Owner
 
 REPEAT = 3
+READY = (LinkState.IDLE, LinkState.CARRYING)
 
 
 def resolve_helpers(
@@ -82,7 +83,7 @@ class AudioLink:
         self.stream: Stream | None = None
         self.audit = audit
         self.wanted = Want.DOWN
-        self.idle = False
+        self.ready = False
         self.helper: Helper | None = None
         self._bonds: Bonds | None = None
         self.again: asyncio.TimerHandle | None = None
@@ -150,7 +151,7 @@ class AudioLink:
             return
         if self.wanted is not wanted:
             self.wanted = wanted
-            self.idle = False
+            self.ready = False
             self.audit.record(AudioLinkRecord(self.name, wanted.value, why))
         if self.again is not None:
             self.again.cancel()
@@ -179,13 +180,13 @@ class AudioLink:
             case Moved(state, why) as moved:
                 if why and (ADDRESS.search(why.upper()) or PASSKEY.search(why)):
                     why = None
-                ready = (LinkState.IDLE, LinkState.CARRYING)
-                if (state in ready) != (self.helper.moved.state in ready):
-                    event = "ready" if state in ready else "lost"
+                ready = state in READY
+                if ready != (self.helper.moved.state in READY):
+                    event = "ready" if ready else "lost"
                     self.audit.record(
                         AudioLinkRecord(self.name, event, why or state.value)
                     )
-                self.idle = self.wanted is Want.UP and state is LinkState.IDLE
+                self.ready = self.wanted is Want.UP and ready
                 self.helper.moved = moved
                 self.helper.passkey = None
                 because = "" if why is None else f": {why}"

@@ -2196,11 +2196,11 @@ does not say that the call is active or ended. The adapter waits for the
 event.
 
 With `audioLink`, the owner reserves one ringing call and waits up to 10 seconds
-for the helper to report `idle`. The phone keeps ringing. A second answer gets
-`busy`, even for the same call. If the adapter disconnects before the owner sends
-the answer, the owner withdraws it. A `call.end` for the reserved call also
-withdraws the answer. With `held`, the end gets `not_holder` and the call keeps
-ringing. Without `held`, the owner asks the phone to decline it.
+for the helper to report `idle` or `carrying`. The phone keeps ringing.
+A second answer gets `busy`, even for the same call. If the adapter disconnects
+before the owner sends the answer, the owner withdraws it. A `call.end` for the
+reserved call also withdraws the answer. With `held`, the end gets `not_holder`
+and the call keeps ringing. Without `held`, the owner asks the phone to decline it.
 [The wait for the link](audio-link.md#an-adapter-answers) lists the outcomes.
 Without `audioLink`, the owner sends the answer at once.
 
@@ -3147,8 +3147,10 @@ answer and a decline that travel while a person picks up, an end that the phone
 refuses or that has no effect, an audio link that drops or falls silent, a second
 call that a person picks up or dials, also while the companion link is down, a hold
 that nothing ends, a companion link that breaks, and an owner that starts anew.
-With an audio link, the owner reserves the call while it rings. The model treats
-the helper's report of `idle` and the owner sending the answer as one step.
+With an audio link, the owner reserves the call while it rings. In the model's
+`linkIdle` step, the helper reports that the link is ready and the owner sends
+the answer. This step covers both `idle` and `carrying`, since SCO can carry
+the ring tone before the answer.
 Without an audio link, the owner sends the answer at once.
 
 TLC verified the following properties across 103729 distinct states.

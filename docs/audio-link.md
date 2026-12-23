@@ -92,10 +92,12 @@ start of the radio begins without a stuck attempt of the last one.
 2. It reserves the call for this adapter. A second `call.answer`, for this call or
    another one, gets `busy` until the first one has its outcome.
 3. It wants the link up. The call rings on.
-4. When the helper reports `idle`, the owner sends the answer to the companion.
-5. After 10 seconds without `idle`, the op fails with `no_audio_link` and the
-   owner wants the link down. The call still rings, so a person can take it, or an
-   adapter can ask again.
+4. When the helper reports `idle` or `carrying` for this request, the owner sends
+   the answer to the companion. Android can open SCO for the ring tone before
+   the helper reports `idle`.
+5. If the link is still not ready after 10 seconds, the op fails with
+   `no_audio_link` and the owner wants the link down. The call still rings, so a
+   person can take it, or an adapter can ask again.
 
 | While the link comes up | `call.answer` | The link |
 | --- | --- | --- |
@@ -226,8 +228,8 @@ message that a person holds to his ear may be one, which is inferred.
 ### Testing the link
 
 A link that is only used in a call hides a fault until somebody calls. The owner
-therefore wants the link up for a test, without a call, until the helper reports
-`idle` or 10 seconds passed. These are the wait and the limit of an answer.
+therefore tests the link without a call. For both a test and an answer, it
+waits up to 10 seconds for the helper to report `idle` or `carrying`.
 
 - A test is due after a bond, after a start of the phone, the helper, or the
   owner, after an answer that failed with `no_audio_link`, and 24 hours after the
@@ -268,7 +270,7 @@ The helper holds one state, and tells the owner each change.
 | `pairing` | The host is pairable for at most 120 seconds | BlueZ reports the bond of the confirmed phone: `down`. A refusal, an error, the time, or 30 seconds after a confirmation without a bond: `unbonded` |
 | `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away` |
 | `away` | The controller is on, and the profile is not connected | BlueALSA has a PCM: `handshake` |
-| `handshake` | Connected, and the phone has not answered on the AT channel | It answered the first command, `AT+BRSF`: `idle`. The rest of the handshake is then under way |
+| `handshake` | Connected, and the phone has not answered on the AT channel | The phone answers the first command, `AT+BRSF`. The helper reports `idle` or, if SCO already carries audio, `carrying`. The rest of the handshake is then under way |
 | `idle` | Ready for a call | SCO starts: `carrying` |
 | `carrying` | Samples go both ways | SCO stops: `idle`. The phone leaves: `away` |
 

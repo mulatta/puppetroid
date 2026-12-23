@@ -711,7 +711,7 @@ class Companion:
         if self.testing is not None:
             if self.calls or self.listed is None:
                 self._tested(None)
-            elif not bonded or link.idle:
+            elif not bonded or link.ready:
                 self._tested(bonded)
         pending = self.pending
         if pending is not None:
@@ -719,7 +719,7 @@ class Companion:
             if refused:
                 pending.withdraw(refused)
                 self.pending = None
-            elif link.idle:
+            elif link.ready:
                 pending.changed.set()
         calls = self.calls.values()
         if self.listed is None:
@@ -1016,7 +1016,7 @@ class Companion:
             self.refresh_link()
             try:
                 async with asyncio.timeout(LINK_WAIT):
-                    while pending.refused is None and not audio.idle:
+                    while pending.refused is None and not audio.ready:
                         await pending.changed.wait()
                         pending.changed.clear()
                 if pending.refused:
