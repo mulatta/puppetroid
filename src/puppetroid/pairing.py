@@ -136,9 +136,12 @@ class Locked(Exception):
 def require_unlocked(name: str) -> None:
     with reached(name) as device:
         window = device.shell("dumpsys", "window")
-    if "isKeyguardShowing=true" in window:
+    states = {
+        line.strip() for line in window.splitlines() if "isKeyguardShowing" in line
+    }
+    if states == {"isKeyguardShowing=true"}:
         raise Locked
-    if "isKeyguardShowing=false" not in window:
+    if states != {"isKeyguardShowing=false"}:
         raise CommandFailed()
 
 

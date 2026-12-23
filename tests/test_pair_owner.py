@@ -22,6 +22,7 @@ from test_pairing import (
     PAIR,
     SEARCH,
     TITLE,
+    node,
 )
 from test_pairing import HOST as ROW
 
@@ -197,6 +198,21 @@ class PairOwner(Linked):
         await self.reconcile()
         self.assertIn(Refuse("001234"), self.messages)
         self.assertEqual(self.taps(), [[50, 90], [20, 90]])
+
+    async def test_an_unreadable_checkbox_on_the_last_read_stops_confirmation(self):
+        await self.listed_calls()
+
+        def pages():
+            yield PAGE
+            yield DIALOG
+            contacts = node(CONTACTS.res_id, "", checkable="true", checked="unknown")
+            yield [TITLE, KEY, contacts, CANCEL, PAIR]
+
+        self.screens.side_effect = pages()
+        findings = await self.reconcile()
+        self.assertEqual(self.messages, [Want.DOWN, Pair(120), Refuse(self.passkey)])
+        self.assertEqual(self.taps(), [[50, 90]])
+        self.assertIn(Reason.COMMAND_FAILED, [f.reason for f in findings])
 
     async def test_a_changed_dialog_is_refused_at_its_current_cancel_target(self):
         await self.listed_calls()

@@ -2,12 +2,34 @@ import unittest
 import warnings
 from typing import Any
 
+from fakescreen import element, hierarchy
 from test_script import FUNCTIONS, NODE, OTHER, Owner
 
 from puppetroid.adapter.screen import Device, Failed
+from puppetroid.phone import parse_screen
+from puppetroid.reconcile import CommandFailed
 
 APP = "org.example.notes"
 WINDOW = {"width": 320, "height": 640, "rotation": 1, "package": APP}
+
+
+class Hierarchy(unittest.TestCase):
+    def test_each_boolean_must_be_true_or_false(self):
+        for name in (
+            "clickable",
+            "long-clickable",
+            "enabled",
+            "checkable",
+            "checked",
+            "selected",
+        ):
+            with self.subTest(name=name), self.assertRaises(CommandFailed):
+                parse_screen(hierarchy(element("CheckBox", **{name: "unknown"})))
+
+    def test_a_missing_check_state_is_not_unchecked(self):
+        box = element("CheckBox", checkable="true").replace(' checked="false"', "")
+        with self.assertRaises(CommandFailed):
+            parse_screen(hierarchy(box))
 
 
 class Later:
