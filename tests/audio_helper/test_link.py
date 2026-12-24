@@ -600,6 +600,44 @@ class Silence(Helper):
         for gap, limit in zip(gaps, limits, strict=True):
             self.assertTrue(limit <= gap < limit + 11, gaps)
 
+    async def test_a_ready_link_ends_the_row_once_the_phone_has_sent_samples(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        radio.pcms(running=True)
+        await self.wait()
+        os.write(radio.far[Side.HEARD].samples, bytes(CHUNK))
+        await self.wait()
+        radio.pcms(running=False)
+        await self.wait()
+        radio.deaf = True
+        self.link.answered = None
+        radio.leave()
+        await self.wait(31)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.deaf = False
+        await self.wait(5)
+        self.assertEqual(self.last(), Moved(IDLE))
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), 3)
+
+    async def test_a_stuck_handshake_after_a_silent_call_does_not_end_the_row(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        radio.deaf = True
+        self.link.answered = None
+        radio.leave()
+        await self.wait(61)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.deaf = False
+        await self.wait(5)
+        self.assertEqual(self.last(), Moved(IDLE))
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), 2)
+
 
 class Wish(Helper):
     async def test_a_new_wish_for_an_idle_link_gets_one_fresh_report(self):
