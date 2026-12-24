@@ -220,17 +220,25 @@ These stay open:
 
   | Moment | What he gets |
   | --- | --- |
-  | The link is ready, which is most of the time | No channel for commands, because BlueALSA holds the only one. He can open an L2CAP channel below it. Whether he can dial over that one was not tried, so count it as open |
-  | The link comes up, or a part of it dies, until the radio is off | The channel for commands. In a VM a user with no privilege placed a call each time |
+  | The link is ready, which is most of the time | No channel for commands, because BlueALSA holds the only one. He can open an L2CAP channel below it. Whether he can dial over that one was not tried, so count it as open. A SCO socket, which carries the audio of a call, and the phone's other Bluetooth services, such as contacts and messages, were not tried either. The module sets nothing that stops his socket from asking for them, and the phone decides what it grants the host. Count them as open too |
+  | The link comes up, or a part of it dies, until the radio is off | The channel for commands. In a VM a user with no privilege placed a call each time. A user who keeps the channel open keeps the link from coming up, and only the helper's clock takes it from him. In a VM he held it for 30 seconds, had it again within 0.1 seconds after each restart of the radio, and held it for 60, 120 and 240 seconds more. The limit is 300 seconds from then on. Before the link stayed up, 10 seconds were the most |
   | The phone's Bluetooth is off or does not answer | Nothing, until it answers again. Then he races BlueALSA for the channel |
   | The link is down, also because the phone is off | Nothing. The host's radio is off, and he cannot turn it on |
 
   puppetroid does not close this, because it does not own the sessions and the other
-  services of the host. The operator can, with `RestrictAddressFamilies=~AF_BLUETOOTH`
-  on `sshd.service`, `user@.service` and the other services that run other people's
-  code, and `kernel.io_uring_disabled=2`.
+  services of the host. The module applies none of the settings that follow, and no
+  check runs with them. The operator can narrow it with
+  `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service`, `user@.service` and the
+  other services that run other people's code, and `kernel.io_uring_disabled=2`.
+
+  **These settings do not close a NixOS host.** With them on `sshd.service` and
+  `user@.service` and with the sysctl, a user still placed a call from the build of a
+  derivation with a fixed output, which the Nix daemon starts for him. The setting on
+  `nix-daemon.service` was not tried.
   [Closing it on the host](audio-link.md#closing-it-on-the-host) has what each setting
-  covers and what it does not. On a host with other users the operator should do it.
+  covers and what it does not. On a host with other users the operator should set
+  them, and count the phone as within reach of those users until he has tried each
+  service that runs their code.
 - **Root on the host.** Root can open a Bluetooth socket to the phone, as it
   can reach the adb server.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
