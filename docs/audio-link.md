@@ -422,13 +422,22 @@ over `away` and `handshake`:
 - Each further time in a row takes twice as long, up to 300 seconds. So a phone that
   connects and stays silent for good costs one restart of the radio every 5 minutes.
 - The row ends, and the next time takes 30 seconds again, when the link is ready, when
-  the owner does not want it, and when the phone is away. The phone is away when an
-  attempt fails with an answer within 30 seconds while BlueZ does not have the phone
-  connected. A phone that was stuck and then out of reach for an hour therefore does
-  not wait 300 seconds when it is stuck once more.
-- Two answers do not end the row. That BlueZ is busy says nothing of the phone. A
-  failure that comes after 30 seconds or more shows that the short limit would have run
-  out on that attempt, as with the controller in the last row of the table.
+  the owner does not want it, and when the phone has been away for 30 seconds. A phone
+  that was stuck and then out of reach for an hour therefore does not wait 300 seconds
+  when it is stuck once more.
+- The phone has been away for 30 seconds when attempts have failed for that long, one
+  after the other, since the first of them began. Each of them failed with an answer
+  within 30 seconds while BlueZ did not have the phone connected. One failed attempt
+  does not end the row. A phone may miss the first attempt after the radio came back
+  and be stuck again at the second, and a row that ended there would turn the radio
+  off every 35 seconds for as long as the phone stays stuck. A phone that misses each
+  first attempt was not tried. The tests have a fake radio that does.
+- The 30 seconds begin again after an attempt that the phone answered, after one that
+  failed while BlueZ had the phone connected, after the answer that BlueZ is busy,
+  which says nothing of the phone, and after a failure that comes after 30 seconds or
+  more. Such a failure shows that the short limit would have run out on that attempt,
+  as with the controller that never reports the failed attempt in the table below.
+  They begin again with each fresh start too.
 
 30 seconds are far more than a phone needs. The longest of 239 handshakes with the
 emulator took 0.7 seconds.
@@ -467,8 +476,8 @@ no audio.
   seconds after the first time, then 120, 240, and 300. Sooner than that the radio
   stays on, and the helper writes a line.
 - The row ends when the phone sends samples, when the owner does not want the link,
-  and when the phone is away. A link that is ready again does not end it, because a
-  ready link is what carried nothing.
+  and when the phone has been away for 30 seconds, as for a link that is stuck. A link
+  that is ready again does not end it, because a ready link is what carried nothing.
 
 So a phone that never carries audio costs at most one restart of the radio every 5
 minutes, however many calls come. Before the link stayed up, the radio went off after

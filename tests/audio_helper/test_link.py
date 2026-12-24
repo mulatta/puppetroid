@@ -326,6 +326,78 @@ class Wanted(Helper):
         await self.wait(3)
         self.assertEqual(len(radio.times("off")), 3)
 
+    async def test_a_phone_that_was_stuck_and_is_away_for_a_moment_keeps_the_longer_limit(
+        self,
+    ):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.reachable, radio.late = False, 5.12
+        radio.leave()
+        await self.wait(25)
+        radio.reachable = True
+        await self.wait(115)
+        self.assertEqual(len(radio.times("off")), 2)
+        await self.wait(12)
+        self.assertEqual(len(radio.times("off")), 3)
+
+    async def test_a_phone_that_misses_one_try_after_each_fresh_start_is_tried_less_and_less_often(
+        self,
+    ):
+        radio = await self.start()
+        radio.deaf, radio.misses, radio.late = True, 1, 5.12
+        await self.want(Want.UP)
+        await self.wait(3600)
+        self.assertEqual(
+            [round(b - a) for a, b in itertools.pairwise(radio.times("on"))],
+            [36, 66, 126, 246] + [306] * 10,
+        )
+
+    async def test_a_phone_whose_tries_take_20_seconds_to_fail_is_away(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        radio.reachable, radio.late = False, 20
+        radio.leave()
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.reachable = True
+        await self.wait(40)
+        self.assertEqual(len(radio.times("off")), 3)
+
+    async def test_a_bluez_that_is_busy_breaks_the_time_that_the_phone_is_away(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        radio.reachable = False
+        radio.leave()
+        await self.wait(20)
+        radio.busy = 2
+        await self.wait(25)
+        radio.reachable = True
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+
+    async def test_a_phone_that_answers_a_try_breaks_the_time_that_it_is_away(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        radio.reachable = False
+        radio.leave()
+        await self.wait(20)
+        radio.reachable, radio.silent = True, True
+        await self.wait(2)
+        radio.reachable = False
+        await self.wait(23)
+        radio.reachable, radio.silent = True, False
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+
     async def test_a_bluez_that_is_busy_says_nothing_of_the_phone(self):
         radio = await self.start()
         radio.deaf = True
@@ -513,6 +585,20 @@ class Silence(Helper):
         self.assertEqual(len(radio.times("off")), 1)
         await self.wait(2)
         self.assertEqual(len(radio.times("off")), 2)
+
+    async def test_a_phone_that_misses_one_try_after_each_fresh_start_is_not_started_afresh_for_each_call(
+        self,
+    ):
+        radio = await self.start(wanted=Want.UP)
+        radio.misses, radio.late = 1, 5.12
+        for _ in range(60):
+            self.link.told(CarriedNothing())
+            await self.wait(11)
+        gaps = [b - a for a, b in itertools.pairwise(radio.times("off"))]
+        limits = [60, 120, 240]
+        self.assertEqual(len(gaps), len(limits), gaps)
+        for gap, limit in zip(gaps, limits, strict=True):
+            self.assertTrue(limit <= gap < limit + 11, gaps)
 
 
 class Wish(Helper):
