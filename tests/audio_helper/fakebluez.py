@@ -75,6 +75,8 @@ class FakeBluez:
         if message.destination == BLUEZ and not self.there:
             self.started = MessageFlag.NO_AUTOSTART not in message.flags
             return self.refusal("org.freedesktop.DBus.Error.ServiceUnknown")
+        if message.destination == BLUEZ and self.hangs:
+            await asyncio.Event().wait()
         match message.member:
             case "NameHasOwner":
                 return self.reply("b", message.body[0] != BLUEZ or self.there)
@@ -87,8 +89,6 @@ class FakeBluez:
             case "Open":
                 self.opening = asyncio.get_running_loop().create_future()
                 return await asyncio.shield(self.opening)
-            case "Set" if self.hangs:
-                await asyncio.Event().wait()
             case "Set" if self.busy:
                 self.busy -= 1
                 return self.refusal(f"{BLUEZ}.Error.Busy")

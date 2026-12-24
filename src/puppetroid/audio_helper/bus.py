@@ -40,6 +40,12 @@ def reason(error: DBusError) -> str:
     return error.text if known else error.type
 
 
+def subject(interface: str, body: tuple[object, ...]) -> object:
+    if interface != PROPERTIES:
+        return interface
+    return body[1] if len(body) > 1 else body[0]
+
+
 def _close_pipes(asked: asyncio.Task[Message]) -> None:
     if not asked.cancelled() and asked.exception() is None:
         for pipe in asked.result().unix_fds:
@@ -305,7 +311,8 @@ class Bus:
             async with asyncio.timeout(timeout):
                 reply = await self.bus.call(message)
         except TimeoutError:
-            raise Broken(f"{named} does not answer") from None
+            of = subject(interface, body)
+            raise Broken(f"{named} does not answer {member} of {of}") from None
         if reply is None:
             raise Broken("the bus closed the connection")
         if reply.message_type is MessageType.ERROR:

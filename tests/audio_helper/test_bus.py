@@ -252,6 +252,20 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
             await bus.present()
         self.assertFalse(bluez.started)
 
+    async def test_a_call_without_an_answer_is_named_without_the_phone(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.hangs = True
+        for asking, call in (
+            (bus.watch(), "GetAll of org.bluez.AgentManager1"),
+            (bus.close_window(), "Set of Pairable"),
+            (bus.forget(PHONE), "RemoveDevice of org.bluez.Adapter1"),
+        ):
+            with self.subTest(call=call):
+                with self.assertRaises(Broken) as silent:
+                    await asking
+                self.assertEqual(str(silent.exception), f"BlueZ does not answer {call}")
+
     async def test_a_cancel_of_bluez_ends_the_question(self):
         link = self.link()
         link.told(Pair(120))
