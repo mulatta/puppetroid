@@ -70,8 +70,13 @@ class Refuse:
     passkey: str
 
 
+@dataclass(frozen=True, slots=True)
+class CarriedNothing:
+    pass
+
+
 type FromHelper = Moved | Ends | Asked | Removed
-type ToHelper = Want | Pair | CancelPairing | Confirm | Refuse
+type ToHelper = Want | Pair | CancelPairing | Confirm | Refuse | CarriedNothing
 
 
 def _object(tell: Tell) -> dict[str, Any]:
@@ -133,6 +138,8 @@ def to_helper(tell: Tell) -> ToHelper:
             return Confirm(_matching(passkey, PASSKEY, "the passkey"))
         case {"refuse": passkey, **rest} if not rest:
             return Refuse(_matching(passkey, PASSKEY, "the passkey"))
+        case {"carried": "nothing", **rest} if not rest:
+            return CarriedNothing()
     raise FrameError("tell: unknown keys or a value of the wrong type")
 
 
@@ -156,4 +163,6 @@ def tell(message: FromHelper | ToHelper) -> Tell:
             said = {"confirm": passkey}
         case Refuse(passkey):
             said = {"refuse": passkey}
+        case CarriedNothing():
+            said = {"carried": "nothing"}
     return Tell(json.dumps(said).encode())

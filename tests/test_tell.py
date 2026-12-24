@@ -5,6 +5,7 @@ from puppetroid.adapter.frames import FrameError, Tell
 from puppetroid.tell import (
     Asked,
     CancelPairing,
+    CarriedNothing,
     Confirm,
     Ends,
     FromHelper,
@@ -36,6 +37,7 @@ WANTED: list[tuple[ToHelper, object]] = [
     (CancelPairing(), {"pair": "cancel"}),
     (Confirm("012345"), {"confirm": "012345"}),
     (Refuse("012345"), {"refuse": "012345"}),
+    (CarriedNothing(), {"carried": "nothing"}),
 ]
 
 
@@ -100,6 +102,9 @@ class Messages(unittest.TestCase):
             {"confirm": ""},
             {"refuse": 12345},
             {"confirm": "012345", "refuse": "012345"},
+            {"carried": "something"},
+            {"carried": None},
+            {"carried": "nothing", "link": "up"},
         ):
             with self.subTest(wire=wire), self.assertRaises(FrameError):
                 to_helper(told(wire))
