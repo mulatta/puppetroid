@@ -43,6 +43,11 @@ testers.runNixOSTest {
         memorySize = 6144;
         cores = 4;
         diskSize = 8192;
+        # BlueZ and BlueALSA answer nobody while they sync their files, and a busy builder can hold a sync for seconds.
+        fileSystems = lib.genAttrs [ "/var/lib/bluetooth" "/var/lib/bluealsa" ] (_: {
+          fsType = "tmpfs";
+          options = [ "mode=700" ];
+        });
       };
       boot.kernelModules = [
         "kvm-amd"
