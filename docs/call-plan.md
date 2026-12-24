@@ -313,12 +313,12 @@ SMS ops need `sms`.
       as little of a call screen as Android allows.
 - [x] Builds: link messages for a call's state, for answer and for end, with
       one result line for each request. The link's `version` rises, and
-      `contract/companion.json` gains an example of each line.
+      `contract/internal/companion.json` gains an example of each line.
 - [x] Builds: the device option `calls` and a resource for a default role.
       With `calls`, the owner installs the companion and gives it the dialer
       role. Without it, the owner takes the role away. How adb reads and
       sets the role is checked on the emulator first.
-- [x] Builds: the three ops in `contract/owner.json`, with a peer class for
+- [x] Builds: the three ops in `contract/public/owner.json`, with a peer class for
       adapters that require `calls`, and no write turn.
 - [x] Builds: the `call` record of [The record](#the-record), without the
       audio counts. The number reaches neither sink in clear.
@@ -529,7 +529,7 @@ builds the owner's side and a fake helper for the tests. K4b builds the helper.
 ## K4a: `call.audio` in the owner
 
 - [x] Depends on: K1.
-- [x] Builds: the frames, `call.audio` in `contract/owner.json`, the helper's
+- [x] Builds: the frames, `call.audio` in `contract/public/owner.json`, the helper's
       socket, and the end of a call without audio, as the section above says.
 - [x] Builds: `puppetroid.adapter.calls` opens the audio of a call and reads and
       writes frames.

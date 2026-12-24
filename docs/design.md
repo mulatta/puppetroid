@@ -982,7 +982,8 @@ error. `call` of `puppetroid.adapter` sends it as `ref`, and
 its script.
 
 A request may also carry `protocol`, the version of the socket's contract
-[`contract/owner.json`](../contract/owner.json). The CLI sends it with each request.
+[`contract/public/owner.json`](../contract/public/owner.json). The CLI sends it
+with each request.
 A request whose `protocol` is not the owner's gets an error that names both
 versions, whatever its op. A CLI request without `protocol` counts as
 protocol 1, which the CLIs before the field spoke: such a CLI keeps working
@@ -1000,7 +1001,8 @@ adapter's device only. A connection without `hello` is the CLI, and only root,
 the owner's user, and the operators may open one.
 
 One gate decides who may call an op. At each request the owner works out
-which peers of [`contract/owner.json`](../contract/owner.json) the connection is: a
+which peers of [`contract/public/owner.json`](../contract/public/owner.json)
+the connection is: a
 connection before its `hello`, an adapter, an adapter with `notifications`,
 with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
@@ -1094,7 +1096,8 @@ joins.
 | `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](#open-decisions) |
 
-[`contract/owner.json`](../contract/owner.json) lists each op with the peers that may
+[`contract/public/owner.json`](../contract/public/owner.json) lists each op
+with the peers that may
 call it, whether it needs a lease or takes the write turn, and the kind and
 the audit rule of each argument. The owner reads the audit rules from it, and
 `tests/test_contract_owner.py` checks the owner's answers against the rest.
@@ -2276,7 +2279,8 @@ the call does not ring any more or has an answer of the owner. The adapter gets
 
 A call ends whatever happens to the owner. The companion ends a call that an
 adapter answered once its link to the owner has been down for 30 seconds,
-`call_grace` in [`contract/companion.json`](../contract/companion.json). A link that
+`call_grace` in
+[`contract/internal/companion.json`](../contract/internal/companion.json). A link that
 comes back within that time keeps the call. The companion asks Android again
 every 30 seconds while such a call is still on. A call that ended while the link
 was down reaches the owner when the next link comes up, with its `why`. The
@@ -3146,7 +3150,7 @@ an end, so that something can happen in between. The invariant
 `seenOnItsVersion` says that no write with `seen` starts after such a write
 or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
 Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
-that set with the ops whose `turn` is `takes` in `contract/owner.json`.
+that set with the ops whose `turn` is `takes` in `contract/public/owner.json`.
 
 The flake check `spec` checks every property but the last two with TLC for
 two devices, two adapters, an operator and an agent per device, in 46189
@@ -3305,7 +3309,8 @@ The fields of an `op` record:
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
 - `args` holds the arguments that the op's entry in
-  [`contract/owner.json`](../contract/owner.json) names, and drops the others. The
+  [`contract/public/owner.json`](../contract/public/owner.json) names, and drops
+  the others. The
   audit rule of each argument there says how to record it:
 
   | Rule | Recorded as | Arguments |
@@ -3703,7 +3708,7 @@ reads the adapter's `puppetroid.toml`, and it shares these parts with the owner:
 
 | Part | Module of the adapter package |
 | --- | --- |
-| The decision and its errors | `access.py`, with the peers and claims of `contract/owner.json` |
+| The decision and its errors | `access.py`, with the peers and claims of `contract/public/owner.json` |
 | The checks of a request and its arguments, with their errors | `request.py` |
 | The search for a node, and `no_match`, `ambiguous` and `disabled` | `nodes.py` |
 | The rules for a package, a resource ID and a grant | `rights.py` |

@@ -26,6 +26,6 @@ runCommand "puppetroid-uiautomator-contract"
     for dex in classes*.dex; do
       ${sdk}/libexec/android-sdk/build-tools/${buildTools}/dexdump -d "$dex"
     done > dump.txt
-    python3 ${../../android/uiautomator/check_contract.py} ${../../contract/uiautomator.json} dump.txt
+    python3 ${../../android/uiautomator/check_contract.py} ${../../contract/internal/uiautomator.json} dump.txt
     touch $out
   ''

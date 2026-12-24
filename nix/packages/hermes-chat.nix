@@ -14,7 +14,7 @@ stdenvNoCC.mkDerivation {
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
-      ../../contract/chat-api.json
+      ../../contract/public/chat-api.json
       ../../hermes/chat
       ../../hermes/puppetroid-sms
     ];
