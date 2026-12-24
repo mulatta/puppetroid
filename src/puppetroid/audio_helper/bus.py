@@ -184,20 +184,8 @@ class Bus:
         if not on:
             self.powered = False
         if self.objects[self.adapter, ADAPTER]["Powered"] is not on:
-            await self._switch(on)
+            await self._set("Powered", "b", on, timeout=START)
         self.powered = on
-
-    async def _switch(self, on: bool) -> None:
-        # BlueZ can refuse a change of the power for a moment after it started.
-        try:
-            async with asyncio.timeout(START):
-                while True:
-                    try:
-                        return await self._set("Powered", "b", on, timeout=START)
-                    except Busy:
-                        await asyncio.sleep(APPEAR)
-        except TimeoutError:
-            raise Broken("BlueZ does not let the power change") from None
 
     async def present(self) -> None:
         try:
@@ -258,10 +246,25 @@ class Bus:
     async def _set(
         self, name: str, signature: str, value: object, timeout: float = ANSWER
     ) -> None:
-        change = ADAPTER, name, Variant(signature, value)
-        await self._call(
-            BLUEZ, self.adapter, PROPERTIES, "Set", "ssv", *change, timeout=timeout
-        )
+        change = "ssv", ADAPTER, name, Variant(signature, value)
+        # BlueZ refuses a change while an earlier one is under way, its own ones among them.
+        try:
+            async with asyncio.timeout(START):
+                while True:
+                    try:
+                        await self._call(
+                            BLUEZ,
+                            self.adapter,
+                            PROPERTIES,
+                            "Set",
+                            *change,
+                            timeout=timeout,
+                        )
+                        break
+                    except Busy:
+                        await asyncio.sleep(APPEAR)
+        except TimeoutError:
+            raise Broken(f"BlueZ does not let {name} change") from None
         self.objects[self.adapter, ADAPTER][name] = value
 
     async def _match(self, rule: str) -> None:

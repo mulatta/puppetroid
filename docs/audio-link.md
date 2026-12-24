@@ -295,6 +295,9 @@ is under way.
 - In `away` the helper connects at once and again 1 second after each failure, for as
   long as the owner wants the link. A phone that is out of reach has the link again by
   itself when it returns.
+- BlueZ refuses a change of a setting with `Busy` while an earlier change of it is
+  under way. One of these is its own, because it turns `Pairable` on when the helper
+  registers its agent. The helper asks again for up to 10 seconds.
 - BlueZ may answer that it is busy, and nothing else, for good. When it does so four
   times in a row, 3 seconds after the first one, the helper has
   [BlueZ started again](#a-bluez-that-is-stuck).

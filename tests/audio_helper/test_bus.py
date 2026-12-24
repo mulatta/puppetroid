@@ -48,11 +48,19 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bluez.did, [("Powered", True)])
         self.assertLess(asyncio.get_running_loop().time() - started, 2)
 
+    async def test_a_window_whose_last_change_is_under_way_is_closed_after_that(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.did.clear()
+        bluez.busy = 3
+        await bus.close_window()
+        self.assertEqual(bluez.did, [("Pairable", False)])
+
     async def test_a_radio_that_stays_busy_is_given_up(self):
         bluez = FakeBluez()
         bus = await self.met(bluez)
         bluez.busy = 1000
-        with self.assertRaisesRegex(Broken, "power"):
+        with self.assertRaisesRegex(Broken, "Powered"):
             await bus.power(True)
 
     async def test_a_bond_of_another_controller_is_nobodys(self):
@@ -138,6 +146,8 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         timers = [("PairableTimeout", 120), ("DiscoverableTimeout", 120)]
         opened = [("Pairable", True), ("Discoverable", True)]
         self.assertEqual(bluez.did, [*timers, *opened, *timers])
+        await bus.close_window()
+        self.assertEqual(bluez.did[-2:], [("Pairable", False), ("Discoverable", False)])
 
     async def test_a_bluez_that_says_busy_is_told_from_a_phone_out_of_reach(self):
         for text, kind in (("busy", Busy), ("page-timeout", Refused)):

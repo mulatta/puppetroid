@@ -990,7 +990,11 @@ let
             idle()
             owner("hang_up")
 
+    def no_setting_was_refused():
+        host.fail("journalctl -b -u puppetroid-audio -o cat | grep 'refused Set'")
+
     with subtest("the bond and the link outlive a restart of the host"):
+        no_setting_was_refused()
         host.succeed("sync")
         host.shutdown()
         host.start()
@@ -1002,6 +1006,7 @@ let
         call()
         hang_up()
         print(unit("NRestarts", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth"))
+        no_setting_was_refused()
   '';
 in
 testers.runNixOSTest {
