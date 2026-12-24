@@ -412,12 +412,17 @@ null
 
 
 
-Whether to enable the adapter as the call service: the module runs
-` puppetroid-‹name› serve ` from ` package ` as the service
-` puppetroid-‹name› `, makes its user, and puts a command of the
-same name on the PATH that runs the program as that user\. The
-service answers no call of a number that
-` puppetroid-‹name› allow <number> ` did not allow on this machine
+Whether to enable the adapter as
+[the call service](\.\./guide/call-service\.md\#declaring-it): the
+module runs ` bin/puppetroid-‹name› serve ` from ` package `
+as the service ` puppetroid-‹name› `, makes its user, and puts a
+command of the same name on the PATH that runs the program as
+that user\. The service has a state directory of its own and the
+sandbox of a chat adapter\. It answers no call of a number that
+` puppetroid-‹name› allow <number> ` did not allow on this
+machine\. It needs the claim ` calls ` in ` claims `, and an
+adapter sets one of ` chat `, ` screenMcp ` and
+` calls `, or evaluation fails
 \.
 
 
@@ -452,8 +457,8 @@ true
 
 The clients of the API, by name\. Each one sees the calls of the
 allowed numbers and may answer them\. The one that answers a call
-has it alone\. A name starts with a lower-case letter and has up
-to 32 lower-case letters, digits and hyphens\.
+has it alone\. At least one client is declared, and a name
+matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
 
 
@@ -478,7 +483,9 @@ attribute set of (submodule)
 
 
 The SHA-256 hash of the client’s bearer token, made as for
-` chat.clients `\.
+` chat.clients `, as
+[the chat API](\.\./design/chat\.md\#api) has it\. Two clients
+do not share a hash, or evaluation fails\.
 
 
 
@@ -506,6 +513,7 @@ The calling code of the country whose numbers the phone shows
 in the national form, with a single leading ` 0 `\. The service
 puts it in place of that ` 0 ` before it looks the number up\.
 With ` null `, a call that shows such a number reaches no client\.
+See [Numbers](\.\./guide/call-service\.md\#numbers)\.
 
 
 
@@ -538,9 +546,9 @@ null
 
 
 The address and port of the API, as ` HOST:PORT `\. The API has no
-TLS, and it carries tokens and the voices of a call, so use an
-address that only the clients reach over a network that
-encrypts\. The module opens no firewall port\.
+TLS, and it carries tokens and the voices of a call, so the
+network has to encrypt\. Use an address that only the clients
+reach\. The module opens no firewall port\.
 
 
 
@@ -601,7 +609,9 @@ or cannot be read as a number\. No client sees it\. With ` ring `,
 it rings on\. With ` decline `, the service declines it as soon as
 it hears of it, so nobody can reach a person at the phone
 without being on the list, emergency services that call back
-included\. ` decline ` needs ` calls.country `\.
+included\. ` decline ` needs ` calls.country `, or
+evaluation fails\. See
+[Calls of others](\.\./guide/call-service\.md\#calls-of-others)\.
 
 
 
@@ -626,7 +636,7 @@ one of “ring”, “decline”
 
 
 Whether to enable the adapter as a chat adapter: the module runs
-` puppetroid-‹name› serve ` from ` package ` as the service
+` bin/puppetroid-‹name› serve ` from ` package ` as the service
 ` puppetroid-‹name› `, makes its user, and puts a command of the
 same name on the PATH that runs the program as that user
 \.
@@ -663,8 +673,9 @@ true
 
 The clients of the API, by name\. A client is served only the
 chats that ` puppetroid-‹name› chats allow <chat-id> ` gave it on
-this machine, with ` --client ` or ` --reader `\. A name starts with a lower-case letter
-and has up to 32 lower-case letters, digits and hyphens\.
+this machine, with ` --client ` or ` --reader `\. At least one
+client is declared, and a name matches ` [a-z][a-z0-9-]{0,31} `,
+or evaluation fails\.
 
 
 
@@ -688,11 +699,13 @@ attribute set of (submodule)
 
 
 
-Whether the client may send\. It has no default, because a
-message can carry instructions from a stranger, and a
-program that follows them must not answer unless the host
-says so\. With ` false `, the client only reads: it cannot
-be the client that answers in a chat, and its replies are
+Whether the client may send\. It has no default, so
+evaluation fails with the client’s name until the host
+states it\. A message can carry instructions from a
+stranger, and a program that follows them must not
+answer unless the host says so\. With ` false `, the client
+only reads, whatever ` chats allow ` said: it cannot be the
+client that answers in a chat, and its replies are
 refused also in a chat where it answered before\.
 
 
@@ -709,7 +722,9 @@ boolean
 
 
 
-The SHA-256 hash of the client’s bearer token\. The token
+The SHA-256 hash of the client’s bearer token, as
+` sha256:<hex> `\. Two clients do not share a hash, or
+evaluation fails\. The token
 stays out of the configuration, and its hash may be public
 when the token has 256 random bits:
 
@@ -777,6 +792,7 @@ string matching the pattern \.+:\[0-9]+
 The bytes of the largest received file that the adapter keeps\.
 A message with a larger one is stored without it and says
 ` too_large `\. The device’s ` media.maxFileBytes ` applies first\.
+A value above ` chat.maxTotalBytes ` fails evaluation\.
 
 
 
@@ -858,8 +874,12 @@ notifications of one app\. Any number of adapters may read a
 channel, and one adapter of a device may claim it, or
 evaluation fails\. A claim adds its read requirement to
 ` requires `: ` sms = true `, ` calls = true `, or
-` apps.<package>.notifications = true `\. The owner refuses an
-op that acts on a channel to an adapter without its claim\.
+` apps.<package>.notifications = true `\. The owner reads the
+claims, and refuses a config with a malformed key, a key
+that two adapters of one device claim, or a key without its
+read requirement\. The owner’s gate refuses an op that acts
+on a channel to an adapter that does not hold its claim, see
+[The socket](\.\./design/owner\.md\#the-socket)\.
 
 
 
@@ -893,7 +913,8 @@ list of string matching the pattern sms|calls|notifications/\[A-Za-z]\[A-Za-z0-9
 
 
 
-The device that the adapter may use\. This machine must declare it\.
+The device that the adapter may use\. It names a device that
+this machine declares, or evaluation fails\.
 
 
 
@@ -913,9 +934,11 @@ What each macro of the adapter may do on the screen, by the
 macro’s name\. ` rights ` sets them from the adapter’s
 file, and an adapter without a file sets them here\. An
 adapter has grants or the whole screen, so grants beside
-` screen = true ` in ` requires ` fail evaluation\. The
-owner holds each lease of such an adapter to one grant, and
-refuses a tap or a text on any other ID\.
+` screen = true ` in ` requires `, which
+` screenMcp.enable ` sets too, fail evaluation and
+parsing\. The owner holds each lease of such an adapter to
+one grant, and refuses a tap or a text on any other ID, see
+[The screen of a macro](\.\./design/screen\.md\#the-screen-of-a-macro)\.
 
 
 
@@ -1049,9 +1072,14 @@ list of string matching the pattern \[A-Za-z_]\[A-Za-z0-9_\.]\*
 
 
 
-Device state that the adapter needs, in the shape of a device\.
-It merges into the declaration of ` device `, and two
-different values for one item fail evaluation\.
+Device state that the adapter needs, in the shape of the
+device options, such as
+` apps.<package>.notifications = true `\. The module system
+merges it into the declaration of ` device `\. When the
+device and an adapter, or two adapters, give one item
+different values, evaluation fails\. An adapter gets the
+whole screen only when it sets ` screen = true ` here, see
+[The socket](\.\./design/owner\.md\#the-socket)\.
 
 
 
@@ -1098,6 +1126,8 @@ knows, ` claims `, a list of ` notifications ` for those of
 ` claims ` and ` grants `, and to
 ` requires ` that ` app ` is installed\. What the host
 sets there merges with it\. An unknown key fails evaluation\.
+See
+[The adapter’s file](\.\./design/adapters\.md\#the-adapters-file)\.
 
 
 
@@ -1130,10 +1160,12 @@ null
 
 
 Whether to enable the adapter as an MCP server: the module runs
-` puppetroid adapter-mcp ‹name› ` as the service
-` puppetroid-‹name› `, makes its user, and sets ` screen ` in
-` requires `\. An agent reads and drives the screen through
-its tools without a lease
+` puppetroid adapter-mcp ‹name› ` from the puppetroid package as
+the service ` puppetroid-‹name› `, makes its user, and sets
+` screen = true ` in ` requires `\. An agent reads and drives
+the screen through its tools without a lease\. It and
+` chat.enable ` both name that service, so one adapter
+that sets both fails evaluation
 \.
 
 
@@ -1169,8 +1201,8 @@ true
 The clients of the endpoint, by name\. The adapter keeps the refs
 and the screens it showed for each client\. Several conversations
 may share a client: each write names a screen that its own
-conversation got\. A name starts with a lower-case letter and has
-up to 32 lower-case letters, digits and hyphens\.
+conversation got\. At least one client is declared, and a name
+matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
 
 
@@ -1195,7 +1227,8 @@ attribute set of (submodule)
 
 
 The SHA-256 hash of the client’s bearer token, made as for
-` chat.clients `\.
+` chat.clients `\. Two clients do not share a hash,
+or evaluation fails\.
 
 
 
@@ -1254,11 +1287,13 @@ string matching the pattern \.+:\[0-9]+
 
 
 The calling code of the country whose numbers the phone’s SMS store
-holds in the national form, with a single leading ` 0 `\. The SMS
-adapter puts it in place of that ` 0 `, so both forms of a number are
-one chat\. With ` null `, they are two chats\. Only the adapter of
-` nixosModules.sms ` reads it\. A change gives the later messages of
-such a number another chat ID\.
+holds in the national form, with a single leading ` 0 `\. The
+[SMS adapter](\.\./design/chat\.md) puts it in place of that ` 0 `,
+so both forms of a number are one chat\. With ` null `, they are
+two chats\. Only the adapter of ` nixosModules.sms ` reads it, and
+evaluation warns when it is set without ` chat.enable `\.
+A change gives the later messages of such a number another
+chat ID\.
 
 
 
@@ -1290,10 +1325,14 @@ null
 
 
 
-The unix user that the adapter’s service runs as\. The module
-adds it to the group ` puppetroid-adapters `, whose members may
-open the owner’s socket\. It is not ` root ` or ` puppetroid `, and
-two adapters do not share one\.
+The unix user that the adapter’s service runs as\. It is a
+fixed user, because the owner looks it up by name\. With
+` chat.enable `, ` screenMcp.enable ` or
+` calls.enable ` the module declares it, and otherwise
+the host does\. The module adds it to the group
+` puppetroid-adapters `, whose members may open the owner’s
+socket\. It is not ` root ` or ` puppetroid `, and two adapters do
+not share one, or evaluation fails\.
 
 
 

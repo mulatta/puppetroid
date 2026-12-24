@@ -30,7 +30,7 @@ in
           options.chat = {
             enable = lib.mkEnableOption ''
               the adapter as a chat adapter: the module runs
-              `puppetroid-${name} serve` from {option}`package` as the service
+              `bin/puppetroid-${name} serve` from {option}`package` as the service
               `puppetroid-${name}`, makes its user, and puts a command of the
               same name on the PATH that runs the program as that user
             '';
@@ -60,6 +60,7 @@ in
                 The bytes of the largest received file that the adapter keeps.
                 A message with a larger one is stored without it and says
                 `too_large`. The device's `media.maxFileBytes` applies first.
+                A value above {option}`chat.maxTotalBytes` fails evaluation.
               '';
             };
             maxTotalBytes = mkOption {
@@ -77,11 +78,13 @@ in
                   options.send = mkOption {
                     type = types.bool;
                     description = ''
-                      Whether the client may send. It has no default, because a
-                      message can carry instructions from a stranger, and a
-                      program that follows them must not answer unless the host
-                      says so. With `false`, the client only reads: it cannot
-                      be the client that answers in a chat, and its replies are
+                      Whether the client may send. It has no default, so
+                      evaluation fails with the client's name until the host
+                      states it. A message can carry instructions from a
+                      stranger, and a program that follows them must not
+                      answer unless the host says so. With `false`, the client
+                      only reads, whatever `chats allow` said: it cannot be the
+                      client that answers in a chat, and its replies are
                       refused also in a chat where it answered before.
                     '';
                   };
@@ -89,7 +92,9 @@ in
                     type = types.strMatching "sha256:[0-9a-f]{64}";
                     example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
                     description = ''
-                      The SHA-256 hash of the client's bearer token. The token
+                      The SHA-256 hash of the client's bearer token, as
+                      `sha256:<hex>`. Two clients do not share a hash, or
+                      evaluation fails. The token
                       stays out of the configuration, and its hash may be public
                       when the token has 256 random bits:
 
@@ -105,8 +110,9 @@ in
               description = ''
                 The clients of the API, by name. A client is served only the
                 chats that `puppetroid-${name} chats allow <chat-id>` gave it on
-                this machine, with `--client` or `--reader`. A name starts with a lower-case letter
-                and has up to 32 lower-case letters, digits and hyphens.
+                this machine, with `--client` or `--reader`. At least one
+                client is declared, and a name matches `[a-z][a-z0-9-]{0,31}`,
+                or evaluation fails.
               '';
             };
           };

@@ -933,17 +933,24 @@ in
             options = {
               device = mkOption {
                 type = types.str;
-                description = "The device that the adapter may use. This machine must declare it.";
+                description = ''
+                  The device that the adapter may use. It names a device that
+                  this machine declares, or evaluation fails.
+                '';
               };
               user = mkOption {
                 type = types.str;
                 default = "puppetroid-${name}";
                 defaultText = lib.literalExpression ''"puppetroid-''${name}"'';
                 description = ''
-                  The unix user that the adapter's service runs as. The module
-                  adds it to the group `puppetroid-adapters`, whose members may
-                  open the owner's socket. It is not `root` or `puppetroid`, and
-                  two adapters do not share one.
+                  The unix user that the adapter's service runs as. It is a
+                  fixed user, because the owner looks it up by name. With
+                  {option}`chat.enable`, {option}`screenMcp.enable` or
+                  {option}`calls.enable` the module declares it, and otherwise
+                  the host does. The module adds it to the group
+                  `puppetroid-adapters`, whose members may open the owner's
+                  socket. It is not `root` or `puppetroid`, and two adapters do
+                  not share one, or evaluation fails.
                 '';
               };
               package = mkOption {
@@ -968,6 +975,8 @@ in
                   {option}`claims` and {option}`grants`, and to
                   {option}`requires` that `app` is installed. What the host
                   sets there merges with it. An unknown key fails evaluation.
+                  See
+                  [The adapter's file](../design/adapters.md#the-adapters-file).
                 '';
               };
               grants = mkOption {
@@ -995,9 +1004,11 @@ in
                   macro's name. {option}`rights` sets them from the adapter's
                   file, and an adapter without a file sets them here. An
                   adapter has grants or the whole screen, so grants beside
-                  `screen = true` in {option}`requires` fail evaluation. The
-                  owner holds each lease of such an adapter to one grant, and
-                  refuses a tap or a text on any other ID.
+                  `screen = true` in {option}`requires`, which
+                  {option}`screenMcp.enable` sets too, fail evaluation and
+                  parsing. The owner holds each lease of such an adapter to
+                  one grant, and refuses a tap or a text on any other ID, see
+                  [The screen of a macro](../design/screen.md#the-screen-of-a-macro).
                 '';
               };
               requires = mkOption {
@@ -1010,9 +1021,14 @@ in
                   };
                 };
                 description = ''
-                  Device state that the adapter needs, in the shape of a device.
-                  It merges into the declaration of {option}`device`, and two
-                  different values for one item fail evaluation.
+                  Device state that the adapter needs, in the shape of the
+                  device options, such as
+                  `apps.<package>.notifications = true`. The module system
+                  merges it into the declaration of {option}`device`. When the
+                  device and an adapter, or two adapters, give one item
+                  different values, evaluation fails. An adapter gets the
+                  whole screen only when it sets `screen = true` here, see
+                  [The socket](../design/owner.md#the-socket).
                 '';
               };
               claims = mkOption {
@@ -1028,8 +1044,12 @@ in
                   channel, and one adapter of a device may claim it, or
                   evaluation fails. A claim adds its read requirement to
                   {option}`requires`: `sms = true`, `calls = true`, or
-                  `apps.<package>.notifications = true`. The owner refuses an
-                  op that acts on a channel to an adapter without its claim.
+                  `apps.<package>.notifications = true`. The owner reads the
+                  claims, and refuses a config with a malformed key, a key
+                  that two adapters of one device claim, or a key without its
+                  read requirement. The owner's gate refuses an op that acts
+                  on a channel to an adapter that does not hold its claim, see
+                  [The socket](../design/owner.md#the-socket).
                 '';
               };
             };

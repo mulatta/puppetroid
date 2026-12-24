@@ -16,11 +16,13 @@ in
             example = "+82";
             description = ''
               The calling code of the country whose numbers the phone's SMS store
-              holds in the national form, with a single leading `0`. The SMS
-              adapter puts it in place of that `0`, so both forms of a number are
-              one chat. With `null`, they are two chats. Only the adapter of
-              `nixosModules.sms` reads it. A change gives the later messages of
-              such a number another chat ID.
+              holds in the national form, with a single leading `0`. The
+              [SMS adapter](../design/chat.md) puts it in place of that `0`,
+              so both forms of a number are one chat. With `null`, they are
+              two chats. Only the adapter of `nixosModules.sms` reads it, and
+              evaluation warns when it is set without {option}`chat.enable`.
+              A change gives the later messages of such a number another
+              chat ID.
             '';
           };
 

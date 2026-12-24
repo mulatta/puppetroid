@@ -19,12 +19,17 @@ in
         {
           options.calls = {
             enable = lib.mkEnableOption ''
-              the adapter as the call service: the module runs
-              `puppetroid-${name} serve` from {option}`package` as the service
-              `puppetroid-${name}`, makes its user, and puts a command of the
-              same name on the PATH that runs the program as that user. The
-              service answers no call of a number that
-              `puppetroid-${name} allow <number>` did not allow on this machine
+              the adapter as
+              [the call service](../guide/call-service.md#declaring-it): the
+              module runs `bin/puppetroid-${name} serve` from {option}`package`
+              as the service `puppetroid-${name}`, makes its user, and puts a
+              command of the same name on the PATH that runs the program as
+              that user. The service has a state directory of its own and the
+              sandbox of a chat adapter. It answers no call of a number that
+              `puppetroid-${name} allow <number>` did not allow on this
+              machine. It needs the claim `calls` in {option}`claims`, and an
+              adapter sets one of {option}`chat`, {option}`screenMcp` and
+              {option}`calls`, or evaluation fails
             '';
             listen = mkOption {
               type = types.strMatching ".+:[0-9]+";
@@ -32,9 +37,9 @@ in
               example = "10.0.0.1:7443";
               description = ''
                 The address and port of the API, as `HOST:PORT`. The API has no
-                TLS, and it carries tokens and the voices of a call, so use an
-                address that only the clients reach over a network that
-                encrypts. The module opens no firewall port.
+                TLS, and it carries tokens and the voices of a call, so the
+                network has to encrypt. Use an address that only the clients
+                reach. The module opens no firewall port.
               '';
             };
             longestCall = mkOption {
@@ -53,6 +58,7 @@ in
                 in the national form, with a single leading `0`. The service
                 puts it in place of that `0` before it looks the number up.
                 With `null`, a call that shows such a number reaches no client.
+                See [Numbers](../guide/call-service.md#numbers).
               '';
             };
             others = mkOption {
@@ -67,7 +73,9 @@ in
                 it rings on. With `decline`, the service declines it as soon as
                 it hears of it, so nobody can reach a person at the phone
                 without being on the list, emergency services that call back
-                included. `decline` needs {option}`calls.country`.
+                included. `decline` needs {option}`calls.country`, or
+                evaluation fails. See
+                [Calls of others](../guide/call-service.md#calls-of-others).
               '';
             };
             clients = mkOption {
@@ -78,7 +86,9 @@ in
                     example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
                     description = ''
                       The SHA-256 hash of the client's bearer token, made as for
-                      {option}`chat.clients`.
+                      {option}`chat.clients`, as
+                      [the chat API](../design/chat.md#api) has it. Two clients
+                      do not share a hash, or evaluation fails.
                     '';
                   };
                 }
@@ -87,8 +97,8 @@ in
               description = ''
                 The clients of the API, by name. Each one sees the calls of the
                 allowed numbers and may answer them. The one that answers a call
-                has it alone. A name starts with a lower-case letter and has up
-                to 32 lower-case letters, digits and hyphens.
+                has it alone. At least one client is declared, and a name
+                matches `[a-z][a-z0-9-]{0,31}`, or evaluation fails.
               '';
             };
           };
