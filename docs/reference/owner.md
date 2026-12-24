@@ -40,7 +40,13 @@ The turn of an op says how it meets the write turn of its device.
 | `takes` | waits for the turn and holds it. `lease.open` holds it until the lease ends, `device.reconcile` for one run, `device.shell` for one command, and `notifications.act` for one action. When the adapter that calls `notifications.act` holds the lease, the action is an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
-## Kinds of argument
+## Answers
+
+The owner answers a request that worked with `{"id", "ok": true, "result"}`. It refuses a request with `{"id", "ok": false, "error"}`, where `error` is a sentence for a person. Some refusals also carry `reason`, a code that a caller can branch on. Each op lists the fields of its result and the refusals of its own. Every op is also refused to a caller that is none of its peers, to an adapter without its claim, without the lease that its turn needs, and for an argument of another kind or outside its limits.
+
+## Kinds
+
+An argument and a field of a result each have a kind.
 
 | Kind | A value that is |
 | --- | --- |
@@ -49,6 +55,7 @@ The turn of an op says how it meets the write turn of its device.
 | `boolean` | a JSON boolean |
 | `array` | a JSON array |
 | `object` | a JSON object |
+| `null` | the JSON null |
 | `point` | an object `{"x", "y"}` |
 | `selector` | an object that names a node on the screen |
 
@@ -113,10 +120,10 @@ The first request of an adapter, with its registered name and the protocol versi
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `adapter` | `string` | `plain` |
-| `protocol` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `adapter` | `string` | no |  | `plain` |  |
+| `protocol` | `integer` | no |  | `plain` |  |
 
 ### `device.wait_ready`
 
@@ -136,9 +143,9 @@ Stores the adapter's findings about state inside its app. The owner writes them 
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `findings` | `array` | `count` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `findings` | `array` | no |  | `count` |  |
 
 ### `notifications.subscribe`
 
@@ -158,10 +165,10 @@ Says that the adapter stored every notification up to a number, so the companion
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `session` | `string` | `plain` |
-| `seq` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `session` | `string` | no |  | `plain` |  |
+| `seq` | `integer` | no |  | `plain` |  |
 
 ### `notifications.reply`
 
@@ -171,12 +178,12 @@ Runs the reply action of one notification with a text. It needs no lease, becaus
 - Claim: `notifications`
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `session` | `string` | `plain` |
-| `key` | `string` | `private` |
-| `action` | `integer` | `plain` |
-| `text` | `string` | `text` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `session` | `string` | no |  | `plain` |  |
+| `key` | `string` | no |  | `private` |  |
+| `action` | `integer` | no |  | `plain` |  |
+| `text` | `string` | no |  | `text` |  |
 
 ### `notifications.act`
 
@@ -186,11 +193,11 @@ Runs an action of one notification that takes no text, such as marking a chat as
 - Claim: `notifications`
 - Turn: `takes`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `session` | `string` | `plain` |
-| `key` | `string` | `private` |
-| `action` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `session` | `string` | no |  | `plain` |  |
+| `key` | `string` | no |  | `private` |  |
+| `action` | `integer` | no |  | `plain` |  |
 
 ### `notifications.media`
 
@@ -200,12 +207,12 @@ Returns the bytes of a file that a message of one notification carries, a piece 
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `session` | `string` | `plain` |
-| `seq` | `integer` | `plain` |
-| `media` | `string` | `plain` |
-| `offset` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `session` | `string` | no |  | `plain` |  |
+| `seq` | `integer` | no |  | `plain` |  |
+| `media` | `string` | no |  | `plain` |  |
+| `offset` | `integer` | no |  | `plain` |  |
 
 ### `sms.read`
 
@@ -215,10 +222,10 @@ Reads the phone's SMS store.
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `after` | `object` | `plain` |
-| `limit` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `after` | `object` | no |  | `plain` |  |
+| `limit` | `integer` | no |  | `plain` |  |
 
 ### `sms.media`
 
@@ -228,10 +235,10 @@ Reads a part of an MMS a piece at a time.
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `part` | `integer` | `plain` |
-| `offset` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `part` | `integer` | no |  | `plain` |  |
+| `offset` | `integer` | no |  | `plain` |  |
 
 ### `sms.subscribe`
 
@@ -251,10 +258,10 @@ Sends an SMS.
 - Claim: `sms`
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `address` | `string` | `private` |
-| `text` | `string` | `text` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `address` | `string` | no |  | `private` |  |
+| `text` | `string` | no |  | `text` |  |
 
 ### `call.subscribe`
 
@@ -274,9 +281,9 @@ Answers a call.
 - Claim: `calls`
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `call` | `string` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `call` | `string` | no |  | `plain` |  |
 
 ### `call.end`
 
@@ -286,10 +293,10 @@ Ends or declines a call.
 - Claim: `calls`
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `call` | `string` | `plain` |
-| `held` | `boolean` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `call` | `string` | no |  | `plain` |  |
+| `held` | `boolean` | no |  | `plain` |  |
 
 ### `call.audio`
 
@@ -299,9 +306,9 @@ Carries the audio of a call.
 - Claim: `calls`
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `call` | `string` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `call` | `string` | no |  | `plain` |  |
 
 ### `lease.open`
 
@@ -311,13 +318,13 @@ Takes the device's write turn, with a timeout.
 - Claim: none
 - Turn: `takes`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `device` | `string` | `device` |
-| `script` | `string` | `plain` |
-| `grant` | `string` | `plain` |
-| `timeout` | `integer` | `plain` |
-| `wait` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` |  |
+| `script` | `string` | no |  | `plain` |  |
+| `grant` | `string` | no |  | `plain` |  |
+| `timeout` | `integer` | no |  | `plain` |  |
+| `wait` | `integer` | no |  | `plain` |  |
 
 ### `lease.close`
 
@@ -337,13 +344,13 @@ With `package` alone, starts the app's launcher activity in a cleared task and b
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `package` | `string` | `plain` |
-| `url` | `string` | `private` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `package` | `string` | no |  | `plain` |  |
+| `url` | `string` | no |  | `private` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `screen.read`
 
@@ -353,10 +360,10 @@ Returns the `nodes` of the screen in document order, the `package` of the window
 - Claim: none
 - Turn: `lease or alone`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `within` | `selector` | `selector` |
-| `all` | `boolean` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `within` | `selector` | no |  | `selector` |  |
+| `all` | `boolean` | no |  | `plain` |  |
 
 ### `screen.wait`
 
@@ -366,11 +373,11 @@ Waits until the node that `selector` names is `present` or `absent`, or until th
 - Claim: none
 - Turn: `lease or alone`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `selector` | `selector` | `selector` |
-| `until` | `string` | `plain` |
-| `timeout` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `selector` | `selector` | no |  | `selector` |  |
+| `until` | `string` | no |  | `plain` |  |
+| `timeout` | `integer` | no |  | `plain` |  |
 
 ### `screen.info`
 
@@ -400,14 +407,14 @@ Searches the container for the target and scrolls it in `direction`. `found` say
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `container` | `selector` | `selector` |
-| `target` | `selector` | `selector` |
-| `direction` | `string` | `plain` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `container` | `selector` | no |  | `selector` |  |
+| `target` | `selector` | no |  | `selector` |  |
+| `direction` | `string` | no |  | `plain` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `input.tap`
 
@@ -417,15 +424,15 @@ Taps the centre of the node that `selector` names, or the point `x` and `y`. A l
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `selector` | `selector` | `selector` |
-| `x` | `integer` | `plain` |
-| `y` | `integer` | `plain` |
-| `long` | `boolean` | `plain` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `selector` | `selector` | no |  | `selector` |  |
+| `x` | `integer` | no |  | `plain` |  |
+| `y` | `integer` | no |  | `plain` |  |
+| `long` | `boolean` | no |  | `plain` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `input.text`
 
@@ -435,13 +442,13 @@ Replaces the content of the field. It does not use the keyboard, so it takes any
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `selector` | `selector` | `selector` |
-| `text` | `string` | `text` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `selector` | `selector` | no |  | `selector` |  |
+| `text` | `string` | no |  | `text` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `input.key`
 
@@ -451,12 +458,12 @@ Presses the key `back`, `home`, or `enter`.
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `key` | `string` | `plain` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `key` | `string` | no |  | `plain` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `input.swipe`
 
@@ -466,16 +473,16 @@ Swipes from one point to another, or across the node that `selector` names in a 
 - Claim: none
 - Turn: `lease or seen`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `selector` | `selector` | `selector` |
-| `direction` | `string` | `plain` |
-| `from` | `point` | `plain` |
-| `to` | `point` | `plain` |
-| `ms` | `integer` | `plain` |
-| `seen` | `integer` | `plain` |
-| `then` | `string` | `plain` |
-| `rest` | `integer` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `selector` | `selector` | no |  | `selector` |  |
+| `direction` | `string` | no |  | `plain` |  |
+| `from` | `point` | no |  | `plain` |  |
+| `to` | `point` | no |  | `plain` |  |
+| `ms` | `integer` | no |  | `plain` |  |
+| `seen` | `integer` | no |  | `plain` |  |
+| `then` | `string` | no |  | `plain` |  |
+| `rest` | `integer` | no |  | `plain` |  |
 
 ### `device.observe`
 
@@ -485,10 +492,10 @@ Reads the phone's state.
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `device` | `string` | `device` |
-| `packages` | `array` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` |  |
+| `packages` | `array` | no |  | `plain` |  |
 
 ### `device.plan`
 
@@ -498,9 +505,9 @@ Reads what a reconcile run would change.
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `device` | `string` | `device` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` |  |
 
 ### `device.reconcile`
 
@@ -510,9 +517,9 @@ Runs reconcile now.
 - Claim: none
 - Turn: `takes`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `device` | `string` | `device` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` |  |
 
 ### `device.shell`
 
@@ -522,11 +529,11 @@ Runs one command in the phone's shell.
 - Claim: none
 - Turn: `takes`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `device` | `string` | `device` |
-| `argv` | `array` | `plain` |
-| `stdin` | `string` | `plain` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` |  |
+| `argv` | `array` | no |  | `plain` |  |
+| `stdin` | `string` | no |  | `plain` |  |
 
 ### `access.list`
 
@@ -556,9 +563,9 @@ Finds the records that name a number or a text.
 - Claim: none
 - Turn: `none`
 
-| Argument | Kind | Audit |
-| --- | --- | --- |
-| `value` | `string` | `private` |
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `value` | `string` | no |  | `private` |  |
 
 ## Frames
 

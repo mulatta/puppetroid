@@ -119,8 +119,44 @@ OWNER: dict[str, Any] = {
             "args": {"address": {"kind": "string", "audit": "private"}},
         },
         "lease.close": {"peers": ["screen", "cli"], "turn": "lease", "args": {}},
+        "sms.read": {
+            "peers": ["sms"],
+            "turn": "none",
+            "args": {
+                "after": {
+                    "kind": "object",
+                    "audit": "plain",
+                    "required": True,
+                    "description": "The last row that the adapter holds.",
+                },
+                "limit": {
+                    "kind": "integer",
+                    "audit": "plain",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 1000,
+                },
+                "order": {"kind": "string", "audit": "plain", "enum": ["up", "down"]},
+            },
+            "result": {
+                "rows": {
+                    "kind": "array",
+                    "required": True,
+                    "description": "The rows, oldest first.",
+                },
+                "next": {"kind": {"one_of": ["integer", "null"]}},
+            },
+            "refusals": [
+                {"reason": "not_connected", "description": "The link is down."},
+                {"description": "The companion gave no answer."},
+            ],
+        },
+        "sms.subscribe": {"peers": ["sms"], "turn": "none", "args": {}, "result": {}},
     },
 }
+
+
+ADDRESS = OWNER["ops"]["sms.send"]["args"]["address"]
 
 
 def lines(*each: str) -> str:
@@ -411,6 +447,8 @@ class Owner(unittest.TestCase):
                 "| --- | --- | --- | --- |",
                 "| [`sms.send`](#smssend) | `sms` | `sms` | `none` |",
                 "| [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |",
+                "| [`sms.read`](#smsread) | `sms` |  | `none` |",
+                "| [`sms.subscribe`](#smssubscribe) | `sms` |  | `none` |",
             ),
             section(self.page, "## Ops"),
         )
@@ -425,11 +463,66 @@ class Owner(unittest.TestCase):
                 "- Claim: `sms`",
                 "- Turn: `none`",
                 "",
-                "| Argument | Kind | Audit |",
-                "| --- | --- | --- |",
-                "| `address` | `string` | `private` |",
+                "| Argument | Kind | Required | Limits | Audit | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `address` | `string` | no |  | `private` |  |",
             ),
         )
+
+    def test_an_argument_says_what_it_means_and_which_values_it_takes(self):
+        self.assertIn(
+            lines(
+                "| Argument | Kind | Required | Limits | Audit | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `after` | `object` | yes |  | `plain` |"
+                " The last row that the adapter holds. |",
+                "| `limit` | `integer` | no | from 1 to 1000, 1000 by default |"
+                " `plain` |  |",
+                "| `order` | `string` | no | one of `up`, `down` | `plain` |  |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_an_op_lists_the_fields_of_its_result(self):
+        self.assertIn(
+            lines(
+                "The result is a JSON object of these fields:",
+                "",
+                "| Field | Kind | Always | Limits | Description |",
+                "| --- | --- | --- | --- | --- |",
+                "| `rows` | `array` | yes |  | The rows, oldest first. |",
+                "| `next` | `integer` or `null` | no |  |  |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_a_result_without_fields_says_so(self):
+        self.assertIn("The result is `{}`.", section(self.page, "### `sms.subscribe`"))
+
+    def test_an_op_lists_the_refusals_of_its_own_with_their_reasons(self):
+        self.assertIn(
+            lines(
+                "The owner refuses the request with an error in these cases of"
+                " its own:",
+                "",
+                "| `reason` | When |",
+                "| --- | --- |",
+                "| `not_connected` | The link is down. |",
+                "| none | The companion gave no answer. |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_an_op_that_names_no_result_and_no_refusal_lists_neither(self):
+        op = section(self.page, "### `sms.send`")
+        self.assertNotIn("The result", op)
+        self.assertNotIn("refuses", op)
+
+    def test_the_page_says_how_the_owner_answers_and_refuses(self):
+        answers = section(self.page, "## Answers")
+        self.assertIn('`{"id", "ok": true, "result"}`', answers)
+        self.assertIn('`{"id", "ok": false, "error"}`', answers)
+        self.assertIn("`reason`", answers)
 
     def test_an_op_without_a_description_a_claim_or_arguments_says_so(self):
         self.assertEqual(
@@ -447,10 +540,11 @@ class Owner(unittest.TestCase):
         self.assertIn("| `cli` |", section(self.page, "## Peers"))
         self.assertIn("| `sms` |", section(self.page, "## Claims"))
         self.assertIn("| `lease or seen` |", section(self.page, "## The write turn"))
-        self.assertIn("| `selector` |", section(self.page, "## Kinds of argument"))
+        self.assertIn("| `selector` |", section(self.page, "## Kinds"))
+        self.assertIn("| `null` |", section(self.page, "## Kinds"))
         self.assertIn("| `private` |", section(self.page, "## Audit rules"))
 
-    def test_a_word_without_an_explanation_fails(self):
+    def test_a_word_that_the_generator_does_not_explain_or_render_fails(self):
         op = OWNER["ops"]["sms.send"]
         for change, word in (
             ({"peers": ["guest"]}, "guest"),
@@ -458,6 +552,13 @@ class Owner(unittest.TestCase):
             ({"turn": "borrows"}, "borrows"),
             ({"args": {"address": {"kind": "number", "audit": "plain"}}}, "number"),
             ({"args": {"address": {"kind": "string", "audit": "secret"}}}, "secret"),
+            ({"result": {"rows": {"kind": "list"}}}, "list"),
+            ({"result": {"rows": {"kind": {"either": ["array"]}}}}, "either"),
+            ({"result": {"rows": {"kind": "array", "audit": "plain"}}}, "audit"),
+            ({"result": {"rows": {"kind": "array", "pattern": "x"}}}, "pattern"),
+            ({"args": {"address": ADDRESS | {"maxLength": 5}}}, "maxLength"),
+            ({"refusals": [{"description": "Busy.", "status": 5}]}, "status"),
+            ({"answers": {}}, "answers"),
         ):
             with self.subTest(word=word), self.assertRaisesRegex(ValueError, word):
                 render.owner(OWNER | {"ops": {"sms.send": op | change}})

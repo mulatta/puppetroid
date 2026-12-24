@@ -80,15 +80,28 @@ TURNS = {
     ),
     "none": "neither waits for the turn nor holds it",
 }
-ARGUMENT_KINDS = {
+VALUE_KINDS = {
     "string": "a JSON string",
     "integer": "a JSON integer",
     "boolean": "a JSON boolean",
     "array": "a JSON array",
     "object": "a JSON object",
+    "null": "the JSON null",
     "point": 'an object `{"x", "y"}`',
     "selector": "an object that names a node on the screen",
 }
+OP_WORDS = {"description", "peers", "claim", "turn", "args", "result", "refusals"}
+FIELD_WORDS = {
+    "kind",
+    "description",
+    "required",
+    "minimum",
+    "maximum",
+    "minLength",
+    "enum",
+    "default",
+}
+REFUSAL_WORDS = {"reason", "description"}
 AUDITS = {
     "plain": "the value as given",
     "private": "a keyed hash of the value",
@@ -566,7 +579,40 @@ def mcp(contract: Contract) -> str:
     return page(blocks())
 
 
-def op_blocks(name: str, op: Contract) -> Iterator[str]:
+def rendered(given: Contract, words: set[str], where: str) -> Contract:
+    unknown = given.keys() - words
+    if unknown:
+        raise ValueError(f"the generator renders no {sorted(unknown)} of {where}")
+    return given
+
+
+def value_kind(kind: Kind) -> str:
+    match kind:
+        case str():
+            return known(kind, VALUE_KINDS, "kind of value")
+        case {"one_of": kinds} if len(kind) == 1:
+            return " or ".join(map(value_kind, kinds))
+    raise ValueError(f"{kind!r} is no kind of value")
+
+
+def field_rows(
+    fields: dict[str, Contract], where: str, audited: bool
+) -> Iterator[list[str]]:
+    words = FIELD_WORDS | ({"audit"} if audited else set())
+    for name, given in fields.items():
+        field = rendered(given, words, f"{where}.{name}")
+        yield [
+            code(name),
+            value_kind(field["kind"]),
+            "yes" if field.get("required") else "no",
+            limits(field),
+            *([known(field["audit"], AUDITS, "audit rule")] if audited else []),
+            field.get("description", ""),
+        ]
+
+
+def op_blocks(name: str, given: Contract) -> Iterator[str]:
+    op = rendered(given, OP_WORDS, name)
     yield f"### {code(name)}"
     if "description" in op:
         yield op["description"]
@@ -577,20 +623,37 @@ def op_blocks(name: str, op: Contract) -> Iterator[str]:
             f"- Turn: {code(op['turn'])}",
         ]
     )
-    if not op["args"]:
+    if op["args"]:
+        yield table(
+            ["Argument", "Kind", "Required", "Limits", "Audit", "Description"],
+            field_rows(op["args"], name, audited=True),
+        )
+    else:
         yield "It takes no arguments."
-        return
-    yield table(
-        ["Argument", "Kind", "Audit"],
-        (
-            [
-                code(argument),
-                known(rules["kind"], ARGUMENT_KINDS, "kind of argument"),
-                known(rules["audit"], AUDITS, "audit rule"),
-            ]
-            for argument, rules in op["args"].items()
-        ),
-    )
+    match op.get("result"):
+        case None:
+            pass
+        case {**fields} if not fields:
+            yield "The result is `{}`."
+        case fields:
+            yield "The result is a JSON object of these fields:"
+            yield table(
+                ["Field", "Kind", "Always", "Limits", "Description"],
+                field_rows(fields, f"the result of {name}", audited=False),
+            )
+    if op.get("refusals"):
+        yield "The owner refuses the request with an error in these cases of its own:"
+        yield table(
+            ["`reason`", "When"],
+            (
+                [
+                    code(refusal["reason"]) if "reason" in refusal else "none",
+                    refusal["description"],
+                ]
+                for each in op["refusals"]
+                for refusal in [rendered(each, REFUSAL_WORDS, f"a refusal of {name}")]
+            ),
+        )
 
 
 def owner(contract: Contract) -> str:
@@ -628,8 +691,21 @@ def owner(contract: Contract) -> str:
         yield "## The write turn"
         yield "The turn of an op says how it meets the write turn of its device."
         yield legend(("Turn", "The op"), TURNS)
-        yield "## Kinds of argument"
-        yield legend(("Kind", "A value that is"), ARGUMENT_KINDS)
+        yield "## Answers"
+        yield (
+            "The owner answers a request that worked with"
+            ' `{"id", "ok": true, "result"}`. It refuses a request with'
+            ' `{"id", "ok": false, "error"}`, where `error` is a sentence for a'
+            " person. Some refusals also carry `reason`, a code that a caller can"
+            " branch on. Each op lists the fields of its result and the refusals"
+            " of its own. Every op is also refused to a caller that is none of its"
+            " peers, to an adapter without its claim, without the lease that its"
+            " turn needs, and for an argument of another kind or outside its"
+            " limits."
+        )
+        yield "## Kinds"
+        yield "An argument and a field of a result each have a kind."
+        yield legend(("Kind", "A value that is"), VALUE_KINDS)
         yield "## Audit rules"
         yield "The audit rule of an argument says what the op's record keeps of it."
         yield legend(("Rule", "The record keeps"), AUDITS)
