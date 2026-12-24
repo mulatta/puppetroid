@@ -239,7 +239,7 @@ ends in a line that is not a record, the owner cuts that line off, logs how
 many bytes it dropped, and goes on from the record before it, so a lost power
 supply does not keep the phone's adapters down. Root on the host can still
 reach the adb server's socket and stop the owner, and the records show such
-an act only as a gap. [What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds)
+an act only as a gap. [What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds-to-the-audit)
 says what closes that gap from outside.
 
 ## When the file cannot be written

@@ -10,7 +10,7 @@ left.
 
 K0 proves nothing about hardware. It makes the documents say what the
 operator decided before any radio is turned on. If K3 finds no Bluetooth
-path that works, K0 is taken back together with this plan.
+path that works, K0 is taken back together with the plan for calls.
 
 - [x] Depends on: nothing.
 - [x] Edits: rule 2 of `docs/design/boundary.md`, in the words under
@@ -22,7 +22,7 @@ path that works, K0 is taken back together with this plan.
       [Who can reach a hands-free link](audio-link.md#who-can-reach-a-hands-free-link)
       become items of "What the host does not control".
 - [x] Edits: in the audit's plan, a page since removed, the row "A call over
-      Bluetooth to the phone" and the Open item about it point to this plan.
+      Bluetooth to the phone" and the Open item about it point to the plan for calls.
       The call goes through the owner and is recorded, once K4b lands.
 - [x] Edits: every sentence about a part that is not built says "planned".
 - [x] Live: none. `nix build .#checks.<system>.formatting` passes.
@@ -112,12 +112,10 @@ point share the radio under load. No phone takes part, and nothing pairs.
       a build check holds that order.
 - [x] Live: the deployed host shows the controller, unblocked and powered
       off, and the overlay's value in the running device tree.
-
 - [x] Live: a user that is neither root nor the owner's gets `Access denied`
       for any call to `org.bluez`, and the adapters' units allow only
       `AF_INET`, `AF_INET6` and `AF_UNIX`, so they cannot create a Bluetooth
       socket.
-
 - [x] Measure: none. K3 measures.
 
 If the onboard chip takes no address or no routing, K2 is done again for a
@@ -284,7 +282,7 @@ builds the owner's side and a fake helper for the tests. K4b builds the helper.
 K4b proves that the audio of a call reaches an adapter through the owner and
 by no other way, on the one phone and the one host. It does not prove that
 a voice model understands the audio, or that another phone model behaves the
-same. [audio-link.md](audio-link.md) is its design.
+same. [The audio link](audio-link.md) is its design.
 
 Each unit below is one change that ends in a check. U1 to U6 need no phone.
 
@@ -390,7 +388,7 @@ U4 to U6 give the link to the owner.
       but `answered`, which K7 builds, because the client of an incoming call
       answers it itself.
 - [x] Decides: which WebSocket library the service depends on. It is `aiohttp`,
-      for the reasons in [calls.md](call-service.md#the-library). The owner and the chat
+      for the reasons in [The library](call-service.md#the-library). The owner and the chat
       adapters stay without a dependency.
 - [x] Unit: another client gets neither the audio nor the call. A WebSocket that
       closes ends the call after the time to open it again, and one that opens in

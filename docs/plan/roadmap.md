@@ -7,9 +7,9 @@ checked.
 
 | Track | At the end | Tasks |
 | --- | --- | --- |
-| Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp.md), M4 |
-| Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](screen.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](calls.md), the live checks of K2, U7 of K4b and K6, and [call-api-plan.md](call-api.md), the calls of K5 on the phone and K7 to K9 |
+| Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [The plan for chats over MCP](chat-mcp.md), M4 |
+| Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [The tasks of the plan for the screen](screen.md#tasks) |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [The plan for calls](calls.md), the live checks of K2, U7 of K4b and K6, and [the plan for the call API](call-api.md), the calls of K5 on the phone and K7 to K9 |
 
 ## Order
 
@@ -36,7 +36,7 @@ need no phone can start now.
 | K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
 | KakaoTalk's screen | Decides whether to start |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
-| The measures of [control-plan.md](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
+| The measures of [the plan for the screen](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
 
 ## KakaoTalk's screen
 

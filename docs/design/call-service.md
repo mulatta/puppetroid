@@ -171,7 +171,6 @@ the owner connection to a thread and back. The token check is shared, in
   to clients with a token each. It holds the claim `calls`. The owner stays on
   its local socket. The service knows no app, so it lives in puppetroid, as the
   SMS service does.
-
 - **The operator allows each number whose calls are answered.** The service
   keeps the list beside its store, and a command on the host changes it, as
   `chats allow` does for chats. A call from another number rings on, or the

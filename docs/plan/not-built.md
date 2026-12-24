@@ -1,6 +1,6 @@
 # Not built yet
 
-These parts are designed above, and no code of them exists:
+These parts are designed, and no code of them exists:
 
 | Part | Done when |
 | --- | --- |

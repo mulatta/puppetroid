@@ -32,7 +32,7 @@ of audio went each way. It never holds the audio.
 K0, K1 and K4a are built, and K2 is built and deployed with three live checks
 left. K3 is closed. Its first call carried the audio both ways over Bluetooth, see
 [What the first call showed](../design/call-trials.md#what-the-first-call-showed). K4b is designed in
-[audio-link.md](../design/audio-link.md). Its units U1 to U6 are built and checked in VMs.
+[The audio link](../design/audio-link.md). Its units U1 to U6 are built and checked in VMs.
 U7, on the real phone, is next.
 
 [The audit](../design/audit.md#the-audit) records every op, so the first call an agent
@@ -44,14 +44,14 @@ lease.
 
 | ID | Repository | Change | Depends on | Real phone, with approval |
 | --- | --- | --- | --- | --- |
-| K0 | puppetroid | Rule 2 of `boundary.md` | | No |
+| K0 | puppetroid | Rule 2 of `docs/design/boundary.md` | | No |
 | K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
 | K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
 | K3 | dots, removed after | The prototype on an existing stack. Closed after its first call | K1, K2 | Yes, every row |
 | K4a | puppetroid | `call.audio` in the owner, against a fake audio link | K1 | No |
 | K4b | puppetroid | The helper, the bond and the module | K4a, and the first call of K3 | Yes, for U7 |
-| K5 | puppetroid | The call service, in [call-api-plan.md](call-api.md) | K4b | Yes |
-| K6 | not decided | Handing a call back to the operator | K9 of [call-api-plan.md](call-api.md#order) | Yes |
+| K5 | puppetroid | The call service, in [the plan for the call API](call-api.md) | K4b | Yes |
+| K6 | not decided | Handing a call back to the operator | K9 of [the plan for the call API](call-api.md#order) | Yes |
 
 K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
 so that the host turns a radio on only after the boundary allows it. K3 needs
@@ -65,7 +65,6 @@ the phone's screen. K2 changes dots, and the operator deploys it.
 - [ ] Live: the SCO routing is read back from the chip, if the chip answers
       such a read. It needs a raw HCI socket, so root. If the chip does not
       answer, K2 says so, and P1 of K3 is the only evidence.
-
 - [ ] Live: with the controller powered, the phone still reaches the
       network through the access point, and the owner still reaches the
       phone over USB.
@@ -104,7 +103,7 @@ U7 is on the real phone, with approval.
 
 ## K5 and K7 to K9: the API, dialing and the agent
 
-These tasks are in [call-api-plan.md](call-api.md). The adapter that holds
+These tasks are in [the plan for the call API](call-api.md). The adapter that holds
 the claim `calls` serves an API to clients on the network, and the agent is one
 of these clients. The voice model therefore runs outside the adapter.
 

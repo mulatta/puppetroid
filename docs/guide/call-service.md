@@ -4,7 +4,7 @@
 is a client: it sees a call that rings, answers it, hears and speaks over a
 WebSocket, and hangs up. The service is an adapter that holds the claim `calls`
 and serves an HTTP API. Placing a call is not built, see
-[call-api-plan.md](../plan/call-api.md#k7-dialing).
+[K7: dialing](../plan/call-api.md#k7-dialing).
 
 ```text
 client --HTTP, WebSocket--> call service --owner.sock--> owner --USB--> phone
@@ -40,6 +40,9 @@ puppetroid.adapters.calls = {
 | `longestCall` | The seconds after its answer at which the service ends a call, 180 by default |
 | `country` | The calling code of the numbers that the phone shows with a single leading `0`, such as `+82`. `null` by default. See [Numbers](#numbers) |
 | `others` | What happens to a call of no allowed number. `ring`, the default, lets it ring on. `decline` declines it and needs `country`. See [Calls of others](#calls-of-others) |
+
+[Pair the audio link](audio-link.md) says how the phone gets its bond with the
+host.
 
 A device without `audioLink` has no audio. A client can answer a call there, but
 the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.

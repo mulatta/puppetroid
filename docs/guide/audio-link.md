@@ -18,7 +18,7 @@ puppetroid.devices.phone1 = {
 
 | Option | Rule |
 | --- | --- |
-| `audioLink.enable` | `true` declares the link and everything above. It needs `calls`. An adapter's `requires` cannot set it. One device of a host may set it |
+| `audioLink.enable` | `true` declares the link and everything that [the design](../design/audio-link.md) describes. It needs `calls`. An adapter's `requires` cannot set it. One device of a host may set it |
 | `audioLink.name` | The radio name that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
 | `audioLink.wideband` | `true` by default, for mSBC at 16 kHz. `false` leaves CVSD at 8 kHz only |
 
@@ -35,6 +35,9 @@ and its Bluetooth. Android gives adb no command to remove a bond, so a person
 removes it.
 
 ## Let the owner pair the phone
+
+Unlock the phone. The owner pairs it in a reconcile run. Scheduled runs are
+300 seconds apart by default, and `puppetroid apply` asks for a run now.
 
 When `audioLink` is enabled and the bond is missing, the owner opens
 Bluetooth settings on the unlocked phone to [pair it](../design/audio-link.md#pairing).

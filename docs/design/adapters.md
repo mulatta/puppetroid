@@ -249,7 +249,7 @@ and are refused.
 
 ## Testing an adapter
 
-[adapters.md](../guide/write-an-adapter.md) leads from an empty directory to an adapter with one
+[Write an adapter with a macro](../guide/write-an-adapter.md) leads from an empty directory to an adapter with one
 macro and one test. `FakeOwner` of
 [`adapter/testing.py`](../../src/puppetroid/adapter/testing.py) listens on a unix
 socket, so a test runs the adapter as it is, also as a process of its own. It

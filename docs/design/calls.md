@@ -226,7 +226,7 @@ leaves more than 160000 bytes of frames unread, loses its connection, which
 drops the link. A reload that names another user or none drops it too.
 [`helper.py`](../../src/puppetroid/helper.py) holds the socket and the check, and
 the rest of the owner sees a link that takes and gives frames.
-[audio-link.md](audio-link.md) describes the helper, with the Bluetooth stack
+[The audio link](audio-link.md) describes the helper, with the Bluetooth stack
 behind it and the bond.
 
 The owner wants the link up for as long as both ends have the bond, the companion has
@@ -472,7 +472,7 @@ has, one for its audio that starts and stops, and one for each pairing.
 
 ## Decisions
 
-The operator made these. The plan does not reopen them.
+The operator made these. [The plan for calls](../plan/calls.md) does not reopen them.
 
 - **The phone's own SIM and number.** The carrier forwards a call to the
   operator's number when it stays unanswered for a while or when the operator
@@ -500,10 +500,10 @@ The operator made these. The plan does not reopen them.
   [When the link is up](audio-link.md#when-the-link-is-up).
 - **The phone serves adapters only.** Nobody takes or places calls on it by hand,
   so the phone stays connected to the host between calls. This was decided after U6.
-  The units below up to U6 were built with a link that came up for each call.
+  [The units up to U6](call-trials.md#k4b-the-helper-and-the-bond) were built with a link that came up for each call.
   [Why the link stays up](audio-link.md#why-the-link-stays-up) has the reason and the
   price.
-- **Rule 2 of [boundary.md](boundary.md) changes.** Its second sentence
+- **Rule 2 of [the trust boundary](boundary.md) changes.** Its second sentence
   becomes "Every operation on the phone starts on the host and travels over
   USB. Call audio alone travels over a Bluetooth link that the owner holds,
   declares and audits, and no operation is sent over it." K0 makes the
@@ -531,8 +531,8 @@ The plan adds these, and the operator has not confirmed them.
   require `calls`, and the owner's gate refuses `call.answer` and `call.end`
   to every adapter but the one that claims `calls`. Nix evaluation fails
   when two adapters of one device claim it, so a device has one claimant.
-- **No op of this plan dials.** The operator asked for outgoing calls later.
-  [call-api-plan.md](../plan/call-api.md) adds `call.dial` in K7. It goes over USB
+- **No op of the plan for calls dials.** The operator asked for outgoing calls later.
+  [The plan for the call API](../plan/call-api.md) adds `call.dial` in K7. It goes over USB
   through the companion, and only to a number that the operator allowed.
 - **A call does not outlive the companion link either.** When USB is lost,
   the owner can no longer end a call. The companion then ends a call that

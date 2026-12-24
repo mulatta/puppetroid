@@ -1,11 +1,15 @@
 # Set up a host and a phone
 
-A host is a NixOS machine with the phone on a USB cable. You declare the
-host and the phone in Nix, and you give the owner its secrets as files.
-[The design](../design/overview.md) says what the owner then does with the
-phone.
+A host is a NixOS machine with the phone on a USB cable. The phone is a
+dedicated device, and it has authorized USB debugging for the host. You
+declare the host and the phone in Nix, and you give the owner its secrets as
+files. [The design](../design/overview.md) says what the owner then does
+with the phone.
 
 ## Declare the host and the phone
+
+Import `nixosModules.default` of this flake. It holds the owner's service
+and the options.
 
 ```nix
 { pkgs, ... }:
@@ -173,7 +177,7 @@ cannot run management frame protection as an access point, for example, turns
 it off there with
 `services.hostapd.radios.<interface>.networks.<interface>.settings.ieee80211w`.
 
-## What the host's operator adds
+## What the host's operator adds to the audit
 
 The owner records what goes through it and writes the record to two places on
 the host. It does not decide where a record goes from there, how long it
@@ -198,3 +202,9 @@ keeps the audit's promises only when its operator adds these:
 - **Watching the record itself.** A host that keeps the copy can tell when the
   owner runs but writes nothing, since each reconcile run writes two records,
   and when ids are missing from the copy.
+
+## Look at the result
+
+`puppetroid plan` prints what differs from the declaration, and
+`puppetroid apply` asks the owner for a reconcile run now and prints what
+the run left. [The CLI](../design/cli.md) describes each command.

@@ -114,7 +114,7 @@ The flake packages the contract:
 ## Assumptions
 
 The trust boundary and the things outside it are in
-[boundary.md](boundary.md).
+[the trust boundary](boundary.md).
 
 - Each managed phone is a dedicated device, not a personal phone.
 - Each phone is connected to the host over USB, and USB debugging is

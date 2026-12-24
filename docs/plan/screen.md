@@ -5,8 +5,8 @@ Both go through the owner's ops as an adapter does: each call is one op and one
 audit record. The design describes what is built: [Run](../design/cli.md#run),
 [the MCP adapter](../design/mcp.md#the-mcp-adapter),
 [Phone ops](../design/screen.md#phone-ops), and the contract in `contract/public/owner.json`.
-This plan holds the decisions behind it, the ops that scripts still miss, and
-the tasks that are left. See [the roadmap](roadmap.md) for its place among the
+[The decisions behind it](../design/screen.md#decisions) stand with the design.
+This plan holds the ops that scripts still miss and the tasks that are left. See [the roadmap](roadmap.md) for its place among the
 others.
 
 ## Ops that scripts miss

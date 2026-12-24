@@ -9,7 +9,7 @@
    operation on the phone starts on the host and travels over USB. Call
    audio alone travels over a Bluetooth link that the owner holds, declares
    and audits, and no operation is sent over it. That link, the audio link,
-   is described in [audio-link.md](audio-link.md). It is built, and its checks
+   is described in [The audio link](audio-link.md). It is built, and its checks
    run in VMs. It has not run on a real phone yet.
 3. There is no fallback path. A fallback acts when nobody expects it to, so
    a path that fails stays failed until the host is repaired. The trust
@@ -51,7 +51,7 @@ owner and rewrite the audit file. The audit detects and traces what goes
 through the owner, and it does not prevent anything. A copy of the journal
 on another host, and the host's own records of root logins and sudo, are
 what show a use of root afterwards. See
-[What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds).
+[What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds-to-the-audit).
 
 ## What the host does not control
 
@@ -86,7 +86,7 @@ treats it. An item is added here when it is found.
 - **Other radios.** Bluetooth, NFC, and Wi-Fi Direct stay available to the
   phone and to its apps unless a declared setting turns them off. A phone
   that declares the audio link has Bluetooth on, because the audio
-  link of [audio-link.md](audio-link.md) is a Bluetooth link. The phone's radio
+  link of [The audio link](audio-link.md) is a Bluetooth link. The phone's radio
   and the host's then stay on day and night, and the two are connected except
   during a call of a person.
 - **The time between two reconcile runs.** A setting that drifts stays
@@ -183,7 +183,7 @@ The audio link is a Bluetooth hands-free link. Whoever holds a hands-free
 link to a phone can place a call, answer one, and end one, each with one AT
 command. The phone does not know which process sent the command. No such
 command is an op of the owner, and none reaches the audit.
-[audio-link.md](audio-link.md#who-can-reach-the-link) has the trials behind this
+[Who can reach the link](audio-link.md#who-can-reach-the-link) has the trials behind this
 section.
 
 The phone trusts the host as one device. It knows no users of the host, and it

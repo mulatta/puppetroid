@@ -187,7 +187,8 @@ the caller decides what a lost link means for it. `sms.send` of
 `chat.sms` reads the phone's SMS store through the owner's `sms.read`,
 `sms.subscribe` and `sms.send`, and `puppetroid-sms` is the adapter built
 on it. The adapter has no app code, so it ships in this repository as the
-package `puppetroid-sms`. Its API and CLI are the ones above.
+package `puppetroid-sms`. Its [API](#api) is the one of every chat adapter, and so is
+[its CLI](../guide/chat-service.md).
 
 | Thing | Is |
 | --- | --- |
