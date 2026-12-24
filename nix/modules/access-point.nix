@@ -23,15 +23,18 @@ in
       hostapd, systemd-networkd, dnsmasq, and an nftables table run the access
       point, not the owner: the owner parses what the phone sends, so it gets
       no network capability, and it only reads the SSID and passphrase as
-      credentials
+      credentials. It needs {option}`puppetroid.enable`,
+      {option}`networking.firewall.enable`, and
+      {option}`networking.nftables.enable`, or evaluation fails
     '';
     device = mkOption {
       type = types.str;
       example = "phone1";
       description = ''
-        The declared device that joins the access point. The module declares
-        `wifi.${label}` for it, with the SSID and passphrase from
-        {option}`ssidFile` and {option}`passphraseFile`.
+        The declared device that joins the access point. It names a device
+        that this machine declares, or evaluation fails. The module declares
+        `wifi.${label}` for it, with `security = "wpa2"` and the SSID and
+        passphrase from {option}`ssidFile` and {option}`passphraseFile`.
       '';
     };
     interface = mkOption {
@@ -83,15 +86,22 @@ in
     ssidFile = mkOption {
       type = secretFile;
       example = "/run/secrets/puppetroid-ap/ssid";
-      description = "A file outside the store that holds the SSID.";
+      description = ''
+        A file outside the store that holds the SSID. hostapd reads it, and
+        the owner gets it as the credential `wifi-<device>-${label}-ssid`,
+        the way it gets any `wifi` label, so the SSID is named once.
+      '';
     };
     passphraseFile = mkOption {
       type = secretFile;
       example = "/run/secrets/puppetroid-ap/passphrase";
       description = ''
         A file outside the store that holds the WPA2 passphrase, 8 to 63
-        characters. The passphrase is what identifies the phone, since a phone
-        that randomizes its MAC address has no other stable identity.
+        characters. hostapd reads it, and the owner gets it as the credential
+        `wifi-<device>-${label}-psk`, the way it gets any `wifi` label, so
+        the passphrase is named once. The passphrase is what identifies the
+        phone, since a phone that randomizes its MAC address has no other
+        stable identity.
       '';
     };
     resolvers = mkOption {
@@ -101,7 +111,7 @@ in
         "8.8.8.8"
       ];
       description = ''
-        The resolvers that the phone's queries are forwarded to. They are named
+        The resolvers that dnsmasq forwards the phone's queries to. They are named
         here and not taken from the host, whose own resolvers may answer for
         private zones.
       '';
@@ -110,8 +120,8 @@ in
       type = types.bool;
       default = false;
       description = ''
-        Write each DNS query of the phone and its answer to the journal of
-        `dnsmasq.service`. The connection log holds addresses only, and this
+        `true` writes each DNS query of the phone and its answer to the journal
+        of `dnsmasq.service`. The connection log holds addresses only, and this
         gives the names that go with them.
       '';
     };

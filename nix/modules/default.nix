@@ -795,19 +795,22 @@ in
   ];
 
   options.puppetroid = {
-    enable = lib.mkEnableOption "the puppetroid owner, its adb server, and the udev rule for Android phones";
+    enable = lib.mkEnableOption "the puppetroid owner, its socket, its adb server, and the udev rule for Android phones";
     package = mkOption {
       type = types.package;
-      description = "The puppetroid package.";
+      description = "The package of the owner and the CLI. The flake's module sets it.";
     };
     companion = {
       apk = mkOption {
         type = types.path;
         defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.companion";
         description = ''
-          The unsigned APK of the companion app, which an app with
-          `notifications` or a device with `lockOnUnplug`, `sms`, or `calls`
-          needs. The owner's unit signs it each time it starts.
+          The unsigned APK of the
+          [companion](../design/companion.md#the-companion) app, which an app
+          with `notifications` or a device with `lockOnUnplug`, `sms`, or
+          `calls` needs. The owner's unit signs it each time it starts. The
+          flake's module sets it to the `companion` package of
+          `x86_64-linux`.
         '';
       };
       keystoreFile = mkOption {
@@ -823,9 +826,13 @@ in
           A keystore outside the store that holds the one key that signs the
           companion. Android refuses an update that another key signed, so a
           new key means uninstalling the companion from each phone. With
-          `null`, the owner installs no companion, and a device must already
-          have it when it sets {option}`lockOnUnplug`, {option}`sms` or
-          {option}`calls`, or has an app with `notifications`.
+          `null`, the owner has no companion to install, so a device that
+          needs it, for an app's `notifications`, {option}`lockOnUnplug`,
+          {option}`sms` or {option}`calls`, must already have it, or it gets
+          the finding `NOT_INSTALLABLE`. It and
+          {option}`puppetroid.companion.keystorePasswordFile` are both set or
+          both `null`, or evaluation fails. See
+          [The companion's signing key](../guide/host-and-phone.md#the-companions-signing-key).
         '';
       };
       keystorePasswordFile = mkOption {
@@ -839,7 +846,8 @@ in
         example = "/run/secrets/puppetroid-companion.password";
         description = ''
           A file outside the store whose first line is the password of
-          {option}`puppetroid.companion.keystoreFile` and of its key.
+          {option}`puppetroid.companion.keystoreFile` and of its key. Both
+          are set or both are `null`, or evaluation fails.
         '';
       };
     };
@@ -847,8 +855,14 @@ in
       type = types.path;
       defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.uiautomator";
       description = ''
-        The APK of the uiautomator server, which the owner runs on a phone
-        to read and change its screen.
+        The APK of
+        [the uiautomator server](../design/screen.md#the-uiautomator-server),
+        which the owner runs on a phone to read and change its screen. The
+        flake's module sets it to the `uiautomator` package of
+        `x86_64-linux`. The owner's unit gets its path in
+        `PUPPETROID_UIAUTOMATOR_APK`, also on a machine without adapters,
+        because [the CLI](../design/owner.md#a-lease-of-the-cli) opens
+        leases too.
       '';
     };
     adbKeyFile = mkOption {
@@ -858,8 +872,10 @@ in
       description = ''
         A file outside the store that holds the private key that the phones
         authorized for USB debugging, as `adb keygen` writes it. The owner's
-        unit gets it as a credential and names it to the adb server alone.
-        With `null`, adb makes a key of its own in the owner's home.
+        unit loads it as the credential `adb-key`, and the owner names it to
+        the adb server alone. With `null`, adb makes a key of its own in the
+        owner's home. See
+        [The adb key](../guide/host-and-phone.md#the-adb-key).
       '';
     };
     audit.hashKeyFile = mkOption {
@@ -868,7 +884,8 @@ in
       example = "/run/secrets/puppetroid-audit-hash-key";
       description = ''
         A file outside the store that holds the key with which the owner
-        hashes a number or a text in an audit record. The owner's unit gets it
+        hashes a number or a text in an
+        [audit record](../design/audit.md#the-audit). The owner's unit loads it
         as the credential `audit-hash-key`. With `null`, the owner picks a
         random key each time it starts, so a hash matches only records since
         that start.
@@ -880,10 +897,13 @@ in
       example = [ "alice" ];
       description = ''
         Users who work on the phones without root. The module adds them to
-        the group `puppetroid-operators`, which may open the owner's socket
-        and the CLI socket of each chat adapter and of the call service, and
+        the group `puppetroid-operators`, writes them to `config.json`, and
+        puts `puppetroid` on the PATH. The group may open the owner's socket
+        and [the CLI socket](../design/adapters.md#adapter-options) of each
+        chat adapter and of the call service, and
         may start, stop and restart the services of these. The owner counts
-        them as the CLI, and its audit records each of their requests:
+        them as [the CLI](../design/owner.md#the-socket), and its audit
+        records each of their requests:
         `puppetroid observe`, `plan`, and `apply` read the phone's state,
         show what a run would change, and run reconcile now;
         `puppetroid shell [<device>] -- <argv>` runs a command on the phone;
@@ -892,7 +912,7 @@ in
         `puppetroid audit verify` and `audit find` check and search the
         audit. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
         of such an adapter as the adapter's user, and the adapter's relay logs
-        each command. An adapter's user is no operator.
+        each command. An adapter's user is no operator, or evaluation fails.
       '';
     };
     interval = mkOption {
