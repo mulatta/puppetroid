@@ -243,6 +243,7 @@ testers.runNixOSTest {
         before = len(records())
         machine.succeed(f"{adb} shell am start -a android.intent.action.CALL -d tel:5550333")
         machine.wait_until_succeeds(f"{telecom} | grep -E 'Call id=TC@[0-9]+, state=ACTIVE'", timeout=30)
+        machine.succeed(f"{telecom} | grep -E 'Current state: (Active|Quiescent)SpeakerRoute'")
         machine.succeed(f"{adb} shell dumpsys audio | grep 'Active communication device: .* type:speaker '")
         reached_the_host("dialed", before)
         hang_up()
