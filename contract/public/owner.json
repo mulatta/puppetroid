@@ -3,6 +3,7 @@
   "frames": { "start": 1, "audio": 2, "mark": 3, "clear": 4, "stop": 5 },
   "ops": {
     "hello": {
+      "description": "The first request of an adapter, with its registered name and the protocol version that it speaks.",
       "peers": ["hello"],
       "turn": "none",
       "args": {
@@ -10,18 +11,26 @@
         "protocol": { "kind": "integer", "audit": "plain" }
       }
     },
-    "device.wait_ready": { "peers": ["adapter"], "turn": "none", "args": {} },
+    "device.wait_ready": {
+      "description": "Returns when the phone is connected and the adapter's `requires` items have no finding for the current config.",
+      "peers": ["adapter"],
+      "turn": "none",
+      "args": {}
+    },
     "health.report": {
+      "description": "Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY`.",
       "peers": ["adapter"],
       "turn": "none",
       "args": { "findings": { "kind": "array", "audit": "count" } }
     },
     "notifications.subscribe": {
+      "description": "Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that this adapter has not acknowledged.",
       "peers": ["notifications"],
       "turn": "none",
       "args": {}
     },
     "notifications.ack": {
+      "description": "Says that the adapter stored every notification up to a number, so the companion can drop them.",
       "peers": ["notifications"],
       "turn": "none",
       "args": {
@@ -30,6 +39,7 @@
       }
     },
     "notifications.reply": {
+      "description": "Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen.",
       "peers": ["notifications"],
       "claim": "notifications",
       "turn": "none",
@@ -41,6 +51,7 @@
       }
     },
     "notifications.act": {
+      "description": "Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes the write turn, because an action may open an app.",
       "peers": ["notifications"],
       "claim": "notifications",
       "turn": "takes",
@@ -51,6 +62,7 @@
       }
     },
     "notifications.media": {
+      "description": "Returns the bytes of a file that a message of one notification carries, a piece at a time.",
       "peers": ["notifications"],
       "turn": "none",
       "args": {
@@ -61,6 +73,7 @@
       }
     },
     "sms.read": {
+      "description": "Reads the phone's SMS store.",
       "peers": ["sms"],
       "turn": "none",
       "args": {
@@ -69,6 +82,7 @@
       }
     },
     "sms.media": {
+      "description": "Reads a part of an MMS a piece at a time.",
       "peers": ["sms"],
       "turn": "none",
       "args": {
@@ -76,8 +90,14 @@
         "offset": { "kind": "integer", "audit": "plain" }
       }
     },
-    "sms.subscribe": { "peers": ["sms"], "turn": "none", "args": {} },
+    "sms.subscribe": {
+      "description": "Follows the new rows of the phone's SMS store.",
+      "peers": ["sms"],
+      "turn": "none",
+      "args": {}
+    },
     "sms.send": {
+      "description": "Sends an SMS.",
       "peers": ["sms"],
       "claim": "sms",
       "turn": "none",
@@ -86,14 +106,21 @@
         "text": { "kind": "string", "audit": "text" }
       }
     },
-    "call.subscribe": { "peers": ["calls"], "turn": "none", "args": {} },
+    "call.subscribe": {
+      "description": "Follows the phone's calls.",
+      "peers": ["calls"],
+      "turn": "none",
+      "args": {}
+    },
     "call.answer": {
+      "description": "Answers a call.",
       "peers": ["calls"],
       "claim": "calls",
       "turn": "none",
       "args": { "call": { "kind": "string", "audit": "plain" } }
     },
     "call.end": {
+      "description": "Ends or declines a call.",
       "peers": ["calls"],
       "claim": "calls",
       "turn": "none",
@@ -103,12 +130,14 @@
       }
     },
     "call.audio": {
+      "description": "Carries the audio of a call.",
       "peers": ["calls"],
       "claim": "calls",
       "turn": "none",
       "args": { "call": { "kind": "string", "audit": "plain" } }
     },
     "lease.open": {
+      "description": "Takes the device's write turn, with a timeout.",
       "peers": ["screen", "cli"],
       "turn": "takes",
       "args": {
@@ -119,8 +148,14 @@
         "wait": { "kind": "integer", "audit": "plain" }
       }
     },
-    "lease.close": { "peers": ["screen", "cli"], "turn": "lease", "args": {} },
+    "lease.close": {
+      "description": "Gives back the device's write turn.",
+      "peers": ["screen", "cli"],
+      "turn": "lease",
+      "args": {}
+    },
     "app.start": {
+      "description": "With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -132,6 +167,7 @@
       }
     },
     "screen.read": {
+      "description": "Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`.",
       "peers": ["screen", "cli"],
       "turn": "lease or alone",
       "args": {
@@ -140,6 +176,7 @@
       }
     },
     "screen.wait": {
+      "description": "Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`.",
       "peers": ["screen", "cli"],
       "turn": "lease or alone",
       "args": {
@@ -149,16 +186,19 @@
       }
     },
     "screen.info": {
+      "description": "Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`.",
       "peers": ["screen", "cli"],
       "turn": "lease or alone",
       "args": {}
     },
     "screen.toast": {
+      "description": "Returns the `text` of the last toast since the server started, or null, and `version`.",
       "peers": ["screen", "cli"],
       "turn": "lease or alone",
       "args": {}
     },
     "screen.scroll": {
+      "description": "Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -171,6 +211,7 @@
       }
     },
     "input.tap": {
+      "description": "Taps the centre of the node that `selector` names, or the point `x` and `y`. A long press holds for 1 second.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -184,6 +225,7 @@
       }
     },
     "input.text": {
+      "description": "Replaces the content of the field. It does not use the keyboard, so it takes any text.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -195,6 +237,7 @@
       }
     },
     "input.key": {
+      "description": "Presses the key `back`, `home`, or `enter`.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -205,6 +248,7 @@
       }
     },
     "input.swipe": {
+      "description": "Swipes from one point to another, or across the node that `selector` names in a `direction`.",
       "peers": ["screen", "cli"],
       "turn": "lease or seen",
       "args": {
@@ -219,6 +263,7 @@
       }
     },
     "device.observe": {
+      "description": "Reads the phone's state.",
       "peers": ["cli"],
       "turn": "none",
       "args": {
@@ -227,16 +272,19 @@
       }
     },
     "device.plan": {
+      "description": "Reads what a reconcile run would change.",
       "peers": ["cli"],
       "turn": "none",
       "args": { "device": { "kind": "string", "audit": "device" } }
     },
     "device.reconcile": {
+      "description": "Runs reconcile now.",
       "peers": ["cli"],
       "turn": "takes",
       "args": { "device": { "kind": "string", "audit": "device" } }
     },
     "device.shell": {
+      "description": "Runs one command in the phone's shell.",
       "peers": ["cli"],
       "turn": "takes",
       "args": {
@@ -245,9 +293,20 @@
         "stdin": { "kind": "string", "audit": "plain" }
       }
     },
-    "access.list": { "peers": ["cli"], "turn": "none", "args": {} },
-    "audit.verify": { "peers": ["cli"], "turn": "none", "args": {} },
+    "access.list": {
+      "description": "Returns the rights of each registered adapter.",
+      "peers": ["cli"],
+      "turn": "none",
+      "args": {}
+    },
+    "audit.verify": {
+      "description": "Checks the chain of the audit files.",
+      "peers": ["cli"],
+      "turn": "none",
+      "args": {}
+    },
     "audit.find": {
+      "description": "Finds the records that name a number or a text.",
       "peers": ["cli"],
       "turn": "none",
       "args": { "value": { "kind": "string", "audit": "private" } }

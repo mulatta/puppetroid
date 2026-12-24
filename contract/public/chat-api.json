@@ -109,12 +109,14 @@
     {
       "method": "GET",
       "path": "/healthz",
+      "description": "Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise.",
       "token": false,
       "response": { "status": 200, "body": {}, "example": {} }
     },
     {
       "method": "GET",
       "path": "/v1/health",
+      "description": "Returns the state of the service and the client's part of the store and the outbox.",
       "token": true,
       "response": {
         "status": 200,
@@ -152,6 +154,7 @@
     {
       "method": "GET",
       "path": "/v1/events",
+      "description": "Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open.",
       "token": true,
       "query": {
         "after": "integer",
@@ -194,6 +197,7 @@
     {
       "method": "GET",
       "path": "/v1/messages",
+      "description": "Looks up the client's messages and returns them with the newest first.",
       "token": true,
       "query": {
         "chat": "chat_or_alias",
@@ -276,6 +280,7 @@
     {
       "method": "POST",
       "path": "/v1/outbox",
+      "description": "Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias.",
       "token": true,
       "body": {
         "chat_id": "chat_or_alias",
@@ -297,6 +302,7 @@
     {
       "method": "GET",
       "path": "/v1/outbox/{id}",
+      "description": "Returns an item of the client.",
       "token": true,
       "params": { "id": "integer" },
       "response": {
@@ -314,6 +320,7 @@
     {
       "method": "GET",
       "path": "/v1/files/{id}",
+      "description": "Returns a kept file by the `id` that its message lists.",
       "token": true,
       "params": { "id": "integer" },
       "response": { "status": 200, "content_type": "file", "body": "bytes" }
@@ -321,6 +328,7 @@
     {
       "method": "GET",
       "path": "/v1/chats",
+      "description": "Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.",
       "token": true,
       "response": {
         "status": 200,
@@ -343,6 +351,7 @@
     {
       "method": "GET",
       "path": "/v1/chats/{chat}",
+      "description": "Returns one of the chats that the client reads, by chat ID or alias, without `can_reply` and `last_message_ms`.",
       "token": true,
       "params": { "chat": "chat_or_alias" },
       "response": {

@@ -107,6 +107,8 @@ The audit rule of an argument says what the op's record keeps of it.
 
 ### `hello`
 
+The first request of an adapter, with its registered name and the protocol version that it speaks.
+
 - Peers: `hello`
 - Claim: none
 - Turn: `none`
@@ -118,6 +120,8 @@ The audit rule of an argument says what the op's record keeps of it.
 
 ### `device.wait_ready`
 
+Returns when the phone is connected and the adapter's `requires` items have no finding for the current config.
+
 - Peers: `adapter`
 - Claim: none
 - Turn: `none`
@@ -125,6 +129,8 @@ The audit rule of an argument says what the op's record keeps of it.
 It takes no arguments.
 
 ### `health.report`
+
+Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY`.
 
 - Peers: `adapter`
 - Claim: none
@@ -136,6 +142,8 @@ It takes no arguments.
 
 ### `notifications.subscribe`
 
+Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that this adapter has not acknowledged.
+
 - Peers: `notifications`
 - Claim: none
 - Turn: `none`
@@ -143,6 +151,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `notifications.ack`
+
+Says that the adapter stored every notification up to a number, so the companion can drop them.
 
 - Peers: `notifications`
 - Claim: none
@@ -154,6 +164,8 @@ It takes no arguments.
 | `seq` | `integer` | `plain` |
 
 ### `notifications.reply`
+
+Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen.
 
 - Peers: `notifications`
 - Claim: `notifications`
@@ -168,6 +180,8 @@ It takes no arguments.
 
 ### `notifications.act`
 
+Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes the write turn, because an action may open an app.
+
 - Peers: `notifications`
 - Claim: `notifications`
 - Turn: `takes`
@@ -179,6 +193,8 @@ It takes no arguments.
 | `action` | `integer` | `plain` |
 
 ### `notifications.media`
+
+Returns the bytes of a file that a message of one notification carries, a piece at a time.
 
 - Peers: `notifications`
 - Claim: none
@@ -193,6 +209,8 @@ It takes no arguments.
 
 ### `sms.read`
 
+Reads the phone's SMS store.
+
 - Peers: `sms`
 - Claim: none
 - Turn: `none`
@@ -203,6 +221,8 @@ It takes no arguments.
 | `limit` | `integer` | `plain` |
 
 ### `sms.media`
+
+Reads a part of an MMS a piece at a time.
 
 - Peers: `sms`
 - Claim: none
@@ -215,6 +235,8 @@ It takes no arguments.
 
 ### `sms.subscribe`
 
+Follows the new rows of the phone's SMS store.
+
 - Peers: `sms`
 - Claim: none
 - Turn: `none`
@@ -222,6 +244,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `sms.send`
+
+Sends an SMS.
 
 - Peers: `sms`
 - Claim: `sms`
@@ -234,6 +258,8 @@ It takes no arguments.
 
 ### `call.subscribe`
 
+Follows the phone's calls.
+
 - Peers: `calls`
 - Claim: none
 - Turn: `none`
@@ -241,6 +267,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `call.answer`
+
+Answers a call.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -251,6 +279,8 @@ It takes no arguments.
 | `call` | `string` | `plain` |
 
 ### `call.end`
+
+Ends or declines a call.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -263,6 +293,8 @@ It takes no arguments.
 
 ### `call.audio`
 
+Carries the audio of a call.
+
 - Peers: `calls`
 - Claim: `calls`
 - Turn: `none`
@@ -272,6 +304,8 @@ It takes no arguments.
 | `call` | `string` | `plain` |
 
 ### `lease.open`
+
+Takes the device's write turn, with a timeout.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -287,6 +321,8 @@ It takes no arguments.
 
 ### `lease.close`
 
+Gives back the device's write turn.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease`
@@ -294,6 +330,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `app.start`
+
+With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -309,6 +347,8 @@ It takes no arguments.
 
 ### `screen.read`
 
+Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease or alone`
@@ -319,6 +359,8 @@ It takes no arguments.
 | `all` | `boolean` | `plain` |
 
 ### `screen.wait`
+
+Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -332,6 +374,8 @@ It takes no arguments.
 
 ### `screen.info`
 
+Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease or alone`
@@ -340,6 +384,8 @@ It takes no arguments.
 
 ### `screen.toast`
 
+Returns the `text` of the last toast since the server started, or null, and `version`.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease or alone`
@@ -347,6 +393,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `screen.scroll`
+
+Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -362,6 +410,8 @@ It takes no arguments.
 | `rest` | `integer` | `plain` |
 
 ### `input.tap`
+
+Taps the centre of the node that `selector` names, or the point `x` and `y`. A long press holds for 1 second.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -379,6 +429,8 @@ It takes no arguments.
 
 ### `input.text`
 
+Replaces the content of the field. It does not use the keyboard, so it takes any text.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease or seen`
@@ -393,6 +445,8 @@ It takes no arguments.
 
 ### `input.key`
 
+Presses the key `back`, `home`, or `enter`.
+
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease or seen`
@@ -405,6 +459,8 @@ It takes no arguments.
 | `rest` | `integer` | `plain` |
 
 ### `input.swipe`
+
+Swipes from one point to another, or across the node that `selector` names in a `direction`.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -423,6 +479,8 @@ It takes no arguments.
 
 ### `device.observe`
 
+Reads the phone's state.
+
 - Peers: `cli`
 - Claim: none
 - Turn: `none`
@@ -434,6 +492,8 @@ It takes no arguments.
 
 ### `device.plan`
 
+Reads what a reconcile run would change.
+
 - Peers: `cli`
 - Claim: none
 - Turn: `none`
@@ -444,6 +504,8 @@ It takes no arguments.
 
 ### `device.reconcile`
 
+Runs reconcile now.
+
 - Peers: `cli`
 - Claim: none
 - Turn: `takes`
@@ -453,6 +515,8 @@ It takes no arguments.
 | `device` | `string` | `device` |
 
 ### `device.shell`
+
+Runs one command in the phone's shell.
 
 - Peers: `cli`
 - Claim: none
@@ -466,6 +530,8 @@ It takes no arguments.
 
 ### `access.list`
 
+Returns the rights of each registered adapter.
+
 - Peers: `cli`
 - Claim: none
 - Turn: `none`
@@ -474,6 +540,8 @@ It takes no arguments.
 
 ### `audit.verify`
 
+Checks the chain of the audit files.
+
 - Peers: `cli`
 - Claim: none
 - Turn: `none`
@@ -481,6 +549,8 @@ It takes no arguments.
 It takes no arguments.
 
 ### `audit.find`
+
+Finds the records that name a number or a text.
 
 - Peers: `cli`
 - Claim: none

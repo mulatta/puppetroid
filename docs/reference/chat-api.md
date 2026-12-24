@@ -18,11 +18,15 @@ This page is generated from [`contract/public/chat-api.json`](../../contract/pub
 
 ### `GET /healthz`
 
+Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise.
+
 The request needs no token.
 
 Answers 200 with a JSON object that has no fields.
 
 ### `GET /v1/health`
+
+Returns the state of the service and the client's part of the store and the outbox.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -70,6 +74,8 @@ For example:
 ```
 
 ### `GET /v1/events`
+
+Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -123,6 +129,8 @@ The `data` of the event `item`, for example:
 ```
 
 ### `GET /v1/messages`
+
+Looks up the client's messages and returns them with the newest first.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -212,6 +220,8 @@ For example:
 
 ### `POST /v1/outbox`
 
+Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias.
+
 The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind |
@@ -238,6 +248,8 @@ For example:
 
 ### `GET /v1/outbox/{id}`
 
+Returns an item of the client.
+
 The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind |
@@ -260,6 +272,8 @@ For example:
 
 ### `GET /v1/files/{id}`
 
+Returns a kept file by the `id` that its message lists.
+
 The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind |
@@ -269,6 +283,8 @@ The request needs `Authorization: Bearer <token>`.
 Answers 200 with the bytes of a file, under the file's own content type.
 
 ### `GET /v1/chats`
+
+Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -297,6 +313,8 @@ For example:
 ```
 
 ### `GET /v1/chats/{chat}`
+
+Returns one of the chats that the client reads, by chat ID or alias, without `can_reply` and `last_message_ms`.
 
 The request needs `Authorization: Bearer <token>`.
 
