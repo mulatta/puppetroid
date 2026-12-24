@@ -713,6 +713,7 @@ start again. On x86-64 a 32-bit program gets past the filter, by the manual, and
 | From dots | To |
 | --- | --- |
 | BlueZ on, not powered at boot, every plugin excluded, no pairing by default | The module |
+| BlueZ without Low Energy. With it, Android makes keys for Low Energy right after a pairing, over the same connection. When the radio goes off meanwhile, Android drops the whole bond, and only the host keeps one | The module |
 | The bus policy for `org.bluez` and the check of its order | The module, as the table above |
 | BlueALSA with mSBC, and its unit | The module, with a user of its own in place of root, and no `CAP_NET_RAW` |
 | The policy that lets root call all of `org.bluealsa` | Nowhere. The owner's journal has each state of the link, and the audit has when it was ready or lost |

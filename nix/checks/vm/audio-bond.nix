@@ -144,6 +144,7 @@ testers.runNixOSTest {
         )
         devices, metadata = rows.split("Metadata:")
         assert [row.split()[0] for row in devices.strip().splitlines()[1:]] == [host], devices
+        assert "[BR/EDR]" in devices, devices
         masked = "XX:XX:XX:XX" + host[-6:]
         policy, = [row for row in metadata.splitlines() if row.strip().startswith(masked + " ")]
         assert "|PBAP=-1|" in policy and "|MAP=-1|" in policy, policy

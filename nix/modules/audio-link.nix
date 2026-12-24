@@ -138,6 +138,7 @@ in
       disabledPlugins = [ "*" ];
       settings.General = {
         Name = audioLink.name;
+        ControllerMode = "bredr";
         AlwaysPairable = false;
         Experimental = false;
         ReverseServiceDiscovery = false;
