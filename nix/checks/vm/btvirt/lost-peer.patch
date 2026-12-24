@@ -2,7 +2,19 @@ diff --git a/emulator/btdev.c b/emulator/btdev.c
 index 3206caf..55e5f6d 100644
 --- a/emulator/btdev.c
 +++ b/emulator/btdev.c
-@@ -8289,6 +8289,15 @@ struct btdev *btdev_create(enum btdev_type type, uint16_t id)
+@@ -1386,10 +1386,7 @@ static void conn_complete(struct btdev *btdev,
+ 	struct btdev *remote = find_btdev_by_bdaddr(bdaddr);
+ 	int link_type;
+ 
+-	if (!remote)
+-		return;
+-
+-	link_type = pending_conn_del(btdev, remote);
++	link_type = remote ? pending_conn_del(btdev, remote) : 0x01;
+ 	switch (link_type) {
+ 	case 0x00:
+ 	case 0x01:
+@@ -8289,6 +8286,15 @@ struct btdev *btdev_create(enum btdev_type type, uint16_t id)
  	return btdev;
  }
  
@@ -18,7 +30,7 @@ index 3206caf..55e5f6d 100644
  void btdev_destroy(struct btdev *btdev)
  {
  	if (!btdev)
-@@ -8300,6 +8309,7 @@ void btdev_destroy(struct btdev *btdev)
+@@ -8300,6 +8306,7 @@ void btdev_destroy(struct btdev *btdev)
  	bt_crypto_unref(btdev->crypto);
  	del_btdev(btdev);
  
