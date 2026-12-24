@@ -21,7 +21,7 @@ clients that were built before it.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
+| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
@@ -37,6 +37,55 @@ most, and no rule:
 | `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
 | `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
 | `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
+
+### How a contract says what a value means
+
+A public file names values: the arguments of an op, the fields of a result,
+the parameters of a route. Each named value is an object of the words below.
+Every public file uses the same words, so that the generator renders them in
+one way and a reader learns them once. They are the words of JSON Schema that
+`mcp.json` holds already, and `required`.
+
+| Word | Says |
+| --- | --- |
+| `kind` | the kind of the value, one of the kinds of its file |
+| `description` | what the value means, in sentences. A rule that the value follows stands here with the reason for the rule |
+| `required` | true when the value is always there: the request is refused without the argument, or every answer has the field. Left out, it is false |
+| `minimum`, `maximum` | the least and the greatest integer that the code takes |
+| `minLength` | the least number of characters of a string |
+| `enum` | the strings that the value may be |
+| `default` | the value that the code uses when the argument is left out |
+
+For example, an argument of `sms.read` in `owner.json`, which adds the
+`audit` rule of that file:
+
+```json
+"limit": {
+  "kind": "integer",
+  "audit": "plain",
+  "description": "The most rows that the read returns.",
+  "minimum": 1,
+  "maximum": 1000,
+  "default": 1000
+}
+```
+
+Every word but `kind` and `description` holds a constant that the code
+enforces, so that a test can check it against the code. A limit or a default
+that the host's config sets is no constant, such as a timeout of at most the
+device's `leaseTimeout`. It stands in `description`.
+
+A `description` is Markdown. So is the `description` of an op, a route or a
+tool, which says what the whole request does. The generator copies each to
+the page of its file in `docs/reference`, so a link in a description is
+relative to that directory.
+
+The reason for a rule has no word of its own. It stands in the `description`
+of the thing that the rule binds: of the argument when the rule is about one
+argument, of the op when it is about the whole op, and of the option when it
+is an option of the NixOS module. The rule and its reason are one sentence,
+or the reason is the next sentence, so that nobody reads one without the
+other.
 
 ### owner.json
 
@@ -142,7 +191,8 @@ whenever the owner named one.
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
-`args` names each argument with its `kind` and its `audit` rule. A kind is
+`args` names each argument with its `kind`, its `audit` rule, and [the words
+that say what it means](#how-a-contract-says-what-a-value-means). A kind is
 `string`, `integer`, `boolean`, `array`, `object`, `point`, which is
 `{"x", "y"}`, or `selector`, an object with the fields of a
 [selector](../docs/design/screen.md#phone-ops). The audit rule says what the op's
@@ -156,6 +206,22 @@ record keeps of the argument:
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
 | `count` | the number of entries of the list |
 | `device` | nothing in `args`: the record's `device` holds it |
+
+`result` names each field of the op's result with the same words, without
+`audit`. An op that answers `{}` has an empty `result`. A field may also have
+the kind `null`, or `{"one_of": [...]}` when its value has one of several
+kinds, as in `chat-api.json`. `required` marks a field that every result has,
+and the description of any other field says when it is there. The fields of
+an object inside a result are named in the description of that field.
+
+`refusals` lists the cases of its own in which the op answers an error. Each
+case is an object with a `description` and, when the error carries a code
+that a caller can branch on, that code as `reason`. The owner sends the code
+as `reason` beside `error`. The refusals that hold for every op are not
+listed: a caller that is none of the peers, an adapter without the claim, an
+op without the lease that its turn needs, and an argument of another kind or
+outside its limits. A result whose `outcome` is `failed` is no refusal of
+this list. Its `reason` is a field of the result.
 
 The owner's test starts an owner with fake phones, a fake companion link and
 fake adapters, and sends each op an example request of its own. It checks

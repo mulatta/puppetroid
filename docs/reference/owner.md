@@ -122,12 +122,19 @@ The first request of an adapter, with its registered name and the protocol versi
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `adapter` | `string` | no |  | `plain` |  |
-| `protocol` | `integer` | no |  | `plain` |  |
+| `adapter` | `string` | yes |  | `plain` | The registered name of the adapter. |
+| `protocol` | `integer` | yes |  | `plain` | The version that the adapter speaks. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `device` | `string` | yes |  | The adapter's device. |
+| `protocol` | `integer` | yes |  | The version that the owner speaks. |
 
 ### `device.wait_ready`
 
-Returns when the phone is connected and the adapter's `requires` items have no finding for the current config.
+Answers once the phone is connected and the last reconcile run for the current config left no finding on an item of the adapter's `requires` and none on the whole device.
 
 - Peers: `adapter`
 - Claim: none
@@ -135,9 +142,11 @@ Returns when the phone is connected and the adapter's `requires` items have no f
 
 It takes no arguments.
 
+The result is `{}`.
+
 ### `health.report`
 
-Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY`.
+Stores the adapter's findings about state inside its app. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY`.
 
 - Peers: `adapter`
 - Claim: none
@@ -145,17 +154,21 @@ Stores the adapter's findings about state inside its app. The owner writes them 
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `findings` | `array` | no |  | `count` |  |
+| `findings` | `array` | yes |  | `count` | A list of `{"path", "detail"}`. |
+
+The result is `{}`.
 
 ### `notifications.subscribe`
 
-Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that this adapter has not acknowledged.
+Streams the notifications of the apps with `notifications` in the adapter's `requires`, starting with those that this adapter has not acknowledged. The result is followed by events on the same connection.
 
 - Peers: `notifications`
 - Claim: none
 - Turn: `none`
 
 It takes no arguments.
+
+The result is `{}`.
 
 ### `notifications.ack`
 
@@ -167,8 +180,10 @@ Says that the adapter stored every notification up to a number, so the companion
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `session` | `string` | no |  | `plain` |  |
-| `seq` | `integer` | no |  | `plain` |  |
+| `session` | `string` | yes |  | `plain` | The `session` of the events. |
+| `seq` | `integer` | yes |  | `plain` | The adapter stored every notification of `session` with a `seq` up to this one. |
+
+The result is `{}`.
 
 ### `notifications.reply`
 
@@ -180,10 +195,18 @@ Runs the reply action of one notification with a text. It needs no lease, becaus
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `session` | `string` | no |  | `plain` |  |
-| `key` | `string` | no |  | `private` |  |
-| `action` | `integer` | no |  | `plain` |  |
-| `text` | `string` | no |  | `text` |  |
+| `session` | `string` | yes |  | `plain` | The `session` of the event. |
+| `key` | `string` | yes |  | `private` | The `key` of the event. |
+| `action` | `integer` | yes |  | `plain` | The `index` of one of the event's `actions`. |
+| `text` | `string` | yes |  | `text` | The text of the reply. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed`, `failed` or `unknown`. See [The companion](../design/companion.md#the-companion). |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the codes in [The companion](../design/companion.md#the-companion). |
+| `detail` | `string` | no |  | With a `failed` outcome, the text that the companion gave, when it gave one. |
 
 ### `notifications.act`
 
@@ -195,9 +218,17 @@ Runs an action of one notification that takes no text, such as marking a chat as
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `session` | `string` | no |  | `plain` |  |
-| `key` | `string` | no |  | `private` |  |
-| `action` | `integer` | no |  | `plain` |  |
+| `session` | `string` | yes |  | `plain` | The `session` of the event. |
+| `key` | `string` | yes |  | `private` | The `key` of the event. |
+| `action` | `integer` | yes |  | `plain` | The `index` of an action whose `inputs` is empty. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed`, `failed` or `unknown`. See [The companion](../design/companion.md#the-companion). |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the codes in [The companion](../design/companion.md#the-companion). |
+| `detail` | `string` | no |  | With a `failed` outcome, the text that the companion gave, when it gave one. |
 
 ### `notifications.media`
 
@@ -209,10 +240,23 @@ Returns the bytes of a file that a message of one notification carries, a piece 
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `session` | `string` | no |  | `plain` |  |
-| `seq` | `integer` | no |  | `plain` |  |
-| `media` | `string` | no |  | `plain` |  |
-| `offset` | `integer` | no |  | `plain` |  |
+| `session` | `string` | yes |  | `plain` | The `session` of the event. |
+| `seq` | `integer` | yes |  | `plain` | The `seq` of the event. |
+| `media` | `string` | yes |  | `plain` | The `id` in the entry's `media`. |
+| `offset` | `integer` | yes | at least 0 | `plain` | The byte to start at, from 0 to the file's size. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `data` | `string` | yes |  | At most 180000 bytes from `offset`, in base64. |
+| `last` | `boolean` | yes |  | True when they end the file. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| none | The owner holds no such file for the adapter. |
 
 ### `sms.read`
 
@@ -224,8 +268,21 @@ Reads the phone's SMS store.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `after` | `object` | no |  | `plain` |  |
-| `limit` | `integer` | no |  | `plain` |  |
+| `after` | `object` | yes |  | `plain` | `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. |
+| `limit` | `integer` | no | from 1 to 1000, 1000 by default | `plain` | The most rows that the read returns. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `rows` | `array` | yes |  | The rows, oldest first. [SMS ops](../design/messages.md#sms-ops) lists the fields of a row. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `not_connected` | The link is down, or it closes before the answer. |
+| none | The companion gave no answer within 30 seconds, or it could not read, such as `SecurityException` without `READ_SMS`. |
 
 ### `sms.media`
 
@@ -237,18 +294,38 @@ Reads a part of an MMS a piece at a time.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `part` | `integer` | no |  | `plain` |  |
-| `offset` | `integer` | no |  | `plain` |  |
+| `part` | `integer` | yes |  | `plain` | The `part` of an entry in a row's `media`. |
+| `offset` | `integer` | yes | at least 0 | `plain` | The byte to start at, from 0 to the part's size. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `data` | `string` | yes |  | At most 180000 bytes from `offset`, in base64. |
+| `last` | `boolean` | yes |  | True when they end the part. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `not_connected` | The link is down, or it closed before the answer. |
+| `gone` | The store has no such part, or the part belongs to a row that `sms.read` leaves out, such as a draft. |
+| `too_large` | The part is larger than `media.maxFileBytes`. The companion reads none of it. |
+| `unreadable` | Android refused the part or the read broke. The error names the class of the exception, such as `SecurityException` without `READ_SMS`. |
+| `lost` | The bytes did not arrive whole. |
+| none | The companion did not answer within 30 seconds. |
 
 ### `sms.subscribe`
 
-Follows the new rows of the phone's SMS store.
+Follows the new rows of the phone's SMS store. The result is followed by a `row` event each time the companion sees a new row, and one for each table that has a row each time the link comes up.
 
 - Peers: `sms`
 - Claim: none
 - Turn: `none`
 
 It takes no arguments.
+
+The result is `{}`.
 
 ### `sms.send`
 
@@ -260,12 +337,20 @@ Sends an SMS.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `address` | `string` | no |  | `private` |  |
-| `text` | `string` | no |  | `text` |  |
+| `address` | `string` | yes | at least 1 character | `private` | The number of the recipient. |
+| `text` | `string` | yes | at least 1 character | `text` | The text of the SMS. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed`, `failed` or `unknown`. [SMS ops](../design/messages.md#sms-ops) says what each means. |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [SMS ops](../design/messages.md#sms-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome from the companion, the radio's result code or the class of the exception that Android raised. |
 
 ### `call.subscribe`
 
-Follows the phone's calls.
+Follows the phone's calls. The result is followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. The calls that are on when the adapter subscribes come first, each as its current state.
 
 - Peers: `calls`
 - Claim: none
@@ -273,9 +358,11 @@ Follows the phone's calls.
 
 It takes no arguments.
 
+The result is `{}`.
+
 ### `call.answer`
 
-Answers a call.
+Answers a call. The adapter then holds the call.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -283,11 +370,19 @@ Answers a call.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | no |  | `plain` |  |
+| `call` | `string` | yes |  | `plain` | The ID from a `ringing` event. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when Android took the request, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result, as a reply has. See [Call ops](../design/calls.md#call-ops). |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 
 ### `call.end`
 
-Ends or declines a call.
+Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -295,12 +390,20 @@ Ends or declines a call.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | no |  | `plain` |  |
-| `held` | `boolean` | no |  | `plain` |  |
+| `call` | `string` | yes |  | `plain` | The ID of the call. |
+| `held` | `boolean` | no | false by default | `plain` | With `held`, the op ends only a call that the adapter holds, and declines nothing. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when Android took the request, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result, as a reply has. See [Call ops](../design/calls.md#call-ops). |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 
 ### `call.audio`
 
-Carries the audio of a call.
+Carries the audio of a call. After `executed` the connection carries frames, see [The audio of a call](../design/calls.md#the-audio-of-a-call).
 
 - Peers: `calls`
 - Claim: `calls`
@@ -308,7 +411,14 @@ Carries the audio of a call.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | no |  | `plain` |  |
+| `call` | `string` | yes |  | `plain` | The ID of the call. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed` | `executed`, or `failed` with a reason. |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
 
 ### `lease.open`
 
@@ -320,21 +430,37 @@ Takes the device's write turn, with a timeout.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` |  |
-| `script` | `string` | no |  | `plain` |  |
-| `grant` | `string` | no |  | `plain` |  |
-| `timeout` | `integer` | no |  | `plain` |  |
-| `wait` | `integer` | no |  | `plain` |  |
+| `device` | `string` | no |  | `device` | From the CLI only. A declared device, optional when the owner declares one device. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
+| `script` | `string` | no |  | `plain` | From the CLI only. The text of the script that the lease is for, at most 16 KiB in UTF-8. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
+| `grant` | `string` | no |  | `plain` | From an adapter with grants only, and always. The name of the macro. |
+| `timeout` | `integer` | no | at least 1 | `plain` | The seconds until the lease ends, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. |
+| `wait` | `integer` | no | from 0 to 86400 | `plain` | The seconds to wait for the turn. Without it the request waits with no limit. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `timeout` | `integer` | yes |  | The seconds until the lease ends, counted from this response. |
+| `app` | `string` | no |  | When the request brought a `grant`, the grant's package. |
+| `record` | `integer` | no |  | When the request brought a `script`, the id of its audit record. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| none | The turn was not free within `wait`. |
 
 ### `lease.close`
 
-Gives back the device's write turn.
+Gives back the device's write turn. The owner then restores the phone, and the next `lease.open` waits for that.
 
 - Peers: `screen`, `cli`
 - Claim: none
 - Turn: `lease`
 
 It takes no arguments.
+
+The result is `{}`.
 
 ### `app.start`
 
@@ -346,11 +472,24 @@ With `package` alone, starts the app's launcher activity in a cleared task and b
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `package` | `string` | no |  | `plain` |  |
-| `url` | `string` | no |  | `private` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `package` | `string` | no |  | `plain` | The package of the app. The request brings `package`, `url`, or both. |
+| `url` | `string` | no |  | `private` | The link to open. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. `done` comes when Android reports the activity as started. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
 
 ### `screen.read`
 
@@ -362,8 +501,16 @@ Returns the `nodes` of the screen in document order, the `package` of the window
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `within` | `selector` | no |  | `selector` |  |
-| `all` | `boolean` | no |  | `plain` |  |
+| `within` | `selector` | no |  | `selector` | A selector. The op then returns the nodes under each node that it matches. |
+| `all` | `boolean` | no | false by default | `plain` | Without `all`, the op returns only the nodes that have a text, a description, or a resource ID. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `nodes` | `array` | yes |  | The nodes, in document order. |
+| `package` | `string` | yes |  | The package of the first node, which is the app of the window that the op read, or empty without a node. |
+| `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 
 ### `screen.wait`
 
@@ -375,9 +522,17 @@ Waits until the node that `selector` names is `present` or `absent`, or until th
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `selector` | `selector` | no |  | `selector` |  |
-| `until` | `string` | no |  | `plain` |  |
-| `timeout` | `integer` | no |  | `plain` |  |
+| `selector` | `selector` | no |  | `selector` | The node to wait for, when `until` is `present` or `absent`. A wait until `idle` takes no selector. |
+| `until` | `string` | yes | one of `present`, `absent`, `idle` | `plain` | What the op waits for. |
+| `timeout` | `integer` | yes | at least 0 | `plain` | Whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `met` | `boolean` | yes |  | Whether the wait was met within `timeout`. |
+| `nodes` | `array` | no |  | The matches, when `until` is `present`. |
+| `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 
 ### `screen.info`
 
@@ -389,6 +544,16 @@ Returns the `width` and `height` of the display in pixels, its `rotation` in qua
 
 It takes no arguments.
 
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `width` | `integer` | yes |  | The width of the display in pixels. |
+| `height` | `integer` | yes |  | The height of the display in pixels. |
+| `rotation` | `integer` | yes |  | The rotation in quarter turns from the natural orientation. |
+| `package` | `string` | yes |  | The package of the window in front. |
+| `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+
 ### `screen.toast`
 
 Returns the `text` of the last toast since the server started, or null, and `version`.
@@ -399,9 +564,16 @@ Returns the `text` of the last toast since the server started, or null, and `ver
 
 It takes no arguments.
 
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `text` | `string` or `null` | yes |  | The text of the last toast since the server started, or null. |
+| `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+
 ### `screen.scroll`
 
-Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end.
+Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -409,16 +581,30 @@ Searches the container for the target and scrolls it in `direction`. `found` say
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `container` | `selector` | no |  | `selector` |  |
-| `target` | `selector` | no |  | `selector` |  |
-| `direction` | `string` | no |  | `plain` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `container` | `selector` | yes |  | `selector` | A selector of the node that scrolls. |
+| `target` | `selector` | yes |  | `selector` | A selector of a node under it. |
+| `direction` | `string` | no | one of `vertical`, `horizontal`, "vertical" by default | `plain` | `horizontal` is for a container that scrolls sideways. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `found` | `boolean` | no |  | When the outcome is `done`, whether the target is in view at the end. |
 
 ### `input.tap`
 
-Taps the centre of the node that `selector` names, or the point `x` and `y`. A long press holds for 1 second.
+Taps the centre of the node that `selector` names, or the point `x` and `y`. With a selector, the owner waits until the screen is at rest. A long press holds for 1 second.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -426,13 +612,26 @@ Taps the centre of the node that `selector` names, or the point `x` and `y`. A l
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `selector` | `selector` | no |  | `selector` |  |
-| `x` | `integer` | no |  | `plain` |  |
-| `y` | `integer` | no |  | `plain` |  |
-| `long` | `boolean` | no |  | `plain` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `selector` | `selector` | no |  | `selector` | The node to tap. The request brings either `selector`, or `x` and `y`. |
+| `x` | `integer` | no |  | `plain` | The x of the point to tap. |
+| `y` | `integer` | no |  | `plain` | The y of the point to tap. |
+| `long` | `boolean` | no | false by default | `plain` | True for a long press. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
 
 ### `input.text`
 
@@ -444,11 +643,24 @@ Replaces the content of the field. It does not use the keyboard, so it takes any
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `selector` | `selector` | no |  | `selector` |  |
-| `text` | `string` | no |  | `text` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `selector` | `selector` | yes |  | `selector` | The field. |
+| `text` | `string` | yes |  | `text` | The new content of the field. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
 
 ### `input.key`
 
@@ -460,14 +672,27 @@ Presses the key `back`, `home`, or `enter`.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `key` | `string` | no |  | `plain` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `key` | `string` | yes | one of `back`, `home`, `enter` | `plain` | The key to press. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
 
 ### `input.swipe`
 
-Swipes from one point to another, or across the node that `selector` names in a `direction`.
+Swipes from one point to another, or across the node that `selector` names in a `direction`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -475,18 +700,31 @@ Swipes from one point to another, or across the node that `selector` names in a 
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `selector` | `selector` | no |  | `selector` |  |
-| `direction` | `string` | no |  | `plain` |  |
-| `from` | `point` | no |  | `plain` |  |
-| `to` | `point` | no |  | `plain` |  |
-| `ms` | `integer` | no |  | `plain` |  |
-| `seen` | `integer` | no |  | `plain` |  |
-| `then` | `string` | no |  | `plain` |  |
-| `rest` | `integer` | no |  | `plain` |  |
+| `selector` | `selector` | no |  | `selector` | The node to swipe across. The request brings either `selector` and `direction`, or `from`, `to` and `ms`. |
+| `direction` | `string` | no | one of `left`, `right`, `up`, `down` | `plain` | The way that the finger moves across the node. |
+| `from` | `point` | no |  | `plain` | The point `{"x", "y"}` where the swipe starts. |
+| `to` | `point` | no |  | `plain` | The point `{"x", "y"}` where the swipe ends. |
+| `ms` | `integer` | no | from 0 to 10000 | `plain` | The duration of a swipe from `from` to `to`, in milliseconds. |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `done`, `failed`, `unknown` | `done`, `failed` or `unknown`. |
+| `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+| `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
+| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
+| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
 
 ### `device.observe`
 
-Reads the phone's state.
+Reads the phone's state. The result has the shape of a declaration, as [the CLI](../design/cli.md#cli) prints it for `observe`.
 
 - Peers: `cli`
 - Claim: none
@@ -494,8 +732,19 @@ Reads the phone's state.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` |  |
-| `packages` | `array` | no |  | `plain` |  |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `packages` | `array` | no |  | `plain` | Optional names of packages whose runtime permissions to read. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `apps` | `object` | yes |  | Each app with its `state`. |
+| `permissions` | `object` | yes |  | The runtime permissions of each package that `packages` names. |
+| `inputMethod` | `string` or `null` | yes |  | The input method. |
+| `settings` | `object` | yes |  | Every setting except `global.zen_mode`, which is `dnd` here, and `global.zen_mode_config_etag`, which changes with it. |
+| `panel` | `string` | yes |  | The panel. |
+| `dnd` | `string` | yes |  | Do Not Disturb. |
 
 ### `device.plan`
 
@@ -507,11 +756,19 @@ Reads what a reconcile run would change.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` |  |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `device` | `string` | yes |  | The device. |
+| `actions` | `array` | yes |  | Each with `action`, `path`, `current`, and `desired`. |
+| `findings` | `array` | yes |  | Each with `path`, `reason`, `current`, `desired`, and `detail`. |
 
 ### `device.reconcile`
 
-Runs reconcile now.
+Runs reconcile now, and answers when that run ends.
 
 - Peers: `cli`
 - Claim: none
@@ -519,7 +776,15 @@ Runs reconcile now.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` |  |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `device` | `string` | yes |  | The device. |
+| `run` | `integer` | yes |  | The id of the run's `start` record in the audit. |
+| `findings` | `array` | yes |  | What the run left, in the shape of `device.plan`. |
 
 ### `device.shell`
 
@@ -531,9 +796,17 @@ Runs one command in the phone's shell.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` |  |
-| `argv` | `array` | no |  | `plain` |  |
-| `stdin` | `string` | no |  | `plain` |  |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `argv` | `array` | yes |  | `plain` | The command, a non-empty list of strings. |
+| `stdin` | `string` | no |  | `plain` | Optional text of at most 16 KiB in UTF-8, which the command reads on its standard input. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `status` | `integer` | yes |  | The exit status. |
+| `stdout` | `string` | yes |  | The standard output as text. |
+| `stderr` | `string` | yes |  | The standard error as text. |
 
 ### `access.list`
 
@@ -545,6 +818,12 @@ Returns the rights of each registered adapter.
 
 It takes no arguments.
 
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `adapters` | `object` | yes |  | One entry for each adapter that the owner runs with. See [The rights of the adapters](../design/owner.md#the-rights-of-the-adapters). |
+
 ### `audit.verify`
 
 Checks the chain of the audit files.
@@ -555,9 +834,20 @@ Checks the chain of the audit files.
 
 It takes no arguments.
 
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `intact` | `boolean` | yes |  | Whether the chain holds. |
+| `first` | `integer` or `null` | no |  | When the chain holds, the first id in the files. |
+| `last` | `integer` or `null` | no |  | When the chain holds, the last id in the files. |
+| `deleted_before` | `boolean` | no |  | When the chain holds, whether the first record follows a month that the retention deleted. |
+| `id` | `integer` or `null` | no |  | When the chain does not hold, the first id that was removed or changed. |
+| `why` | `string` | no |  | When the chain does not hold, why. |
+
 ### `audit.find`
 
-Finds the records that name a number or a text.
+Finds the records that name a number or a text. Before the result, the owner sends an event `{"event": "record", "line": …}` for each record, with its line as the file holds it.
 
 - Peers: `cli`
 - Claim: none
@@ -565,7 +855,14 @@ Finds the records that name a number or a text.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `value` | `string` | no |  | `private` |  |
+| `value` | `string` | yes |  | `private` | A number or a text. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `hash` | `string` | yes |  | The keyed hash of `value`. |
+| `found` | `integer` | yes |  | The number of records that name it. |
 
 ## Frames
 

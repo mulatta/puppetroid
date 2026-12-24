@@ -171,10 +171,14 @@ joins.
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
 
 [`contract/public/owner.json`](../../contract/public/owner.json) lists each op
-with the peers that may
-call it, whether it needs a lease or takes the write turn, and the kind and
-the audit rule of each argument. The owner reads the audit rules from it, and
-`tests/test_contract_owner.py` checks the owner's answers against the rest.
+with what it does, the peers that may call it, and whether it needs a lease or
+takes the write turn. It lists each argument with what it means, its kind, its
+limits, its default and its audit rule, each field of the result with what it
+means and its kind, and the cases of its own in which the op answers an error.
+The owner reads the audit rules from it, and `tests/test_contract_owner.py`
+checks the owner's answers against it.
+[The README of the contracts](../../contract/README.md#ownerjson) says what
+that test checks.
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
