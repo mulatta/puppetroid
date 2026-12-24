@@ -1,4 +1,4 @@
-# The call service
+# Run the call service
 
 `puppetroid-calls` lets a program on the network answer the phone. The program
 is a client: it sees a call that rings, answers it, hears and speaks over a
