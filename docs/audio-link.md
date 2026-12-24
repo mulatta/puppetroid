@@ -886,19 +886,21 @@ Neither can show the timing of a real chip, One UI's screens, or drops on the ai
 Two small models hold the rules, and the flake check `spec` runs both with TLC
 over all of their states.
 
-[`spec/audio_link.qnt`](../spec/audio_link.qnt) has two calls, which adapters
-answer and which persons answer and dial, the answer that waits for the link, the
-test, calls of apps, and an owner that notices each change late or not at all. A
-call may stay on hold for good, with chunks that go on and an audio mode that
-still is the app's. The helper and its stack die and hang, the link drops, the
-bond is lost, USB is lost, a run cannot read the phone, and the owner hangs and
-restarts. At most three of these happen in one run, which gives 45728 states. The
-phone may open the hands-free profile before the host does. The host refuses it, so
-this adds no state.
+[`spec/audio_link.qnt`](../spec/audio_link.qnt) has two calls, which adapters answer
+and which persons answer and dial, the link between calls, the answer that waits for
+a link that is down, the run that looks at the link, calls of apps, and an owner
+that notices each change late or not at all. A call may stay on hold for good, with
+chunks that go on and an audio mode that still is the app's. The helper and its
+stack die and hang, the link drops, the phone connects and stays silent, the bond is
+lost, USB is lost, a run cannot read the phone, and the owner hangs and restarts. At
+most three of these happen in one run, which gives 28386 states. The phone may open
+the hands-free profile before the host does. The host refuses it, so this adds no
+state.
 
 | Property | Meaning |
 | --- | --- |
-| `theLinkHasAReason` | The link comes up only for an adapter's call or a test. So a person's call has no audio on the host when neither is on |
+| `theLinkIsUpUnlessAPersonCalls` | The link comes up whenever the owner has the bond and the calls and no person has a call, with or without a call of an adapter. A phone that stays silent does not keep it down |
+| `theLinkComesUpOnlyWhenWanted` | The link never comes up against the owner's wish. So a person's call that began while the link was down has no audio on the host |
 | `noAnswerWithoutTheLink` | The phone gets an answer only while the link is up |
 | `aHeldCallOutlivesAPersonsCall` | The owner ends no held call while a person has one |
 | `noPairingStartsInACall` | No pairing starts while a call is known |
@@ -906,7 +908,6 @@ this adds no state.
 | `aPersonGetsTheCall` | When a person's call has its audio on the host, the audio goes back to the phone, also when the owner hangs |
 | `anAnsweredCallHasAudioOrEnds` | A call that an adapter answered has audio, waits for a person's call to end, or ends |
 | `theHostIsReadyAgain` | After each fault the link can come up again |
-| `aReadyHostTakesTheAnswer` | The link comes up for an answer when nothing is broken |
 | `aFaultIsFound` | A fault that lasts becomes a finding, also when nobody calls |
 
 [`spec/pairing.qnt`](../spec/pairing.qnt) has the window, the phone, which may
@@ -935,8 +936,8 @@ happens rest on these assumptions:
   systemd starts what died and kills what hangs, and BlueZ's timers run while
   BlueZ answers.
 - USB comes back.
-- Again and again there is a moment without a call. The owner pairs and tests only
-  then.
+- Again and again there is a moment without a call. The owner pairs only then, and a
+  run finds no fault of the link during a person's call.
 - A pairing that is tried again and again is finished once before its window
   closes. This one is the strongest. A screen that the owner does not know breaks
   it, and then the finding is all that the operator gets.
@@ -945,9 +946,11 @@ These are built into the models:
 
 - Faults stop at some point. A phone whose link drops again and again has no link.
 - 10 seconds are enough for the link to come up when nothing is broken. The models
-  have no times, so the time of an answer is up only while the host is broken. The
-  owner refuses an answer before that only without USB, without a bond that it read,
-  or when the call is no longer the adapter's to take.
+  have no times, so the time of an answer is up only while the host is broken or the
+  phone is silent. The owner refuses an answer before that only without USB, without
+  a bond that it read, or when the call is no longer the adapter's to take.
+- A silent phone stands for each way in which a link gets stuck on its way up. The
+  helper lets go of it at some point, which stands for the clock of 30 to 300 seconds.
 - The companion reports each call as soon as Android hands it over, a dialed one
   and one of an app among them. A call that it cannot see is not in the models.
 - A pairing starts and ends in one step of `audio_link.qnt`.

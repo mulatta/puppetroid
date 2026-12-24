@@ -1,15 +1,36 @@
-module up_by_default {
-  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("down_by_default")).* from "./audio_link"
+module up_for_a_call_only {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("up_between_calls")).* from "./audio_link"
 
   run bonded = init.then(ownerPairs)
 
-  run theLinkIsUpForNobodyTest =
+  run nothingTakesTheLinkUpBeforeACallTest =
+    bonded
+      .expect(isFree(s) and ready(s))
+      .then(ownerNotices)
+      .fail()
+
+  run anAnswerHasToWaitTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerAnswers)
+      .fail()
+}
+
+module up_in_a_persons_call {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_persons_call_takes_it_down")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run aPersonsCallStaysOnTheHostTest =
     bonded
       .then(ownerNotices)
       .then(helperConnects)
-      .expect(not(theLinkHasAReason))
-      .then(personDials("a"))
+      .then(rings("a"))
+      .then(personPicksUp("a"))
       .expect(aPersonIsOnTheHost(s))
+      .then(ownerNotices)
+      .fail()
 }
 
 module radio_stays_on {
@@ -17,10 +38,11 @@ module radio_stays_on {
 
   run bonded = init.then(ownerPairs)
 
-  run thePhoneConnectsByItselfTest =
+  run thePhoneConnectsInAPersonsCallTest =
     bonded
+      .then(personDials("a"))
       .then(phoneConnects)
-      .expect(not(theLinkHasAReason))
+      .expect(and { not(theLinkComesUpOnlyWhenWanted), aPersonIsOnTheHost(s) })
 }
 
 module both_sides_open {
@@ -28,13 +50,32 @@ module both_sides_open {
 
   run bonded = init.then(ownerPairs)
 
-  run anAnswerWaitsForAPhoneThatIsSilentTest =
+  run theLinkWaitsForAPhoneThatIsSilentTest =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(phoneOpensFirst)
       .expect(and { ready(s), wants(s), not(s.link) })
+      .then(helperConnects)
+      .fail()
+}
+
+module waits_for_good {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_silent_phone_is_let_go")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run aSilentPhoneHasNoLinkAgainTest =
+    bonded
+      .then(ownerNotices)
+      .then(phoneStaysSilent)
+      .expect(and { ready(s), wants(s), not(s.link) })
+      .then(helperStartsAfresh)
+      .fail()
+
+  run nobodyConnectsMeanwhileTest =
+    bonded
+      .then(ownerNotices)
+      .then(phoneStaysSilent)
       .then(helperConnects)
       .fail()
 }
@@ -58,10 +99,10 @@ module keeps_the_last_wish {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aCallThatTheOwnerCannotSeeStaysOnTheHostTest =
@@ -88,10 +129,10 @@ module no_word_of_a_dialed_call {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aDialedCallStaysOnTheHostTest =
@@ -109,10 +150,10 @@ module no_word_of_an_apps_call {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run anAppsCallStaysOnTheHostTest =
@@ -130,10 +171,10 @@ module the_wish_lasts {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aHungOwnerKeepsAPersonOnTheHostTest =
@@ -151,10 +192,10 @@ module ends_the_held_call {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aPersonsCallEndsTheHeldOneTest =
@@ -181,10 +222,10 @@ module waits_for_a_drop {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aHungHelperKeepsTheCallTest =
@@ -202,10 +243,10 @@ module a_hold_counts_as_audio {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aCallLeftOnHoldNeverEndsTest =
@@ -224,10 +265,10 @@ module the_mode_explains_a_hold {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
   run aCallLeftOnHoldByAnAppNeverEndsTest =
@@ -239,8 +280,8 @@ module the_mode_explains_a_hold {
       .fail()
 }
 
-module never_tested {
-  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("tests")).* from "./audio_link"
+module nobody_looks {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_run_looks_at_the_link")).* from "./audio_link"
 
   run bonded = init.then(ownerPairs)
 
@@ -248,7 +289,7 @@ module never_tested {
     bonded
       .then(bondIsLost)
       .expect(not(ready(s)))
-      .then(testStarts)
+      .then(aRunFindsAFault)
       .fail()
 }
 
@@ -287,39 +328,82 @@ module designed {
 
   run anAdaptersCall =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(ownerAnswers)
 
-  run theAnswerWaitsForTheLinkTest =
+  run theLinkIsUpWithoutACallTest =
     bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .expect(and { s.link, quiet(s) })
+      .then(ownerNotices)
+      .fail()
+
+  run theLinkStaysUpAfterACallTest =
+    anAdaptersCall
+      .then(callEnds("a"))
+      .expect(s.link)
+      .then(ownerNotices)
+      .fail()
+
+  run theAnswerWaitsForALinkThatIsDownTest =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(linkDrops)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerAnswers)
+      .fail()
+
+  run theAnswerGoesOnceTheLinkIsBackTest =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(linkDrops)
       .then(rings("a"))
       .then(adapterAsks("a"))
       .expect(s.calls.get("a") == "ringing")
-      .then(ownerNotices)
       .then(helperConnects)
       .then(ownerAnswers)
       .expect(heard(s))
 
-  run anAnswerOutlivesAPhoneThatOpensFirstTest =
+  run aPhoneThatOpensFirstDoesNotKeepTheLinkDownTest =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(phoneOpensFirst)
       .then(helperConnects)
-      .then(ownerAnswers)
-      .expect(heard(s))
+      .expect(s.link)
+
+  run aSilentPhoneIsLetGoAndTakenAgainTest =
+    bonded
+      .then(ownerNotices)
+      .then(phoneStaysSilent)
+      .then(aRunFindsAFault)
+      .then(helperStartsAfresh)
+      .then(helperConnects)
+      .then(aRunFindsTheLink)
+      .expect(and { s.link, not(s.finding) })
+
+  run anAnswerDoesNotWaitForASilentPhoneTest =
+    bonded
+      .then(ownerNotices)
+      .then(phoneStaysSilent)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(theTimeIsUp)
+      .expect(s.calls.get("a") == "ringing" and noAnswerIsRefusedInHaste)
 
   run theAnswerWaitsForAHelperThatStartsTest =
     bonded
+      .then(ownerNotices)
       .then(hostDies)
       .then(aRunFails)
       .then(rings("a"))
       .then(adapterAsks("a"))
-      .then(ownerNotices)
       .then(hostRepairsItself)
       .then(helperConnects)
       .then(ownerAnswers)
@@ -352,10 +436,10 @@ module designed {
 
   run aPersonIsFasterThanTheAnswerTest =
     bonded
-      .then(rings("a"))
-      .then(adapterAsks("a"))
       .then(ownerNotices)
       .then(helperConnects)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
       .then(personPicksUp("a"))
       .expect(aPersonIsOnTheHost(s))
       .then(ownerAnswers)
@@ -366,15 +450,14 @@ module designed {
 
   run theCallerGivesUpWhileTheLinkComesUpTest =
     bonded
+      .then(ownerNotices)
       .then(rings("a"))
       .then(adapterAsks("a"))
-      .then(ownerNotices)
       .then(callEnds("a"))
       .then(ownerRefuses)
-      .then(ownerNotices)
-      .expect(not(s.wanted))
+      .expect(s.asked == NOBODY)
       .then(helperConnects)
-      .fail()
+      .expect(s.link)
 
   run aSecondCallThatRingsLeavesTheLinkTest =
     anAdaptersCall
@@ -411,11 +494,23 @@ module designed {
       .then(helperLetsGo)
       .expect(and { s.calls.get("a") == "held", not(aPersonIsOnTheHost(s)) })
 
-  run noTestStartsDuringAnAppsCallTest =
+  run theLinkStaysDownDuringAnAppsCallTest =
     bonded
       .then(personTakesAnAppsCall("a"))
-      .then(testStarts)
+      .then(ownerNotices)
       .fail()
+
+  run theLinkIsBackAfterAPersonsCallTest =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(personDials("a"))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .then(callEnds("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .expect(s.link)
 
   run aHungOwnerLosesTheLinkTest =
     anAdaptersCall
@@ -433,12 +528,11 @@ module designed {
 
   run aWithdrawnAnswerLeavesTheCallRingingTest =
     bonded
+      .then(ownerNotices)
       .then(rings("a"))
       .then(adapterAsks("a"))
-      .then(ownerNotices)
       .then(adapterWithdraws)
-      .then(ownerNotices)
-      .expect(and { s.calls.get("a") == "ringing", not(s.wanted) })
+      .expect(and { s.calls.get("a") == "ringing", s.wanted })
 
   run aDeclinedCallEndsBeforeItsAnswerTest =
     bonded
@@ -487,9 +581,8 @@ module designed {
       .then(ownerEnds("a"))
       .fail()
 
-  run aDialEndsTheTestTest =
+  run aDialTakesTheLinkDownTest =
     bonded
-      .then(testStarts)
       .then(ownerNotices)
       .then(helperConnects)
       .then(personDials("a"))
@@ -498,16 +591,14 @@ module designed {
       .then(helperLetsGo)
       .expect(not(aPersonIsOnTheHost(s)))
 
-  run aTestFindsTheFaultTest =
+  run aRunFindsTheFaultTest =
     bonded
       .then(bondIsLost)
-      .then(testStarts)
-      .then(testFails)
+      .then(aRunFindsAFault)
       .expect(s.finding)
       .then(ownerPairs)
-      .then(testStarts)
       .then(ownerNotices)
       .then(helperConnects)
-      .then(testPasses)
+      .then(aRunFindsTheLink)
       .expect(not(s.finding))
 }
