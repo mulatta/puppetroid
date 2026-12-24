@@ -36,6 +36,23 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         await self.met(bluez)
         self.assertEqual(bluez.did, [("Powered", False), ("Pairable", False)])
 
+    async def test_a_radio_that_is_still_going_off_is_turned_on_after_that(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.did.clear()
+        bluez.busy = 3
+        started = asyncio.get_running_loop().time()
+        await bus.power(True)
+        self.assertEqual(bluez.did, [("Powered", True)])
+        self.assertLess(asyncio.get_running_loop().time() - started, 2)
+
+    async def test_a_radio_that_stays_busy_is_given_up(self):
+        bluez = FakeBluez()
+        bus = await self.met(bluez)
+        bluez.busy = 1000
+        with self.assertRaisesRegex(Broken, "power"):
+            await bus.power(True)
+
     async def test_a_bond_of_another_controller_is_nobodys(self):
         for adapter, found in ((FIRST, True), (SECOND, False)):
             with self.subTest(adapter=adapter):

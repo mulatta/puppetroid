@@ -31,7 +31,7 @@ CONNECT = 30
 START = 10
 PING = 3
 APPEAR = 0.2
-BUSY = "br-connection-busy"
+BUSY = {"br-connection-busy", f"{BLUEZ}.Error.Busy"}
 
 type Properties = dict[str, Any]
 
@@ -185,8 +185,20 @@ class Bus:
         if not on:
             self.powered = False
         if self.objects[self.adapter, ADAPTER]["Powered"] is not on:
-            await self._set("Powered", "b", on, timeout=START)
+            await self._switch(on)
         self.powered = on
+
+    async def _switch(self, on: bool) -> None:
+        # BlueZ can refuse a change of the power for a moment after it started.
+        try:
+            async with asyncio.timeout(START):
+                while True:
+                    try:
+                        return await self._set("Powered", "b", on, timeout=START)
+                    except Busy:
+                        await asyncio.sleep(APPEAR)
+        except TimeoutError:
+            raise Broken("BlueZ does not let the power change") from None
 
     async def present(self) -> None:
         try:
@@ -299,7 +311,7 @@ class Bus:
         if reply.message_type is MessageType.ERROR:
             text = str(reply.body[0]) if reply.body else ""
             why = reason(DBusError(reply.error_name or "unknown", text))
-            kind = Busy if why == BUSY else Refused
+            kind = Busy if why in BUSY else Refused
             raise kind(f"{named} refused {member}: {why}")
         return reply
 
