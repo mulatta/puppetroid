@@ -1003,7 +1003,8 @@ class Owner:
         findings = outcome.findings
         link = self.audio_links.get(name)
         if link is not None and connection == self.turns[name].connection:
-            link.bonds = outcome.bonds
+            if outcome.observed:
+                link.bonds = outcome.bonds
             if outcome.observed and self.devices.get(name) is desired:
                 failure = await self._pair(link, desired, hold)
                 seen = link.bonds

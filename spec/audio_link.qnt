@@ -18,6 +18,7 @@ module audio_link {
     wanted: bool,
     host: str,
     bond: bool,
+    read: str,
     link: bool,
     finding: bool,
     breaks: int,
@@ -25,6 +26,7 @@ module audio_link {
     unheard: bool,
     cut: bool,
     disturbed: bool,
+    hasty: bool,
   }
 
   var s: World
@@ -66,6 +68,13 @@ module audio_link {
 
   pure def ready(w: World): bool = w.usb and w.host == "works" and w.bond
 
+  pure def mayBeReady(w: World): bool = and {
+    w.usb,
+    w.bond,
+    w.read == "yes",
+    w.host == "works" or rule("an_answer_waits_for_the_host"),
+  }
+
   pure def aPersonIsOnTheHost(w: World): bool =
     w.link and w.someCall(PERSONS)
 
@@ -106,6 +115,7 @@ module audio_link {
     wanted: false,
     host: "works",
     bond: false,
+    read: "never",
     link: false,
     finding: false,
     breaks: 0,
@@ -113,6 +123,7 @@ module audio_link {
     unheard: false,
     cut: false,
     disturbed: false,
+    hasty: false,
   }
 
   action breaks(broken: World): bool = all {
@@ -175,8 +186,30 @@ module audio_link {
 
   action ownerRefuses: bool = all {
     s.asked != NOBODY,
-    not(s.ready()) or not(s.wants()),
+    not(s.mayBeReady()) or not(s.wants()),
+    s' = {
+      ...s,
+      asked: NOBODY,
+      hasty: s.hasty or s.bond and s.read != "never" and s.waits() and s.wants(),
+    },
+  }
+
+  action theTimeIsUp: bool = all {
+    s.asked != NOBODY,
+    s.host != "works",
     s' = { ...s, asked: NOBODY },
+  }
+
+  action ownerReadsTheBond: bool = all {
+    s.usb,
+    s.read != "yes",
+    s' = { ...s, read: "yes" },
+  }
+
+  action aRunFails: bool = all {
+    s.usb,
+    s.read == "yes",
+    breaks(if (rule("a_failed_run_keeps_the_bond")) s else { ...s, read: "forgotten" }),
   }
 
   action adapterWithdraws: bool = all {
@@ -287,7 +320,7 @@ module audio_link {
     s.host == "works",
     not(s.bond),
     s.quiet() or not(rule("a_pairing_waits_for_a_call")),
-    s' = { ...s, bond: true, disturbed: s.disturbed or not(s.quiet()) },
+    s' = { ...s, bond: true, read: "yes", disturbed: s.disturbed or not(s.quiet()) },
   }
 
   action hostRepairsItself: bool = all {
@@ -322,7 +355,7 @@ module audio_link {
 
   action usbBreaks: bool = all {
     s.usb,
-    breaks({ ...s, usb: false, asked: NOBODY, test: false }),
+    breaks({ ...s, usb: false, read: "never", asked: NOBODY, test: false }),
   }
 
   action ownerRestarts: bool = breaks({
@@ -332,6 +365,7 @@ module audio_link {
     asked: NOBODY,
     test: false,
     usb: false,
+    read: "never",
     wanted: false,
     link: false,
     finding: false,
@@ -350,6 +384,9 @@ module audio_link {
       adapterAsks(c),
       ownerAnswers,
       ownerRefuses,
+      theTimeIsUp,
+      ownerReadsTheBond,
+      aRunFails,
       adapterWithdraws,
       adapterDeclines,
       ownerNotices,
@@ -379,6 +416,7 @@ module audio_link {
   val noAnswerWithoutTheLink: bool = not(s.unheard)
   val aHeldCallOutlivesAPersonsCall: bool = not(s.cut)
   val noPairingStartsInACall: bool = not(s.disturbed)
+  val noAnswerIsRefusedInHaste: bool = not(s.hasty)
 
   temporal aPersonGetsTheCall = and {
     weakFair(wishExpires, s),
@@ -422,6 +460,7 @@ module audio_link {
 
   val reachedConversation: bool = s.heard()
   val reachedAnswerThatWaits: bool = s.waits() and not(s.link) and s.wanted
+  val reachedAnswerThatWaitsForTheHost: bool = s.waits() and s.bond and s.host != "works"
   val reachedPersonWhileTesting: bool = s.test and s.aPersonIsOnTheHost()
   val reachedAppBesideAHeldCall: bool = s.link and s.someCall(Set("app")) and s.someCall(Set("held"))
   val reachedPersonBesideAHeldCall: bool = s.aPersonIsOnTheHost() and s.someCall(Set("held"))

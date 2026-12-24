@@ -22,7 +22,7 @@ from puppetroid.helper import Helper
 from puppetroid.model import COMPANION, Finding, Reason
 from puppetroid.owner import run_device
 from puppetroid.peer import AdapterUser, Peers
-from puppetroid.reconcile import Outcome
+from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.tell import (
     Asked,
     Confirm,
@@ -519,6 +519,35 @@ class Socket(Linked):
         again.tell(ENDS)
         self.assertEqual(await again.told(), Want.UP)
         again.tell(Moved(LinkState.IDLE))
+        await self.settle(phone, "answer")
+        self.assertEqual(await answering, calls.Executed())
+
+    async def test_an_answer_that_comes_while_the_helper_is_away_waits_for_the_next(
+        self,
+    ):
+        agent, phone, connected = await self.ringing()
+        connected.writer.close()
+        await self.logged("audio helper left")
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        again = await self.helper()
+        self.assertEqual(await again.told(), Want.DOWN)
+        again.tell(ENDS)
+        self.assertEqual(await again.told(), Want.UP)
+        again.tell(Moved(LinkState.IDLE))
+        await self.settle(phone, "answer")
+        self.assertEqual(await answering, calls.Executed())
+
+    async def test_a_run_that_could_not_read_the_phone_keeps_the_bond(self):
+        agent, phone, connected = await self.ringing()
+
+        def unread(*args: object) -> Outcome:
+            raise CommandFailed("invented")
+
+        self.owner.run = unread
+        await self.owner.reconcile_now("phone")
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        self.assertEqual(await connected.told(), Want.UP)
+        connected.tell(Moved(LinkState.IDLE))
         await self.settle(phone, "answer")
         self.assertEqual(await answering, calls.Executed())
 

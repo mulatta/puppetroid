@@ -90,8 +90,10 @@ start of the radio begins without a stuck attempt of the last one.
 `call.answer` waits for the link:
 
 1. The owner refuses at once with `unknown_call`, `not_ringing`, `busy`,
-   or `not_connected`. It answers `no_audio_link` when no helper is connected or
-   the two sides do not report a matching bond.
+   or `not_connected`. It answers `no_audio_link` when the two sides do
+   not report a matching bond, or when it has not read the phone's bond since USB
+   came. A run that could not read the phone changes nothing in what the owner knows
+   of the bond. While no helper is connected, the answer waits for one.
 2. It reserves the call for this adapter. A second `call.answer`, for this call or
    another one, gets `busy` until the first one has its outcome.
 3. It wants the link up. The call rings on.
@@ -743,8 +745,8 @@ answer and which persons answer and dial, the answer that waits for the link, th
 test, calls of apps, and an owner that notices each change late or not at all. A
 call may stay on hold for good, with chunks that go on and an audio mode that
 still is the app's. The helper and its stack die and hang, the link drops, the
-bond is lost, USB is lost, and the owner hangs and restarts. At most three of
-these happen in one run, which gives 27168 states.
+bond is lost, USB is lost, a run cannot read the phone, and the owner hangs and
+restarts. At most three of these happen in one run, which gives 45728 states.
 
 | Property | Meaning |
 | --- | --- |
@@ -752,6 +754,7 @@ these happen in one run, which gives 27168 states.
 | `noAnswerWithoutTheLink` | The phone gets an answer only while the link is up |
 | `aHeldCallOutlivesAPersonsCall` | The owner ends no held call while a person has one |
 | `noPairingStartsInACall` | No pairing starts while a call is known |
+| `noAnswerIsRefusedInHaste` | An answer that waits while the helper starts, or after a run that could not read the phone, is not refused before its time is up |
 | `aPersonGetsTheCall` | When a person's call has its audio on the host, the audio goes back to the phone, also when the owner hangs |
 | `anAnsweredCallHasAudioOrEnds` | A call that an adapter answered has audio, waits for a person's call to end, or ends |
 | `theHostIsReadyAgain` | After each fault the link can come up again |
@@ -792,8 +795,9 @@ These are built into the models:
 
 - Faults stop at some point. A phone whose link drops again and again has no link.
 - 10 seconds are enough for the link to come up when nothing is broken. The models
-  have no times, so the owner refuses an answer only when something is broken or
-  the call is no longer the adapter's to take.
+  have no times, so the time of an answer is up only while the host is broken. The
+  owner refuses an answer before that only without USB, without a bond that it read,
+  or when the call is no longer the adapter's to take.
 - The companion reports each call as soon as Android hands it over, a dialed one
   and one of an app among them. A call that it cannot see is not in the models.
 - A pairing starts and ends in one step of `audio_link.qnt`.

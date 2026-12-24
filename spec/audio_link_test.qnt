@@ -236,6 +236,34 @@ module never_tested {
       .fail()
 }
 
+module refuses_without_the_host {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("an_answer_waits_for_the_host")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAnswerIsRefusedWhileTheHelperStartsTest =
+    bonded
+      .then(hostDies)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerRefuses)
+      .expect(not(noAnswerIsRefusedInHaste))
+}
+
+module forgets_the_bond {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_failed_run_keeps_the_bond")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAnswerIsRefusedAfterAFailedRunTest =
+    bonded
+      .then(aRunFails)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerRefuses)
+      .expect(not(noAnswerIsRefusedInHaste))
+}
+
 module designed {
   import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set()).* from "./audio_link"
 
@@ -258,6 +286,34 @@ module designed {
       .then(helperConnects)
       .then(ownerAnswers)
       .expect(heard(s))
+
+  run theAnswerWaitsForAHelperThatStartsTest =
+    bonded
+      .then(hostDies)
+      .then(aRunFails)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(hostRepairsItself)
+      .then(helperConnects)
+      .then(ownerAnswers)
+      .expect(heard(s))
+
+  run noAnswerIsRefusedWhileTheHelperStartsTest =
+    bonded
+      .then(hostDies)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerRefuses)
+      .fail()
+
+  run anAnswerWhoseHelperStaysAwayFailsTest =
+    bonded
+      .then(hostDies)
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(theTimeIsUp)
+      .expect(s.calls.get("a") == "ringing" and noAnswerIsRefusedInHaste)
 
   run theAnswerIsRefusedWithoutTheBondTest =
     init

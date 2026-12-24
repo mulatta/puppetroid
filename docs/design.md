@@ -2267,7 +2267,7 @@ the call does not ring any more or has an answer of the owner. The adapter gets
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
 | `not_holder` | The owner | `call.end` named a call that a person answered, or with `held` one that rings and that nobody answered. No call ends |
 | `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer is on its way. A call that a person dials, one on hold, and one of an app count. The owner sends nothing |
-| `no_audio_link` | The owner | The helper is absent, the two ends do not report a matching bond, or the link took too long |
+| `no_audio_link` | The owner | The helper stayed absent, the two ends do not report a matching bond, or the link took too long |
 | `rejected` | The owner | A `call.end` withdrew the answer before the owner sent it. The `detail` is `withdrawn` |
 | `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
 

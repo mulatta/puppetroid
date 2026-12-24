@@ -1014,7 +1014,7 @@ class Companion:
         call = self.calls[id]
         audio = self.audio_link
         if audio is not None:
-            if not audio.bonded():
+            if not audio.may_come_up():
                 return NO_AUDIO_LINK
             self.pending = pending = Reservation(id)
             self.refresh_link()
