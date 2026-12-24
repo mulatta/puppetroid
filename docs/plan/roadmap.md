@@ -1,15 +1,15 @@
 # Roadmap
 
-This page says what is left and in which order. [The design](design.md),
-[the chat core](chat.md) and [the trust boundary](boundary.md) say what exists.
+This page says what is left and in which order. [The design](../design/overview.md),
+[the chat core](../design/chat.md) and [the trust boundary](../design/boundary.md) say what exists.
 A plan holds one task for each change, with what it builds and how it is
 checked.
 
 | Track | At the end | Tasks |
 | --- | --- | --- |
-| Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp-plan.md), M4 |
-| Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](control-plan.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](call-plan.md), the live checks of K2, U7 of K4b and K6, and [call-api-plan.md](call-api-plan.md), the calls of K5 on the phone and K7 to K9 |
+| Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [chat-mcp-plan.md](chat-mcp.md), M4 |
+| Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [control-plan.md](screen.md#tasks) |
+| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [call-plan.md](calls.md), the live checks of K2, U7 of K4b and K6, and [call-api-plan.md](call-api.md), the calls of K5 on the phone and K7 to K9 |
 
 ## Order
 
@@ -36,7 +36,7 @@ need no phone can start now.
 | K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
 | KakaoTalk's screen | Decides whether to start |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
-| The measures of [control-plan.md](control-plan.md#tasks) and of the SMS store | Allows the use of the real phone |
+| The measures of [control-plan.md](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
 
 ## KakaoTalk's screen
 
@@ -49,7 +49,7 @@ measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
    the messages that came while the chat was in front. Several photos of one
    message belong here.
 2. **Send a file.** A share that names no chat keeps the chat closed.
-   [Files and shares](design.md#files-and-shares) designs a share that names the
+   [Files and shares](not-built.md#files-and-shares) designs a share that names the
    chat, which opens it. Settle which of the two is built, and change the design
    before any code.
 
@@ -64,9 +64,9 @@ measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
 | Back up the message stores | No store has a backup, and root on the host reads them in clear |
 | Find why the first call or text of a run gets lost | It happened to the emulator in three runs of `calls` and in one of `sms`. Nothing in Android's log showed the call. The first call or text of 84 fresh emulators arrived, 48 of them after 90 seconds at rest. Both checks print Android's log when it happens again |
 | Narrow root on the phone's host | A change of the host's configuration. Only the operator's hardware-backed key logs in as root, and no key of a host that runs agents does. The operator chose no touch for that key when it deploys, and accepted the risk. The operator's account leaves `wheel` and joins `puppetroid.operators` and `systemd-journal`, which cover the everyday tasks. A mistake locks the operator out, so a login at the console comes first |
-| Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](boundary.md#the-phone-acts-without-the-host) |
+| Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](../design/boundary.md#the-phone-acts-without-the-host) |
 | Whether a host turns on the MCP adapter for the screen | Open |
-| Handoff, remote view, `device.info` | Designed and [not built](design.md#not-built-yet). How an operator attaches to a session is to be [discussed again](control-plan.md#open) |
+| Handoff, remote view, `device.info` | Designed and [not built](not-built.md#not-built-yet). How an operator attaches to a session is to be [discussed again](screen.md#open) |
 | A limit on dangerous actions for the CLI and for MCP | Deferred by the operator |
 
 ## Not planned

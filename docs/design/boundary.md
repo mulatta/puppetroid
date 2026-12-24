@@ -51,7 +51,7 @@ owner and rewrite the audit file. The audit detects and traces what goes
 through the owner, and it does not prevent anything. A copy of the journal
 on another host, and the host's own records of root logins and sudo, are
 what show a use of root afterwards. See
-[What the host's operator adds](design.md#what-the-hosts-operator-adds).
+[What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds).
 
 ## What the host does not control
 
@@ -67,7 +67,7 @@ treats it. An item is added here when it is found.
   and messages it wants.
 - **RCS.** A phone's messaging app can send and receive RCS (Chat+ on
   Korean carriers) in place of SMS. RCS messages travel over the app's own
-  connection and never reach the SMS store, so the [SMS ops](design.md#sms-ops)
+  connection and never reach the SMS store, so the [SMS ops](messages.md#sms-ops)
   do not see them. A phone that uses the SMS ops keeps RCS off in its
   messaging app. That setting lives inside the app, so the host cannot
   declare it.
@@ -171,7 +171,7 @@ treats it. An item is added here when it is found.
   `notifications` check the owner saw the end 0.08 seconds later. A phone
   that stops answering without closing, which the check makes by pausing
   the emulator, is seen once 6 seconds pass without a line, by the heartbeat
-  of [the companion link](design.md#the-companion). In the check that took
+  of [the companion link](companion.md#the-companion). In the check that took
   5.5 seconds from the pause, because the last line had come before it. Before the shutdown and the
   heartbeat, a link that the companion dropped looked up to the owner until
   the owner next wrote to it. On the emulator that took more than 90
@@ -264,7 +264,7 @@ These stay open:
 - **An operator's screen session.** While an operator views the screen the
   panel is on, and what the operator does is not declared.
 - **Who calls.** The operator allows the numbers whose calls reach a client of
-  [the call service](calls.md#numbers). The network tells the phone the number,
+  [the call service](../guide/call-service.md#numbers). The network tells the phone the number,
   and a caller can forge it, so an allowed number does not prove who speaks.
 - **What a caller says.** The voice reaches the client that answered, on whatever
   machine it runs. The client has to treat it as data, as it treats a message.

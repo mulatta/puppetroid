@@ -1,0 +1,329 @@
+# The audit
+
+The owner records who did what to which phone, when, and with which result.
+A record holds no message text and no phone number, because the hosts' log
+stack is readable by every member of the monitoring group. What was sent
+where stays in the store of the adapter that sent it, and `ref` points there.
+
+Each record is one JSON object on one line:
+
+```json
+{"id":1042,"time":1797750116.653,"prev":"sha256:…","kind":"op","peer":"adapter:sms","device":"phone","op":"sms.send","args":{"address":"h:a3f9…","text":"h:77c1…","text_len":42},"ref":"outbox:57","result":"executed","ms":812,"claim":"sms"}
+```
+
+| Field | Content |
+| --- | --- |
+| `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
+| `time` | Seconds since the epoch, to the millisecond |
+| `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
+| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
+
+A field that has no value is left out, except `call` in an `audio_link` record
+with `event` `audio`, which is null without a call. The other fields depend on
+`kind`:
+
+| Kind | When | Fields |
+| --- | --- | --- |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim` |
+| `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
+| `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
+| `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
+| `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
+| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |
+| `popup` | The owner tapped a [known popup](screen.md#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
+| `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
+| `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
+| `audio_link`, `pairing` | The audio link changes, and a pairing starts or ends | See [the audio link](audio-link.md#what-the-audit-holds) |
+
+The fields of an `op` record:
+
+- `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root, the
+  owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
+  operator entry left the config while its connection was open.
+- `device` is the device of the peer's adapter. For a CLI peer it is the
+  request's `device` argument, or the only device of the owner when an op that
+  needs one names none. Any other request without the argument has none. An op
+  inside [a lease of the CLI](owner.md#a-lease-of-the-cli) names the lease's device.
+- `op` is the requested op. A request for an op that the owner does not know
+  has no `op`, and its result is `error: unknown op`, because the name is
+  whatever the caller sent.
+- `args` holds the arguments that the op's entry in
+  [`contract/public/owner.json`](../../contract/public/owner.json) names, and drops
+  the others. The
+  audit rule of each argument there says how to record it:
+
+  | Rule | Recorded as | Arguments |
+  | --- | --- | --- |
+  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
+  | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
+  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
+  | Count | The number of entries | The `findings` of `health.report` |
+  | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
+
+  A test fails when an op of the socket has no entry.
+- `result` is the outcome, such as `done` or `executed`, with the reason
+  after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
+  `not met`, a `screen.scroll` that is `done` gives `found` or `not found`,
+  `device.shell` gives `exit` and the status, `audit.verify` gives `intact` or
+  `broken: id` and the ID, `audit.find` gives `found` or `not found`, and an op
+  without an outcome gives `ok`. A refusal is `error:` and the error that the
+  caller got. A request whose connection closed before its answer is
+  `cancelled`.
+- `count` is the number of nodes of `screen.read` and `screen.wait`, the
+  number of rows of `sms.read`, and the number of findings of `device.plan`
+  and `device.reconcile`. What a read returned is never recorded, and
+  neither is the output of `device.shell`. A toast can name a person or a
+  booking, so the record of `screen.toast` is `ok` with or without one.
+- `ms` is the time from the request to its answer.
+- `adb` lists the ids of the `adb` records of the commands that the op ran,
+  such as the start of the uiautomator server or the commands of
+  `app.start`. The op record comes after them, because it is written when
+  the op ends.
+- `run` is the id of the `start` record of the run that `device.reconcile`
+  asked for. That run's commands are listed by their `parent`, not in `adb`.
+- `claim` is the key of the claim that an op which acts needed, such as
+  `sms` or `notifications/com.kakao.talk`, whether the op ran or was
+  refused. The package is recorded in clear, as `app.start` records its
+  package, because it names an app and not a person. An op for which the
+  owner named no package, such as one with a stale session, has no `claim`.
+
+The fields of a `call` record:
+
+```json
+{"id":2051,"time":1800000000.000,"prev":"sha256:…","kind":"call","device":"phone","event":"ended","call":"c7","number":"h:a3f9…","peer":"adapter:calls","why":"adapter","ms":184200,"audio_in":2947200,"audio_out":2947200}
+```
+
+- `call` is the ID that the [call ops](calls.md#call-ops) use.
+- `number` is the other party's number as its keyed hash, the hash that
+  `audit.find` computes. A call without a number has none. The number in
+  clear reaches neither the files nor the journal, and the owner logs no
+  line that holds it.
+- `peer` is the adapter whose `call.answer` holds the call. A call that
+  nobody answered through the owner has none, and neither does an
+  `answered` record of a call that a person answered on the phone. When a
+  person picks up while an adapter's answer is on its way, `answered` names the
+  adapter, its `call.answer` is recorded as refused, and `ended` names nobody.
+  A call that the last owner answered names nobody either.
+- `why` says who ended the call, as the `ended` event of
+  [the call ops](calls.md#call-ops) says it.
+- `ms` is the time from the moment the call became active to its end, as the
+  companion measured it. A call that never became active has none.
+- `audio_in` counts the bytes of audio that came from the phone while an
+  adapter held the active call, and `audio_out` the bytes that went to it. The
+  owner sends silence where the adapter gave nothing, and counts it, so the
+  two are equal. Bytes that came while no adapter had the audio open count
+  too. A call on a device without an audio link has neither, and so has a
+  call that no adapter held while it was active. No record and no log line
+  holds audio.
+- `call.answer`, `call.end` and `call.audio` are ops, so each also leaves an
+  `op` record, whose `args` hold the `call` in plain.
+
+The fields of an `adb` record:
+
+- `argv` is the command after `adb -s <serial>`, so the serial is never
+  recorded. A shell command is recorded as its words before the owner joins
+  them into one line for the phone's shell, and a command that the owner
+  writes to the shell's standard input, which keeps a Wi-Fi passphrase out of
+  the host's process list, is recorded the same way. The input of
+  `device.shell` is not a command line but the operator's script, which the
+  op's `maintenance` record holds, so the `adb` record of `run_shell` leaves
+  it out. The commands that start the uiautomator server and the panel's
+  scrcpy server, and the one that waits for the boot, are recorded as one
+  line. None of them holds a private word.
+- `status` is the exit status. A command that ran past its timeout gives
+  `timed out`, one that adb could not start gives `error:` and the error, and
+  one that keeps running, such as the uiautomator server or the panel's
+  scrcpy server, gives `started` when it starts.
+- `ms` is the time the command took, or the time it took to start.
+- `parent` is the id of the earlier record that the command ran under: the
+  `start` of its reconcile run, the `opened` record of the lease whose op ran
+  it, the `ended` record of the lease whose end stopped the uiautomator
+  server and pressed home, or the `server` record of the stop of a warm
+  server. A command that opens the companion link, checks
+  the panel between runs, or runs for a request outside a lease, such as
+  `device.shell` or `device.plan`, has no parent. The
+  `maintenance` record of a `device.shell` lists its commands in `adb`, and
+  they are never counted as repeats.
+
+  Which words of a shell command are private is in `COMMANDS` of
+  `src/puppetroid/audit.py`, by the words the command starts with. A private
+  word is recorded as its keyed hash:
+
+  | Command | Private words |
+  | --- | --- |
+  | `cmd wifi add-suggestion` | The network's name and passphrase |
+  | `cmd wifi remove-suggestion` | The network's name |
+  | `am broadcast`, `am start-foreground-service` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
+  | `am start`, `cmd package resolve-activity` | The word after `-d`: the `url` of `app.start` |
+
+  `ADB` names each method of `Adb` that runs a command, `run_shell` of
+  `device.shell` among them, and says whether its words are plain, looked up
+  in `COMMANDS`, or private by position. `reverse` and `unreverse` record the
+  link's address as its keyed hash, the same hash as in the start, so a
+  reverse can be tied to its link. A test fails when a method has no row.
+  The owner never types text with `input text`, so no command carries a
+  message.
+- `count`, `first` and `last` are on a record of repeats. A command is a
+  repeat when the last command of the device with the same `argv` ran under
+  the same parent and gave the same `status`, and since then the device ran no
+  command under another parent outside an op. A repeat has no record of its
+  own. The owner counts the repeats and writes one record for them, with their
+  number in `count`, the time of the first and the last in `first` and `last`,
+  and the longest time one of them took in `ms`. Its `time` is when the owner
+  wrote it. So a record with no `count` stands for one command, and a record
+  of repeats for `count` of them. The owner writes the record of repeats when
+  the command gives another status, when a command of the device outside an op
+  runs under another parent, before the next `run` or `lease` record of the
+  device, an hour after the first repeat at the latest, and when it stops. The
+  first command is written at once, so a poll whose result changes shows the
+  change in the record after it, and every record of repeats follows a record
+  of the same command. The panel check every 10 seconds runs `get-state` and
+  `dumpsys` again and again this way, and so does the wait for the uiautomator
+  server to stop, which asks `ps` every 0.2 seconds. The commands of an op are
+  never counted, so each id in an op's `adb` names one command.
+
+A keyed hash is the first 32 hex digits of the HMAC-SHA256 of the value with
+the host's key. The same number gives the same hash on one host, so an
+operator who holds the key finds every record that names it. Someone without
+the key cannot hash a list of numbers to find one. With no
+`audit.hashKeyFile`, the owner picks a random key at each start and logs
+that a hash matches only records since that start.
+
+The owner writes each record before it answers the request, so an answer that
+a caller saw always has its record. The adb commands run in threads, so the
+owner numbers and chains one record at a time. It writes the record to two
+places:
+
+- `/var/lib/puppetroid/audit/metadata-YYYY-MM.jsonl`, by the month of
+  `time` in UTC. Only the owner's user can read it. One thread writes the
+  file. It appends the records that wait for it, in the order of their ids,
+  with one write, and then calls `fsync` once. When the write or the
+  `fsync` fails, the thread cuts the file back to its size before the
+  write, so a full disk leaves no part of a record in the file. The answer
+  to a request waits until that thread has written the request's record.
+  The owner's event loop does not wait for the disk, so the record of one
+  adapter does not delay the op of another. The first record of a month
+  deletes the files of months more than three months before it, so in
+  December the files of September to December remain. `prev` links the
+  first record of a month to the last one of the month before.
+- journald, as `MESSAGE` with `SYSLOG_IDENTIFIER=puppetroid-audit`. The
+  hosts' fluent-bit forwards `MESSAGE` and a few other fields, so the whole
+  record must sit in `MESSAGE`. The owner writes one datagram to
+  `/run/systemd/journal/socket` in journald's native protocol. That needs
+  neither a process per record, as `systemd-cat` would, nor a library. The
+  owner does not wait for journald. A datagram that journald's queue has no
+  room for is a record that could not be written there.
+
+The owner does not wait for journald with its log lines either, and neither do
+the services of the chat adapters, the call service and the audio helper. Each
+of them writes a log line to its standard error, which journald reads from a
+stream socket, in one `pwritev2` call with `RWF_NOWAIT`. A line that the
+socket has no room for is dropped. The next line that the socket takes follows
+a line that says how many lines were dropped. When the socket takes only a
+part of a line, the rest of that line goes out before any later line, and a
+line that arrives before then is dropped. Three kinds of output on the same
+standard error still wait for journald: a traceback that Python prints, an
+exception that asyncio reports because no code handled it, and the output of
+the adb server, which inherits the owner's standard error. Only a socket or a
+pipe is written without waiting. A regular file or a terminal gets a write
+that waits, since a file system may answer `RWF_NOWAIT` with "try again" for a
+write it would only delay, and the line would be lost. So does every file on a
+system without `RWF_NOWAIT`, such as macOS.
+
+A line that is removed or changed breaks the chain at the record after it.
+The last line of the newest file has no record after it, so only the owner,
+which holds the last record it wrote, sees its removal, and only until it
+restarts. A power loss can cut the last record short. When the newest file
+ends in a line that is not a record, the owner cuts that line off, logs how
+many bytes it dropped, and goes on from the record before it, so a lost power
+supply does not keep the phone's adapters down. Root on the host can still
+reach the adb server's socket and stop the owner, and the records show such
+an act only as a gap. [What the host's operator adds](../guide/host-and-phone.md#what-the-hosts-operator-adds)
+says what closes that gap from outside.
+
+## When the file cannot be written
+
+A record that journald does not take is still written to the file, and the
+owner logs the failure. The owner never waits for journald, and a full
+journal refuses nothing.
+
+While the month's file takes no record, for example on a full disk, the owner
+refuses each new request for an op that takes the write turn, writes the
+screen, or acts on a channel:
+
+| Kind | Ops |
+| --- | --- |
+| Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
+| Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end`, `call.audio` |
+
+The error is `audit unavailable:` and the error of the file, and the owner
+refuses the op before it takes the turn or sends anything to the phone. The
+refusal writes its record like any other refusal. Every other op stays open,
+`screen.read`, `screen.wait`, `screen.info`, `screen.toast` and
+`lease.close` among them, so a lease that
+was open can still read the screen and give the turn back. An op that the
+owner admitted before the file failed cannot be undone. It runs to its end
+and gets its answer.
+
+The state starts when a write to the file fails, and it ends at the next
+record that the file takes. Every request writes a record, a refused one
+included, so the record of the first request after the disk has room again
+ends the state. That request is still answered by the state that it met. The
+owner logs one line when the state starts and one when it ends, and each
+device's `status.json` shows the state. The file takes no record while its
+file system has no free block, even one that would fit in the free end of
+the file's last block, so a short record cannot end the state on a full disk
+and let an op that acts run without room for its own record. The periodic
+reconcile run and the return to `idleScreen` after a lease are not
+requests, and they still run while the file fails.
+
+A record that the file did not take is missing from it, and the ids go on in
+the owner. `audit.verify` names the first missing id as the break, and the
+journal holds the missing records when journald took them.
+
+## Checking the audit
+
+Only the owner's user reads the files, and the hash key is a credential of
+the owner's unit. Two ops let root and the operators check the files and
+search them through the owner, so the files and the key stay closed to
+everyone else. A group that could read them would let an operator read
+every record and the key itself, and hash numbers without a record of it.
+Through the owner, each check and each search is a record. Only a CLI peer
+gets an answer, and an adapter gets an error.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `audit.verify` | None | `intact`: whether the chain holds. When it holds, `first` and `last`, the first and the last id in the files, and `deleted_before`, whether the first record follows a month that the retention deleted. When it does not, `id`, the first id that was removed or changed, and `why` |
+| `audit.find` | `value`: a number or a text | `hash`: the keyed hash of `value`. `found`: the number of records that name it. Before the result, an event `{"event": "record", "line": …}` for each record, with its line as the file holds it |
+
+- `audit.verify` reads the files of the months kept, in order, up to the
+  record that the owner wrote last when the request came, and checks that line
+  against that record too. A record whose `prev` is not the hash of the line
+  before it shows that the line before it was changed, when the two ids follow
+  each other, or else that the ids between them are missing. A line that is
+  not a JSON record is named by the id after the last good one. When it is the
+  first line of the files, no good one comes before it, and `id` is null.
+- The first record in the files points to a line that the retention deleted.
+  That is no break when the record lies in the oldest month that the
+  retention keeps, the third month before the newest file. In a later month
+  it is a break, because the retention keeps the month of the line that it
+  points to. So when the owner wrote nothing in the oldest month that the
+  retention keeps, the start of the files shows a break until that month
+  ages out. A cut of the first lines of the
+  oldest file looks the same as the retention, and `audit.verify` cannot
+  tell the two apart.
+- `audit.find` hashes `value` as a record does and returns each line in
+  which that hash stands as a JSON string, in any field: the `address` of
+  `sms.send`, the `text` of a reply or of typed text, a selector, or a word of
+  an adb command. A number finds the `sms.send` records to it and the `call`
+  records of its calls. A reply
+  through a notification names the notification's `key` and the text, not
+  the chat, so its text finds it and a chat ID does not.
+- The record of `audit.find` holds `value` as its keyed hash, like a private
+  argument of any op, so a later search for the same value lists the searches
+  before it. `puppetroid audit find` reads the value on standard input, so it
+  stays out of shell history and the process list.
+- Both ops read the files in a thread, and the socket goes on serving while
+  they run.

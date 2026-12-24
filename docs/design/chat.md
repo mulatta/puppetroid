@@ -25,7 +25,7 @@ reply action whose `RemoteInput` takes text. The channel reads each message
 from the notification that the owner forwards when it arrives, and it
 answers through that notification's reply action. It never uses the screen.
 Sending through an app's share intent is a different path,
-[Files and shares](design.md#files-and-shares), and the core does not use it.
+[Files and shares](../plan/not-built.md#files-and-shares), and the core does not use it.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
@@ -72,41 +72,6 @@ An adapter's entry point is one line:
 def main(argv=None):
     return puppetroid.adapter.chat.cli.main(APP, argv)
 ```
-
-## Declaring an adapter
-
-The adapter's package installs the CLI as `bin/puppetroid-<name>`, with
-`<name>` the `App`'s name. A host runs it with puppetroid's own NixOS module,
-under the same name:
-
-```nix
-puppetroid.adapters.example = {
-  device = "phone1";
-  package = pkgs.puppetroid-example;
-  requires.apps."com.example.messenger" = {
-    state = "installed";
-    permissions."android.permission.POST_NOTIFICATIONS" = "grant";
-    notifications = true;
-  };
-  claims = [ "notifications/com.example.messenger" ];
-  chat = {
-    enable = true;
-    listen = "127.0.0.1:7441";
-    clients.first = {
-      tokenHash = "sha256:<hex>";
-      send = true;
-    };
-  };
-};
-```
-
-The module makes the user `puppetroid-example`, the service
-`puppetroid-example` with the state directory `/var/lib/puppetroid-example`,
-and the command `puppetroid-example` that runs the CLI as that user. Without
-the claim the adapter reads the chats, and the owner refuses each reply. An
-adapter's own NixOS module, when it has one, only sets `package`, `claims`
-and `requires` and leaves the rest to the host. See
-[Adapter options](design.md#adapter-options).
 
 ## The service
 
@@ -170,7 +135,7 @@ and `chat.notification` acknowledges its cursor to the owner there.
 
 The core gives `send` the `ref` `outbox:<id>` of the outbox item, and the
 channel passes it to the owner with the op that sends, so the owner's
-[audit record](design.md#the-audit) of the reply names the item.
+[audit record](audit.md#the-audit) of the reply names the item.
 `chat.notification` passes it to `notifications.reply`. With the item's ID,
 `outbox show` prints what was sent and where.
 
@@ -263,7 +228,7 @@ the event that the next link brings, on the same owner connection. When the
 link closes between two pieces of a part, the channel stores neither that row
 nor a later one, opens a new owner connection, and reads the rows again from
 its cursor. An MMS that Android is still writing comes with a later read, see
-[SMS ops](design.md#sms-ops), and an SMS that arrives meanwhile is stored before
+[SMS ops](messages.md#sms-ops), and an SMS that arrives meanwhile is stored before
 it. A row that has no address after 30 seconds is counted as `no_chat_id`.
 
 A chat of one number can take a client's reply as soon as it is allowed with
@@ -307,198 +272,6 @@ the service. It reaches only `serve`, the one command that reads numbers from th
 phone. The CLI takes a chat ID as `chats list` prints it. A change of the country
 gives the later messages of a national number another chat ID.
 
-## Chats, senders, aliases, and clients
-
-The `chats` command on the host decides what the API serves.
-
-| Command | Does |
-| --- | --- |
-| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, the clients that only read it, joined by commas, and its name |
-| `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
-| `chats allow <chat> --client <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
-| `chats allow <chat> --reader <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--reader` can be given several times, and beside `--client` |
-| `chats allow <chat> --alias <alias>` | Also gives the chat this alias, as `chats alias` does |
-| `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
-| `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
-| `chats deny <chat>` | Takes the chat away from every client, and forgets its clients and its allowed senders |
-| `chats deny <chat> --client <client>` | Takes the chat away from this client. The others keep it |
-| `chats deny <chat> --sender <key>` | Takes one allowed sender away |
-| `chats senders <chat>` | Prints who wrote in the chat |
-| `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
-| `chats alias <chat> --clear` | Takes the alias away from the chat |
-| `chats export` | Prints the allowed chats and senders, the aliases and the clients as JSON |
-| `chats import` | Reads that JSON from standard input. See [Moving the rules to another store](#moving-the-rules-to-another-store) |
-| `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
-| `watch [--chat <chat>] [--sender <key>] [--json]` | Prints each message as the store takes it, until interrupted |
-| `send --chat <chat> [<text>]` | Queues a text for the chat in the outbox and prints the item's ID and state. Without `<text>`, standard input is the text |
-| `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names |
-| `account reset` | Empties the store and the files while the service is stopped |
-
-Any number of clients may read a chat, and at most one of them answers in it.
-The one that answers is always a reader too.
-
-A client is served a message when the chat is allowed, the client is a reader
-of the chat, the message arrived after both, and a restricted chat allows its
-sender. Nothing from before a chat was allowed, restricted to a sender, or
-given to a client is ever served. A lookup, the stream and a file follow
-this one rule, so giving a chat to a client does not open the chat's earlier
-messages to it.
-
-- The host states with `send` of each client whether it may send, and passes
-  `serve` the client as `--client` or as `--reader`. A client without `send`
-  can be a reader of any chat and is refused by `chats allow --client`.
-- When the host turns `send` off for a client that answers in a chat, the
-  service starts, says so in its log, and fails the client's queued replies.
-  No client answers in the chat then. The chat keeps the client as the one that
-  answers, so it answers again when the host turns `send` on.
-- A client keeps the message from which it reads for as long as it is a
-  reader of the chat. `--client` and `--reader` for a client that already
-  reads the chat change only whether it answers.
-- A client that is taken off a chat gets nothing of it from then on, neither
-  new messages nor the ones that it was served before. When the chat is given
-  to it again, it reads from that moment on.
-- `--reader` for the client that answers leaves the chat without a client
-  that answers, until `--client` names one.
-- `chats deny <chat>` forgets the clients of the chat. `chats allow` after it
-  serves the chat to nobody until the command names a client. A chat whose last
-  allowed sender was taken away keeps its clients, and `chats allow` names the
-  ones that get it back.
-- `chats allow` with several options changes the chat in one transaction, so no
-  client is ever served it, or answers in it, half way.
-- `chats allow` changes nothing when it refuses a client, a sender or the
-  alias.
-
-The rules live in the store and not in the host's configuration. A chat's ID can
-be a phone number, a configuration can be public, and for most apps an ID is known
-only after the first message. A chat also closes at once and not at the next deploy.
-
-A message without a sender key is never served in a restricted chat. A sender is known by the key alone, and a key counts for one chat. A person whose
-key changes no longer reaches the clients of a restricted chat, and nothing
-reports it. `chats senders` then shows a new line with the state `denied`.
-
-A token is the whole identity of a client. The clients of one service still share
-three things: the account of the app, the 10 sends per minute, and the bytes of
-the kept files. `seq` and the IDs of the items count for the whole store, so a
-client sees gaps in both.
-
-The rule binds clients only. `messages` and `watch` read every chat and all
-its history, and `send` reaches a chat that has no client and is not
-allowed. The allowlist bounds what a client may see, and the operator owns
-the phone.
-
-## Moving the rules to another store
-
-`chats export` prints what the operator decided about each chat, and
-`chats import` gives it to a store that lost it or to a new one:
-
-```sh
-(umask 077 && puppetroid-example chats export > rules.json)
-puppetroid-example chats import < rules.json
-```
-
-**The file is private.** It holds chat IDs, which can be phone numbers, the
-names of chats, aliases, and sender keys. Keep it out of a repository and out of
-the host's configuration.
-
-```json
-{"chats": [
-  {
-    "chat_id": "2002",
-    "name": "Invented Chat",
-    "kind": "direct",
-    "alias": "family",
-    "senders": "everyone",
-    "client": "first",
-    "readers": ["second"]
-  }
-]}
-```
-
-`senders` is `everyone`, or the sender keys of a restricted chat, or an empty
-list for a chat that is not allowed. `client` answers in the chat, and `readers`
-only read it. `name` and `kind` are null for a chat that was allowed before its
-first message. The file holds no message, no `seq` and no token.
-
-- An import serves each chat from the import on, and never a message that the
-  store took before it.
-- A chat that the store does not know yet gets its name and its kind from the
-  file, because an alias and an allowed sender need them. The chat's next
-  message replaces both. The store keeps the name of a chat that it knows.
-- An import adds chats and changes none. When the store has rules for a chat of
-  the file and they differ in the alias, the senders or a client, the import
-  names the chat and changes nothing at all. So does an alias that another chat
-  of the store has. `chats deny` and `chats alias --clear` take the rules of a
-  chat away.
-- A chat whose rules are the same is left as it is, so a second import of one
-  file changes nothing.
-- The import refuses a file that names a client which the service did not
-  declare at its last start, or one that answers and that the host does not let
-  send. Start the service with its clients once before the import.
-- The import prints the ID of each chat that it added.
-- [The CLI socket](design.md#adapter-options) hands over no standard input, so
-  `chats import` runs as root or as the adapter's user.
-
-## Reading and sending on the host
-
-`messages` prints one line for each message: the time, the chat ID, the
-sender's name and the text, with tabs between them and the newest message
-last.
-
-```sh
-puppetroid-sms messages --chat +821000000001 --since 2026-12-01 -q 택배
-```
-
-- `--chat` takes a chat ID or an alias.
-- `--sender` takes the start of a sender key, as `chats allow --sender`
-  does. It must name one sender of `--chat`, or one sender of the store
-  without `--chat`.
-- `--since` and `--until` take a date, or a date and a time, such as
-  `2026-12-01` or `2026-12-01T09:00`. The time is in the machine's time zone
-  unless the value names one. `--since` is the first time that is printed,
-  and `--until` is the first one that is left out.
-- `-q` finds a text as [`q` of a lookup](#lookups) does.
-- `--limit` is the number of messages, counted from the newest. It is 50
-  without the option.
-- `--json` prints each message as a line of the JSON that the API sends.
-
-A message is written by someone else, so `messages` and `watch` print a control
-character of a text or a sender's name as an escape, such as `\n` or `\x1b`,
-and a backslash as `\\`.
-
-`watch` starts at the store's last `seq` and prints each message that the
-store takes after it, in the order of the stream, until it is interrupted.
-It reads the store twice a second.
-
-`send` puts its text in the outbox, and the service sends it as it sends a
-client's reply: after the operator's earlier items for the chat, within the
-10 sends per minute, and with the `ref` `outbox:<id>` in the owner's
-[audit record](design.md#the-audit).
-
-```sh
-puppetroid-sms send --chat +821000000009 'the text'
-puppetroid-sms outbox show 57
-```
-
-- `send` prints the item's ID and its state, `queued`. `outbox show` prints
-  what became of it.
-- The item's client is `@cli`. A client's name starts with a lower-case
-  letter, so no client of the API has this name, and no client reads the
-  operator's items, by `GET /v1/outbox/<id>` or in its stream.
-- The item waits up to 600 seconds for a chat that cannot take a send, such
-  as a chat without a reply target, and `send` names the reason. `send` does
-  not read `serve --reply-lifetime`.
-- A send needs the running service. Without it, the item waits and expires.
-- A send needs the [claim](design.md#the-socket) of the adapter. The service sends
-  the operator's item on its own connection, so the owner sees the adapter as the
-  peer. Through an adapter that only reads the channel, the item ends as `failed`
-  with `refused`.
-
-An operator who reaches the CLI through
-[the CLI socket](design.md#adapter-options) gets a command's output when the
-command ends, and the command reads no standard input there. `watch`
-refuses to run through the socket, and `send` takes its text as an argument.
-Root and the adapter's user have neither limit.
-
 ## API
 
 Every request but `GET /healthz` carries `Authorization: Bearer <token>`. The
@@ -527,7 +300,7 @@ token.
 The API has no path that names a client, lists the senders of a chat, or changes
 what is allowed. The `chats` command on the host does that.
 
-[`contract/public/chat-api.json`](../contract/public/chat-api.json) lists each
+[`contract/public/chat-api.json`](../../contract/public/chat-api.json) lists each
 route with the fields of its request and the shape of its answer, and a test
 checks the API against it.
 
@@ -608,7 +381,7 @@ INFO: lookup by client first: chat 2002, 20 message(s)
 INFO: lookup by cli: every chat, 50 message(s)
 ```
 
-Through [the CLI socket](design.md#adapter-options), the line of `messages`
+Through [the CLI socket](adapters.md#adapter-options), the line of `messages`
 returns to the operator with the rest of the command's standard error. The
 journal then holds the socket's own line, with the caller's `uid` and the
 command `messages`, and neither the chat nor the number of messages.
@@ -693,7 +466,7 @@ message without a file, and it is never null.
 | `chat_not_allowed`, `sender_not_allowed` | The chat was not allowed or had no client, or a restricted chat does not allow the sender. The file was not read |
 | `unsupported_type` | The file is no JPEG, PNG, GIF or WebP, by its declared type or by its first bytes |
 | `too_large` | The file is over a limit of the device or over `--max-file-bytes` |
-| `unreadable`, `dropped`, `lost`, `expired` | The owner or the companion did not get the bytes, or gave them up. See [Media of a message](design.md#media-of-a-message) |
+| `unreadable`, `dropped`, `lost`, `expired` | The owner or the companion did not get the bytes, or gave them up. See [Media of a message](messages.md#media-of-a-message) |
 | `gone` | The owner or the phone no longer had the file when the service asked |
 | `mismatch` | The bytes did not have the size and the hash that the event named |
 | `timeout` | The bytes did not come within 30 seconds |
@@ -792,10 +565,10 @@ of the API, and every chat service has it. The operator opens a chat to an agent
 with `chats allow <chat> --reader <client>`, or with `--client <client>` to let
 it answer.
 
-The protocol is [the one of the MCP adapter](design.md#the-mcp-adapter): one JSON
+The protocol is [the one of the MCP adapter](mcp.md#the-mcp-adapter): one JSON
 answer for each POST, no session, and the versions 2024-11-05 to 2026-07-28. A
 request without a known token gets 401, and one with an `Origin` header gets 403.
-[`contract/public/chat-mcp.json`](../contract/public/chat-mcp.json) lists the
+[`contract/public/chat-mcp.json`](../../contract/public/chat-mcp.json) lists the
 instructions, the tools and the shapes of their answers, and a test checks the
 service against it.
 

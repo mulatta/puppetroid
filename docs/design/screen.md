@@ -1,0 +1,636 @@
+# The screen
+
+Adapters, scripts and agents read and drive the screen of a phone through
+the owner's phone ops. [The write turn](write-turn.md) orders the parties
+that write.
+
+## Phone ops
+
+A phone op reads or changes the screen. Each one runs while its caller holds
+the write turn, so that no other party moves the screen under it. [The
+uiautomator server](#the-uiautomator-server) says when its server runs. The
+CLI needs a lease. An adapter whose `requires` sets `screen` either opens a
+lease or takes the turn for one op, see [A phone op outside a
+lease](#a-phone-op-outside-a-lease). An adapter with grants needs a lease, and
+its grant limits each op, see [The screen of a macro](#the-screen-of-a-macro).
+The owner turns each op into calls to that server, except `app.start`, which
+goes over adb. An adapter never sees those calls, so the server can change
+without a new protocol version.
+
+The screen of a phone op is the window in front. The status bar, a keyboard,
+and a window of another app are not part of it. A node that is scrolled out of
+view is not part of it either.
+
+A selector names a node on the screen. It is a JSON object with at least one
+of these fields:
+
+| Field | Matches |
+| --- | --- |
+| `text`, `desc`, `res_id`, `class`, `package` | A node whose attribute equals the value |
+| `within` | A selector. The node must lie under a node that it matches |
+| `index` | Which match to take, in document order, from 0 |
+
+A value is a string that is not empty. A field that the table lacks is an
+error, because a misspelt field would otherwise widen the match. An `index`
+inside `within` takes one of several containers.
+
+`input.tap` and `input.text` write to the one node that their selector names.
+A selector that matches no node fails the op with the reason `no_match`. A
+selector that matches several nodes and has no `index` fails it with
+`ambiguous`, and the result lists the matches as `nodes`. A selector whose one
+match has `enabled` false fails it with `disabled`, and the result lists that
+node as `nodes`: Android takes a touch on such a node, and the app ignores it.
+Nothing is tapped or typed in any of these cases.
+
+| Op | Arguments | Result |
+| --- | --- | --- |
+| `app.start` | `package`, `url`, or both. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. `done` comes when Android reports the activity as started |
+| `screen.read` | `within`: a selector, optional. `all`: a boolean, false by default | `nodes`, in document order, `package`, the package of the first node, which is the app of the window it read, or empty without a node, and `version`. With `within`, the nodes under each node that it matches. Without `all`, only the nodes that have a text, a description, or a resource ID |
+| `screen.wait` | `selector` and `until`: `present` or `absent`, or `until`: `idle` without a selector. `timeout`: whole seconds, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout` | `met`: a boolean. `nodes`: the matches, when `until` is `present`. `version` |
+| `screen.info` | None | `width` and `height` of the display in pixels, `rotation` in quarter turns from the natural orientation, `package`: the package of the window in front, and `version` |
+| `screen.toast` | None | `text`: the text of the last toast since the server started, or null, and `version`. See below |
+| `screen.scroll` | `container`: a selector of the node that scrolls. `target`: a selector of a node under it. `direction`: `vertical`, the default, or `horizontal` for a container that scrolls sideways. `seen`, outside a lease. `then` and `rest`, see below | `outcome`, and `found` when it is `done`: whether the target is in view at the end. The phone searches the container for the target and scrolls it in that direction, see below. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls |
+| `input.tap` | `selector`, or `x` and `y`. `long`: a boolean, false by default, for a long press. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest, and the touch goes to the centre of the node. A long press holds for 1 second |
+| `input.text` | `selector`, `text`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. Replaces the content of the field. It does not use the keyboard, so it takes any text |
+| `input.key` | `key`: `back`, `home`, or `enter`. `seen`, outside a lease. `then` and `rest`, see below | `outcome` |
+| `input.swipe` | `from` and `to`, each a point `{"x", "y"}`, and `ms`: the duration, from 0 to 10000. Or `selector` and `direction`: `left`, `right`, `up` or `down`. `seen`, outside a lease. `then` and `rest`, see below | `outcome`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms |
+
+Each write takes `then`, optional. With `then` `read`, the owner waits after
+the write until the screen comes to rest, as `screen.wait` until `idle` does,
+for `rest` whole seconds, from 0 to the timeout of the lease, or outside a
+lease to the device's `leaseTimeout`. The default is 5, or that limit when it
+is lower. It then reads every node, as `screen.read` with `all` does, before
+it gives the turn back. The result holds, beside the outcome, `screen`:
+`nodes`, `package`, `version`, and `rested`, which says whether the screen
+came to rest within `rest`. A screen still changing at the end is read anyway,
+because the caller would read it next. `version` is the count after the write,
+the one that a `screen.read` right after it returns, so a caller outside a
+lease sends it as `seen` with its next write. A failed write reads too:
+nothing was written, and the screen shows why. A write whose outcome is
+`unknown`, or that was refused with `stale`, reads nothing, except a `stale`
+for a [known popup](#known-popups), which reads the screen after the popup
+closed. When the wait or the read after the write gets no answer, the op still
+answers its outcome, without `screen`, and the next op starts the server anew,
+as after `unknown`. A `screen` too large for the response is left out with
+`unread` `too_large`, see above. `rest` without `then` is an error.
+
+The wait ends with a quiet second, so five seconds fit a screen that draws for
+about four. A web view on a real phone showed all but two of its nodes 4.4
+seconds after a tap. A screen that never comes to rest, such as a map that
+animates, holds the turn up to five seconds longer for each write, and a caller
+that knows it gives a shorter `rest`.
+
+The `url` of `app.start` needs a scheme, and the owner refuses one with a
+space or a control character, or of the schemes `file`, `content`,
+`intent`, `android-app`, `javascript` and `data`, which reach the phone's
+files or name a component. Any other scheme passes, `https` and an app's own
+scheme alike, because each app names its own. The url reaches `am start` as
+one word, never inside a shell string. The category `BROWSABLE` limits the
+link to the activities that accept links from outside their app, as a link
+tapped in a chat does.
+
+A node is `{"class", "res_id", "text", "desc", "bounds", "clickable", "long_clickable", "enabled", "checkable", "checked", "selected", "parent"}`.
+`bounds` is `[left, top, right, bottom]` in pixels, and covers the part of the
+node that is visible. `res_id`, `text`, and `desc` are empty strings when the
+node has none. `parent` is the place, from 0, of the nearest node above it in
+the same list, or null when the list holds none. A reader rebuilds the tree
+of the screen from `parent`, without the nodes the list leaves out, and so
+tells which texts lie inside a clickable node. Without `all`, a node's
+`parent` is the nearest node above it that has a text, a description or a
+resource ID.
+
+While a window opens or closes, `bounds` is not where the node comes to rest.
+Android animates the window and reports each node where one frame of that
+animation drew it. `app.start` answers `done` before the animation ends. On
+the emulator of the `lease` check, the animation took about 0.4 seconds, and a
+read during it gave `[38, 169, 282, 206]` for a button that rests at
+`[0, 127, 320, 175]`. A touch at a point that an adapter computes from such
+bounds can miss the node. A tap by selector waits for the animation.
+
+`screen.read` returns the short form by default because a whole tree is large.
+One screen of a messenger held about 100 nodes, and its full dump was over
+80000 bytes, while about 30 of its nodes had a text, a description, or a
+resource ID.
+
+`screen.info` and `screen.toast` each make one call to the server and do
+not dump the window. A toast is not part of the window, so no `screen.read`
+shows one, and a toast such as one that says a slot is taken may be all
+that answers a tap. The server learns of a toast only from the
+accessibility event that Android sends when the toast shows, and keeps the
+text of the last one while it runs. A lease keeps the server from its first
+phone op to its end. So inside a lease `screen.toast` reads a toast back
+after the write of the same lease that showed it. An op outside a lease
+starts a server that has seen no toast, and `screen.toast` answers null there
+unless a toast shows during that one op. With `serverIdle` above 0 the op may
+find a server that an earlier op left running, and then it can read a toast
+from the time of that op. It gives the last
+toast, not a new one, so a script that wants the toast of one tap reads
+before and after it.
+
+`screen.wait` replaces a fixed sleep after a write. The owner asks the server
+every half second whether a node matches and answers once, so no event stream
+crosses the socket. Each ask is one search on the phone, not a dump. When
+`present` holds, the owner reads the screen once for `nodes`. A `timeout` of 0
+asks once.
+
+With `until` `idle`, the wait ends when the screen comes to rest: no window,
+the status bar and the keyboard included, has changed its content for one
+second. `met` says whether that came within `timeout`. A wait gives up once
+less than a second of it is left, because so short a time cannot show the
+rest, and a `timeout` below one second never sees it. A list that an app
+fetches, or a web view, can draw for seconds after `app.start` or a tap
+answers, and on a real phone a read right after missed it. See below for how
+the owner hears the changes.
+
+A write has one of three outcomes, the same three as a reply:
+
+| Outcome | Meaning |
+| --- | --- |
+| `done` | The phone took the action. It does not say that the app did what the adapter wanted |
+| `failed` | The action did not run. `reason` says why |
+| `unknown` | The request for the write, or for the tap on a [known popup](#known-popups) before it, left and no answer came in time, or the phone left before one came. The action may still run on the phone |
+
+| Reason | Meaning |
+| --- | --- |
+| `no_match` | The selector matched no node |
+| `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
+| `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
+| `stale` | A write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
+| `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
+| `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
+| `outside_grant` | In a lease with a grant, another app than the grant's is in front, and the op needs that app there. Nothing was pressed, swiped, or scrolled. `screen.info` and `screen.toast` answer it too, with the outcome `failed` |
+| `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
+| `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
+
+An op has no outcome and answers with an error when nothing that writes was
+sent: the connection holds no lease, an argument has the wrong shape, the
+server did not start, or the wait or the read of the screen before a write got
+no answer.
+A read that gets no answer is an error too. After that error, and after
+`unknown`, the next op of the lease stops the server and starts a new one, as
+[The write turn](write-turn.md#the-write-turn) describes.
+
+The owner never repeats an op. An adapter must not repeat a write whose
+outcome is `unknown` before it has read the screen again.
+
+A read matches its selector in the owner, against one dump of the window in
+front. A write and a wait let the server search that window. The server's
+search and its dump walk the same visible nodes in the same document order,
+so a read, a wait, and a write agree on what a selector means. The calls that
+follow were chosen for what their answer says:
+
+- A write first asks the server's `objInfoOfAllInstances` for every match.
+  One match that is enabled is tapped at the centre of its visible bounds, and
+  no match fails with `no_match`. Anything else goes to a dump, where the owner
+  resolves the selector as a read does, so `ambiguous` and `disabled` list
+  nodes with every field of `screen.read`. The server's answer cannot name
+  them: it has no resource ID, and for a selector with `within` its entry for
+  each container is the first match under that container. With one match, that
+  entry is null when the match lies under a later container, and the dump
+  finds it.
+- A tap is a touch at that centre. The server's own click by selector answers
+  whether an accessibility event followed within half a second, not whether
+  the touch was injected, so its answer cannot tell `done` from `failed`.
+- Before a tap by selector looks for its node, the owner calls the server's
+  `waitForIdle` with a limit of 2 seconds. The call returns when no
+  accessibility event has come for half a second. Without it, a tap right
+  after `app.start` missed its node in most runs of the `lease` check on a
+  busy builder. The dump had the bounds of one frame of the opening
+  animation. Android injects a touch only after the window animations have
+  ended, so the touch went to a place that the node had left. Android's
+  `AccessibilityWindowsPopulator` refreshes the bounds of a moving window
+  every 0.45 seconds at the latest, and its source gives the reason: a client
+  that waits half a second for idle must not get stale bounds. A tap on a
+  screen that was already at rest waits for nothing. A screen that sends
+  events all the time never comes to rest, and its tap goes out after the
+  2 seconds.
+- A wait until `idle` calls the server's `waitForWindowUpdate` for every
+  window with a limit of one second, calls it again after each change, and
+  stops at the first call that hears none. On the emulator, three rules ran
+  five times each against a screen that added a line every 0.3 seconds and
+  one that added a line every 0.8 seconds: this quiet second, the
+  `waitForIdle` above, and two dumps half a second apart that are equal. On
+  the first screen all three returned after its last line. On the second
+  only the quiet second did, and the others returned with one, none and
+  two of its four lines. The price is that second on a screen at rest,
+  where `waitForIdle` returns in about 0.01 seconds. A pause in drawing
+  longer than a second still ends the wait early.
+- A key goes by its key code, because the server's named keys answer the same
+  way as its click.
+- A text goes with the selector in the server's own form, because only the
+  server can set the text of a field. The owner always names which match it
+  means. The server then searches the visible nodes of the window in front in
+  document order, the same nodes in the same order as its dump, and finds the
+  node that the owner resolved.
+- A scroll goes to the server's `scrollTo` with both selectors in the
+  server's own form and whether the container scrolls vertically, after the
+  owner resolved the container from its dump.
+  The server wraps Android's `UiScrollable.scrollIntoView`, which searches on
+  the phone and answers once. When the target is in view already, it does
+  not scroll. Otherwise it scrolls the container back to its beginning, up to
+  30 swipes, and then forward, up to 30 swipes, and checks after each swipe
+  whether a visible node under the container matches the target. A target
+  more than 30 swipes from the beginning is not found. The rewind cannot be
+  turned off, so a target below the current place costs the swipes back to
+  the beginning too. A target with an `index` takes that match among the
+  nodes in view, not in the whole list. `found` false comes after the
+  container stopped moving at its end, or after the 30th swipe. On the
+  emulator of the `operators` check each swipe took about 1.24 seconds:
+  0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
+  one, so the longest search, 60 swipes, takes about 74 seconds. The owner
+  waits 120 seconds for this call, where every other call gets 60, which
+  leaves room for an app that takes longer to settle between swipes.
+- A wait asks the server's `exist` and names an instance on the last step of
+  its selector, as a text does. With an instance the server searches only the
+  window in front. Without one, it searches every window for a selector of
+  one step. The server's own waits, `waitForExists` and `waitUntilGone`, look
+  once a second, a period that Android's `UiObject` and `UiDevice.wait` fix
+  and the server does not let a caller change. In the `lease` check they
+  answered about a quarter second later than the owner's poll of half a
+  second.
+- An app starts over adb, not through the server. The owner asks the package
+  manager for the launcher activity of the package and starts that activity
+  by name with `am start -W`, in a cleared task, so the app shows its first
+  screen whatever it showed before. Three things were seen on the emulator of
+  the `lease` check. The server's own method to start an app fails when the
+  shell runs the server, because Android refuses a start that names the
+  package `android` from the uid of the shell. `am start` cannot resolve a
+  launcher activity from the package alone. And `am start` exits with 0 when
+  it starts nothing, so the owner reads `Status: ok` in its output. The op
+  still waits for the server like every phone op, so a lease whose server does
+  not start runs no op at all.
+
+The ops leave these things out on purpose: a shell command, a call to the
+server by its own method names, and the clipboard. The planned
+`screen.capture` will cover a picture of the screen.
+
+## A phone op outside a lease
+
+An agent thinks for seconds between two tool calls. A lease held across that
+time would hold every other writer of the device with it, such as a chat
+adapter that replies through the screen. So an adapter whose `requires` sets
+`screen` may run a phone op without a lease. The owner takes the write turn
+for that one op, in the same queue as a lease, starts the uiautomator server,
+runs the op, answers, and stops the server before the next party gets the
+turn. With the device option `serverIdle`, the owner leaves the server
+running for that many seconds instead, and the next op outside a lease, of
+any party, uses it and skips the start. See
+[the uiautomator server](#the-uiautomator-server).
+
+Each device counts the writes that ran on it. The count moves by one for each
+write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
+each `device.shell`, each `notifications.act`, each return to `idleScreen` after a lease, each
+[known popup](#known-popups) that the owner closes, each write with
+`seen`, and each time the phone goes away. A read moves nothing. A phone that
+is unplugged may be touched or rebooted before it comes back, so a `seen`
+from before the unplug is `stale` even when the write waited for the turn
+the whole time and runs ahead of the reconcile run that the reconnect asks
+for. `screen.read`, `screen.wait`, `screen.info` and `screen.toast` return
+the count as `version`. The owner takes it while the op holds the turn and
+before the op reads the phone, so a `version` is never newer than the screen
+it names. The count
+starts at a random number each time the owner starts, so a version from an
+earlier owner does not match. The count is the owner's: a change that the
+phone makes on its own, such as a dialog or a popup that closes, does not
+move it. A selector, which the owner resolves at the time of the op, covers
+that case. A point does not, so the MCP adapter offers no tap by point.
+
+A read outside a lease needs nothing more. A write outside a lease carries
+`seen`, the version of the screen that the caller acted on. When the turn
+comes, the owner compares `seen` with the count, and again after it started
+a server for the op. When they differ, it runs
+nothing and answers `failed` with the reason `stale` and the current
+`version`. Otherwise it runs the op, which moves the count, so the caller's
+next write needs a new read. Only an adapter with `screen` may send `seen`,
+and only outside a lease; the CLI gets
+`seen is for an adapter with the screen`, and a write with `seen` inside a
+lease gets `an op inside a lease takes no seen`. A write with neither a lease
+nor `seen` gets `this op needs lease.open first`, as before. The record of
+the op keeps `seen` as given.
+
+## An action in the write turn
+
+An action of a notification can open an app, so it writes the screen like a
+tap. `notifications.act` therefore waits for the write turn, holds it until
+the companion answers, for at most 30 seconds, and moves the count of writes
+before it sends the action. A write with `seen` that waited beside it is
+`stale`. Before the action the owner stops a server that may still run an
+abandoned call. A warm server runs no call, so it stays.
+
+- During another party's lease the action waits until that lease ends and the
+  parties that asked before it are done, which can take as long as the
+  longest lease of the device. An adapter that must handle events meanwhile
+  awaits the answer in a task of its own. The owner holds back nothing else:
+  the events, `notifications.ack` and `notifications.reply` go on, on the
+  same connection too.
+- An action of the adapter that holds the lease runs as one op of that lease,
+  whichever of its connections asks. Otherwise an adapter that awaits the
+  action before it closes its lease would wait for its own lease to time out.
+- When the link is down or up under another `session`, or the `key` is gone,
+  the op answers `not_connected`, `session_ended`, or `unknown_key` at once. The owner checks again when the
+  turn comes. When the phone leaves in between, it may answer an error, and
+  sent nothing.
+- An action that waits gives up its place when its connection closes, and
+  gets an error when the owner stops.
+
+An action whose outcome is `unknown` may still run after the turn went on.
+The owner cannot stop the companion as it stops the server. The companion
+runs an action as soon as it reads the request, so only a link that breaks at
+that moment leaves one behind.
+
+Without the turn, an agent's read could return the nodes from before the action
+with the count from after it, and a write with `seen` would pass while the action
+runs. That is why a chat adapter's action waits even behind an agent's lease.
+
+`notifications.reply` still takes no turn, because a reply action is meant to
+work without the app's screen. An app whose reply action opens a screen
+anyway writes beside the turn, and the count does not move.
+
+## Known popups
+
+Some apps show a dialog of their own on a screen that a script or an agent
+expects, such as a notice with a button that closes it. A device declares
+these under `apps.<pkg>.popups.<name>`, each with a `when` and a `tap`.
+
+Before each write of a lease, and each write with `seen`, the owner asks the
+server's `exist` for the `when` of each rule of the device, searched in the
+rule's package in the window in front. At the first match it taps the rule's
+`tap` the way `input.tap` taps a selector, waits until the popup is gone,
+waits for idle with the 2 seconds of a tap, and asks again with the rules
+left, so each rule closes at most once before one write. Each tap moves the
+count and writes a `popup` record with the rule's name. Then the write runs
+and finds its node on the screen that the popup covered. A write with `seen`
+does not run: the count moved, so the owner answers `stale` with the rule's
+name in `popup`, and the caller reads the screen again. With `then` `read`,
+the owner rests and reads in the same turn after the popup closed, as after
+a write, and the `stale` holds that `screen` at its `version`, so the caller
+acts on it without another read. When that read gets no answer, the `stale`
+comes without `screen`.
+
+The popup is gone when `exist` answers false for its `when` twice in a row.
+The wait for idle cannot tell this. It returns once half a second has passed
+since the last accessibility event, and the tap goes out on a screen that
+was already at rest, so it returns at once when the app has not handled the
+touch yet. One false is not enough either. The server reads the window node
+by node, and a window that closes in the middle of that lacks the `when`
+while it is still the window in front. A later read of a closed window gets
+no root, and the server then waits for the next window. The owner stops
+asking at the first answer after 5 seconds that still shows the popup, and
+asks every 0.1 seconds until then. A popup that stays costs a write those 5
+seconds, and more on a screen that never comes to rest, where the server is
+slow to answer. The write then runs on the screen as it is and answers what it
+finds, such as `no_match`. The `popup` record is written after the tap and
+before this wait, so it stands also when the wait fails.
+
+A tap on the popup that gets no answer may still run on the phone, so the
+owner treats it like any write without an answer: it sends the server
+nothing more, and stops it before the next write or read of the device.
+The caller's write does not run. In a lease its outcome is `unknown`, since
+a write left for the phone and may still run there, so the holder reads the
+screen before it tries again. With `seen` the answer is the same `stale`
+with the rule's name in `popup`, and without `screen` even with `then`.
+
+A device without rules asks the phone nothing more. Reads close nothing,
+and a person who uses the phone is never in a lease, so a rule acts only
+for a lease or a `screen` adapter. The server's watchers, which click on the
+phone when a lookup of its own fails, stay unused: the owner's writes never
+fail a lookup on the server, and the watchers' clicks would happen outside
+the turn, the audit and the count.
+
+## The screen of a macro
+
+An adapter with [`grants`](adapters.md#adapter-options) drives the screen in macros, and
+each lease that it opens belongs to one. `lease.open` names the macro in
+`grant`, and the lease keeps that grant until it ends. The owner refuses a
+lease without `grant` to such an adapter, and a `grant` to the CLI and to an
+adapter with the whole screen. An adapter with grants runs no phone op outside
+a lease and sends no `seen`.
+
+| Op | What the grant allows |
+| --- | --- |
+| `app.start` | `package` with the grant's app, and no `url`, because a link can open any app |
+| `input.tap` | A selector whose innermost step has a `res_id` in `tap`. No point and no long press |
+| `input.text` | A selector whose innermost step has a `res_id` in `text` |
+| `input.key` | `home`, and `back` while the app is in front. No `enter`, because an app can send on it |
+| `input.swipe`, `screen.scroll` | By selector only, while the app is in front |
+| `screen.read`, `screen.wait` | The nodes of the app, whichever app is in front. A wait until `idle` hears every window and names none |
+| `screen.info`, `screen.toast` | While the app is in front |
+| `lease.close` | Always, unless a reload took the adapter's last grant. See below |
+
+Each write may carry `then` and `rest`, and the `screen` that it returns holds
+the nodes of the app only.
+
+The owner checks a macro in two places, and only the second one asks the
+phone.
+
+**The gate** decides from the request alone. `GRANTED` in
+[`access.py`](../../src/puppetroid/adapter/access.py) lists the arguments of each
+op that a grant allows, with a rule for each. An op that it does not list, an
+argument that it does not list, and a value that breaks its rule are refused
+with `adapter '<name>' has no grant for <op>`, and nothing reaches the phone.
+An op or an argument that is new in the contract is therefore refused until
+somebody writes its rule. A unit test fails until a new op has an entry in
+`GRANTED` and the test's own tables name a new argument.
+
+The gate parses a selector with the parser of the phone ops and compares the
+`res_id` of its innermost step, the one that names the node. The IDs of the
+steps in `within` name nodes around it and grant nothing. The comparison is
+equality of the whole `<app>:id/<name>`, so a pattern, a short ID, and an ID
+of another package match nothing. A step that names another `package` is
+refused.
+
+**`Confined`** in [`phone.py`](../../src/puppetroid/phone.py) carries every call
+of such a lease to the uiautomator server, and checks what only the live
+screen shows:
+
+- It adds the app's package to each step of each selector that it sends. A
+  node of another app that has the same ID is no match, and a wait cannot ask
+  whether another app shows a text.
+- It drops the nodes of other packages from each dump. The candidates of
+  `ambiguous`, the node of `disabled`, and the `screen` after a write come
+  from the same dump, so they show the app's nodes only. `parent` counts in
+  the list that is left.
+- For an op that needs the app in front, it asks the server for the package
+  of the window in front before each call of the op, so the last such question
+  comes right before the touch or the key. `screen.info` checks the package in
+  its own answer. When another app is there, the op ends with
+  `outside_grant`.
+- It replaces the text of a server error, and a failed write has no `detail`,
+  because the owner cannot tell whether such a text names another app.
+
+The owner still taps the [known popups](#known-popups) of the device before a
+write of a macro. The operator declared them. The adapter does not learn of
+the popup, because only a `stale` names one, and a macro sends no `seen`.
+
+These gaps remain between the check and the phone:
+
+- The question for the window in front and the act after it are two calls. An
+  app that comes to the front between them gets the key or the swipe. On the
+  emulator of the `lease` check the question took 9 ms.
+- `scrollTo` runs on the phone for up to 60 swipes after one question. Before
+  each swipe it looks for the container again, with the app's package, in the
+  window in front.
+- A tap goes to a point. A keyboard, a floating window, or another view of
+  the app that covers the node takes the touch.
+- The server keeps the text of the last toast and not its app. A toast that
+  another app showed during the lease is read like one of the grant's app.
+
+A grant does not stop these at all:
+
+- **The wrong row.** Two rows of a chat list have the same `res_id`, and the
+  owner cannot tell whether a tap picks the right chat. The adapter checks that
+  before it sends.
+- **A button that shares its `res_id` with another.** Before an ID enters the
+  adapter's file, a person looks at where the app uses it.
+- **What a swipe does.** A swipe may start on any node of the app, and an app
+  can answer, archive or confirm on a swipe.
+- **A line break in a text.** An app may send when its field gets one, as it
+  does on `enter`.
+- **What the app shows.** Within its app, the adapter reads every screen that
+  it can reach.
+
+The gate compares the grant that the lease holds with the one in the config at
+each request. After a reload that changed or removed the grant, each op of the
+open lease is refused except `lease.close`, and the adapter opens a new one.
+When the reload took the adapter's last grant and gave it no `screen`, the
+owner refuses `lease.close` too, and the lease ends when its connection closes
+or at its timeout. When it gave the adapter `screen`, the open lease goes on,
+limited to the app of its old grant.
+
+## The uiautomator server
+
+The package `uiautomator` is an APK that holds the device-side server of
+[uiautomator2](https://github.com/openatx/uiautomator2). It reads the elements
+on the screen, and taps and types, Korean included, over JSON-RPC.
+
+Upstream's entry point listens on TCP port 9008 of every network interface
+and asks for no credentials, and one of its methods runs shell commands. An
+app with the `INTERNET` permission, or a machine that reaches the phone over
+the network, could act as the shell user.
+The package builds upstream's source unchanged and adds its own entry point,
+`puppetroid.uiautomator.Main`, which opens no port:
+
+- It takes one argument, the name of an abstract unix socket, and listens
+  there. `adb forward localfilesystem:<path> localabstract:<name>` reaches it
+  through a unix socket on the host. A forward from a TCP port would let in
+  every user of the host, because the server sees adbd as the peer.
+- It serves only peers whose uid is root or shell. adbd runs as shell.
+- It exits with 1 when the name is taken. Any app can bind an abstract name,
+  so the caller passes a new random name on each start, and it sends nothing
+  before the server prints `listening`. Since Android 10, an app cannot list
+  the names in use.
+- It drops an accessibility event that upstream's code fails on. Upstream's
+  listener for toasts throws on a notification event without a class name. Any
+  app can send such an event, and it ended upstream's server.
+- It answers one request on each connection and closes it. NanoHTTPD runs a
+  request again and again when its headers are longer than 8192 bytes. Only
+  `/stop` gets no answer, because the server closes every connection first.
+
+The APK is not installed. The shell user runs it from a file:
+
+```
+CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetroid.uiautomator.Main <name>
+```
+
+The server runs while a party holds the write turn, and for `serverIdle`
+seconds after a phone op outside a lease. The first phone op of a lease
+starts it, and the end of the lease always stops it. A reconcile run that
+[pairs an audio link](audio-link.md#pairing) starts one and stops it. A
+[phone op outside a lease](#a-phone-op-outside-a-lease) starts it unless one
+runs, and with `serverIdle` at 0, the default, stops it before it gives the
+turn back.
+
+With `serverIdle` above 0, a server whose last call was answered stays after
+the op, warm, and the owner starts a timer of that many seconds. Any party
+that takes the turn cancels the timer. The next op outside a lease uses the
+warm server and starts the timer again when it ends. A lease does not use
+it: its first op stops it and starts a new one, and when the lease runs no
+op, its end stops it, so no toast or state from before the lease reaches the
+lease. A reconcile run, `device.shell` and the return to `idleScreen` stop it
+first, as they stop any server that may run. A server whose last call got no
+answer, or half of one, may still run that call, so the owner stops it before
+it gives the turn back, whatever `serverIdle` says. When the timer ends while
+nobody holds the turn, the owner takes the turn, stops the server, and
+records a `server` record. An owner that stops stops a warm server too.
+
+A start goes this way:
+
+1. The owner pushes the APK and runs the command above through `adb shell` with
+   a new random name. It sends nothing before the server prints `listening`,
+   for at most 60 seconds.
+2. It forwards a unix socket in a new private directory to that name.
+3. Each call is one HTTP request on its own connection. A call has 60 seconds
+   for everything, however slowly the answer arrives, and `scrollTo` has 120. An answer that holds a
+   JSON-RPC error ends the call, and the server stays. No answer, or half of
+   one, means that the call may still run on the phone. A call that cannot
+   connect to the forwarded socket was not sent.
+
+[The write turn](write-turn.md#the-write-turn) describes the stop.
+
+The server takes the one place that Android has for a test client, and that
+has three effects. They were checked on one Android 14 phone:
+
+- A second client of the same kind cannot attach. `uiautomator dump` from the
+  shell is killed while the server runs.
+- Android unbinds every accessibility service on the phone while the server is
+  attached, and binds them again when it stops.
+- Notification listeners stay bound, so the companion keeps receiving
+  notifications during a lease.
+
+[The trust boundary](boundary.md) says why screen control uses this server and
+not an accessibility service in an app.
+
+Gradle builds the APK in the Nix sandbox from the dependencies that
+`nix/packages/uiautomator/deps.json` pins. To move to another upstream
+release, run this command, which rewrites the version, the source hash, and
+that file:
+
+```
+nix run nixpkgs#nix-update -- --flake uiautomator --version <version>
+```
+
+Nothing updates it automatically. Update it for a security fix, for a new
+Android version, or for a bug in a method that puppetroid calls.
+
+## Decisions
+
+- **Scripts and agents never send shell commands.** What they need and the ops
+  lack becomes an op. `puppetroid shell` is the operator's tool for looking at
+  the phone and for repairs.
+- **MCP serves the screen, and no HTTP API does.** The chat API exists for chats.
+- **One function, one op.** No op runs several steps. A batch would be one record
+  for many actions, and the permission of its weakest step would cover all.
+- **Two names for one thing.** Ops are `group.verb` on the wire (`app.start`,
+  `input.tap`). The client functions have the names of
+  [uiautomator2](https://github.com/openatx/uiautomator2)'s client
+  (`d.app_start`, `d(text=...).click()`) and translate. uiautomator2's client
+  itself is not used, because it reaches the phone outside the owner.
+- **The owner knows no agent and no session.** It keeps what belongs to the
+  device: the turn, the `version`, and how long the server runs. The MCP adapter
+  keeps what belongs to an agent: its refs and the screens it showed.
+- **The MCP tools take no point.** A popup that closes on its own does not move
+  the `version`, so a tap at its old point lands on what lies under it. That
+  happened on a real phone and opened a web page. Points wait for
+  `screen.capture` and for an answer to
+  [what "the screen changed" means](../plan/screen.md#open).
+- **A ref takes the place of a node ID in the owner.** An earlier version of this
+  plan had node IDs in `screen.read`, valid for one `version`. The adapter's
+  refs name a node by its identity and need nothing of the owner.
+
+## What real apps do
+
+These were seen on one real phone in a shopping app, a map app and its web
+views. They hold for scripts and for agents.
+
+- A web view and a list of search results draw for seconds after the screen that
+  holds them. A read right after a tap misses them. Call `d.wait_idle` first.
+- A web view lists only what is on the screen. Scroll to a node below the fold.
+- A web view does not say what is selected. No node had `selected` or `checked`
+  after a choice, so read the next step that the choice opens.
+- A Jetpack Compose screen may leave out `clickable`. A button with neither a
+  name nor that flag has no line in the MCP adapter's list.
+- A name can end in U+FFFD where the app drew an image. The app writes it.
+- A dialog can come seconds after the app started.
+- A flow can end at a login. A password must not go through `input.text`.
+- A link is not always what the request names. Read what it opened before you
+  act.

@@ -21,7 +21,7 @@ python3Packages.buildPythonApplication {
       lib.fileset.difference
         (lib.fileset.unions [
           ../../contract
-          ../../docs/adapters.md
+          ../../docs/guide/write-an-adapter.md
           ../../nix/modules/commands.json
           ../../pyproject.toml
           ../../spec/owner.qnt

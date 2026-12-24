@@ -36,7 +36,7 @@ from puppetroid.config import parse_config
 
 WAIT = 5
 MAIN = '\n\nif __name__ == "__main__":\n'
-DOCUMENT = Path(__file__).parents[1] / "docs" / "adapters.md"
+DOCUMENT = Path(__file__).parents[1] / "docs" / "guide" / "write-an-adapter.md"
 APP = "com.example.notes"
 SENDING = f"""
 app = "{PACKAGE}"

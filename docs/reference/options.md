@@ -2076,7 +2076,7 @@ phone stays connected to this host between calls, so declare this
 for a phone on which nobody takes or places calls by hand\. The start
 of such a call reaches the host\. Other users of this host can open
 a Bluetooth socket of their own and try to reach the phone at any
-time\. The module does not stop that\. ` docs/boundary.md ` names
+time\. The module does not stop that\. ` docs/design/boundary.md ` names
 settings of the host that narrow it and says what they leave open\.
 If the bond is missing, the owner opens Bluetooth settings on the
 unlocked phone and pairs it with this host\. Pairing replaces any old

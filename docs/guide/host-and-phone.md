@@ -1,0 +1,200 @@
+# Set up a host and a phone
+
+A host is a NixOS machine with the phone on a USB cable. You declare the
+host and the phone in Nix, and you give the owner its secrets as files.
+[The design](../design/overview.md) says what the owner then does with the
+phone.
+
+## Declare the host and the phone
+
+```nix
+{ pkgs, ... }:
+{
+  puppetroid.enable = true;
+  puppetroid.adbKeyFile = "/run/secrets/puppetroid-adbkey";
+
+  puppetroid.devices.phone1 = {
+    serialFile = "/run/secrets/phone1-serial";
+    unlistedApps = "keep";
+    apps = {
+      "com.android.adbkeyboard" = {
+        state = "installed";
+        apk = pkgs.adbkeyboard;
+      };
+      "com.example.bloat".state = "disabled";
+    };
+    settings.global.stay_on_while_plugged_in = "3";
+    inputMethod = "com.android.adbkeyboard/.AdbIME";
+    wifi.home = {
+      security = "wpa2";
+      ssidFile = "/run/secrets/wifi-home/ssid";
+      passphraseFile = "/run/secrets/wifi-home/passphrase";
+    };
+    panel = "off";
+    dnd = "none";
+    idleScreen = "home";
+    lockOnUnplug = true;
+  };
+
+  puppetroid.adapters.messenger = {
+    device = "phone1";
+    package = pkgs.puppetroid-messenger;
+    requires.apps."com.example.messenger" = {
+      state = "installed";
+      permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+      appops.package.RUN_IN_BACKGROUND = "allow";
+      notifications = true;
+    };
+    claims = [ "notifications/com.example.messenger" ];
+    chat = {
+      enable = true;
+      clients.first = {
+        tokenHash = "sha256:<hex>";
+        send = true;
+      };
+    };
+  };
+}
+```
+
+## Secrets and credentials
+
+puppetroid reads every secret from a file that the owner's unit loads with
+`LoadCredential=`. The owner reads it from `$CREDENTIALS_DIRECTORY`, which only
+the owner's user can read, and no secret enters the owner's environment, the
+store, or the config JSON. puppetroid names no tool that writes the files.
+sops-nix, agenix, clan vars, another secret manager, or a file written by hand
+can write them. On macOS, the CLI in direct mode reads the same files from the
+directory that `CREDENTIALS_DIRECTORY` names in the shell.
+
+| Credential | Option | Holds | Read by |
+| --- | --- | --- | --- |
+| `serial-<name>` | `devices.<name>.serialFile` | The serial of device `<name>` | The owner, and the CLI in direct mode |
+| `wifi-<name>-<label>-ssid`, `wifi-<name>-<label>-psk` | `devices.<name>.wifi.<label>.ssidFile`, `.passphraseFile` | The SSID and passphrase of the Wi-Fi network `<label>` of device `<name>`. An SSID names a place, so it stays out of the repository too. The [access point](#access-point) passes its own SSID and passphrase this way | The owner, and the CLI in direct mode |
+| `adb-key` | `adbKeyFile` | The private key that the phones authorized | The adb server that the owner starts, which gets its path in `ADB_VENDOR_KEYS`. The owner reads no key and gives the variable to no other process |
+| `audit-hash-key` | `audit.hashKeyFile` | The key of the hashes in [audit records](../design/audit.md#the-audit). Its content without a trailing newline is the key | The owner |
+| `companion-keystore`, `companion-keystore-password` | `companion.keystoreFile`, `companion.keystorePasswordFile` | The key that signs the companion | `apksigner` in `ExecStartPre=` |
+
+The owner's other children, the adb clients that run each command, inherit
+its environment, which holds the path of the credentials directory and no
+secret. They run as the owner's user. Adapters receive no credential. They
+name a device, and the owner resolves it.
+
+### Serial numbers
+
+A serial is a device identifier, not a credential. adb authenticates with the
+RSA key that the phone authorized, so a serial alone does not connect to a
+phone. On the host, every user can read the serial from
+`/sys/bus/usb/devices/*/serial`. The place to keep the serial out of is the
+source repository where the declaration is committed.
+
+- The serial never enters Nix evaluation, the store, or the config JSON.
+- puppetroid reads the credential `serial-<name>` at run time. A device whose
+  credential is missing or empty gets the finding `NO_SERIAL`, and the other
+  devices go on.
+- puppetroid's own log lines and `status.json` name the device, never the
+  serial. The adb server's log lines, which the journal also holds, name
+  the serial, which every user on the host can read anyway.
+
+### The adb key
+
+The adb key is the credential. The adb server holds it and authenticates to
+each phone with it. The key file may be readable by root alone, because the
+unit loads it as a credential. adb reads `ADB_VENDOR_KEYS` only in its server,
+when the server starts, so the owner sets it in the server's environment and
+not in its own. Moving a phone to another host means authorizing that host's
+key on the phone again. No declaration does that step.
+
+### The companion's signing key
+
+The flake builds the companion unsigned, so the key never enters the store or
+the repository. The host signs it each time `puppetroid.service` starts:
+
+1. `companion.keystoreFile` is a keystore with one key, and
+   `companion.keystorePasswordFile` holds its password on the first line. The
+   key's own password is the same. Both files may be readable by root only.
+2. The unit passes both files with `LoadCredential=`, so the owner's user reads
+   them only inside the unit's credentials directory.
+3. A step in `ExecStartPre=` runs `apksigner` from nixpkgs, which builds on
+   every Linux system, and writes the signed APK to
+   `/var/lib/puppetroid/companion.apk`. The config JSON names that file as the
+   companion. The owner reads it as any other APK and knows nothing of signing.
+
+Android refuses an update that another key signed. A new key therefore means
+uninstalling the companion from each phone, after which the owner installs the
+newly signed one. Keep the key in the secret manager's backup.
+
+`android/companion/test.keystore` is a key for the emulator checks only. Its
+password is `android` and it is public, so a phone must never run a companion
+that it signed.
+
+## Access point
+
+`puppetroid.accessPoint` is optional and off by default. A host without a
+usable Wi-Fi chip, or one that does not want to run a network, leaves it off,
+declares `wifi.<label>` on the device for whatever network the phone joins,
+with files that hold that network's SSID and passphrase. Off, the option adds nothing to the system: no
+unit, package, kernel setting, firewall table, assertion, or credential.
+
+On, the host's Wi-Fi interface serves one WPA2 network for one station. The
+phone named by `device` is that station. It gets an address and this host as
+its resolver, and its traffic to public addresses leaves through `uplink`
+behind the host's address. The host logs these connections in the kernel log
+with the prefix `puppetroid-ap new: `. It names a TCP or UDP destination, an
+address with a port, again only after an hour. It logs about 20 new
+destinations a second at most, and a connection past that limit passes without
+a line. All other protocols get about one line a second at most. With
+`logQueries` dnsmasq logs each query. The phone reaches no service of the host
+other than DHCP and DNS, and no private address.
+
+| Option | Rule |
+| --- | --- |
+| `enable` | Runs the access point. It needs `puppetroid.enable`, `networking.firewall.enable`, and `networking.nftables.enable` |
+| `device` | The declared device that joins. The module declares `wifi.access_point` on it, with `security = "wpa2"` and the two files below |
+| `interface`, `uplink` | The Wi-Fi interface that becomes the access point, and the interface that the phone's traffic leaves through. The host forwards nothing else |
+| `address` | This host's address on the access point with its prefix length, `10.203.0.1/24` by default |
+| `countryCode`, `channel` | The regulatory domain, and a 5 GHz channel outside the radar bands |
+| `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-<device>-access_point-ssid` and `wifi-<device>-access_point-psk`, the way it gets any `wifi` label, so the SSID and passphrase are named once |
+| `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones. By default `1.1.1.1` and `8.8.8.8` |
+| `logQueries` | `true` logs each query of the phone and its answer to the journal of `dnsmasq.service` |
+
+The access point runs as hostapd, systemd-networkd, dnsmasq, and the nftables
+table `puppetroid-access-point`, not as part of the owner. The owner parses
+what the phone sends over adb, so a bug there runs with the owner's
+privileges. Driving the access point would need `CAP_NET_ADMIN` and control
+of the firewall, and then such a bug could open the host's network. With the
+access point on, the owner keeps the same user, groups, capabilities, and
+sandbox, and gains only the two credentials. The check
+`access-point-privileges` compares the owner's unit with the access point on
+and off.
+
+What depends on the hardware stays in the host's configuration. A chip that
+cannot run management frame protection as an access point, for example, turns
+it off there with
+`services.hostapd.radios.<interface>.networks.<interface>.settings.ieee80211w`.
+
+## What the host's operator adds
+
+The owner records what goes through it and writes the record to two places on
+the host. It does not decide where a record goes from there, how long it
+stays, or who reads it, and it cannot see what does not go through it. A host
+keeps the audit's promises only when its operator adds these:
+
+- **A copy on another host.** Root on the phone's host can rewrite the files
+  and the chain with them, since the chain has no key. Ship the journal, at
+  least the lines with `SYSLOG_IDENTIFIER=puppetroid-audit`, to a log store on
+  another host that root on the phone's host cannot change, and keep it as
+  long as the audit must answer for. Match the owner's unit as well as the
+  identifier: any process on the host may log under that identifier, and only
+  the unit, which journald sets, tells the owner's lines apart.
+- **The hash key.** Without `puppetroid.audit.hashKeyFile`, the owner picks a
+  new key at each start, so a number's hash before a restart does not match
+  its hash after, and `audit find` finds only records since the last start.
+- **The paths around the owner.** Root's logins and sudo, and any use of the
+  adb server's socket by root, never reach the owner. The host's own logs of
+  logins and sudo are the record of them; keep them with the audit's copy.
+  Give the people who look at the phone the operators' role, so their work
+  goes through the owner and needs no root.
+- **Watching the record itself.** A host that keeps the copy can tell when the
+  owner runs but writes nothing, since each reconcile run writes two records,
+  and when ids are missing from the copy.

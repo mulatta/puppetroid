@@ -8,7 +8,7 @@ let
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../contract
-      ../../docs/calls-client.py
+      ../../docs/guide/calls-client.py
       ../../src
       ../../tests
     ];

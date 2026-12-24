@@ -2,7 +2,7 @@
 
 The plugin lets [Hermes](https://github.com/NousResearch/hermes-agent) answer
 through puppetroid's chat adapters. Its code, `chat/`, speaks only
-[the chat API](../docs/chat.md#api) that every chat adapter serves: the stream, the
+[the chat API](../docs/design/chat.md#api) that every chat adapter serves: the stream, the
 outbox, a chat's details, and its files. One code base therefore gives one Hermes
 platform for each adapter. A platform is a `plugin.yaml` beside that code.
 
@@ -59,7 +59,7 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | Setting | Where | Value |
 | --- | --- | --- |
 | The API's address | `platforms.<platform>.url` in `config.yaml`, or `<PREFIX>_URL` | Such as `http://10.0.0.1:7442` |
-| The token | `<PREFIX>_TOKEN` in the profile's `.env` | The token whose hash the adapter holds for this [client](../docs/chat.md#chats-senders-aliases-and-clients). The client needs `send = true` on the host, and each chat needs `chats allow <chat> --client <client>`. In a chat that the client only reads, Hermes still works on each message, and the adapter refuses its answer |
+| The token | `<PREFIX>_TOKEN` in the profile's `.env` | The token whose hash the adapter holds for this [client](../docs/guide/chat-service.md#chats-senders-aliases-and-clients). The client needs `send = true` on the host, and each chat needs `chats allow <chat> --client <client>`. In a chat that the client only reads, Hermes still works on each message, and the adapter refuses its answer |
 | `<PREFIX>_ALLOW_ALL_USERS`, `<PREFIX>_ALLOWED_USERS` | The profile's `.env` | `true` for the first, or a list of sender keys for the second. Hermes answers only senders that it was told about. The adapter's allowlist already chose the chats |
 | `unauthorized_dm_behavior` | `platforms.<platform>` in `config.yaml` | `ignore`. With the default, a profile that allows no sender posts a pairing code into the chat |
 | `allow_admin_from`, `group_allow_admin_from` | `platforms.<platform>` in `config.yaml` | An ID that no sender has. Without the two lists, every person in a chat can run Hermes' slash commands, and Hermes posts a notice about a home channel into the first chat that writes |
@@ -189,7 +189,7 @@ type as `failed` with `unsupported_type`.
 - A message of a kind that the plugin does not know passes as text.
 - The chat ID for Hermes is the event's `chat_alias`, or its `chat_id` when the
   chat has no
-  [alias](../docs/chat.md#chats-senders-aliases-and-clients).
+  [alias](../docs/guide/chat-service.md#chats-senders-aliases-and-clients).
   Hermes therefore knows a chat with an alias by the alias alone: in its
   sessions, in `free_response_chats`, and in a [profile route](#profile-routes).
   The channel's own ID of such a chat appears nowhere in Hermes.

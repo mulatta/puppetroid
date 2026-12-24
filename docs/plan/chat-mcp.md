@@ -1,7 +1,7 @@
 # Plan: chats over MCP
 
 Every chat service serves its chats to agents at `/mcp`.
-[MCP](chat.md#mcp) in the chat core's documentation describes the tools, who may
+[MCP](../design/chat.md#mcp) in the chat core's documentation describes the tools, who may
 use them, and why. No agent has a token for it yet. This plan holds the task that
 turns it on. See [the roadmap](roadmap.md) for its place among the others.
 

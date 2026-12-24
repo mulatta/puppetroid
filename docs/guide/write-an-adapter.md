@@ -136,7 +136,7 @@ In a dictionary of `nodes()`, `res_id` is the whole ID, such as
 `com.example.notes:id/list`. Only `wait`, `wait_gone`, `scroll.to`,
 `exists(timeout=…)` and `d.wait_idle` wait. Wait for a node before you use it,
 because an app needs time after each act.
-[Run](design.md#run) has the full list. It shows the functions without `await`,
+[Run](../design/cli.md#run) has the full list. It shows the functions without `await`,
 because a script of `puppetroid run` needs none.
 
 ## 4. Write the test
@@ -308,7 +308,7 @@ the one that `connect` uses, and the program runs as the user
 and call options, so define a service of your own for `notes.py`, with `User =
 "puppetroid-notes"`, and `after` and `requires` on `puppetroid.service`. On a
 host with an audio link, give it the sandbox of
-[`sandbox.nix`](../nix/modules/sandbox.nix) too, so that it cannot open a
+[`sandbox.nix`](../../nix/modules/sandbox.nix) too, so that it cannot open a
 Bluetooth socket:
 
 ```nix
@@ -332,6 +332,6 @@ nix build -o new-config.json \
 diff <(puppetroid access) <(puppetroid access --config new-config.json)
 ```
 
-[Adapter options](design.md#adapter-options) lists the other options, and
-[Adapters](design.md#adapters) says what else an adapter owes the owner. An
-adapter that serves the chats of an app starts from [the chat core](chat.md).
+[Adapter options](../design/adapters.md#adapter-options) lists the other options, and
+[Adapters](../design/adapters.md#adapters) says what else an adapter owes the owner. An
+adapter that serves the chats of an app starts from [the chat core](../design/chat.md).

@@ -35,18 +35,18 @@ most, and no rule:
 | --- | --- | --- |
 | `owner.json` | `version`, the protocol of the socket | when a peer of the last version would be refused or misread. [owner.json](#ownerjson) lists the changes that raise it and the ones that keep it |
 | `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
-| `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
+| `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
 | `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
 
 ### owner.json
 
 Adapters and the CLI send ops to the owner over `owner.sock`. The design's
-[socket section](../docs/design.md#the-socket) says what each op does and
+[socket section](../docs/design/owner.md#the-socket) says what each op does and
 returns; this file lists what a caller and the owner must agree on. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
 version, the peers, the claim and the turn of each op, and the audit rules of
 its arguments from there. The adapter package carries it too, for [the fake
-owner](../docs/design.md#testing-an-adapter) of the adapters' tests.
+owner](../docs/design/adapters.md#testing-an-adapter) of the adapters' tests.
 `src/puppetroid/owner.json` is a symbolic link to this file, so the source
 tree holds its text once and both packages are built from it.
 
@@ -80,7 +80,7 @@ before reads over it, and then ends the call in any state.
 
 `frames` gives the byte that names each kind of frame. A frame is that byte,
 two bytes of the payload's length in network order, and the payload.
-[The audio of a call](../docs/design.md#the-audio-of-a-call) says what each
+[The audio of a call](../docs/design/calls.md#the-audio-of-a-call) says what each
 kind holds and who sends it. The owner's test compares the codec of the
 adapter library, which the owner uses too, with this list.
 
@@ -102,7 +102,7 @@ answers the op when its `peers` names one of them. No handler checks the peer
 again, so who may call an op changes here and nowhere else.
 
 For an adapter with `grants`, `screen` opens the ops only as far as [the grant
-of its lease](../docs/design.md#the-screen-of-a-macro) goes. That limit is not
+of its lease](../docs/design/screen.md#the-screen-of-a-macro) goes. That limit is not
 in this file. `GRANTED` in `src/puppetroid/adapter/access.py` lists the
 arguments of each op that a grant allows, and the owner refuses every other
 argument to such an adapter. `tests/test_grants.py` walks this file. It fails
@@ -145,7 +145,7 @@ whenever the owner named one.
 `args` names each argument with its `kind` and its `audit` rule. A kind is
 `string`, `integer`, `boolean`, `array`, `object`, `point`, which is
 `{"x", "y"}`, or `selector`, an object with the fields of a
-[selector](../docs/design.md#phone-ops). The audit rule says what the op's
+[selector](../docs/design/screen.md#phone-ops). The audit rule says what the op's
 record keeps of the argument:
 
 | Rule | The record keeps |
@@ -188,7 +188,7 @@ whether the two agree.
 
 ### chat-api.json
 
-[The chat core's API](../docs/chat.md#api) says what each route does. This
+[The chat core's API](../docs/design/chat.md#api) says what each route does. This
 file lists what a client such as the Hermes plugin reads and sends.
 
 `routes` holds one entry per route. `path` is the path, with `{name}` for a
@@ -233,7 +233,7 @@ fails the test. Change the file with the API, and tell the clients.
 
 ### chat-mcp.json
 
-[The chat core's MCP](../docs/chat.md#mcp) says what each tool does. This file
+[The chat core's MCP](../docs/design/chat.md#mcp) says what each tool does. This file
 lists what an agent reads and sends.
 
 `tools` is the answer of `tools/list` for a client that may send, and
