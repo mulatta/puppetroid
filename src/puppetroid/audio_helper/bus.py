@@ -27,7 +27,6 @@ AGENT_PATH = "/puppetroid/agent"
 AUDIO_GATEWAY = "0000111f-0000-1000-8000-00805f9b34fb"
 WATCHED = {ADAPTER, DEVICE, PCM}
 ANSWER = 5
-CONNECT = 30
 START = 10
 PING = 3
 APPEAR = 0.2
@@ -185,20 +184,8 @@ class Bus:
         if not on:
             self.powered = False
         if self.objects[self.adapter, ADAPTER]["Powered"] is not on:
-            await self._switch(on)
+            await self._set("Powered", "b", on, timeout=START)
         self.powered = on
-
-    async def _switch(self, on: bool) -> None:
-        # BlueZ can refuse a change of the power for a moment after it started.
-        try:
-            async with asyncio.timeout(START):
-                while True:
-                    try:
-                        return await self._set("Powered", "b", on, timeout=START)
-                    except Busy:
-                        await asyncio.sleep(APPEAR)
-        except TimeoutError:
-            raise Broken("BlueZ does not let the power change") from None
 
     async def present(self) -> None:
         try:
@@ -236,7 +223,7 @@ class Bus:
             "ConnectProfile",
             "s",
             AUDIO_GATEWAY,
-            timeout=CONNECT,
+            timeout=None,
         )
 
     async def answered(self, phone: Phone) -> bool:
@@ -259,10 +246,25 @@ class Bus:
     async def _set(
         self, name: str, signature: str, value: object, timeout: float = ANSWER
     ) -> None:
-        change = ADAPTER, name, Variant(signature, value)
-        await self._call(
-            BLUEZ, self.adapter, PROPERTIES, "Set", "ssv", *change, timeout=timeout
-        )
+        change = "ssv", ADAPTER, name, Variant(signature, value)
+        # BlueZ refuses a change while an earlier one is under way, its own ones among them.
+        try:
+            async with asyncio.timeout(START):
+                while True:
+                    try:
+                        await self._call(
+                            BLUEZ,
+                            self.adapter,
+                            PROPERTIES,
+                            "Set",
+                            *change,
+                            timeout=timeout,
+                        )
+                        break
+                    except Busy:
+                        await asyncio.sleep(APPEAR)
+        except TimeoutError:
+            raise Broken(f"BlueZ does not let {name} change") from None
         self.objects[self.adapter, ADAPTER][name] = value
 
     async def _match(self, rule: str) -> None:
@@ -275,7 +277,7 @@ class Bus:
             f"type='signal',{rule}",
         )
 
-    async def _call(self, *call: Any, timeout: float = ANSWER) -> Any:
+    async def _call(self, *call: Any, timeout: float | None = ANSWER) -> Any:
         reply = await self._ask(*call, timeout=timeout)
         return reply.body[0] if reply.body else None
 
@@ -287,7 +289,7 @@ class Bus:
         member: str,
         signature: str = "",
         *body: object,
-        timeout: float = ANSWER,
+        timeout: float | None = ANSWER,
     ) -> Message:
         message = Message(
             destination=service,
@@ -303,8 +305,6 @@ class Bus:
             async with asyncio.timeout(timeout):
                 reply = await self.bus.call(message)
         except TimeoutError:
-            if timeout == CONNECT:
-                raise Refused(f"{named} gave no answer to {member}") from None
             raise Broken(f"{named} does not answer") from None
         if reply is None:
             raise Broken("the bus closed the connection")
@@ -398,5 +398,7 @@ class Bus:
                 self.link.bonded(Phone(path, known["Address"]))
             else:
                 self.link.unbonded(path)
-            if not known["Connected"]:
+            if known["Connected"]:
+                self.link.connected(path)
+            else:
                 self.link.disconnected(path)

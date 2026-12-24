@@ -6,7 +6,8 @@ from audio_helper import clock
 
 from puppetroid import audio
 from puppetroid.adapter.frames import Audio, Clear, Frame, Mark, Start, Stop
-from puppetroid.audio import CallAudio, Cause, Line, Lost, Talk
+from puppetroid.audio import CallAudio, Cause, Line, Lost, Talk, Turn
+from puppetroid.tell import CarriedNothing, tell
 
 RATE = 8000
 SECOND = RATE * 2
@@ -226,6 +227,27 @@ class Ends(Lines):
         self.assertEqual(self.ended, [])
         await asyncio.sleep(0.3)
         self.assertEqual(self.ended, ["audio_link"])
+
+    async def test_the_helper_is_told_of_a_call_that_its_link_carried_nothing_for(self):
+        self.enterContext(mock.patch.object(audio, "WAIT", 0.2))
+        self.carrying()
+        await asyncio.sleep(0.3)
+        self.assertEqual(self.ended, ["audio_link"])
+        self.assertEqual(self.phone.take(), [tell(CarriedNothing())])
+
+    async def test_a_call_that_ends_for_another_reason_tells_the_helper_nothing(self):
+        self.enterContext(mock.patch.object(audio, "WAIT", 0.2))
+        for name, end in (
+            ("stop", lambda: self.received(Stop())),
+            ("hold", lambda: self.line.take(Turn.LEFT_ON_HOLD)),
+        ):
+            with self.subTest(end=name):
+                self.setUp()
+                self.carrying()
+                end()
+                await asyncio.sleep(0.3)
+                self.assertEqual(self.ended, ["audio_link"])
+                self.assertEqual(self.phone.take(), [])
 
 
 class Connections(Lines):

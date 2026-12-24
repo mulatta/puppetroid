@@ -41,7 +41,7 @@ from .audit import (
     Scope,
     ServerRecord,
 )
-from .companion import Companion, Opener, open_companion
+from .companion import LINK_WAIT, Companion, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
@@ -859,9 +859,9 @@ class Owner:
                 if ran is not None:
                     config_hash, findings = ran
                     if name in self.audio_links:
-                        passed = await self.companions[name].test_link()
+                        fine = await self.companions[name].link_is_as_wanted()
                         fault = Finding("audioLink", Reason.NO_LINK)
-                        if not passed and fault not in findings:
+                        if not fine and fault not in findings:
                             findings = [*findings, fault]
                     if (
                         self.latest_run[name] == start
@@ -915,10 +915,11 @@ class Owner:
             if not current() or link.helper is not agent or link.ends != ends:
                 raise CommandFailed()
 
+        apart = LinkState.DOWN, LinkState.UNBONDED
         if (
             listed is None
+            or not await link.until(lambda: agent.moved.state in apart, LINK_WAIT)
             or not current()
-            or agent.moved.state not in (LinkState.DOWN, LinkState.UNBONDED)
         ):
             return None
         try:

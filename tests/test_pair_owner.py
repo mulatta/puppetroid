@@ -112,6 +112,7 @@ class PairOwner(Linked):
         self.messages.append(message)
         match message:
             case Pair():
+                self.linked.told(tell(Ends(HOST, None)))
                 self.linked.told(tell(Moved(LinkState.PAIRING)))
                 if self.passkey:
                     self.linked.told(tell(Asked(self.passkey)))
@@ -126,6 +127,14 @@ class PairOwner(Linked):
                 asyncio.get_running_loop().call_soon(
                     self.linked.told, tell(Moved(LinkState.IDLE))
                 )
+            case Want.DOWN if self.state() is LinkState.IDLE:
+                asyncio.get_running_loop().call_later(
+                    0.3, self.linked.told, tell(Moved(LinkState.DOWN))
+                )
+
+    def state(self) -> LinkState | None:
+        helper = self.linked.helper
+        return None if helper is None else helper.moved.state
 
     async def listed_calls(self, *calls: str):
         self.mobile.calls()
@@ -151,7 +160,7 @@ class PairOwner(Linked):
         await self.listed_calls()
         self.assertEqual(await self.reconcile(), [])
         self.assertEqual(
-            self.messages, [Want.DOWN, Pair(120), Confirm("001234"), Want.UP, Want.DOWN]
+            self.messages, [Want.DOWN, Pair(120), Confirm("001234"), Want.UP]
         )
         self.assertIn(SETTINGS, self.radio.reads)
         self.assertEqual(self.taps(), [[50, 40], [50, 90], [80, 90]])
@@ -165,7 +174,7 @@ class PairOwner(Linked):
             self.assertNotIn(secret.encode(), written)
             self.assertNotIn(secret, self.stderr.getvalue())
 
-    async def test_unknown_access_keeps_the_bond_and_tests_the_link(self):
+    async def test_unknown_access_keeps_the_bond_and_the_link(self):
         await self.listed_calls()
         self.linked.told(tell(ENDS))
         self.linked.told(tell(Moved(LinkState.DOWN)))
@@ -173,9 +182,24 @@ class PairOwner(Linked):
         self.assertEqual(
             await self.reconcile(), [Finding("audioLink.access", Reason.COMMAND_FAILED)]
         )
-        self.assertEqual(self.messages, [Want.DOWN, Want.UP, Want.DOWN])
+        self.assertEqual(self.messages, [Want.DOWN, Want.UP])
         self.assertNotIn(SETTINGS, self.radio.reads)
         self.assertEqual(self.radio.reads.count(DUMP), 1)
+
+    async def test_a_phone_that_lost_its_bond_while_the_link_was_up_is_paired(self):
+        self.radio.answers[DUMP] = devices(HOST) + OFF
+        self.linked.told(tell(ENDS))
+        self.linked.told(tell(Moved(LinkState.DOWN)))
+        await self.listed_calls()
+        self.assertEqual(await self.reconcile(), [])
+        self.assertIs(self.state(), LinkState.IDLE)
+        self.messages.clear()
+        self.radio.answers[DUMP] = devices()
+        self.assertEqual(await self.reconcile(), [])
+        self.assertEqual(
+            self.messages, [Want.DOWN, Pair(120), Confirm("001234"), Want.UP]
+        )
+        self.assertTrue(self.linked.bonded())
 
     async def test_the_helper_alone_does_not_prove_the_bond(self):
         await self.listed_calls()

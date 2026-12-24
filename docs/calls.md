@@ -47,9 +47,13 @@ It looks for `audioLink.name`, which defaults to `puppetroid`. Give nearby
 hosts distinct names. The owner recognizes the Android 14 emulator screens in
 English and Korean. On an unfamiliar screen it stops and reports `UNKNOWN_SCREEN`.
 
-On a device with `audioLink`, the phone rings for up to 10 more seconds while
-the owner connects the audio link. If the link fails, `answer` returns
-`no_audio_link` and the call keeps ringing. You can try again.
+On a device with `audioLink`, the owner keeps the phone connected to the host between
+calls, so an answer goes to the phone at once. If the link is down at that moment, the
+phone rings for up to 10 more seconds while the owner waits for it. If the link does
+not come up, `answer` returns `no_audio_link` and the call keeps ringing. You can try
+again. Declare `audioLink` for a phone that nobody uses for calls by hand.
+[Why the link stays up](audio-link.md#why-the-link-stays-up) says what happens
+otherwise.
 
 A device without `audioLink` has no audio. A client can answer a call there, but
 the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.
@@ -251,7 +255,8 @@ counts on. The same holds for a call that he picks up, one that he dials, from t
 moment he dials it, and one that he takes in an app such as a messenger. A call that
 only rings changes nothing.
 
-The audio resumes when the call comes off hold and Bluetooth reconnects.
+The owner disconnects Bluetooth for the person's call. The audio resumes when the
+held call comes off hold and Bluetooth has reconnected.
 On API 30, the companion leaves the call on hold after an app call.
 Android 11 cannot report changes in audio mode to the companion.
 
@@ -283,7 +288,8 @@ A part of a person's call may still reach the client, and the client's audio
 that call, in three cases:
 
 - The owner takes a USB link that falls silent for lost after 6 seconds.
-- The phone reports a call a moment after it began. The line that says so passes the
+- The link is up when the person's call begins, and the phone reports the call a moment
+  after it began. The line that says so passes the
   files of messages that wait in the companion, and not what USB already carries.
   See [The audio of a call](design.md#the-audio-of-a-call).
 - An app may use no Telecom, the part of Android that knows of calls, and play its

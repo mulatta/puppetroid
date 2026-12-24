@@ -10,6 +10,7 @@ from ..adapter.stderr import log
 from ..tell import (
     Asked,
     CancelPairing,
+    CarriedNothing,
     Confirm,
     Ends,
     LinkState,
@@ -28,6 +29,8 @@ WISH = 10
 RETRY = 1
 BUSY = 4
 LOOK = 0.02
+PATIENCE = 30
+MAX_PATIENCE = 300
 FINISH = 30
 GRACE = 5
 
@@ -114,6 +117,7 @@ class Down:
 @dataclass(frozen=True)
 class Away:
     phone: Phone
+    attempt: int
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,12 @@ class Link:
         self.expelling = asyncio.Lock()
         self.pcms: dict[str, Pcm] = {}
         self.answered: str | None = None
+        self.near: set[str] = set()
+        self.reaching = False
+        self.attempt = 0
+        self.afresh = 0.0
+        self.unheard = False
+        self.patience: asyncio.TimerHandle | None = None
         self.window: Window | None = None
         self.exposed = True
         self.pump: Pump | None = None
@@ -230,6 +240,8 @@ class Link:
                 self._end_window("the owner refused the passkey")
             case Confirm() | Refuse():
                 log("an answer came for a passkey that nobody asks about")
+            case CarriedNothing():
+                self._carried_nothing()
 
     def play(self, audio: Audio) -> None:
         if self.pump is not None:
@@ -249,7 +261,15 @@ class Link:
         if self.window is not None and self.window.question is not None:
             self._end_window("the phone ended the pairing")
 
+    def connected(self, device: str) -> None:
+        if device not in self.near:
+            self.near.add(device)
+            self._move()
+
     def disconnected(self, device: str) -> None:
+        if device in self.near:
+            self.near.remove(device)
+            self._move()
         question = self.window.question if self.window else None
         if question is not None and question.device == device:
             self._end_window("the phone ended the pairing")
@@ -300,7 +320,7 @@ class Link:
             pcm.side: pcm for pcm in self.pcms.values() if pcm.device == phone.path
         }
         if not self.on or not sides:
-            return Away(phone)
+            return Away(phone, self.attempt)
         heard, spoken = sides.get(Side.HEARD), sides.get(Side.SPOKEN)
         if heard is None or spoken is None or self.answered != phone.path:
             return Handshake(phone)
@@ -344,6 +364,7 @@ class Link:
                         self.why = f"{len(self.bonds)} devices are bonded"
                     work = asyncio.create_task(self._work(state))
                     work.add_done_callback(lambda _: self.moved.set())
+                self._watch(state)
                 name = NAMES[type(state)]
                 if name is not self.said or self.why is not None:
                     self.said = name
@@ -352,6 +373,55 @@ class Link:
         finally:
             if work is not None:
                 await _stop(work)
+
+    def _watch(self, state: State) -> None:
+        match state:
+            case Handshake():
+                waits = True
+            case Away(phone):
+                waits = self.reaching or phone.path in self.near
+            case Idle() | Carrying() if self.unheard:
+                waits = False
+            case _:
+                waits = False
+                self._settle()
+        if waits and self.patience is None:
+            seconds = self._limit()
+            loop = asyncio.get_running_loop()
+            self.patience = loop.call_later(seconds, self._run_out, seconds)
+        elif not waits and self.patience is not None:
+            self.patience.cancel()
+            self.patience = None
+
+    def _limit(self) -> int:
+        return min(PATIENCE * 2**self.attempt, MAX_PATIENCE)
+
+    def _settle(self) -> None:
+        self.attempt = 0
+        self.unheard = False
+
+    def _run_out(self, seconds: int) -> None:
+        self.patience = None
+        self._start_afresh(f"nothing answered for {seconds} s, so the radio goes off")
+
+    def _carried_nothing(self) -> None:
+        if not isinstance(self.state(), Idle | Carrying):
+            return
+        ago = asyncio.get_running_loop().time() - self.afresh
+        if self.attempt and ago < self._limit():
+            log(
+                "a call heard nothing again, and the radio stays on: "
+                f"it went off {round(ago)} s ago, and the limit is {self._limit()} s"
+            )
+            return
+        self.unheard = True
+        self._start_afresh("a call heard nothing over the link, so the radio goes off")
+
+    def _start_afresh(self, why: str) -> None:
+        self.on = False
+        self.attempt += 1
+        self.afresh = asyncio.get_running_loop().time()
+        self._move(why)
 
     async def expel(self) -> None:
         while True:
@@ -381,7 +451,7 @@ class Link:
                     if strangers:
                         await self._power(True)
                     await self._power(False)
-                case Away(phone):
+                case Away(phone, _):
                     await self._close_window()
                     await self._power(True)
                     await self._reach(phone)
@@ -405,7 +475,9 @@ class Link:
             self.on = False
         elif not self.on:
             self.pcms.clear()
+            self.near.clear()
             self.answered = None
+            await self.radio.power(False)
         await self.radio.power(on)
         self.on = on
         self._move()
@@ -425,11 +497,15 @@ class Link:
         self._end_window("nobody paired in time")
 
     async def _reach(self, phone: Phone) -> None:
+        loop = asyncio.get_running_loop()
         reason, busy = "", 0
+        away: float | None = None
         while True:
+            self._reaches(True)
+            began = loop.time()
             try:
                 await self.radio.connect(phone)
-                busy = 0
+                busy, away = 0, None
             except Refused as e:
                 busy = busy + 1 if isinstance(e, Busy) else 0
                 if str(e) != reason:
@@ -437,23 +513,38 @@ class Link:
                     log(f"the phone was not reached: {reason}")
                 if busy == BUSY:
                     raise Stuck("BlueZ is stuck, and systemd starts it again") from None
+                now = loop.time()
+                if busy or phone.path in self.near or now - began >= PATIENCE:
+                    away = None
+                elif away is None:
+                    away = began
+                elif now - away >= PATIENCE:
+                    self._settle()
+            finally:
+                self._reaches(False)
             await asyncio.sleep(RETRY)
 
+    def _reaches(self, reaching: bool) -> None:
+        self.reaching = reaching
+        self._move()
+
     async def _greet(self, phone: Phone) -> None:
+        loop = asyncio.get_running_loop()
+        began = loop.time()
         while True:
             with contextlib.suppress(Refused):
                 if await self.radio.answered(phone):
                     self.answered = phone.path
                     self._move()
                     return
-            await asyncio.sleep(LOOK)
+            await asyncio.sleep(max(LOOK, (loop.time() - began) / 50))
 
     async def _carry(self, heard: Pcm, spoken: Pcm, rate: int) -> None:
         with (
             contextlib.closing(await self.radio.open(heard)) as source,
             contextlib.closing(await self.radio.open(spoken)) as sink,
         ):
-            pump = Pump(source, sink, rate, self.send)
+            pump = Pump(source, sink, rate, self._hear)
             self.send(Start(rate))
             self.pump = pump
             try:
@@ -463,6 +554,10 @@ class Link:
                 self.send(Stop())
                 if pump.dropped:
                     log(f"{pump.dropped} chunk(s) came faster than they left")
+
+    def _hear(self, audio: Frame) -> None:
+        self._settle()
+        self.send(audio)
 
 
 async def _stop(work: asyncio.Task[None]) -> None:

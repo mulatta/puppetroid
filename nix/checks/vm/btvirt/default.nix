@@ -3,7 +3,7 @@ bluez.overrideAttrs (old: {
   pname = "btvirt";
   outputs = [ "out" ];
   # Unpatched, btvirt shows the passkey 0 in every pairing and mixes up a second phone with one that left.
-  # It also tells nobody that a peer was killed, where a real controller reports a timeout.
+  # It also tells nobody that a peer was killed or that a page to one that is gone failed, where a real controller reports a timeout.
   patches = (old.patches or [ ]) ++ [
     ./pairing.patch
     ./lost-peer.patch

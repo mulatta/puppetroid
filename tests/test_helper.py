@@ -25,6 +25,7 @@ from puppetroid.peer import AdapterUser, Peers
 from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.tell import (
     Asked,
+    CarriedNothing,
     Confirm,
     Ends,
     FromHelper,
@@ -115,6 +116,7 @@ class Socket(Linked):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        self.enterContext(mock.patch.object(companion_module, "SILENCE", 3600))
         self.audio = self.path.with_name("audio.sock")
         server = await helper.listen(self.owner, self.audio)
         self.addAsyncCleanup(server.wait_closed)
@@ -134,12 +136,11 @@ class Socket(Linked):
         connected = await self.bonded()
         phone = await self.up()
         phone.calls()
-        connected.send(Start(RATE))
-        agent = await self.agent()
-        active = asyncio.create_task(self.active(agent, phone))
         self.assertEqual(await connected.told(), Want.UP)
         connected.tell(Moved(LinkState.IDLE))
-        await active
+        connected.send(Start(RATE))
+        agent = await self.agent()
+        await self.active(agent, phone)
         self.assertEqual(await connected.exchange(tone(CHUNK)), bytes(CHUNK))
         return agent, phone, connected
 
@@ -184,6 +185,13 @@ class Socket(Linked):
         again = await self.helper()
         again.send(Start(RATE))
         await again.exchange(tone(CHUNK))
+
+    async def test_the_helper_hears_of_a_call_that_its_link_carried_nothing_for(self):
+        with mock.patch.object(audio_module, "WAIT", 0.15):
+            _, phone, connected = await self.carrying()
+            await self.ended_once(phone)
+            await self.logged("the audio link carried nothing")
+            self.assertEqual(await connected.told(), CarriedNothing())
 
     async def test_an_intentional_stop_after_bond_loss_does_not_end_the_call(self):
         with mock.patch.object(audio_module, "WAIT", 0.15):
@@ -329,6 +337,7 @@ class Socket(Linked):
         connected = await self.bonded()
         phone = await self.up()
         phone.calls()
+        self.assertEqual(await connected.told(), Want.UP)
         phone.call("c7", "ringing")
         agent = await self.agent()
         await calls.subscribe(agent)
@@ -340,8 +349,21 @@ class Socket(Linked):
     ) -> tuple[Connection, Phone, FakeHelper, asyncio.Task[calls.Outcome]]:
         agent, phone, connected = await self.ringing()
         answering = asyncio.create_task(calls.answer(agent, "c7"))
-        self.assertEqual(await connected.told(), Want.UP)
+        await self.reserved()
         return agent, phone, connected, answering
+
+    async def reserved(self) -> None:
+        companion = self.owner.companions["phone"]
+        async with asyncio.timeout(WAIT):
+            while companion.pending is None:
+                await asyncio.sleep(0.001)
+
+    async def stays_wanted(self, connected: FakeHelper) -> None:
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(1):
+                while await connected.told() is Want.UP:
+                    pass
+        self.assertEqual(self.owner.audio_links["phone"].wanted, Want.UP)
 
     async def test_the_owner_reserves_one_call_until_idle(self):
         agent, phone, connected, answering = await self.waiting()
@@ -365,15 +387,51 @@ class Socket(Linked):
         phone.call("c9", "ended", app=True, cause="other")
         self.assertEqual(await connected.told(), Want.UP)
         phone.call("c7", "ended", cause="remote")
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         self.assertEqual(
             [
-                r["why"]
+                (r["event"], r.get("why"))
                 for r in self.recorded.records("audio_link")
                 if r["event"] in ("up", "down")
             ],
-            ["answer", "person", "answer", "call over"],
+            [("up", None), ("down", "person"), ("up", None)],
         )
+
+    async def test_the_link_is_up_without_a_call_and_an_answer_waits_for_nothing(self):
+        agent, phone, connected = await self.ringing()
+        connected.tell(Moved(LinkState.IDLE))
+        await self.reported(Moved(LinkState.IDLE))
+        phone.call("c7", "ended", cause="remote")
+        await self.event(agent)
+        await self.stays_wanted(connected)
+        phone.call("c8", "ringing")
+        await self.event(agent)
+        answering = asyncio.create_task(calls.answer(agent, "c8"))
+        request = await self.asked(phone, "answer", "c8")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await answering, calls.Executed())
+        self.assertIsNone(self.owner.companions["phone"].pending)
+
+    async def test_the_ring_tone_is_the_audio_of_no_call(self):
+        agent, phone, connected = await self.ringing()
+        connected.tell(Moved(LinkState.CARRYING))
+        connected.send(Start(RATE))
+        for _ in range(3):
+            self.assertEqual(await connected.exchange(tone(CHUNK)), bytes(CHUNK))
+        self.assertEqual(await calls.audio(agent, "c7"), Failed("not_holder"))
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        await self.settle(phone, "answer")
+        await answering
+        phone.call("c7", "active")
+        self.assertEqual(await self.event(agent), calls.Active("c7"))
+        audio = await self.opened(agent)
+        await connected.exchange(tone(CHUNK, 5))
+        self.assertEqual(
+            await self.frames(audio, 2), [Start(RATE), Audio(tone(CHUNK, 5))]
+        )
+        phone.call("c7", "ended", cause="remote")
+        await self.event(agent)
+        self.assertEqual(self.recorded.records("call")[-1]["audio_in"], CHUNK)
 
     async def answer_during_ring_tone(self, before: LinkState) -> None:
         _, phone, connected, answering = await self.waiting()
@@ -401,7 +459,7 @@ class Socket(Linked):
         _, phone, connected, answering = await self.waiting()
         phone.call("c7", "ended", cause="remote")
         self.assertEqual(await answering, Failed("unknown_call"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         await self.quiet(phone)
 
     async def test_usb_breaks_before_idle(self):
@@ -437,7 +495,7 @@ class Socket(Linked):
         agent, phone, connected, answering = await self.waiting()
         await agent.close()
         await asyncio.gather(answering, return_exceptions=True)
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         connected.tell(Moved(LinkState.IDLE))
         await self.quiet(phone)
 
@@ -445,57 +503,57 @@ class Socket(Linked):
         agent, phone, connected, answering = await self.waiting()
         self.assertEqual(await calls.end(agent, "c7", held=True), Failed("not_holder"))
         self.assertEqual(await answering, Failed("rejected", "withdrawn"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         await self.quiet(phone)
 
     async def test_end_without_held_withdraws_and_declines(self):
         agent, phone, connected, answering = await self.waiting()
         ending = asyncio.create_task(calls.end(agent, "c7"))
-        self.assertEqual(await connected.told(), Want.DOWN)
         self.assertEqual(await answering, Failed("rejected", "withdrawn"))
         request = await self.asked(phone, "end", "c7")
         self.assertTrue(request["decline"])
         phone.send(type="result", id=request["id"], outcome="executed")
         self.assertEqual(await ending, calls.Executed())
+        await self.stays_wanted(connected)
 
     async def test_the_answer_waits_at_most_ten_seconds_and_can_be_retried(self):
         self.assertEqual(companion_module.LINK_WAIT, 10)
         with mock.patch.object(companion_module, "LINK_WAIT", 0.1):
             agent, phone, connected, answering = await self.waiting()
             self.assertEqual(await answering, Failed("no_audio_link"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         await self.quiet(phone)
         again = asyncio.create_task(calls.answer(agent, "c7"))
-        self.assertEqual(await connected.told(), Want.UP)
         connected.tell(Moved(LinkState.IDLE))
         await self.settle(phone, "answer", "failed")
         self.assertEqual(await again, Failed("rejected"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
 
-    async def test_idle_from_a_withdrawn_wish_does_not_answer_the_next_call(self):
-        agent, phone, connected, answering = await self.waiting()
-        await calls.end(agent, "c7", held=True)
-        await answering
-        self.assertEqual(await connected.told(), Want.DOWN)
+    async def test_idle_from_before_a_persons_call_does_not_answer_the_next_one(self):
+        agent, phone, connected = await self.ringing()
+        phone.call("c8", "dialing", dialed=True)
+        self.assertEqual(await self.wish(connected), Want.DOWN)
         connected.tell(Moved(LinkState.IDLE))
         await self.reported(Moved(LinkState.IDLE))
-        again = asyncio.create_task(calls.answer(agent, "c7"))
+        phone.call("c8", "ended", dialed=True, cause="other")
         self.assertEqual(await connected.told(), Want.UP)
+        again = asyncio.create_task(calls.answer(agent, "c7"))
+        await self.reserved()
         await self.quiet(phone)
         connected.tell(Moved(LinkState.IDLE))
         await self.settle(phone, "answer")
         self.assertEqual(await again, calls.Executed())
 
-    async def test_cancelling_at_idle_does_not_leave_the_link_up(self):
-        _, phone, connected = await self.ringing()
+    async def test_an_answer_that_is_cancelled_at_idle_is_not_sent(self):
+        _, phone, _ = await self.ringing()
         companion = self.owner.companions["phone"]
         answering = asyncio.create_task(companion.answer_call("agent", "c7"))
-        self.assertEqual(await connected.told(), Want.UP)
+        await self.reserved()
         self.owner.audio_links["phone"].told(tell(Moved(LinkState.IDLE)))
         answering.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await answering
-        self.assertEqual(await connected.told(), Want.DOWN)
+        self.assertIsNone(companion.pending)
         await self.quiet(phone)
 
     async def test_a_changed_bond_cancels_and_refuses_an_answer(self):
@@ -546,7 +604,6 @@ class Socket(Linked):
         self.owner.run = unread
         await self.owner.reconcile_now("phone")
         answering = asyncio.create_task(calls.answer(agent, "c7"))
-        self.assertEqual(await connected.told(), Want.UP)
         connected.tell(Moved(LinkState.IDLE))
         await self.settle(phone, "answer")
         self.assertEqual(await answering, calls.Executed())
@@ -599,163 +656,93 @@ class Socket(Linked):
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(connected.told(), 0.1)
 
-    async def ready_to_test(self) -> tuple[FakeHelper, Phone]:
+    async def wanted(self) -> tuple[FakeHelper, Phone]:
         connected = await self.bonded()
         phone = await self.up()
         phone.calls()
-        await self.listed_calls()
+        self.assertEqual(await connected.told(), Want.UP)
         return connected, phone
 
-    async def listed_calls(self, *calls: str) -> None:
-        companion = self.owner.companions["phone"]
-        async with asyncio.timeout(WAIT):
-            while companion.listed is None or set(companion.calls) != set(calls):
-                await asyncio.sleep(0.001)
+    async def wish(self, connected: FakeHelper) -> ToHelper:
+        while (told := await connected.told()) is Want.UP:
+            pass
+        return told
 
-    async def test_reconcile_checks_the_link_outside_the_write_turn(self):
-        connected, _ = await self.ready_to_test()
+    async def test_a_run_waits_for_the_link_outside_the_write_turn(self):
+        connected, _ = await self.wanted()
         run = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
         lease = Lease("phone", AdapterUser("agent"), 5)
-        await self.owner.open_lease(lease, 0)
+        await self.owner.open_lease(lease, 1)
         self.assertTrue(lease.settled.is_set())
         self.assertFalse(run.done())
         connected.tell(Moved(LinkState.IDLE))
-        self.assertEqual(await connected.told(), Want.DOWN)
         self.assertEqual((await run)[1], [])
-        self.owner.end_lease(lease, "done")
-        self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
-        with self.assertRaises(TimeoutError):
-            await asyncio.wait_for(connected.told(), 0.1)
-        self.assertIn(
-            "test", [r.get("why") for r in self.recorded.records("audio_link")]
-        )
 
-    async def test_a_call_interrupts_the_test_and_it_stays_due(self):
-        connected, phone = await self.ready_to_test()
-        run = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
-        phone.call("c7", "ringing")
-        self.assertEqual(await connected.told(), Want.DOWN)
-        self.assertEqual((await run)[1], [])
-        self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
-        phone.call("c7", "ended", cause="remote")
-        await self.listed_calls()
-        again = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
-        connected.tell(Moved(LinkState.IDLE))
-        self.assertEqual(await connected.told(), Want.DOWN)
-        self.assertEqual((await again)[1], [])
-
-    async def test_a_failed_test_is_reported_until_a_test_passes(self):
-        connected, phone = await self.ready_to_test()
-        with mock.patch.object(companion_module, "LINK_WAIT", 0.1):
+    async def test_a_link_that_does_not_come_up_is_reported_until_it_is_ready(self):
+        connected, _ = await self.wanted()
+        connected.tell(Moved(LinkState.AWAY))
+        clock = asyncio.get_running_loop()
+        for _ in range(2):
+            before = clock.time()
             _, findings = await self.owner.reconcile_now("phone")
-        self.assertEqual(findings, [Finding("audioLink", Reason.NO_LINK)])
-        self.assertEqual(await connected.told(), Want.UP)
-        self.assertEqual(await connected.told(), Want.DOWN)
-        phone.call("c7", "dialing", dialed=True)
-        await self.listed_calls("c7")
-        self.assertEqual((await self.owner.reconcile_now("phone"))[1], findings)
-        phone.call("c7", "ended", dialed=True, cause="other")
-        await self.listed_calls()
-        again = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
+            self.assertEqual(findings, [Finding("audioLink", Reason.NO_LINK)])
+            self.assertAlmostEqual(clock.time() - before, 10, places=1)
         connected.tell(Moved(LinkState.IDLE))
-        self.assertEqual(await connected.told(), Want.DOWN)
-        self.assertEqual((await again)[1], [])
-        status = (self.owner.state / "phone" / "status.json").read_text()
-        self.assertNotIn("NO_LINK", status)
+        self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
+        self.assertEqual(self.findings(), [])
+        connected.tell(Moved(LinkState.AWAY, "the phone is not connected"))
+        await self.reported(Moved(LinkState.AWAY, "the phone is not connected"))
+        _, findings = await self.owner.reconcile_now("phone")
+        self.assertEqual(findings, [Finding("audioLink", Reason.NO_LINK)])
 
-    async def checking_with_a_finding(self) -> asyncio.Task[tuple[int, list[Finding]]]:
-        connected, _ = await self.ready_to_test()
+    async def test_a_link_that_nobody_wants_is_no_fault(self):
+        connected, phone = await self.wanted()
+        connected.tell(Moved(LinkState.AWAY))
+        run = asyncio.create_task(self.owner.reconcile_now("phone"))
+        await self.logged("run ended with 0 finding(s)")
+        phone.call("c7", "dialing", dialed=True)
+        self.assertEqual(await self.wish(connected), Want.DOWN)
+        self.assertEqual((await run)[1], [])
+
+    def finds(self, path: str) -> None:
         bonds = self.owner.audio_links["phone"].bonds
-        self.owner.run = lambda *_: Outcome(
-            [Finding("panel", Reason.DIFFERS)], bonds=bonds
-        )
+        found = [Finding(path, Reason.DIFFERS)]
+        self.owner.run = lambda *_: Outcome(found, bonds=bonds)
+
+    async def waiting_with_a_finding(self) -> asyncio.Task[tuple[int, list[Finding]]]:
+        await self.wanted()
+        self.finds("panel")
         first = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
+        await self.logged("run ended with 1 finding(s)")
         return first
 
     def findings(self) -> list[dict[str, Any]]:
         status = self.owner.state / "phone" / "status.json"
         return json.loads(status.read_text())["findings"]
 
-    async def test_a_newer_run_keeps_its_findings_when_it_ends_a_test(self):
-        first = await self.checking_with_a_finding()
-        self.owner.run = self.run_device
+    async def test_a_newer_run_keeps_its_findings_when_an_older_one_still_waits(self):
+        first = await self.waiting_with_a_finding()
+        self.finds("rotation")
         await self.owner.reconcile_now("phone")
         await first
-        self.assertEqual([f["reason"] for f in self.findings()], ["NO_LINK"])
+        self.assertEqual(
+            [f["path"] for f in self.findings()], ["rotation", "audioLink"]
+        )
 
-    async def test_disconnect_discards_the_findings_of_a_run_that_was_testing(self):
-        first = await self.checking_with_a_finding()
+    async def test_disconnect_discards_the_findings_of_a_run_that_waited(self):
+        first = await self.waiting_with_a_finding()
         self.owner.on_devices({})
         await first
         self.assertEqual(self.findings(), [])
 
-    async def test_a_test_for_the_old_config_cannot_replace_status(self):
-        first = await self.checking_with_a_finding()
+    async def test_a_run_that_waited_under_the_old_config_cannot_replace_status(self):
+        first = await self.waiting_with_a_finding()
         self.path.write_text(
             json.dumps(LINKED | {"devices": {"phone": {"calls": True}}})
         )
         self.assertTrue(self.owner.load())
         await first
         self.assertEqual(self.findings(), [])
-
-    async def test_concurrent_runs_share_the_test_timeout(self):
-        connected, _ = await self.ready_to_test()
-        with mock.patch.object(companion_module, "LINK_WAIT", 0.3):
-            first = asyncio.create_task(self.owner.reconcile_now("phone"))
-            self.assertEqual(await connected.told(), Want.UP)
-            second = asyncio.create_task(self.owner.reconcile_now("phone"))
-            async with asyncio.timeout(WAIT):
-                for _, findings in await asyncio.gather(first, second):
-                    self.assertEqual(findings, [Finding("audioLink", Reason.NO_LINK)])
-        self.assertEqual(await connected.told(), Want.DOWN)
-
-    async def test_a_day_after_the_last_call_the_link_needs_a_test(self):
-        with mock.patch.object(companion_module, "monotonic", return_value=100):
-            _, phone, connected, answering = await self.waiting()
-            connected.tell(Moved(LinkState.IDLE))
-            await self.settle(phone, "answer")
-            await answering
-            phone.call("c7", "active")
-            connected.tell(Moved(LinkState.CARRYING))
-            await self.reported(Moved(LinkState.CARRYING))
-        with mock.patch.object(companion_module, "monotonic", return_value=200):
-            phone.call("c7", "ended", cause="remote")
-            self.assertEqual(await connected.told(), Want.DOWN)
-        with mock.patch.object(companion_module, "monotonic", return_value=200 + 86399):
-            async with asyncio.timeout(WAIT):
-                self.assertEqual((await self.owner.reconcile_now("phone"))[1], [])
-        with mock.patch.object(companion_module, "monotonic", return_value=200 + 86400):
-            run = asyncio.create_task(self.owner.reconcile_now("phone"))
-            self.assertEqual(await connected.told(), Want.UP)
-            connected.tell(Moved(LinkState.IDLE))
-            self.assertEqual((await run)[1], [])
-
-    async def test_a_failed_answer_makes_a_test_due_again(self):
-        connected, phone = await self.ready_to_test()
-        run = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
-        connected.tell(Moved(LinkState.IDLE))
-        self.assertEqual(await connected.told(), Want.DOWN)
-        await run
-        phone.call("c7", "ringing")
-        agent = await self.agent()
-        await calls.subscribe(agent)
-        await self.event(agent)
-        with mock.patch.object(companion_module, "LINK_WAIT", 0.1):
-            self.assertEqual(await calls.answer(agent, "c7"), Failed("no_audio_link"))
-        self.assertEqual(await connected.told(), Want.UP)
-        self.assertEqual(await connected.told(), Want.DOWN)
-        phone.call("c7", "ended", cause="remote")
-        await self.listed_calls()
-        again = asyncio.create_task(self.owner.reconcile_now("phone"))
-        self.assertEqual(await connected.told(), Want.UP)
-        connected.tell(Moved(LinkState.IDLE))
-        self.assertEqual((await again)[1], [])
 
     async def test_the_owner_knows_what_the_helper_says_and_answers_it(self):
         connected = await self.helper()

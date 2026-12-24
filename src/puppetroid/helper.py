@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
@@ -88,6 +89,7 @@ class AudioLink:
         self.helper: Helper | None = None
         self._bonds: Bonds | None = None
         self.again: asyncio.TimerHandle | None = None
+        self.changed = asyncio.Event()
 
     @property
     def ends(self) -> Ends | None:
@@ -150,13 +152,25 @@ class AudioLink:
                 )
             )
 
-    def want(self, wanted: Want, why: str) -> None:
+    async def until(self, holds: Callable[[], bool], seconds: float) -> bool:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                while not holds():
+                    await self.changed.wait()
+        return holds()
+
+    def _change(self) -> None:
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+    def want(self, wanted: Want, why: str | None = None) -> None:
         if self.wanted is wanted and (wanted is Want.DOWN or self.again is not None):
             return
         if self.wanted is not wanted:
             self.wanted = wanted
             self.ready = False
             self.audit.record(AudioLinkRecord(self.name, wanted.value, why))
+            self._change()
         if self.again is not None:
             self.again.cancel()
             self.again = None
@@ -202,6 +216,7 @@ class AudioLink:
             case Asked(passkey):
                 self.helper.passkey = passkey
         self.companion.refresh_link()
+        self._change()
 
 
 def _told(

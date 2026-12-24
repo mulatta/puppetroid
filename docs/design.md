@@ -262,7 +262,7 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 | `idleScreen` | The screen the owner restores after each lease. `home` presses the home key. `null`, the default, restores nothing. An adapter may set it in `requires` |
 | `leaseTimeout` | The longest time in seconds that an adapter may hold the phone with one lease, and the time of a lease that asks for none. The default is 60, and the most is 86400. It belongs to the device, because it bounds how long reconcile is held off. An adapter that sets it in `requires` fails evaluation and parsing |
 | `cliLeaseTimeout` | The longest time in seconds that the CLI may ask for with one lease, as [`puppetroid run --lease`](#run) does. The default is 600, and the most is 86400. A value below `leaseTimeout` counts as `leaseTimeout`. A lease of the CLI that asks for no time still gets `leaseTimeout`. An operator is trusted with the turn, as with `device.shell`, so the CLI may hold it longer than an adapter. An adapter that sets it in `requires` fails evaluation and parsing |
-| `audioLink.enable` | `true` gives the calls of the phone audio, over Bluetooth to the host. The module then runs BlueZ, BlueALSA and the [helper](#the-audio-of-a-call), and takes over the host's bus policy for both. It needs `calls`, and one device of a host may set it, because one controller serves one phone. Nix evaluation fails otherwise. `false` is the default. An adapter's `requires` cannot set it |
+| `audioLink.enable` | `true` gives the calls of the phone audio, over Bluetooth to the host. The owner then keeps the phone connected to the host [all the time](audio-link.md#why-the-link-stays-up), for a phone that nobody calls with by hand. The module then runs BlueZ, BlueALSA and the [helper](#the-audio-of-a-call), and takes over the host's bus policy for both. It needs `calls`, and one device of a host may set it, because one controller serves one phone. Nix evaluation fails otherwise. `false` is the default. An adapter's `requires` cannot set it |
 | `audioLink.name` | The radio name of the host that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
 | `audioLink.wideband` | `true`, the default, lets a call have 16000 samples a second when the phone can. `false` leaves 8000 |
 | `serverIdle` | The seconds that the [uiautomator server](#the-uiautomator-server) keeps running after a [phone op outside a lease](#a-phone-op-outside-a-lease), so that the next such op of any party skips the start. 0, the default, stops it after each op, as for a phone whose accessibility services must stay bound, because Android unbinds them while the server runs. The most is 86400. It belongs to the device, because one server serves every party, so an adapter that sets it in `requires` fails evaluation and parsing |
@@ -834,7 +834,7 @@ def apply(phone: Phone, action: Action) -> None: ...
 | `UNKNOWN_SCREEN` | The owner could not identify the expected Bluetooth page or dialog and tapped nothing on it |
 | `OTHER_BOND` | A phone with an audio link has bonds with other devices. The current value counts them |
 | `ACCESS` | The phone's profile policy allows the host to read contacts or messages |
-| `NO_LINK` | The audio helper has not reported a controller or the last link test failed |
+| `NO_LINK` | The audio helper has not reported a controller, or the owner wants the audio link and it was not ready within 10 seconds of the run |
 | `UNHEALTHY` | An adapter reported that state inside its app is not usable, such as a lost login |
 
 ## One reconcile run
@@ -861,7 +861,8 @@ def apply(phone: Phone, action: Action) -> None: ...
    phone keeps the network it has.
 8. Read the state again and compute `diff` again.
 9. For a device with an audio link, [check the bond](audio-link.md#the-bond)
-   and pair the phone if needed. Record what still differs.
+   and pair the phone if needed. Record what still differs. After the run gave back
+   the write turn, [look at the link](audio-link.md#a-link-that-does-not-come-up).
 
 A phone that connects while its lease is open keeps its panel lit until the
 lease ends, because setting the panel is a write like any other. Its
@@ -2228,8 +2229,10 @@ link broke, or 30 seconds passed, before the companion's result. `executed`
 does not say that the call is active or ended. The adapter waits for the
 event.
 
-With `audioLink`, the owner reserves one ringing call and waits up to 10 seconds
-for the helper to report `idle` or `carrying`. The phone keeps ringing.
+With `audioLink`, the owner reserves one ringing call and sends the answer once the
+helper has reported `idle` or `carrying`. The link is up between calls, so that is
+usually at once. When the link is down, the owner waits up to 10 seconds for it, and
+the phone keeps ringing.
 A second answer gets `busy`, even for the same call. If the adapter disconnects
 before the owner sends the answer, the owner withdraws it. A `call.end` for the
 reserved call also withdraws the answer. With `held`, the end gets `not_holder`
@@ -2399,6 +2402,11 @@ the rest of the owner sees a link that takes and gives frames.
 [audio-link.md](audio-link.md) describes the helper, with the Bluetooth stack
 behind it and the bond.
 
+The owner wants the link up for as long as both ends have the bond, the companion has
+listed the calls, and no call is a person's, also when nobody calls.
+[Why the link stays up](audio-link.md#why-the-link-stays-up) has the reason, and says
+what happens when somebody uses the phone by hand.
+
 A run turns on Bluetooth for a phone with an audio link. With Bluetooth already
 on, it reads the phone's address and bonds. The owner compares them with the
 current helper's report each time it checks the bond. It needs the host in the
@@ -2408,9 +2416,9 @@ the companion has listed no calls, [pairing](audio-link.md#pairing) is the
 last action in the write turn. If the companion has yet to list calls or a
 call is present, the next run checks again.
 
-After it returns the write turn, a run [tests a link that is due](audio-link.md#testing-the-link)
-when the companion has listed no calls. A call interrupts the test. The run
-reports `NO_LINK` after a failed test until a later test passes.
+After it returns the write turn, a run [looks at the link](audio-link.md#a-link-that-does-not-come-up).
+When the owner wants the link and it is not ready within 10 seconds, the run reports
+`NO_LINK`. The next run that finds the link ready reports none.
 
 The owner and the helper have one more frame, which no adapter sends or gets:
 `tell`, byte 6, with a JSON object of at most 1024 bytes. The helper tells the
@@ -2421,7 +2429,7 @@ The owner tells which link it wants, and answers a passkey. It repeats the wish 
 link every 3 seconds, and the helper takes the link down after 10 seconds without
 one, so an owner that hangs leaves no radio on.
 [`tell.py`](../src/puppetroid/tell.py) holds each object. The owner checks
-[which calls need the link](audio-link.md#when-the-link-is-up) each time the
+[whether a call keeps the link down](audio-link.md#when-the-link-is-up) each time the
 list changes and before each repeat.
 
 A link drops when it sends `stop` or closes. The owner then closes the audio
@@ -3187,7 +3195,8 @@ that nothing ends, a companion link that breaks, and an owner that starts anew.
 With an audio link, the owner reserves the call while it rings. In the model's
 `linkIdle` step, the helper reports that the link is ready and the owner sends
 the answer. This step covers both `idle` and `carrying`, since SCO can carry
-the ring tone before the answer.
+the ring tone before the answer. The model does not say whether the link was up
+before the call, so it holds for a link that stays up and for one that comes up.
 Without an audio link, the owner sends the answer at once.
 
 TLC verified the following properties across 103729 distinct states.
@@ -4388,8 +4397,8 @@ place that says where commands go.
 | udev rule | Gives the group `puppetroid` access to every Android USB device. The serial is unknown at build time, so one rule matches every Android device, and the owner matches serials at run time. It matches `ID_DEBUG_APPLIANCE=="android"`, which systemd's `70-uaccess.rules` sets from the adb, fastboot and DbC interface classes since systemd 258, so the module keeps no vendor list. The rule goes in `services.udev.extraRules`, which lands after that file. An assertion fails evaluation when `systemd.package` is older than 258 |
 | `/run/puppetroid/owner.sock` | Owned by `puppetroid:puppetroid-adapters` with mode 0660. The group holds the adapters' users and nothing else. The owner sets the group itself, from `serve --adapters-group`, and holds it as a supplementary group. With `operators`, an ACL entry also gives the group `puppetroid-operators` read and write. The runtime directory has mode 0751, so a member of either group can pass through it and cannot list it |
 | `/run/puppetroid/audio.sock` | Owned by `puppetroid:puppetroid` with mode 0600. With `audioLink.enable`, an `ExecStartPost=` step of the unit adds an ACL entry that gives the helper's user read and write. See [The audio of a call](#the-audio-of-a-call) |
-| `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. The helper turns the controller off when it starts, and an `ExecStopPost=` step does when it ends in any way. Without a controller it waits for one. When BlueZ answers only that it is busy, the helper exits with the status 75, and one more step then restarts BlueZ. Neither unit nor `bluetooth.service` writes a core dump. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
-| `bluetooth.service` | With `audioLink.enable`, on and not powered at boot, without Low Energy, with every plugin excluded, `Restart=on-failure` and a watchdog. BlueZ does not search the services of a phone by itself, and an `ExecStopPost=` step turns off each controller that is there. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The same users hear the signals, and nobody else does: root and BlueALSA those of BlueZ, the helper those of both. The build fails when another package of the host names either in a bus policy |
+| `puppetroid-audio.service`, `puppetroid-bluealsa.service` | With `audioLink.enable`, the helper and BlueALSA, each with a user of its name, the sandbox of an adapter without the internet, and no capability. BlueALSA also gets the address family `AF_BLUETOOTH`. The helper keeps the controller on while the owner wants the link, which is most of the time, and off otherwise and when it starts. An `ExecStopPost=` step turns it off when the helper ends in any way. Without a controller it waits for one. When BlueZ answers only that it is busy, the helper exits with the status 75, and one more step then restarts BlueZ. Neither unit nor `bluetooth.service` writes a core dump. A deployment that changes BlueZ or BlueALSA restarts the helper too, which would otherwise start them again from their old units |
+| `bluetooth.service` | With `audioLink.enable`, on. The controller is not powered at boot, because the helper turns it on. BlueZ runs without Low Energy, with every plugin excluded, `Restart=on-failure` and a watchdog. BlueZ does not search the services of a phone by itself, and an `ExecStopPost=` step turns off each controller that is there. The bus policy lets root, BlueALSA and the helper call BlueZ, and only the helper call BlueALSA, beside the calls of BlueZ to its profile. The same users hear the signals, and nobody else does: root and BlueALSA those of BlueZ, the helper those of both. The build fails when another package of the host names either in a bus policy |
 | `puppetroid-<name>-cli.socket`, `puppetroid-<name>-cli@.service` | With `operators`, the CLI socket of a chat adapter or of the call service, and the unit that serves one connection as the adapter's user. It logs each command to the journal as `puppetroid-<name>-cli`. See [Adapter options](#adapter-options) |
 | polkit rule | With `operators`, lets the group `puppetroid-operators` start, stop and restart the `puppetroid-<name>.service` of each chat adapter and of the call service, and nothing else |
 | `/run/puppetroid/handoff/<device>.sock` | Planned. Exists only during a handoff. Owned by `puppetroid:puppetroid-operators` with mode 0660 |
