@@ -90,8 +90,8 @@ other.
 ### owner.json
 
 Adapters and the CLI send ops to the owner over `owner.sock`. The design's
-[socket section](../docs/design/owner.md#the-socket) says what each op does and
-returns; this file lists what a caller and the owner must agree on. The
+[socket section](../docs/design/owner.md#the-socket) says what each op does.
+This file lists what a caller and the owner must agree on, the results too. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
 version, the peers, the claim and the turn of each op, and the audit rules of
 its arguments from there. The adapter package carries it too, for [the fake
@@ -278,7 +278,7 @@ whether the two agree.
 
 ### chat-api.json
 
-[The chat core's API](../docs/design/chat.md#api) says what each route does. This
+[The chat core's API](../docs/design/chat.md#api) says how the API works. This
 file lists what a client such as the Hermes plugin reads and sends.
 
 `routes` holds one entry per route. `path` is the path, with `{name}` for a
@@ -339,7 +339,7 @@ test.
 
 ### chat-mcp.json
 
-[The chat core's MCP](../docs/design/chat.md#mcp) says what each tool does. This file
+[The chat core's MCP](../docs/design/chat.md#mcp) says how the tools work. This file
 lists what an agent reads and sends.
 
 `tools` is the answer of `tools/list` for a client that may send, and

@@ -64,26 +64,8 @@ directory, and the API it opens to consumers.
 `puppetroid <name>` runs the adapter's wrapper only for a name that is no
 command. A unit test checks that file against the CLI's parser.
 
-| Option | Rule |
-| --- | --- |
-| `device` | The device that the adapter may use. It names a device that the same machine declares, or Nix evaluation fails |
-| `user` | The unix user that the adapter's service runs as, `puppetroid-<name>` by default. It is a fixed user, because the owner looks it up by name. With `chat.enable`, `screenMcp.enable` or `calls.enable` the module declares it, and otherwise the host does. The module adds it to the group `puppetroid-adapters`. It is not `root` or `puppetroid`, and two adapters do not share one, or Nix evaluation fails |
-| `package` | The adapter's program, with `bin/puppetroid-<name>`. `chat` and `calls` run it. Without one of them, the module does nothing with it yet |
-| `requires` | Device state in the shape of the device options, such as `apps.<pkg>.notifications = true`. The module system merges it into the declaration of `device`. When the device and an adapter, or two adapters, give one item different values, Nix evaluation fails. An adapter gets the whole screen only when it sets `screen = true` here, see [The socket](owner.md#the-socket) |
-| `claims` | The channels of `device` that the adapter acts on, each a key: `sms`, `calls`, or `notifications/<package>`. Any number of adapters may read a channel, and two adapters of one device that claim one key fail Nix evaluation. Each claim adds its read requirement to `requires`, such as `apps.<package>.notifications = true`. The owner reads the claims, and refuses a config with a malformed key, a key that two adapters of one device claim, or a key without its read requirement. The owner's gate refuses an op that acts on a channel to an adapter that does not hold its claim, see [The socket](owner.md#the-socket) |
-| `rights` | The adapter's `puppetroid.toml`, a path. `null` is the default. See [The adapter's file](#the-adapters-file) |
-| `grants.<macro>` | What one macro of the adapter may do on the screen: `app`, the package that it works in, and `tap` and `text`, lists of the resource IDs that it may tap and fill, without the `<app>:id/` in front. Empty by default. `rights` sets it from the adapter's file, and an adapter without the file sets it here. Grants beside `screen = true` in `requires`, which `screenMcp.enable` sets too, fail Nix evaluation and parsing. The owner holds each lease of the adapter to one grant, see [The screen of a macro](screen.md#the-screen-of-a-macro) |
-| `chat.enable` | Runs `bin/puppetroid-<name> serve` from `package` as the service `puppetroid-<name>`, see below |
-| `chat.listen` | The address and port of the adapter's API, `127.0.0.1:7441` by default. The API has no TLS, and the module opens no firewall port |
-| `chat.clients.<client>.tokenHash` | The SHA-256 of a client's bearer token, as `sha256:<hex>`. At least one client is declared. A client name matches `[a-z][a-z0-9-]{0,31}`, and two clients do not share a hash, or Nix evaluation fails |
-| `chat.clients.<client>.send` | Whether the client may send. It has no default, so Nix evaluation fails with the client's name until the host states it. With `false` the client only reads, whatever `chats allow` said |
-| `chat.replyLifetime` | The seconds that a queued reply may wait, 600 by default |
-| `screenMcp.enable` | Runs `puppetroid adapter-mcp <name>` from the puppetroid package as the service `puppetroid-<name>`, and sets `screen = true` in `requires`. It and `chat.enable` both name that service, so one adapter that sets both fails evaluation |
-| `screenMcp.listen` | The address and port of the MCP endpoint `/mcp`, `127.0.0.1:7442` by default. It has no TLS, and the module opens no firewall port |
-| `screenMcp.clients.<client>.tokenHash` | As `chat.clients`. The adapter keeps the refs and the screens it showed for each client, and several conversations may share one |
-| `calls.enable`, `calls.listen`, `calls.clients.<client>.tokenHash`, `calls.longestCall`, `calls.country`, `calls.others` | Run `bin/puppetroid-<name> serve` from `package` as [the call service](../guide/call-service.md#declaring-it), with the service, the user and the command that a chat adapter gets. It needs the claim `calls`, and an adapter sets one of `chat`, `screenMcp` and `calls`, or Nix evaluation fails |
-| `sms.country` | The calling code that the [SMS adapter](chat.md) puts in place of the leading `0` of a national number, such as `+82`. `null` by default. Evaluation warns when it is set without `chat.enable` |
-| `chat.maxFileBytes`, `chat.maxTotalBytes` | The largest received file that the adapter keeps, 20971520 bytes by default, and the bytes that it keeps in all, 104857600 by default. A file limit above the total fails evaluation |
+[The options reference](../reference/options.md) lists each option of
+`puppetroid.adapters.<name>` with its type, its default and its rule.
 
 The options were called `conversation` before. A host that still sets
 `conversation` sets the same `chat` options, and evaluation warns.

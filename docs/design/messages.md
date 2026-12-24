@@ -66,8 +66,9 @@ holds, it changes the entry, so an adapter that subscribes later reads
 `failed`. It sends no event for that. An adapter that already has the event
 learns of it when `notifications.media` is refused.
 
-An adapter reads a ready file with `notifications.media`, in the table of
-[The socket](owner.md#the-socket). The op keeps nothing between two calls, so an
+An adapter reads a ready file with `notifications.media`, which
+[the reference of the owner's ops](../reference/owner.md#notificationsmedia)
+lists. The op keeps nothing between two calls, so an
 adapter may ask for a piece again. A response with 180000 bytes is a line of
 about 240000 bytes. `Connection.media` of `puppetroid.adapter` reads every
 piece and raises `Mismatch` unless the size and the hash match the entry.
@@ -139,12 +140,9 @@ adapters may read the store, but only the adapter that claims `sms` may call
 `sms.send`. Another one gets `adapter '<name>' holds no claim sms`, and
 nothing is sent.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `sms.read` | `after`: `{"sms": id, "mms": id}`, the last row of each table that the adapter holds, 0 for none. `limit`: from 1 to 1000, which is also the default | `rows`, oldest first. An error when the link is down or closes before the answer, with the `reason` `not_connected`. An error without a `reason` when the companion gave no answer within 30 seconds, or when it could not read, such as `SecurityException` without `READ_SMS` |
-| `sms.media` | `part`: the `part` of an entry in a row's `media`. `offset`: the byte to start at, from 0 to the part's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the part. An error when the phone gave no bytes, see below |
-| `sms.subscribe` | None | `{}`, followed by a `row` event each time the companion sees a new row, and one for each table that has a row each time the link comes up |
-| `sms.send` | `address`, `text`. Neither is empty | `outcome`, see below |
+[The reference of the owner's ops](../reference/owner.md) lists `sms.read`,
+`sms.media`, `sms.subscribe` and `sms.send`: who may call each, its claim, its
+write turn, its arguments, its result and the refusals of its own.
 
 A row is one SMS or one MMS:
 

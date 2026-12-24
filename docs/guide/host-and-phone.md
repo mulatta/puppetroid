@@ -9,7 +9,8 @@ with the phone.
 ## Declare the host and the phone
 
 Import `nixosModules.default` of this flake. It holds the owner's service
-and the options.
+and the options. [The options reference](../reference/options.md) lists every
+option.
 
 ```nix
 { pkgs, ... }:
@@ -151,16 +152,8 @@ a line. All other protocols get about one line a second at most. With
 `logQueries` dnsmasq logs each query. The phone reaches no service of the host
 other than DHCP and DNS, and no private address.
 
-| Option | Rule |
-| --- | --- |
-| `enable` | Runs the access point. It needs `puppetroid.enable`, `networking.firewall.enable`, and `networking.nftables.enable` |
-| `device` | The declared device that joins. The module declares `wifi.access_point` on it, with `security = "wpa2"` and the two files below |
-| `interface`, `uplink` | The Wi-Fi interface that becomes the access point, and the interface that the phone's traffic leaves through. The host forwards nothing else |
-| `address` | This host's address on the access point with its prefix length, `10.203.0.1/24` by default |
-| `countryCode`, `channel` | The regulatory domain, and a 5 GHz channel outside the radar bands |
-| `ssidFile`, `passphraseFile` | Files outside the store. hostapd reads both, and the owner gets them as the credentials `wifi-<device>-access_point-ssid` and `wifi-<device>-access_point-psk`, the way it gets any `wifi` label, so the SSID and passphrase are named once |
-| `resolvers` | The resolvers that dnsmasq forwards the phone's queries to. They are not the host's own, which may answer for private zones. By default `1.1.1.1` and `8.8.8.8` |
-| `logQueries` | `true` logs each query of the phone and its answer to the journal of `dnsmasq.service` |
+[The options reference](../reference/options.md) lists each option of
+`puppetroid.accessPoint` with its type, its default and its rule.
 
 The access point runs as hostapd, systemd-networkd, dnsmasq, and the nftables
 table `puppetroid-access-point`, not as part of the owner. The owner parses

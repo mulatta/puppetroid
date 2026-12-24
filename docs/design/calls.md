@@ -19,12 +19,9 @@ follow the calls, but only the adapter that claims `calls` may call
 `adapter '<name>' holds no claim calls`, and the call does not change. No op
 places a call.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. The calls that are on when the adapter subscribes come first, each as its current state |
-| `call.answer` | `call`: the ID from a `ringing` event | `outcome`, see below. The adapter then holds the call |
-| `call.end` | `call`, and `held`, a boolean that is false when absent | `outcome`. On a ringing call that nobody answered it declines the call. On a call that an adapter answered it hangs up. The call of a person goes on. With `held` it declines nothing |
-| `call.audio` | `call` | `outcome`: `executed`, or `failed` with a reason. After `executed` the connection carries frames, see [The audio of a call](#the-audio-of-a-call) |
+[The reference of the owner's ops](../reference/owner.md) lists
+`call.subscribe`, `call.answer`, `call.end` and `call.audio`: who may call
+each, its claim, its write turn, its arguments and its result.
 
 The events:
 

@@ -32,14 +32,9 @@ puppetroid.adapters.calls = {
 };
 ```
 
-| Option of `calls` | Rule |
-| --- | --- |
-| `enable` | Runs `puppetroid-calls serve` as the service `puppetroid-calls`, with a user and a state directory of its own and the sandbox of a chat adapter |
-| `listen` | The address and port of the API, `127.0.0.1:7443` by default. The API has no TLS, and it carries tokens and voices, so the network has to encrypt. The module opens no firewall port |
-| `clients.<client>.tokenHash` | The SHA-256 of the client's token, as [the chat API](../design/chat.md#api) has it |
-| `longestCall` | The seconds after its answer at which the service ends a call, 180 by default |
-| `country` | The calling code of the numbers that the phone shows with a single leading `0`, such as `+82`. `null` by default. See [Numbers](#numbers) |
-| `others` | What happens to a call of no allowed number. `ring`, the default, lets it ring on. `decline` declines it and needs `country`. See [Calls of others](#calls-of-others) |
+[The options reference](../reference/options.md) lists each option of `calls`
+with its type, its default and its rule. With `enable`, the module runs
+`puppetroid-calls serve` as the service `puppetroid-calls`.
 
 [Pair the audio link](audio-link.md) says how the phone gets its bond with the
 host.

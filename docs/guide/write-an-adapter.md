@@ -332,6 +332,6 @@ nix build -o new-config.json \
 diff <(puppetroid access) <(puppetroid access --config new-config.json)
 ```
 
-[Adapter options](../design/adapters.md#adapter-options) lists the other options, and
+[The options reference](../reference/options.md) lists the other options, and
 [Adapters](../design/adapters.md#adapters) says what else an adapter owes the owner. An
 adapter that serves the chats of an app starts from [the chat core](../design/chat.md).

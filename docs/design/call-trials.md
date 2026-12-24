@@ -35,11 +35,9 @@ nothing about audio, because the check has no Bluetooth link. It does not
 prove that the real phone's vendor build gives the companion the role and
 leaves it there, or what number a forwarded call shows.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `call.subscribe` | None | `{}`, followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null |
-| `call.answer` | `call`: the ID from a `ringing` event | `outcome`: `executed`, `failed` with a reason, or `unknown`, as a reply has. The adapter then holds the call |
-| `call.end` | `call`, and `held` to end only a call that the adapter holds | `outcome`. On a ringing call it declines. An end names one call, so a repeated end ends nothing else |
+[The reference of the owner's ops](../reference/owner.md) lists the call ops
+as they are now: who may call each, its claim, its write turn, its arguments
+and its result.
 
 The ops need `hello` with an adapter whose `requires` sets `calls`, as the
 SMS ops need `sms`.
