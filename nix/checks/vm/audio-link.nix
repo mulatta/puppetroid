@@ -706,6 +706,17 @@ let
         phone("deaf", False)
         idle()
 
+    with subtest("a call has its audio when the phone opens the profile before the host does"):
+        phone("eager", True)
+        for _ in range(3):
+            since = now()
+            call()
+            show("an eager phone: seconds from ringing to idle", link_was("idle", since))
+            hang_up()
+            until("nobody connected", lambda: not phone("state")["connected"])
+        phone("eager", False)
+        idle()
+
     with subtest("a phone that leaves and returns has the link at the next wish"):
         phone("leave")
         host.succeed("systemctl stop phone")
