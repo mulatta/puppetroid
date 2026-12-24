@@ -12,6 +12,7 @@ module pairing {
 
   type World = {
     bond: str,
+    kept: bool,
     used: str,
     stale: bool,
     window: bool,
@@ -43,6 +44,9 @@ module pairing {
     not(rule("passkeys_are_compared")),
   }
 
+  pure def bonded(w: World): bool =
+    w.bond == "phone" and (w.kept or not(rule("both_ends_are_compared")))
+
   pure def withoutQuestion(w: World): World = { ...w, asker: "nobody", asked: NONE }
 
   pure def withoutHelper(w: World): World =
@@ -50,6 +54,7 @@ module pairing {
 
   action init = s' = {
     bond: "none",
+    kept: false,
     used: "nobody",
     stale: false,
     window: false,
@@ -77,11 +82,11 @@ module pairing {
   }
 
   action ownerPairs: bool = all {
-    s.bond != "phone",
+    not(s.bonded()),
     not(s.window),
     s.helper,
     s.bluez == "works",
-    s' = { ...s, bond: "none", used: "nobody", window: true, dialog: NO_DIALOG, told: NONE },
+    s' = { ...s, bond: "none", kept: false, used: "nobody", window: true, dialog: NO_DIALOG, told: NONE },
   }
 
   action phoneDropsItsOldBond: bool = all {
@@ -170,7 +175,7 @@ module pairing {
     val named = s.asker != "nobody" and (s.asked == s.answer or not(rule("answer_names_its_passkey")))
     val w = { ...s, answer: NONE }
     s' = if (not(named)) w
-      else if (s.yes) { ...w.withoutQuestion(), bond: s.asker, used: s.asker, window: false, dialog: NO_DIALOG }
+      else if (s.yes) { ...w.withoutQuestion(), bond: s.asker, kept: s.asker == "phone", used: s.asker, window: false, dialog: NO_DIALOG }
       else { ...w.withoutQuestion(), window: false, dialog: NO_DIALOG },
   }
 
@@ -217,7 +222,13 @@ module pairing {
 
   action bondIsLost: bool = all {
     s.bond == "phone",
-    breaks({ ...s, bond: "none", used: "nobody", stale: true }),
+    breaks({ ...s, bond: "none", kept: false, used: "nobody", stale: s.kept }),
+  }
+
+  action phoneLosesItsBond: bool = all {
+    s.bond == "phone",
+    s.kept,
+    breaks({ ...s, kept: false }),
   }
 
   action step: bool = any {
@@ -237,6 +248,7 @@ module pairing {
     bluezHangs,
     bluezStartsAgain,
     bondIsLost,
+    phoneLosesItsBond,
   }
 
   val noStrangerGetsTheLink: bool = s.used != "stranger"
@@ -263,13 +275,14 @@ module pairing {
     weakFair(bluezClosesTheWindow, s),
     weakFair(helperStarts, s),
     weakFair(bluezStartsAgain, s),
-  } implies always(eventually(s.bond == "phone"))
+  } implies always(eventually(s.bond == "phone" and s.kept))
 
   val reachedLateAnswer: bool = s.answer != NONE and s.yes and s.asker == "stranger"
   val reachedDifferentPasskeys: bool = s.told != NONE and s.dialog.passkey != NONE and s.told != s.dialog.passkey
   val reachedNameWithThePasskey: bool = s.told != NONE and s.told == s.dialog.name
   val reachedStrangerWithABond: bool = s.bond == "stranger" and s.helper
   val reachedWindowWithoutAHelper: bool = s.window and not(s.helper)
+  val reachedBondOfTheHostAlone: bool = s.bond == "phone" and not(s.kept)
   val reachedSecondBond: bool = s.bond == "phone" and s.breaks > 1
 }
 

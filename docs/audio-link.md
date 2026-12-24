@@ -765,14 +765,16 @@ restarts. At most three of these happen in one run, which gives 45728 states.
 hold an old bond, and a stranger. He asks before the phone, after it, or between
 the two sides, he may carry the passkey in his name, and he may get a bond that
 nobody was asked about. The phone gives up, and the owner's answer arrives late.
-It has 6398 states.
+The host and the phone each keep the bond, and either can lose it alone. A bond
+that only the host keeps counts as missing, so the owner pairs again. It has 6406
+states.
 
 | Property | Meaning |
 | --- | --- |
 | `noStrangerGetsTheLink` | The link is used with the phone only |
 | `noStrangerStaysBonded` | The bond of a stranger is removed |
 | `theWindowCloses` | An open window closes, whatever dies or hangs |
-| `aMissingBondIsMade` | A missing bond is made in the end |
+| `aMissingBondIsMade` | A bond that either side lacks is made in the end |
 
 The two test files show a trace for each rule left out, and TLC finds a property
 that breaks without it. The expiry of the wish replaces none of these rules. An

@@ -73,6 +73,20 @@ module only_the_helper_closes {
       .fail()
 }
 
+module the_host_alone_is_asked {
+  import pairing(MAX_BREAKS = 2, LEFT_OUT = Set("both_ends_are_compared")).* from "./pairing"
+
+  run aBondThatThePhoneLostStaysLostTest =
+    init
+      .then(ownerPairs)
+      .then(phoneAsks)
+      .then(ownerCompares)
+      .then(answerArrives)
+      .then(phoneLosesItsBond)
+      .then(ownerPairs)
+      .fail()
+}
+
 module designed {
   import pairing(MAX_BREAKS = 3, LEFT_OUT = Set()).* from "./pairing"
 
@@ -152,6 +166,19 @@ module designed {
       .then(ownerCompares)
       .then(answerArrives)
       .expect(s.bond == "phone")
+
+  run aBondThatThePhoneLostIsMadeAgainTest =
+    init
+      .then(ownerPairs)
+      .then(phoneAsks)
+      .then(ownerCompares)
+      .then(answerArrives)
+      .then(phoneLosesItsBond)
+      .then(ownerPairs)
+      .then(phoneAsks)
+      .then(ownerCompares)
+      .then(answerArrives)
+      .expect(s.bond == "phone" and s.kept)
 
   run nobodyAsksBesideAnotherTest =
     init

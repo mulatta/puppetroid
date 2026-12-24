@@ -78,7 +78,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   for t in aPersonGetsTheCall anAnsweredCallHasAudioOrEnds theHostIsReadyAgain aReadyHostTakesTheAnswer aFaultIsFound; do
     quint verify audio_link.qnt --main audio_link_designed --backend tlc --temporal $t
   done
-  for m in no_comparison a_name_is_read any_bond_counts any_phone_will_do a_yes_for_anyone only_the_helper_closes designed; do
+  for m in no_comparison a_name_is_read any_bond_counts any_phone_will_do a_yes_for_anyone only_the_helper_closes the_host_alone_is_asked designed; do
     quint test pairing_test.qnt --main $m
   done
   reached pairing.qnt pairing_designed
