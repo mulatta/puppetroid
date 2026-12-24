@@ -1,0 +1,215 @@
+# The write turn
+
+Each device has one write turn, held by at most one party at a time. The
+owner keeps it as a state machine per device, and every state other than
+`idle` has an exit for success and an exit for failure, so no crash, timeout,
+or unplugged cable can leave a phone held forever. The owner has the states
+`idle`, `reconciling`, `leased`, `draining`, and `single`. The states
+`handoff` and `returning`, and every exit that names a handoff, are planned
+with [Handoff](../plan/handoff.md#handoff). `spec/write_turn.qnt` already models them.
+
+| State | Who may write | Entered by | Left by |
+| --- | --- | --- | --- |
+| `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, `notifications.act`, a phone op outside a lease, or the end of `serverIdle`. Planned: `handoff.request` or `handoff.take` |
+| `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
+| `leased` | The holder of the lease, an adapter or a CLI peer, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, the lease timeout, or a new config that drops the operator or no longer registers the adapter on the device: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
+| `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
+| `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
+| `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
+| `single` | One `device.shell` command, one `notifications.act`, one [phone op outside a lease](screen.md#a-phone-op-outside-a-lease), or the stop of a warm server | `device.shell` while `idle`, after the server is stopped, `notifications.act`, after an abandoned call is stopped, the op, which starts the server unless a warm one runs, or the end of `serverIdle` while `idle` | The command, the action, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
+
+A request that the state does not allow waits for `idle`, up to its own
+limit. The planned `handoff.take` is the exception, because it preempts a
+lease. The turn goes to the
+parties in the order in which they asked. An adapter that leases again at once
+therefore waits behind a reconcile run that was requested during its first
+lease. [A lease of the CLI](owner.md#a-lease-of-the-cli) waits in the same order.
+
+A command that the owner stops waiting for may still run on the phone. Closing
+a request to [the uiautomator server](screen.md#the-uiautomator-server) does not stop
+its tap or swipe. So after a timeout, a lost connection, or a restart of the
+owner, nobody starts to write the device, whatever its state, until the owner
+has stopped the server:
+
+1. It ends the `adb shell` that runs the server. adbd then sends the server
+   `SIGHUP`.
+2. It waits until the phone lists no process of the server. After 5 seconds it
+   kills one that stays with `SIGKILL`, and waits 5 seconds more. This also
+   finds a server that an earlier owner started. The owner searches the output
+   of `ps -A -o PID,ARGS` on the host. A `pgrep -f` on the phone could find the
+   shell that runs it.
+3. It sends `input motionevent CANCEL 0 0`. A server that dies during a swipe
+   leaves the touch down, and the home key does not release it. Without a touch
+   down, the event changes nothing on the screen.
+4. It removes the forward.
+
+A device is unconfirmed from the owner's start, from each disconnect, and from
+each start of a server, until this stop succeeds. A phone that reconnects
+during the stop or the start of a server is stopped again. A reconcile run, a
+phone op that has no server from its own lease and finds no warm one, and the
+return to `idleScreen` each do the stop first on an unconfirmed device. When a step fails, they write
+nothing. A reconcile run then records `COMMAND_FAILED`, and an op returns an
+error.
+
+A reconcile run that has passed the stop and read the config goes on when the
+phone disconnects and reconnects, without another stop. It still holds the
+turn, and no server has started since the last stop, so no tap or swipe can run
+beside it. The same holds for a return to `idleScreen`, which the owner then
+does again after a new stop. The device stays unconfirmed, so the next writer
+does the stop first.
+
+The lease may go on after an op that timed out. Its next op stops the old
+server and starts a new one.
+
+The end of a lease waits for the op that runs on the phone, even when the
+connection that asked for it is closed. The op's own timeout bounds that wait.
+When the stop or the home key fails on a connected phone, the owner logs it and
+the turn goes to `idle`. The device stays unconfirmed if the stop failed, so
+the next writer tries the stop again.
+
+These failures have fixed exits:
+
+- **The owner restarts.** An owner that stops starts no new run, op, or
+  return home, and leaves the phone to the first run of the next owner. A run
+  that already writes may finish. systemd starts the next owner only after it
+  ended every process of the last one. Leases end with their connections.
+  The planned handoff stores a handoff, a drain toward one, and `returning`
+  in the state directory with their deadlines, so the owner resumes them
+  after a restart. An adapter then does not write while an operator works,
+  and does not get a lease before the reconcile after a handoff. The relay
+  socket opens again, and the operator's `view` reconnects.
+- **The phone is unplugged.** The state stays, and its timeouts keep running.
+  A lease, or a planned handoff, whose timeout passes while the phone is away
+  ends as usual. The reconcile of the planned `returning` waits for the phone
+  and starts again each time the phone reconnects, until one run ends. A drain
+  toward `idle` waits for the phone too, so `idleScreen` is restored before
+  anyone else gets the turn. A config without the device ends that wait, and
+  so will the planned `handoff.take`. Nothing waits when the lease ran no op,
+  no warm server ran when it opened, and the device has no `idleScreen`.
+- **An adapter dies.** Its connection closes and its lease ends. With the
+  planned handoff, a handoff that it requested continues, and the adapter,
+  once restarted, reads the state and waits.
+
+The owner keeps one state machine per device, so these properties must hold
+for every order of events:
+
+- At most one party writes a device. A party writes while one of its commands
+  runs on the phone, not while it holds the turn, so a lease that ends waits in
+  `draining` for the commands that it started. Restoring `idleScreen` is a
+  write too.
+- A write with `seen` runs only when no write ran on the device, and the
+  phone did not go away, since the read that returned that version.
+- After a handoff, no adapter gets a lease before one reconcile run ends.
+  The owner has no handoff yet, and the model holds this for the planned one.
+- A warm server runs only while nobody holds the turn, on a connected phone
+  whose last stop succeeded, and while no write runs on the phone.
+- Every state other than `idle` reaches `idle`, provided that each timeout
+  passes, each running adb command ends, the uiautomator server can be stopped,
+  and an unplugged phone comes back and stays long enough for one return to
+  `idleScreen`.
+- A party that waits gets the turn before every party that asked after it, or
+  gives up its place, provided that each party before it gives the turn back.
+
+`spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
+scheduled ones and those `device.reconcile` asks for, adapters' leases and
+their ops, `device.shell`, `notifications.act`, a handoff, an operator who
+holds a lease as an adapter does, an agent that reads outside a lease and
+writes with `seen`, and the warm server. A write
+of a lease or with `seen` may first tap a [known popup](screen.md#known-popups). An
+action in the adapter's own lease is one of its ops there.
+
+The model keeps the owner's count as whether the agent's version is still
+current, and apart from it whether any write started, or still ran on the
+phone, or the phone went away, since the agent's read. A read has a start and
+an end, so that something can happen in between. The invariant
+`seenOnItsVersion` says that no write with `seen` starts after such a write
+or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
+Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
+that set with the ops whose `turn` is `takes` in `contract/public/owner.json`.
+
+The flake check `spec` checks every property but the last two with TLC for
+two devices, two adapters, an operator and an agent per device, in 46189
+distinct states. It checks that every state reaches `idle` for one device,
+two adapters and an operator, because the check did not end within 10 minutes
+for two devices. It also fails when the simulator cannot reach a state that a
+`reached…` value of the model names, because an invariant holds for free over
+states that no step reaches.
+
+`spec/wait_queue.qnt` models the queue alone, with a run and four other
+parties in 1238 states, and holds the last property. The order of five
+waiting parties would multiply the states of the write turn by up to 326.
+
+`spec/shown_screen.qnt` models what lies between an agent and that count:
+two conversations on one client of [the MCP adapter](mcp.md#the-mcp-adapter), its
+table of named screens, calls that overlap, answers that never arrive,
+another writer, and a restart of the adapter. `writesOnAGottenScreen` says
+that a write runs only when its conversation got a screen of the current
+version, so no other write followed that screen. TLC checks it in 784566
+distinct states, with three writes and four screens.
+`spec/shown_screen_test.qnt` shows the traces that break it when the adapter
+keeps one last read per client, as it did, and when the names are a counter
+that starts again with the adapter.
+
+`spec/write_turn_test.qnt` shows the traces that break the properties when
+`draining`, the stored `returning`, the stop of the server, or the turn of
+`device.shell` or `notifications.act` is left out, and when a read does not
+wait for the stop of an abandoned op, or when a warm server whose call got no
+answer serves the next op. It shows them too when the owner goes on after a
+popup tap without an answer, when an unplug does not move the count, and when
+a read takes its version after it read the phone. With the count left out of
+the return to `idleScreen`, TLC finds a write with `seen` over the restored
+screen.
+
+The model leaves these out: an action that still runs on the phone after the
+owner stopped waiting for it, a version that a read inside a lease returned,
+the start of a server, the owner's check of `seen` after it, and every op
+that takes no turn, such as `notifications.reply` and the call ops.
+
+`spec/call.qnt` models [the audio of a call](calls.md#the-audio-of-a-call): a call
+that rings, is active, and ends, two adapters, a claim that a reload moves, an
+answer and a decline that travel while a person picks up, an end that the phone
+refuses or that has no effect, an audio link that drops or falls silent, a second
+call that a person picks up or dials, also while the companion link is down, a hold
+that nothing ends, a companion link that breaks, and an owner that starts anew.
+With an audio link, the owner reserves the call while it rings. In the model's
+`linkIdle` step, the helper reports that the link is ready and the owner sends
+the answer. This step covers both `idle` and `carrying`, since SCO can carry
+the ring tone before the answer. The model does not say whether the link was up
+before the call, so it holds for a link that stays up and for one that comes up.
+Without an audio link, the owner sends the answer at once.
+
+TLC verified the following properties across 103729 distinct states.
+
+- While the owner waits for the link, the call still rings and the owner has
+  sent no answer.
+- Only the adapter that holds an active call hears it, and only while it has the
+  claim does it speak.
+- Neither the owner nor an adapter ends a call that a person answered, and the
+  owner does not carry it.
+- The holder of a call hears nothing of the second call, nor of the time that it is
+  dialed.
+- No audio link that drops or falls silent during the second call ends the first.
+- If the first call stays on hold after the second ends, the owner ends the
+  first call even if audio keeps arriving.
+- An audio connection does not stay open over a companion link that stays away.
+- An answer on its way has its holder.
+- At most one end is on its way.
+- A call that the phone took for an adapter ends when it has no audio link or no
+  audio connection and gets none, also when the owner never comes back.
+
+`spec/call_test.qnt` leaves out one rule at a time and shows the trace that
+breaks a property without it. That each call ends assumes four things: the phone
+ends a call at some point when it is asked without end, it decides about each
+answer, the companion ends the call after its grace time, and the second call is
+over at some point. That a person's call is left alone does not hold after a
+companion gave no result on a link that stayed up. At most two breaks of the
+companion link or starts of the owner happen in one call. The model leaves out the
+frames, the length of each wait, a third call, and a companion whose process Android
+kills during the call: it then forgets that it answered.
+
+`spec/call_service.qnt` models [the call service](call-service.md#the-model) on top of
+these rules.
+
+`spec/audio_link.qnt` models when the audio link is up, and
+`spec/pairing.qnt` how its bond is made.
+[The models](audio-link.md#the-models) has their properties and what they assume.

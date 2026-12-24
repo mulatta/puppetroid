@@ -145,6 +145,7 @@
             ];
           });
           formatting = formatter.${system}.check self;
+          docs-linkcheck = pkgsFor.${system}.callPackage ./nix/checks/docs-linkcheck.nix { };
           access-point-privileges = pkgsFor.${system}.callPackage ./nix/checks/access-point-privileges.nix {
             inherit (lib) nixosSystem;
             module = self.nixosModules.default;

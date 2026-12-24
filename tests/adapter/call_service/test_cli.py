@@ -16,7 +16,7 @@ from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.call_service import cli
 
-EXAMPLE = Path(__file__).parents[3] / "docs" / "calls-client.py"
+EXAMPLE = Path(__file__).parents[3] / "docs" / "guide" / "calls-client.py"
 
 
 class Numbers(unittest.TestCase):

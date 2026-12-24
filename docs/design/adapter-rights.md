@@ -2,10 +2,10 @@
 
 An adapter states what it may do in one file beside its code, and the owner
 holds each lease of a macro to what the file grants.
-[The adapter's file](design.md#the-adapters-file) describes the file,
-[A macro](design.md#a-macro) the functions, and
-[The screen of a macro](design.md#the-screen-of-a-macro) what the owner checks
-and what a grant does not stop. [Write an adapter with a macro](adapters.md)
+[The adapter's file](adapters.md#the-adapters-file) describes the file,
+[A macro](adapters.md#a-macro) the functions, and
+[The screen of a macro](screen.md#the-screen-of-a-macro) what the owner checks
+and what a grant does not stop. [Write an adapter with a macro](../guide/write-an-adapter.md)
 leads through it. This page holds the reasons and what nobody has proved.
 
 ## Decisions
@@ -21,7 +21,7 @@ The operator has read the rest and has not confirmed each point.
 
 - **The owner enforces, and the adapter composes.** A macro is a Python function
   that calls the ops one by one, so
-  [one function is one op](control-plan.md#decisions). A permission on the macro
+  [one function is one op](screen.md#decisions). A permission on the macro
   alone would not say what it taps.
 - **One function decides, and it is plain Python.** Roles, claims and grants are
   allowlists already. A policy language would state the same rights a second
@@ -41,7 +41,7 @@ The operator has read the rest and has not confirmed each point.
   deferred for them.
 - **The chat allowlist stays apart.** It changes while the adapter runs, and it
   names chats, which the owner does not know. See
-  [the chat core](chat.md#chats-senders-aliases-and-clients).
+  [the chat core](../guide/chat-service.md#chats-senders-aliases-and-clients).
 
 ## Unproven
 

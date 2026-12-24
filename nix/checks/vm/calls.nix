@@ -76,7 +76,7 @@ let
   };
 
   client = writers.writeBash "calls-client" ''
-    exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/calls-client.py}
+    exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/guide/calls-client.py}
   '';
 in
 testers.runNixOSTest {

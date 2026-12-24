@@ -1,0 +1,161 @@
+# Plan: calls answered by an agent
+
+At the end, a call to the operator's own number that the operator does not
+answer, or declines, is forwarded by the carrier to this phone's number, and
+an agent answers it. The agent handles part of the conversation and then ends
+the call, continues it, or hands it back to the operator. The phone uses its
+own SIM and its own number. No SIP account and no VoIP number takes part.
+
+Every part of a call goes through the owner. An adapter sees a ringing call
+with its number, answers it and ends it through ops, and the owner sends each
+op to the companion over USB. The audio of the call crosses a Bluetooth
+hands-free link between the phone and the host. This plan calls that link the
+audio link. The owner holds the audio link, declares it and audits it. An
+adapter gets the audio from the owner and never opens the audio link or a
+Bluetooth socket. The owner sends no operation over the audio link.
+
+```text
+ caller ─▶ carrier ─▶ the operator's number, unanswered or declined
+                         └─ forwarded ─▶ this phone's SIM
+
+                                      ┌─ USB ─▶ companion, default dialer:
+ call service  ─▶ owner.sock ─▶ owner ┤          see, answer, end
+   call.* ops, and the audio          └─ helper ◀─ Bluetooth ─▶ phone:
+                                                 audio both ways. No
+                                                 call operation
+```
+
+The audit holds, for each call, its start and end, its duration, the other
+party's number as a keyed hash, the adapter that took it, and how many bytes
+of audio went each way. It never holds the audio.
+
+K0, K1 and K4a are built, and K2 is built and deployed with three live checks
+left. K3 is closed. Its first call carried the audio both ways over Bluetooth, see
+[What the first call showed](../design/call-trials.md#what-the-first-call-showed). K4b is designed in
+[The audio link](../design/audio-link.md). Its units U1 to U6 are built and checked in VMs.
+U7, on the real phone, is next.
+
+[The audit](../design/audit.md#the-audit) records every op, so the first call an agent
+answers is already audited. The adapter is [the call service](../guide/call-service.md), with its
+own user and its own `requires`. The agent is a client of its API and holds no
+lease.
+
+## Order
+
+| ID | Repository | Change | Depends on | Real phone, with approval |
+| --- | --- | --- | --- | --- |
+| K0 | puppetroid | Rule 2 of `docs/design/boundary.md` | | No |
+| K1 | puppetroid | Call ops through the companion, with the dialer role | | No. The emulator |
+| K2 | dots | The host's Bluetooth on NixOS, without the phone | K0 | No. The operator deploys the host |
+| K3 | dots, removed after | The prototype on an existing stack. Closed after its first call | K1, K2 | Yes, every row |
+| K4a | puppetroid | `call.audio` in the owner, against a fake audio link | K1 | No |
+| K4b | puppetroid | The helper, the bond and the module | K4a, and the first call of K3 | Yes, for U7 |
+| K5 | puppetroid | The call service, in [the plan for the call API](call-api.md) | K4b | Yes |
+| K6 | not decided | Handing a call back to the operator | K9 of [the plan for the call API](call-api.md#order) | Yes |
+
+K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
+so that the host turns a radio on only after the boundary allows it. K3 needs
+K2's host, and K1 for the rows in which the companion answers and ends a
+call. Its other rows start once K2 is deployed, with a person who answers on
+the phone's screen. K2 changes dots, and the operator deploys it.
+
+## K2: the live checks that are left
+
+- [ ] Live: the controller shows the same address after two reboots.
+- [ ] Live: the SCO routing is read back from the chip, if the chip answers
+      such a read. It needs a raw HCI socket, so root. If the chip does not
+      answer, K2 says so, and P1 of K3 is the only evidence.
+- [ ] Live: with the controller powered, the phone still reaches the
+      network through the access point, and the owner still reaches the
+      phone over USB.
+
+## K4b: U7, on the real phone
+
+U7 is on the real phone, with approval.
+
+- [ ] U7: the owner makes the bond through the vendor's screens, and the contact
+      and message access of the host is off after it.
+- [ ] U7: the operator calls the phone from another phone. A test adapter answers
+      and plays a tone, which the operator hears. What the operator says is
+      checked as byte counts only.
+- [ ] U7: P9 and P10 of K3 again, on the product's stack. A call that a person
+      answers on the phone has its audio on the phone, and so have one that a person
+      dials and one that he takes in an app during a held call.
+- [ ] U7, look at what the companion reports on this build: in a phone call alone, and
+      when a second call rings, no call of an app. After an app's call, the end of it
+      within a second, and the held call off hold.
+- [ ] U7, measure: the time from `call.answer` to audio, how long the phone rings
+      before the carrier gives up, and the time that the host's controller needs to
+      start. They set the limit of an answer. The SCO routing of the host's chip is
+      checked after a second start of the controller too.
+- [ ] U7, measure: the frames lost over an hour, which decides whether BlueALSA
+      stays. The access point and adb are in use during the call.
+- [ ] U7: P8 of K3 on the product's stack. After a restart of the phone, of the
+      host, and of BlueZ, and after the phone was out of range, the link is ready again
+      by itself. Measure the time until it is.
+- [ ] U7, measure: a day without calls. Whether the phone or its power saving drops the
+      link, how soon it is back, and what the link costs the battery.
+- [ ] U7, measure: the time that the Bluetooth link alone adds to the audio in each
+      direction. The limit of [K5](../design/call-trials.md#k5-the-call-service) is set from
+      it.
+- [ ] U7, measure: what a forwarded call shows as its number, and whether anything
+      marks it as forwarded. The operator sets the carrier's forwarding.
+
+## K5 and K7 to K9: the API, dialing and the agent
+
+These tasks are in [the plan for the call API](call-api.md). The adapter that holds
+the claim `calls` serves an API to clients on the network, and the agent is one
+of these clients. The voice model therefore runs outside the adapter.
+
+## K6: handing a call back
+
+K6 is not designed. Its three candidates are in [Open](#open), and the
+operator picks one. Only the first needs nothing beyond K9.
+
+- [ ] Depends on: K9, and the operator's choice.
+
+## Open
+
+- **How a call goes back to the operator.** Three candidates:
+  - The agent ends the call with a summary for the operator and a promise
+    to the caller that the operator calls back. Nothing new on the phone.
+    The caller waits.
+  - A three-way call through the carrier. The phone calls the operator and
+    joins the two calls. It needs `call.dial` of K7, an op that joins two
+    calls, and the carrier's conference service on this SIM, which is unverified.
+    A call to the operator's number that the operator does not answer would
+    itself be forwarded to this phone. Inferred.
+  - The adapter bridges the audio to the operator over another channel. The
+    call stays on the audio link for the whole conversation, and the
+    operator needs a client for that channel.
+- **The ring signal and the caller's number over Bluetooth.** BlueALSA hands
+  them out only over the interface that also dials, so the owner takes neither.
+  See [Choices](../design/audio-link.md#choices).
+- **The chip's default SCO routing**, and whether the chip answers a read
+  of it.
+- **Whether the vendor's build moves a call to the phone when the link goes**, as
+  Android 14 does on the emulator.
+- **Whether the phone and the chip are patched** against the published
+  attacks on classic Bluetooth's session key.
+- **Whether the narrowband codec is enough for a voice model.** The phone offers
+  the wideband codec, so this matters for another phone only.
+- **What the dialer role changes for a person at the phone.** The
+  companion's call screen, or none, replaces the vendor's. Whether a person
+  can still place a call, an emergency call among them, and whether the
+  vendor's build gives the role back to its own dialer, are unverified.
+- **A second call during a call.** K1 refuses a second answer. Whether the
+  second caller hears a busy signal, rings on, or is forwarded again is the
+  carrier's behaviour and is unverified.
+- **Where a call goes when this phone does not answer**, such as while the
+  owner is down. The carrier decides, and what it does is unverified.
+- **Which calls the agent answers.** Whether a forwarded call can be told
+  from a call to this phone's own number is measured in U7.
+- **The agent.** Which realtime voice model. How the agent's own voice is
+  kept from coming back to it as the caller's. How a caller interrupts it.
+  What the agent may say and promise.
+- **Notice and the law.** Whether and how a caller is told that an agent
+  answers, whether the call may be recorded or transcribed, and whether the
+  caller's voice may go to a model's vendor. The operator decides.
+- **How the operator learns of a call.** By SMS to the operator's own number, as
+  [K9](call-api.md#k9-the-agent) says. A KakaoTalk message needs a
+  notification to reply to, so it cannot be the first message.

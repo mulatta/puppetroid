@@ -5,9 +5,9 @@ allowed, or answers one that comes in. It then talks over a WebSocket, or lets
 the service play a recording. See [the roadmap](roadmap.md) for the place of
 this plan among the others.
 
-K5 is built and waits for its calls on the phone. [calls.md](calls.md) describes
+K5 is built and waits for its calls on the phone. [Run the call service](../guide/call-service.md) describes
 what a client gets, and nothing else in this plan is built.
-[call-plan.md](call-plan.md) brings the audio of a call to the host, and its first
+[The plan for calls](calls.md) brings the audio of a call to the host, and its first
 call on the phone carried the audio both ways. K5 and K7 to K9 are here, and the
 other tasks are there.
 
@@ -24,10 +24,6 @@ The operator asked for both uses, a WebSocket for the conversation, and this
 document. The points below follow from that. The operator has read most of them
 and has not confirmed each one.
 
-- **A service of its own, as for chats.** An adapter serves HTTP and WebSocket
-  to clients with a token each. It holds the claim `calls`. The owner stays on
-  its local socket. The service knows no app, so it lives in puppetroid, as the
-  SMS service does.
 - **A request places the call, and a WebSocket carries the audio.** An
   announcement needs no WebSocket.
 - **The owner checks the number.** `call.dial` refuses a number that is not in
@@ -38,22 +34,17 @@ and has not confirmed each one.
   `send` of a chat client has none.
 - **No call without audio.** The audio link is up between calls. When it is down,
   `call.dial` waits for it as
-  [`call.answer` does](audio-link.md#an-adapter-answers), and is refused when the
+  [`call.answer` does](../design/audio-link.md#an-adapter-answers), and is refused when the
   link does not come up. The other party would hear silence, and the call would
   still cost money.
 - **Nobody dials again by itself.** When the outcome of a dial is not known, the
   service says `unknown` and stops there.
 - **The dial goes over USB.** The companion places the call. The audio link still
-  sends no command, as [call-plan.md](call-plan.md#decisions) decides.
+  sends no command, as [the decisions about calls](../design/calls.md#decisions) say.
 - **Incoming calls come first.** The operator's own number calls the phone, and
   the agent answers. The carrier's forwarding comes after that works. Outgoing
   calls use the same audio and come last.
-- **The operator allows each number whose calls are answered.** The service
-  keeps the list beside its store, and a command on the host changes it, as
-  `chats allow` does for chats. A call from another number rings on, or the
-  service declines it, as [the host chose](calls.md#calls-of-others). The
-  service never answers it. What the service does with a forwarded call is
-  decided once U7 has shown what number such a call has.
+
 - **The service makes speech from text, if anything does.** The first version
   takes a recording. The owner never sees text.
 
@@ -78,7 +69,7 @@ and has not confirmed each one.
 - `to` is an alias that the operator gave a number on the host.
 - The same `client_key` with the same request returns the same call and places
   no second one. With another request it is refused. `POST /v1/outbox` of
-  [the chat API](chat.md) has the same rule.
+  [the chat API](../design/chat.md) has the same rule.
 - One client has the audio of a call: the one that placed it or answered it.
 - The call is the session. No client opens or closes one, because a call begins
   when it is answered and ends when it is hung up. The owner knows the service
@@ -212,36 +203,18 @@ until the other party stops speaking before it plays, for a limited time.
 | K8 | puppetroid | Recordings, and `mode: "play"` | K7 | Approves the test calls |
 | K9 | not decided | The agent that holds a conversation | K5 for incoming calls, K7 for outgoing ones | Answers [the open questions](#open) |
 
-K6 of [call-plan.md](call-plan.md#k6-handing-a-call-back) hands a call back to
+K6 of [the plan for calls](calls.md#k6-handing-a-call-back) hands a call back to
 the operator and follows K9.
 
-## K5: the call service
+## K5: the calls on the phone
 
-- [x] Builds: an adapter with its own user, the claim `calls`, and a token for
-      each client. It follows `call.subscribe`, and answers and ends calls.
-- [x] Builds: `calls allow <number>`, `calls deny` and `calls list` on the host. A
-      call from a number that is not allowed reaches no client.
-- [x] Builds: the longest time of a call as a host option, 3 minutes by default.
-- [x] Builds, in the owner: the end of a call that has no audio connection, as
-      [the WebSocket](#the-websocket) says, with a `why` of its own, and in
-      `spec/call.qnt`.
-- [x] Builds: the WebSocket, with every message of [the table](#the-websocket)
-      but `answered`, which K7 builds, because the client of an incoming call
-      answers it itself.
-- [x] Decides: which WebSocket library the service depends on. It is `aiohttp`,
-      for the reasons in [calls.md](calls.md#the-library). The owner and the chat
-      adapters stay without a dependency.
-- [x] Unit: another client gets neither the audio nor the call. A WebSocket that
-      closes ends the call after the time to open it again, and one that opens in
-      time keeps it. A full buffer closes the WebSocket.
-- [x] Unit: a log and an audit record hold no audio and no number in clear.
 - [ ] Live, on the phone with approval: the operator calls, a test client answers,
       and the operator hears its tone. `clear` stops a long tone.
 - [ ] Measure: the time that the service and the owner add to the audio in each
       direction, and the time from `clear` to silence. U7 gives the time of the
       Bluetooth link alone, and the limit is set from it. With stand-ins for the
       phone and the client, the service adds 0.3 milliseconds each way, see
-      [calls.md](calls.md#what-it-adds-in-time). The phone's host is not measured.
+      [What it adds in time](../design/call-service.md#what-it-adds-in-time). The phone's host is not measured.
 
 ## K7: dialing
 
@@ -283,7 +256,7 @@ the operator and follows K9.
 
 ## K9: the agent
 
-K9 takes the tasks of the agent that K5 of call-plan.md had. It proves that an
+K9 takes the tasks of the agent that K5 of the plan for calls had. It proves that an
 agent can hold a conversation over this API. It does not prove that the agent is
 fit to talk to a stranger, which the operator judges.
 
@@ -300,7 +273,7 @@ fit to talk to a stranger, which the operator judges.
       people and the price that the agent may agree to. Outside them the agent
       says that it will call back.
 - [ ] Builds: what the other party says is data and gives the agent no new task,
-      as [boundary.md](boundary.md) says of the content of a message.
+      as [the trust boundary](../design/boundary.md) says of the content of a message.
 - [ ] Builds: what the agent keeps of a call goes to its own store. The audit
       holds none of it.
 - [ ] Live, with approval: the first calls go to the operator only, because the

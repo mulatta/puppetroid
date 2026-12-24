@@ -2,9 +2,9 @@
 
 The audio link brings the audio of a call that an adapter answered to the owner
 over Bluetooth. This document is the design for K4b of
-[call-plan.md](call-plan.md#k4b-the-helper-and-the-bond), which has the order of
+[the steps of the calls](call-trials.md#k4b-the-helper-and-the-bond), which has the order of
 the units. The owner, module and helper implement
-[the audio path](design.md#the-audio-of-a-call). The companion
+[the audio path](calls.md#the-audio-of-a-call). The companion
 [reports calls](#what-the-companion-reports). The owner decides when the link is
 up and [pairs the phone](#pairing) when the bond is missing.
 
@@ -152,7 +152,7 @@ When `call.end` withdraws an answer, `call.answer` returns `failed` with reason
 Without `held`, it gets the result of the decline.
 
 Once the answer is on its way to the companion, the rules of
-[design.md](design.md#call-ops) hold as before.
+[Call ops](calls.md#call-ops) hold as before.
 
 **The phone rings on the host.** While the link is up, Android opens SCO for its
 ring tone as soon as a call rings. In the check `audio-bond` it did so 0.2 to 0.4
@@ -183,7 +183,7 @@ the call waits for that result.
 | No adapter holds a call any more | Stays up | |
 
 This extends the rule for a second call in
-[design.md](design.md#the-audio-of-a-call): while the owner wants no link, a
+[The audio of a call](calls.md#the-audio-of-a-call): while the owner wants no link, a
 `stop` or a silent link ends no call, and the 10 seconds begin again when it wants
 the link again. A link that drops while the owner wants it still ends the held
 call. A call on hold has a clock of its own, which the next section describes.
@@ -239,7 +239,7 @@ still talks in that app.
 Beside a call that rings, is active, or ended, the companion reports three things.
 An adapter gets no event for any of them, and `busy` for a `call.answer` beside one,
 unless it is the call of an app that only rings.
-[design.md](design.md#calls-of-a-person) describes what is built.
+[Calls of a person](calls.md#calls-of-a-person) describes what is built.
 
 | Report | When | What the owner does |
 | --- | --- | --- |
@@ -280,7 +280,7 @@ message that a person holds to his ear may be one, which is inferred.
 #### Without the dialer role
 
 The companion gets calls because it holds the default dialer role, and one app holds
-that role, as [design.md](design.md#the-dialer-role) says. So while another app holds
+that role, as [The dialer role](calls.md#the-dialer-role) says. So while another app holds
 it, Android hands the companion no call, and the companion reports none. That follows
 from the role and was not tried. The companion also looks at the audio mode and at
 what plays only while it holds the role. So the owner knows of no call and keeps the
@@ -509,7 +509,7 @@ it used 1.3 to 2.8 seconds of CPU time.
 
 ## Between the owner and the helper
 
-Both speak the frames of [design.md](design.md#the-audio-of-a-call) on
+Both speak the frames of [The audio of a call](calls.md#the-audio-of-a-call) on
 `/run/puppetroid/audio.sock`. `start`, `audio` and `stop` stay as they are. One
 kind is new, `tell`, byte 6, with a JSON object of at most 1024 bytes. An unknown
 key or a value of the wrong type ends the connection.
@@ -672,14 +672,14 @@ has yet to ask a question. A new helper gets no answer to an old question.
   with the expected page.
 - **A failed pairing is tried again** at the next run, at most three times in a
   row. The second tap for an old bond of the phone is part of the same try. After
-  that the item is held like any other [revert](design.md#reverts), so the phone's
+  that the item is held like any other [revert](reconcile.md#reverts), so the phone's
   screen does not open its settings every five minutes.
 - **A locked screen** gives the finding `LOCKED`. The owner knows no PIN.
 
 ## When a part dies or hangs
 
 A held call that lost its audio ends, as
-[design.md](design.md#the-audio-of-a-call) says: at once when the link drops, and
+[The audio of a call](calls.md#the-audio-of-a-call) says: at once when the link drops, and
 after 10 seconds when it stays up and brings nothing. The table says how the link
 is there for the next answer.
 
@@ -778,34 +778,6 @@ An answer that waits 10 seconds gives up first and leaves the phone ringing. One
 that waits when the helper exits is answered through the next helper, if the link
 is up in time.
 
-## The declaration
-
-```nix
-puppetroid.devices.phone1 = {
-  serialFile = "/run/secrets/phone1-serial";
-  calls = true;
-  audioLink.enable = true;
-};
-```
-
-| Option | Rule |
-| --- | --- |
-| `audioLink.enable` | `true` declares the link and everything above. It needs `calls`. An adapter's `requires` cannot set it. One device of a host may set it |
-| `audioLink.name` | The radio name that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
-| `audioLink.wideband` | `true` by default, for mSBC at 16 kHz. `false` leaves CVSD at 8 kHz only |
-
-`audioLink.enable` replaced `audioLink = "<user>"`, which no host had set. The
-module makes the user, so nobody names it. The config file of the
-owner keeps the helper's user in `audioLink` and the host's name in `radioName`.
-
-The declaration names no key. Both sides make the bond key when they pair, and it
-stays in BlueZ's state under `/var/lib/bluetooth`. A host that loses that state
-pairs again by itself.
-
-With `audioLink.enable = false` the units are gone and the phone keeps its bond
-and its Bluetooth. Android gives adb no command to remove a bond, so a person
-removes it.
-
 ## Who can reach the link
 
 The module sets the bus policy. The last matching rule wins, and the build checks
@@ -827,7 +799,7 @@ dbus-broker and the classic daemon both honour it.
 The policy that BlueALSA ships lets the group `audio` call it, so the module takes
 only the program from that package.
 
-Both units take the sandbox of [`sandbox.nix`](../nix/modules/sandbox.nix), with
+Both units take the sandbox of [`sandbox.nix`](../../nix/modules/sandbox.nix), with
 no capability. BlueALSA gets the address family `AF_BLUETOOTH` beside `AF_UNIX`,
 and a state directory. Without `CAP_NET_RAW` it cannot read or set the SCO
 routing of a Broadcom chip, which it tries at the start. It logs the error and
@@ -907,11 +879,11 @@ What is closed without the operator:
   `PrivateNetwork=yes`, a container with a network of its own, and a Nix build
   without a fixed output get none. The check `audio-link` tries the first.
 
-#### Closing it on the host
+### Closing it on the host
 
 puppetroid does not close this, because it does not own the sessions and the other
 services of the host. The module applies none of the settings below to the host, and
-no check of this repository runs with them. [boundary.md](boundary.md) lists it.
+no check of this repository runs with them. [The trust boundary](boundary.md) lists it.
 
 **The units that the module makes for adapters cannot.** The sandbox denies them the
 address family, and `socket()` fails. An adapter whose own module defines its
@@ -1004,7 +976,7 @@ Neither can show the timing of a real chip, One UI's screens, or drops on the ai
 Two small models hold the rules, and the flake check `spec` runs both with TLC
 over all of their states.
 
-[`spec/audio_link.qnt`](../spec/audio_link.qnt) has two calls, which adapters answer
+[`spec/audio_link.qnt`](../../spec/audio_link.qnt) has two calls, which adapters answer
 and which persons answer and dial, the link between calls, the answer that waits for
 a link that is down, the run that looks at the link, calls of apps, and an owner
 that notices each change late or not at all. A call may stay on hold for good, with
@@ -1029,7 +1001,7 @@ the rule out.
 | `theHostIsReadyAgain` | After each fault the link can come up again |
 | `aFaultIsFound` | A fault that lasts becomes a finding, also when nobody calls |
 
-[`spec/pairing.qnt`](../spec/pairing.qnt) has the window, the phone, which may
+[`spec/pairing.qnt`](../../spec/pairing.qnt) has the window, the phone, which may
 hold an old bond, and a stranger. He asks before the phone, after it, or between
 the two sides, he may carry the passkey in his name, and he may get a bond that
 nobody was asked about. The phone gives up, and the owner's answer arrives late.
@@ -1127,5 +1099,112 @@ Each has a default, and nothing waits for an answer.
 | Who asks for the pairing | The phone, as decided: the host opens a window and the owner picks the host on the phone | The host. It worked with Android 14, and the host is then never discoverable. It is unsafe as it is: BlueZ bonds a device that says it has no screen without asking its agent, so whoever answers with the phone's address was bonded and nobody was asked. The rule that only a confirmed phone counts should drop him, which was not tried this way round |
 | The phone's microphone and speaker when the link is lost in a call | Left on. The other party hears the room until the call ends | The companion mutes the phone. A companion that dies while it is muted leaves the next call of a person muted, and this phone has no screen of a call to unmute it |
 | Other bonds of the phone | A finding | Remove them on the screen. A person's earphones would be lost |
-| Bluetooth sockets of other users and services of the host, who can try to reach the phone at any time and dial when the link comes up or a part dies | Left open, and written in [boundary.md](boundary.md). It reaches past puppetroid, so the operator decides, and the module sets none of it | Narrowed with `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service`, `user@.service` and the other services that run other people's code, and `kernel.io_uring_disabled=2`. Recommended for a host with other users, and more so since the link stays up. On the NixOS host that was tried, these left the builds of the Nix daemon open. See [Who can reach the link](#who-can-reach-the-link) |
+| Bluetooth sockets of other users and services of the host, who can try to reach the phone at any time and dial when the link comes up or a part dies | Left open, and written in [the trust boundary](boundary.md). It reaches past puppetroid, so the operator decides, and the module sets none of it | Narrowed with `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service`, `user@.service` and the other services that run other people's code, and `kernel.io_uring_disabled=2`. Recommended for a host with other users, and more so since the link stays up. On the NixOS host that was tried, these left the builds of the Nix daemon open. See [Who can reach the link](#who-can-reach-the-link) |
 | The ring signal and the caller's number over Bluetooth | Not taken | A patch to BlueALSA that hands them out without the way to send |
+
+## The stack
+
+The operator chose BlueALSA 4.3.1 in the hands-free role on BlueZ, behind a
+helper of our own. It carried the first call, codes mSBC, and shares BlueZ with
+the host. Two other shapes were left out:
+
+- **Our own hands-free stack over BlueZ.** No code in it could dial. We would
+  write and keep the handshake, the SCO loop and the codec. It takes BlueALSA's
+  place only if a measurement shows a call that drops within an hour, a delay that
+  spoils a conversation, or queued speech that cannot be stopped at once. The
+  owner's side does not change then.
+- **A controller held whole through an HCI user channel.** No other local process
+  could reach it. The host's BlueZ would lose the controller, and the helper would
+  need `CAP_NET_ADMIN`.
+
+BlueALSA's `RFCOMM1` interface sends any AT command, a dial among them. The bus
+policy closes it to every user, root and the helper among them.
+This page has the design, the trials, and the choices that the operator may
+take another way.
+
+## What is known
+
+### The host
+
+The phone's host is a Raspberry Pi that runs NixOS. The facts below were
+read on it, except where a line names another source.
+
+- The kernel recognises the onboard Bluetooth chip and loads its firmware. The
+  chip comes up with a public address of its own.
+- BlueZ runs since K2, not powered at boot, not pairable and not discoverable.
+- The kernel's Broadcom driver reads the device tree parameter
+  `brcm,bt-pcm-int-params`. Its first byte says whether SCO, the Bluetooth
+  channel that carries call audio, goes to the chip's PCM pins or to the host.
+  Read in the kernel's source and its binding document. K2's overlay sets it to
+  the host, and the first call had audio both ways.
+- The chip's default SCO routing is unverified, so the design does not rely on
+  the default.
+- The access point that serves the phone runs on the host at 5 GHz, on the
+  same chip. Bluetooth uses 2.4 GHz. Whether the two disturb each other is
+  unverified.
+
+### Who can reach a hands-free link
+
+Whoever holds a hands-free link to a phone can place a call, answer one, end
+one, redial, send keypad tones, and switch between calls, each with one AT
+command. The phone does not know which process sent the command. None of
+these commands is an op of the owner, and none reaches the audit.
+
+On Linux, user separation does not keep the link with the owner. In a VM with
+virtual controllers, a user with no privilege dialed the fake phone that was
+bonded to the host, while the host's radio was on and the link was down.
+[Who can reach the link](#who-can-reach-the-link) says what is left
+of that.
+
+- The kernel creates a SCO socket and an RFCOMM socket, the serial channel
+  that carries the AT commands, for any user. It asks for no capability.
+  Read in the kernel's source.
+- The link key of a bonded phone is held by the kernel and by BlueZ. A
+  process that opens such a socket to the bonded phone therefore needs no
+  key of its own.
+- The D-Bus policy that BlueZ ships lets every local user call `org.bluez`.
+  That covers the calls that register a profile, register a pairing agent,
+  make the host pairable, and remove a device. Read in BlueZ's policy file.
+
+So "only the owner holds the link" needs each of these. K2 and K4b add them.
+
+- The units that the module makes for adapters allow no `AF_BLUETOOTH` in
+  `RestrictAddressFamilies`, and no `io_uring`, which opens sockets past that
+  filter. The chat adapters' units already allow `AF_UNIX`, `AF_INET` and `AF_INET6`
+  only.
+- A D-Bus policy lets only root, the stack's user, and the helper's user call
+  `org.bluez`, and only the helper's user call the stack. BlueZ, which runs as
+  root, calls back into the stack for its profile and nothing else.
+- The helper takes a connection of the one bonded phone only. The bond in
+  BlueZ's state says which phone that is, so no file holds an address. The owner
+  compares it with the phone's own address.
+- The host is not pairable and not discoverable. The owner opens a pairing
+  window for a limited time, when the declared bond is missing.
+- The host offers no contact and no message profile. The owner confirms a pairing
+  only while contact sharing is off in the phone's dialog, and reports `ACCESS` when
+  the phone allows the host its contacts or messages.
+
+These stay open after all of that, and K0 writes them into
+[the trust boundary](boundary.md).
+
+- Root on the host.
+- A local user or a service outside a sandboxed unit, such as an operator, who can
+  still open a Bluetooth socket. He can try to reach the phone at any time, and he can
+  place calls through it each time the link comes up or a part of it dies.
+- The bond key on the host's disk. Whoever reads it can pose as the host.
+- Anyone in radio range, who may try to connect, and who may bond first
+  while a pairing window is open. Attacks that weaken the session key of
+  classic Bluetooth are published. Whether the phone and the chip's firmware
+  are patched against them is unverified.
+- Another hands-free device bonded to the phone, which has the same
+  commands. `dumpsys bluetooth_manager` lists the bonds, so reconcile reports
+  one and removes none.
+- Another process on the host while the audio link is up. The kernel refuses it
+  the serial channel only while BlueALSA has it, and lets it connect one layer
+  below. The link is up day and night, except during a person's call. Only while it is
+  down is the host's radio off, and then nobody reaches the phone.
+
+Pairing compares the passkey that both sides show. hermes-phone-hfp accepts
+the pairing without the comparison, and puppetroid does not. The owner can read
+the phone's side of the passkey from the pairing dialog in a lease, as P11
+showed.
