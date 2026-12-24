@@ -986,7 +986,9 @@ let
             hang_up()
 
     def no_setting_was_refused():
-        host.fail("journalctl -b -u puppetroid-audio -o cat | grep 'refused Set'")
+        said = host.succeed("journalctl -b -u puppetroid-audio -o cat").splitlines()
+        refused = [line for line in said if "refused Set" in line or "BlueZ does not let" in line]
+        assert not refused, refused
 
     with subtest("the bond and the link outlive a restart of the host"):
         no_setting_was_refused()
@@ -1000,7 +1002,8 @@ let
         assert owner("observe")
         call()
         hang_up()
-        print(unit("NRestarts", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth"))
+        restarts = unit("NRestarts", *PARTS)
+        assert restarts == ["0", "0", "0"], restarts
         no_setting_was_refused()
   '';
 in
