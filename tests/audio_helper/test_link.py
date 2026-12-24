@@ -178,10 +178,13 @@ class Wanted(Helper):
         self.assertEqual({round(b - a, 1) for a, b in itertools.pairwise(at)}, {1.0})
         self.assertEqual(self.states(), [AWAY])
 
-    async def test_a_phone_that_stays_out_of_reach_does_not_end_the_helper(self):
+    async def test_a_phone_that_stays_out_of_reach_leaves_the_radio_and_the_helper_alone(
+        self,
+    ):
         radio = await self.start(wanted=Want.UP, reachable=False)
         await self.wait(120)
         self.assertEqual(len(radio.times("connect")), 121)
+        self.assertEqual(radio.times("off"), [])
         self.assertFalse(self.running.done())
 
     async def test_a_bluez_that_is_only_busy_for_3_seconds_ends_the_helper(self):
@@ -223,9 +226,86 @@ class Wanted(Helper):
         await self.wait(9)
         self.assertEqual(self.last().state, HANDSHAKE)
         radio.deaf = False
-        await self.wait(0.03)
+        await self.wait(0.2)
         self.assertEqual(self.last().state, IDLE)
         self.assertTrue(all(pcm.rate is None for pcm in self.link.pcms.values()))
+
+    async def test_a_phone_that_answers_late_in_the_handshake_is_kept(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(28)
+        radio.deaf = False
+        await self.wait(60)
+        self.assertEqual(self.states(), [DOWN, AWAY, HANDSHAKE, IDLE])
+        self.assertEqual(len(radio.times("connect")), 1)
+
+    async def test_a_handshake_without_an_answer_ends_and_the_next_one_may_work(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(31)
+        radio.deaf = False
+        await self.wait(35)
+        self.assertEqual(
+            [said for said in self.said() if isinstance(said, Moved)][1:],
+            [
+                Moved(AWAY),
+                Moved(HANDSHAKE),
+                Moved(AWAY, "nothing answered for 30 s, so the radio goes off"),
+                Moved(HANDSHAKE),
+                Moved(IDLE),
+            ],
+        )
+        self.assertTrue(radio.on)
+
+    async def test_a_connection_that_never_opens_starts_afresh(self):
+        radio = await self.start()
+        radio.stalls = True
+        await self.want(Want.UP)
+        await self.wait(29)
+        self.assertEqual(len(radio.times("on")), 1)
+        radio.stalls = False
+        await self.wait(2)
+        self.assertEqual(len(radio.times("off")), 1)
+        self.assertEqual(self.states(), [DOWN, AWAY, AWAY, HANDSHAKE, IDLE])
+
+    async def test_a_phone_that_is_near_and_refuses_each_try_starts_afresh(self):
+        radio = await self.start(wanted=Want.UP, reachable=False)
+        self.link.connected(PHONE.path)
+        await self.wait(31)
+        self.assertEqual(len(radio.times("off")), 1)
+        self.link.disconnected(PHONE.path)
+        await self.wait(300)
+        self.assertEqual(len(radio.times("off")), 1)
+
+    async def test_a_phone_that_stays_stuck_is_tried_less_and_less_often(self):
+        for stuck in ("deaf", "stalls"):
+            with self.subTest(stuck):
+                radio = await self.start()
+                setattr(radio, stuck, True)
+                await self.want(Want.UP)
+                await self.wait(3600)
+                on = radio.times("on")
+                self.assertEqual(
+                    [round(b - a) for a, b in itertools.pairwise(on)],
+                    [30, 60, 120, 240] + [300] * 10,
+                )
+                self.assertFalse(self.running.done())
+
+    async def test_a_link_that_was_ready_starts_with_the_short_limit_again(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        radio.deaf = False
+        await self.wait(130)
+        self.assertEqual(self.last().state, IDLE)
+        radio.deaf, before = True, len(radio.times("on"))
+        self.link.answered = None
+        radio.leave()
+        await self.wait(35)
+        self.assertEqual(len(radio.times("on")), before + 1)
 
     async def test_a_phone_that_connects_by_itself_is_taken(self):
         radio = await self.start(wanted=Want.UP, reachable=False)

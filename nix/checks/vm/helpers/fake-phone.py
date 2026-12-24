@@ -95,6 +95,7 @@ class Phone:
         self.sco: ScoLink | None = None
         self.speaking: asyncio.Task[None] | None = None
         self.deaf = False
+        self.unheard: list[tuple[Gateway, bytes]] = []
         self.lag = 0.0
         self.eager = False
         self.waiting: list[Any] | None = None
@@ -157,7 +158,9 @@ class Phone:
 
         def hear(data: bytes) -> None:
             self.said += [line.decode() for line in bytes(data).split(b"\r") if line]
-            if not self.deaf and self.gateway is gateway:
+            if self.deaf:
+                self.unheard.append((gateway, data))
+            elif self.gateway is gateway:
                 read(data)
 
         channel.sink = hear
@@ -333,6 +336,10 @@ class Phone:
 
     async def turn_deaf(self, deaf: bool) -> None:
         self.deaf = deaf
+        unheard, self.unheard = self.unheard, []
+        for gateway, data in unheard:
+            if self.gateway is gateway:
+                gateway._read_at(data)
 
     async def turn_eager(self, eager: bool) -> None:
         self.eager = eager

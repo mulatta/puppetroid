@@ -34,6 +34,7 @@ class FakeRadio:
         self.there = True
         self.silent = False
         self.deaf = False
+        self.stalls = False
         self.window: int | None = 7
         self.far: dict[Side, Far] = {}
 
@@ -100,6 +101,8 @@ class FakeRadio:
             raise Busy("BlueZ refused ConnectProfile: br-connection-busy")
         if not self.reachable:
             raise Refused("BlueZ refused ConnectProfile: br-connection-page-timeout")
+        if self.stalls:
+            await asyncio.Event().wait()
         if not self.silent:
             self.pcms(rate=None)
 

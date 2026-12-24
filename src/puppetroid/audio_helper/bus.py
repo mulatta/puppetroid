@@ -27,7 +27,6 @@ AGENT_PATH = "/puppetroid/agent"
 AUDIO_GATEWAY = "0000111f-0000-1000-8000-00805f9b34fb"
 WATCHED = {ADAPTER, DEVICE, PCM}
 ANSWER = 5
-CONNECT = 30
 START = 10
 PING = 3
 APPEAR = 0.2
@@ -236,7 +235,7 @@ class Bus:
             "ConnectProfile",
             "s",
             AUDIO_GATEWAY,
-            timeout=CONNECT,
+            timeout=None,
         )
 
     async def answered(self, phone: Phone) -> bool:
@@ -275,7 +274,7 @@ class Bus:
             f"type='signal',{rule}",
         )
 
-    async def _call(self, *call: Any, timeout: float = ANSWER) -> Any:
+    async def _call(self, *call: Any, timeout: float | None = ANSWER) -> Any:
         reply = await self._ask(*call, timeout=timeout)
         return reply.body[0] if reply.body else None
 
@@ -287,7 +286,7 @@ class Bus:
         member: str,
         signature: str = "",
         *body: object,
-        timeout: float = ANSWER,
+        timeout: float | None = ANSWER,
     ) -> Message:
         message = Message(
             destination=service,
@@ -303,8 +302,6 @@ class Bus:
             async with asyncio.timeout(timeout):
                 reply = await self.bus.call(message)
         except TimeoutError:
-            if timeout == CONNECT:
-                raise Refused(f"{named} gave no answer to {member}") from None
             raise Broken(f"{named} does not answer") from None
         if reply is None:
             raise Broken("the bus closed the connection")
@@ -398,5 +395,7 @@ class Bus:
                 self.link.bonded(Phone(path, known["Address"]))
             else:
                 self.link.unbonded(path)
-            if not known["Connected"]:
+            if known["Connected"]:
+                self.link.connected(path)
+            else:
                 self.link.disconnected(path)

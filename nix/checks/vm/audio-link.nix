@@ -192,6 +192,11 @@ let
         reaches("idle")
 
 
+    def down():
+        owner("want", "down")
+        reaches("down")
+
+
     def call(codec="MSBC", seconds=2.0):
         owner("want", "down")
         reaches("down")
@@ -692,19 +697,64 @@ let
             reaches("down")
             host.succeed("systemctl restart tone")
 
-    with subtest("a phone that stops answering in the handshake is let go and taken again"):
-        owner("want", "down")
-        reaches("down")
+    PARTS = ("puppetroid-audio", "puppetroid-bluealsa", "bluetooth")
+
+    def lines(since):
+        said = host.succeed(f"journalctl -b -o short-monotonic -u {' -u '.join(PARTS)} -u puppetroid | awk -F'[][]' '$2 > {since}'")
+        return [line for line in said.splitlines() if "puppetroid-audit" not in line and '{"' not in line]
+
+    def spent():
+        return {part: int(host.succeed(f"systemctl show -p CPUUsageNSec --value {part}")) / 1e9 for part in PARTS}
+
+    with subtest("a phone that answers late in the handshake is kept"):
+        down()
         phone("deaf", True)
+        since = now()
         owner("want", "up")
         reaches("handshake")
-        time.sleep(5)
-        assert link()["state"] == "handshake"
-        since = now()
-        owner("want", "down")
-        show("a deaf phone: seconds from down to the end of the connection", after(phone, "disconnected", since))
+        time.sleep(20)
+        phone("deaf", False)
+        reaches("idle", 5)
+        assert first(phone, "disconnected", since) is None
+
+    with subtest("a phone that does not answer in the handshake is let go and taken again while the owner wants the link"):
+        down()
+        phone("deaf", True)
+        before, since = unit("MainPID", *PARTS), now()
+        owner("want", "up")
+        reaches("handshake")
+        show("a deaf phone: seconds from up to the end of the connection", after(phone, "disconnected", since))
+        phone("deaf", False)
+        reaches("idle", 10)
+        show("a phone that hears again: seconds from up to idle", link_was("idle", since))
+        assert before == unit("MainPID", *PARTS)
+
+    with subtest("a phone that never answers in the handshake is tried less and less often"):
+        down()
+        phone("deaf", True)
+        before, since = unit("MainPID", *PARTS), now()
+        owner("want", "up")
+        time.sleep(100)
+        tries = len([e for e in phone("events") if e["what"] == "profile" and e["t"] > since])
+        show("a phone that is deaf for 100 seconds:", tries, "tries and", len(lines(since)), "lines")
+        assert tries == 3 and len(lines(since)) < 40, (tries, lines(since))
+        assert before == unit("MainPID", *PARTS)
         phone("deaf", False)
         idle()
+
+    with subtest("a phone that connects and never opens a channel is let go and taken again"):
+        down()
+        until("nobody connected", lambda: not phone("state")["connected"])
+        phone("lag", 1000)
+        before, since = unit("MainPID", *PARTS), now()
+        owner("want", "up")
+        time.sleep(20)
+        assert link()["state"] == "away" and phone("state")["connected"]
+        phone("lag", 0)
+        show("a phone without a channel: seconds from up to the end of the connection", after(phone, "disconnected", since))
+        reaches("idle", 10)
+        show("a phone that opens channels again: seconds from up to idle", link_was("idle", since))
+        assert before == unit("MainPID", *PARTS)
 
     with subtest("a call has its audio when the phone opens the profile before the host does"):
         phone("eager", True)
@@ -717,28 +767,27 @@ let
         phone("eager", False)
         idle()
 
-    with subtest("a phone that leaves and returns has the link at the next wish"):
+    with subtest("a phone that was away for two minutes has the link again by itself, and nothing restarts for it"):
+        idle()
+        before = unit("MainPID", *PARTS)
         phone("leave")
         host.succeed("systemctl stop phone")
         reaches("away")
-        time.sleep(10)
-        owner("want", "down")
-        until("the radio is off", lambda: not powered())
-        host.succeed("systemctl start phone")
-        host.wait_for_file("/run/phone/ask.sock")
+        time.sleep(5)
+        since, used = now(), spent()
+        host.succeed("systemd-run --unit=monitor -p StandardOutput=file:/run/monitor btmon")
+        time.sleep(120)
+        host.succeed("systemctl stop monitor")
+        said = lines(since)
+        tries, turns = (int(host.succeed(f"grep -c '{what}' /run/monitor || true")) for what in ("HCI Command: Create Connection (", "MGMT Command: Set Powered"))
+        show("a phone that is away for 120 seconds:", tries, "tries,", turns, "changes of the radio,", len(said), "lines, cpu seconds", {part: round(after - used[part], 2) for part, after in spent().items()})
+        print("\n".join(said[:20]))
+        assert 15 <= tries <= 21 and turns == 0, (tries, turns)
+        assert len(said) < 10, said
+        assert link()["state"] == "away" and before == unit("MainPID", *PARTS)
         since = now()
-        owner("want", "up")
-        show("a phone that was gone: seconds from up to idle", link_was("idle", since))
-
-    with subtest("a phone that comes into reach while the link is wanted is taken"):
-        owner("want", "down")
-        until("the radio is off", lambda: not powered())
-        host.succeed("systemctl stop phone")
-        since = now()
-        owner("want", "up")
-        time.sleep(2)
         host.succeed("systemctl start phone")
-        show("a phone that came 2 seconds later: seconds from up to idle", link_was("idle", since))
+        show("a phone that came back: seconds to idle", link_was("idle", since))
 
     with subtest("a window closes with the helper"):
         assert owner("pair", 120)
@@ -957,7 +1006,7 @@ let
 in
 testers.runNixOSTest {
   name = "puppetroid-audio-link-${part}";
-  globalTimeout = 900;
+  globalTimeout = 1200;
 
   nodes.host =
     { pkgs, ... }:

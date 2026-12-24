@@ -158,6 +158,8 @@ in
           # A bluetoothd that is killed leaves the controller on, and the next one takes it over as it is.
           ExecStopPost = turnOff;
           LimitCORE = 0;
+          # bluetoothd writes this line for each try to reach a phone that is away, and the helper writes the reason once.
+          LogFilterPatterns = "~Unable to get .* SDP record";
           Restart = "on-failure";
           TimeoutStopSec = 5;
           WatchdogSec = 10;
