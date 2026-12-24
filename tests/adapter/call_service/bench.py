@@ -69,6 +69,7 @@ class Events:
 
 
 class Service(Linked):
+    loop_factory = None
     longest_s: float = 60
     reopen_s: float = 30
     decline_others = False

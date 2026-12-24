@@ -102,7 +102,6 @@ class Process(Service):
         await process.communicate()
 
     async def test_a_service_that_dies_during_a_call_leaves_none(self):
-        self.enterContext(mock.patch.object(audio, "UNATTENDED", 0.3))
         link = await self.sounding()
         phone = await self.up()
         process = await self.serving()
@@ -113,6 +112,7 @@ class Process(Service):
         self.assertEqual((await answering)[0], 200)
         phone.call("c7", "active", NUMBER)
         await self.starts(link, await self.first.talk())
+        self.enterContext(mock.patch.object(audio, "UNATTENDED", 0.3))
         process.kill()
         await self.quiet(phone)
         await self.ended_once(phone)

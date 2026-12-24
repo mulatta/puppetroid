@@ -485,8 +485,10 @@ has yet to ask a question. A new helper gets no answer to an old question.
   with the package of the ID, because AOSP's page for a bonded device has a button
   `button1` that forgets it. The owner recognizes the AOSP Android 14 Settings
   pages in English and Korean. One UI is unverified. A different page, or two
-  buttons where the owner expects one, gives `UNKNOWN_SCREEN` with the expected
-  page. The owner taps nothing on that screen.
+  buttons where the owner expects one, is an unknown screen, and the owner taps
+  nothing on it. A slow phone shows a page before all of it is drawn, so the owner
+  reads an unknown screen again for up to 10 seconds. Then it gives `UNKNOWN_SCREEN`
+  with the expected page.
 - **A failed pairing is tried again** at the next run, at most three times in a
   row. The second tap for an old bond of the phone is part of the same try. After
   that the item is held like any other [revert](design.md#reverts), so the phone's

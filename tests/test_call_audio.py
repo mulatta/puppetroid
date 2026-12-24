@@ -1,10 +1,12 @@
 import asyncio
+import concurrent.futures
 import json
 import unittest
 from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
+from audio_helper.clock import Clock
 from fakecompanion import WAIT, Phone, described
 from fakelink import FakeLink
 from test_bond import ENDS, HOST
@@ -44,6 +46,18 @@ def tone(size: int, start: int = 0) -> bytes:
 class Linked(OwnerSocket):
     config = LINKED
     fake_helper = True
+    loop_factory = Clock
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        settled = self.recorded.audit.settled
+
+        def written(id: int) -> concurrent.futures.Future[None]:
+            future = settled(id)
+            concurrent.futures.wait([future])
+            return future
+
+        self.enterContext(mock.patch.object(self.recorded.audit, "settled", written))
 
     async def up(self) -> Phone:
         phone = await super().up()

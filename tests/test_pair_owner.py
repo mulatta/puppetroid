@@ -3,6 +3,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import replace
+from itertools import chain, repeat
 from unittest import mock
 
 from fakeadb import FakeAdb
@@ -33,6 +34,7 @@ from test_pairing import HOST as ROW
 
 from puppetroid import phone
 from puppetroid.adapter.frames import Tell
+from puppetroid.adapter.nodes import Node
 from puppetroid.model import COMPANION, Finding, Reason
 from puppetroid.owner import run_device
 from puppetroid.peer import AdapterUser
@@ -77,6 +79,9 @@ class PairOwner(Linked):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        now = asyncio.get_running_loop().time
+        self.enterContext(mock.patch("puppetroid.pairing.monotonic", now))
+        self.enterContext(mock.patch("puppetroid.companion.SILENCE", 3600))
         await self.owner.settle()
         radio = self.radio = Radio()
         radio.apps[COMPANION] = companion()
@@ -131,11 +136,15 @@ class PairOwner(Linked):
             while companion.listed is None or set(companion.calls) != set(calls):
                 await asyncio.sleep(0.001)
 
+    def shows(self, *screens: list[Node]):
+        *before, last = screens
+        self.screens.side_effect = chain(before, repeat(last))
+
     def taps(self):
         return [args[:2] for method, args in self.server.calls if method == "click"]
 
     async def reconcile(self):
-        async with asyncio.timeout(WAIT):
+        async with asyncio.timeout(WAIT * 10):
             return (await self.owner.reconcile_now("phone"))[1]
 
     async def test_only_two_matching_reads_confirm_and_the_bond_is_checked_again(self):
@@ -276,15 +285,47 @@ class PairOwner(Linked):
     async def test_a_name_with_digits_or_a_missing_node_never_allows_a_tap(self):
         await self.listed_calls()
         title = replace(TITLE, text="Pair with Desk 001234?")
-        self.screens.side_effect = [PAGE, DIALOG, [title, CONTACTS, CANCEL, PAIR]]
+        self.shows(PAGE, DIALOG, [title, CONTACTS, CANCEL, PAIR])
         self.assertIn("UNKNOWN_SCREEN", [f.reason for f in await self.reconcile()])
         self.assertIn(Refuse("001234"), self.messages)
         self.assertEqual(self.taps(), [[50, 90]])
 
+    async def test_a_page_that_is_not_drawn_yet_is_read_again(self):
+        await self.listed_calls()
+        self.screens.side_effect = [
+            [],
+            [CONNECTED],
+            [CONNECTED, NEW],
+            [SEARCH],
+            PAGE,
+            [TITLE],
+            DIALOG,
+            [],
+            DIALOG,
+        ]
+        self.assertEqual(await self.reconcile(), [])
+        self.assertEqual(self.taps(), [[50, 40], [50, 90], [80, 90]])
+        self.assertTrue(self.linked.bonded())
+
+    async def test_an_unknown_screen_that_stays_is_given_up_after_ten_seconds(self):
+        await self.listed_calls()
+        loop = asyncio.get_running_loop()
+        read = []
+
+        def pages():
+            while True:
+                read.append(loop.time())
+                yield []
+
+        self.screens.side_effect = pages()
+        self.assertIn("UNKNOWN_SCREEN", [f.reason for f in await self.reconcile()])
+        self.assertAlmostEqual(read[-1] - read[0], 10, delta=0.5)
+        self.assertEqual(self.taps(), [])
+
     async def test_an_unknown_screen_before_a_passkey_ends_the_window(self):
         await self.listed_calls()
         self.passkey = ""
-        self.screens.side_effect = [[*PAGE, ROW]]
+        self.shows([*PAGE, ROW])
         self.assertIn("UNKNOWN_SCREEN", [f.reason for f in await self.reconcile()])
         self.assertEqual(self.messages, [Want.DOWN, Pair(120), CancelPairing()])
         self.assertEqual(self.taps(), [])
@@ -430,7 +471,7 @@ class PairOwner(Linked):
     async def test_three_failed_runs_hold_pairing_until_a_forced_run(self):
         await self.listed_calls()
         self.passkey = ""
-        self.screens.side_effect = [[]] * 4
+        self.shows([])
         for _ in range(4):
             self.linked.told(tell(Moved(LinkState.UNBONDED)))
             self.owner.request("phone", "interval")
@@ -461,7 +502,7 @@ class PairOwner(Linked):
     async def test_a_different_code_does_not_allow_a_stale_cancel_tap(self):
         await self.listed_calls()
         self.passkey = "101234"
-        self.screens.side_effect = [PAGE, DIALOG, []]
+        self.shows(PAGE, DIALOG, [])
         self.assertIn("UNKNOWN_SCREEN", [f.reason for f in await self.reconcile()])
         self.assertIn(Refuse("101234"), self.messages)
         self.assertEqual(self.taps(), [[50, 90]])
@@ -584,7 +625,7 @@ class PairOwner(Linked):
 
         def pages():
             self.radio.answers[DUMP] = devices(OTHER)
-            yield []
+            yield from repeat([])
 
         self.screens.side_effect = pages()
         findings = await self.reconcile()

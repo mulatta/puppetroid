@@ -147,6 +147,7 @@ def view(screen: Sequence[Node], name: str) -> View | None:
 WINDOW = 120
 FINISH = 30
 POLL = 0.25
+DRAW = 10
 
 
 class UnknownScreen(Exception):
@@ -208,12 +209,16 @@ class Session:
 
     async def _read(self, expected: str) -> View:
         self._open()
-        screen = await asyncio.to_thread(phone.read_screen, self.call)
-        await self._unlocked()
-        page = view(screen, self.radio)
-        if page is None:
-            raise UnknownScreen(expected)
-        return page
+        drawn = monotonic() + DRAW
+        while True:
+            screen = await asyncio.to_thread(phone.read_screen, self.call)
+            await self._unlocked()
+            page = view(screen, self.radio)
+            if page is not None:
+                return page
+            if monotonic() >= drawn:
+                raise UnknownScreen(expected)
+            await asyncio.sleep(POLL)
 
     async def _tap(self, point: Point) -> None:
         result = await asyncio.to_thread(phone.tap, self.call, point, False)

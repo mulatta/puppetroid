@@ -157,14 +157,14 @@ class Ending:
     by: Ender
     declines: bool
     result: asyncio.Task[Outcome]
-    asked: float = field(default_factory=monotonic)
+    asked: float
 
     def stands(self, link: Up, declines: bool) -> bool:
         if self.link is not link or (self.declines and not declines):
             return False
         if not self.result.done():
             return True
-        recent = monotonic() < self.asked + END_AGAIN
+        recent = asyncio.get_running_loop().time() < self.asked + END_AGAIN
         return recent and self.result.result() == EXECUTED
 
 
@@ -1077,7 +1077,8 @@ class Companion:
         declines = not call.connected and not call.ours
         if call.ending is None or not call.ending.stands(link, declines):
             asking = self._spawn(_end(link, id, declines, call.ending))
-            call.ending = Ending(link, by, declines, asking)
+            now = asyncio.get_running_loop().time()
+            call.ending = Ending(link, by, declines, asking, now)
         return await asyncio.shield(call.ending.result)
 
     def follow(self, adapter: str) -> asyncio.Queue[Message]:
