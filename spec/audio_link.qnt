@@ -20,6 +20,7 @@ module audio_link {
     bond: bool,
     read: str,
     link: bool,
+    crossed: bool,
     finding: bool,
     breaks: int,
     uncalled: bool,
@@ -117,6 +118,7 @@ module audio_link {
     bond: false,
     read: "never",
     link: false,
+    crossed: false,
     finding: false,
     breaks: 0,
     uncalled: false,
@@ -277,7 +279,16 @@ module audio_link {
     s.host == "works",
     s.bond,
     not(s.link),
+    not(s.crossed),
     comesUp,
+  }
+
+  action phoneOpensFirst: bool = all {
+    s.wanted,
+    s.host == "works",
+    s.bond,
+    not(s.link),
+    s' = { ...s, crossed: not(rule("only_the_host_opens")) },
   }
 
   action phoneConnects: bool = all {
@@ -291,8 +302,8 @@ module audio_link {
   action helperLetsGo: bool = all {
     not(s.wanted),
     s.host == "works",
-    s.link,
-    s' = { ...s, link: false },
+    s.link or s.crossed,
+    s' = { ...s, link: false, crossed: false },
   }
 
   action testStarts: bool = all {
@@ -325,7 +336,7 @@ module audio_link {
 
   action hostRepairsItself: bool = all {
     s.host != "works",
-    s' = { ...s, host: "works", link: false },
+    s' = { ...s, host: "works", link: false, crossed: false },
   }
 
   action usbReturns: bool = all {
@@ -335,7 +346,7 @@ module audio_link {
 
   action hostDies: bool = all {
     s.host == "works",
-    breaks({ ...s, host: "dead", link: false }),
+    breaks({ ...s, host: "dead", link: false, crossed: false }),
   }
 
   action hostHangs: bool = all {
@@ -350,7 +361,7 @@ module audio_link {
 
   action bondIsLost: bool = all {
     s.bond,
-    breaks({ ...s, bond: false, link: false }),
+    breaks({ ...s, bond: false, link: false, crossed: false }),
   }
 
   action usbBreaks: bool = all {
@@ -368,6 +379,7 @@ module audio_link {
     read: "never",
     wanted: false,
     link: false,
+    crossed: false,
     finding: false,
   })
 
@@ -395,6 +407,7 @@ module audio_link {
       ownerEnds(c),
       graceIsOver(c),
       helperConnects,
+      phoneOpensFirst,
       phoneConnects,
       helperLetsGo,
       testStarts,

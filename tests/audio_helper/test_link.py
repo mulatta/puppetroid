@@ -139,13 +139,6 @@ class Unwanted(Helper):
         await self.want(Want.UP)
         self.assertEqual(self.states(), [DOWN, AWAY])
 
-    async def test_only_a_wanted_phone_may_connect(self):
-        await self.start()
-        self.assertFalse(self.link.admits(PHONE.path))
-        await self.want(Want.UP)
-        self.assertTrue(self.link.admits(PHONE.path))
-        self.assertFalse(self.link.admits(OTHER.path))
-
 
 class Wanted(Helper):
     async def test_without_a_bond_the_radio_is_off(self):

@@ -12,6 +12,8 @@ from puppetroid.audio_helper.errors import Broken, Busy, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Side
 from puppetroid.tell import Pair, Want
 
+HANDS_FREE = "0000111e-0000-1000-8000-00805f9b34fb"
+
 
 class Bluez(unittest.IsolatedAsyncioTestCase):
     loop_factory = Clock
@@ -152,6 +154,15 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
         link.told(Pair(120))
         with self.assertRaises(DBusError):
             Agent(link).RequestAuthorization(OTHER.path)
+
+    async def test_a_phone_that_opens_the_profile_is_refused_also_when_wanted(self):
+        link = self.link()
+        link.found(PHONE)
+        for wanted in Want:
+            with self.subTest(wanted=wanted):
+                link.told(wanted)
+                with self.assertRaises(DBusError):
+                    Agent(link).AuthorizeService(PHONE.path, HANDS_FREE)
 
     async def test_a_question_to_a_bluez_that_is_stopped_does_not_start_it(self):
         bluez = FakeBluez()

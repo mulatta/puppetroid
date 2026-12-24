@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bumble import hci, hfp, rfcomm
+from bumble import hci, hfp, l2cap, rfcomm
 from bumble.core import BaseBumbleError, PhysicalTransport
 from bumble.device import Connection, Device, DeviceConfiguration, ScoLink
 from bumble.pairing import PairingConfig, PairingDelegate
@@ -53,6 +53,22 @@ class Gateway(hfp.AgProtocol):
         super()._on_cmer(mode, keypad, display, indicator)
 
 
+class Shared(rfcomm.Multiplexer):
+    # bumble takes no channel that the peer opens on a connection of bumble.
+    def on_mcc_pn(self, c_r: bool, pn: rfcomm.RFCOMM_MCC_PN) -> None:
+        if not c_r:
+            return super().on_mcc_pn(c_r, pn)
+        assert self.acceptor is not None
+        size = self.acceptor(pn.dlci >> 1)
+        assert size is not None
+        channel = rfcomm.DLC(
+            self, pn.dlci, pn.max_frame_size, pn.initial_credits, *size
+        )
+        self.dlcs[pn.dlci] = channel
+        channel.on("open", lambda: self.emit("dlc", channel))
+        channel.accept()
+
+
 class Screen(PairingDelegate):
     def __init__(self) -> None:
         super().__init__(PairingDelegate.DISPLAY_OUTPUT_AND_YES_NO_INPUT)
@@ -80,11 +96,14 @@ class Phone:
         self.speaking: asyncio.Task[None] | None = None
         self.deaf = False
         self.lag = 0.0
+        self.eager = False
+        self.waiting: list[Any] | None = None
         self.said: list[str] = []
         self.heard: list[tuple[float, bytes]] = []
         self.events: list[dict[str, Any]] = []
         self.tasks: set[asyncio.Task[None]] = set()
-        channel = rfcomm.Server(device).listen(self.on_channel)
+        self.server = rfcomm.Server(device)
+        channel = self.server.listen(self.on_channel)
         device.sdp_service_records = {1: hfp.make_ag_sdp_records(1, channel, CONFIG)}
         self.answer_search = device.sdp_server.on_pdu
         device.sdp_server.on_pdu = self.on_search
@@ -108,9 +127,14 @@ class Phone:
         self.connection = connection
         self.note("connected")
         connection.on("disconnection", self.on_disconnection)
+        if self.eager:
+            self.waiting = []
+            self.start(self.open_first(connection))
 
     def on_l2cap_request(self, *request: Any) -> None:
-        if self.lag:
+        if self.waiting is not None:
+            self.waiting.append(request)
+        elif self.lag:
             loop = asyncio.get_running_loop()
             loop.call_later(self.lag, self.open_l2cap, *request)
         else:
@@ -133,7 +157,7 @@ class Phone:
 
         def hear(data: bytes) -> None:
             self.said += [line.decode() for line in bytes(data).split(b"\r") if line]
-            if not self.deaf:
+            if not self.deaf and self.gateway is gateway:
                 read(data)
 
         channel.sink = hear
@@ -225,6 +249,32 @@ class Phone:
         except BaseBumbleError:
             self.note("not let in")
 
+    async def open_first(self, connection: Connection) -> None:
+        try:
+            await connection.authenticate()
+            await connection.encrypt()
+            found = await hfp.find_hf_sdp_record(connection)
+            assert found is not None
+            multiplexer = Shared(
+                await connection.create_l2cap_channel(
+                    l2cap.ClassicChannelSpec(
+                        psm=rfcomm.RFCOMM_PSM, mtu=rfcomm.RFCOMM_DEFAULT_L2CAP_MTU
+                    )
+                ),
+                rfcomm.Multiplexer.Role.INITIATOR,
+            )
+            multiplexer.acceptor = self.server.accept_dlc
+            multiplexer.on("dlc", self.server.on_dlc)
+            await multiplexer.connect()
+            self.on_channel(await multiplexer.open_dlc(found[0]))
+            self.note("was first")
+        except BaseBumbleError:
+            self.note("was refused")
+        finally:
+            requests, self.waiting = self.waiting or [], None
+            for request in requests:
+                self.open_l2cap(*request)
+
     async def sneak(self, host: str) -> None:
         await self.show_pairing(False)
         connection = await self.reach(host)
@@ -283,6 +333,9 @@ class Phone:
 
     async def turn_deaf(self, deaf: bool) -> None:
         self.deaf = deaf
+
+    async def turn_eager(self, eager: bool) -> None:
+        self.eager = eager
 
     async def answer_late(self, seconds: float) -> None:
         self.lag = seconds
@@ -351,6 +404,7 @@ async def main() -> None:
             "hang_up": phone.hang_up,
             "leave": phone.leave,
             "deaf": phone.turn_deaf,
+            "eager": phone.turn_eager,
             "lag": phone.answer_late,
             "state": phone.state,
             "bonds": phone.bonds,
