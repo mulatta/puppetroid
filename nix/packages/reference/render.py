@@ -80,15 +80,38 @@ TURNS = {
     ),
     "none": "neither waits for the turn nor holds it",
 }
-ARGUMENT_KINDS = {
+VALUE_KINDS = {
     "string": "a JSON string",
     "integer": "a JSON integer",
     "boolean": "a JSON boolean",
     "array": "a JSON array",
     "object": "a JSON object",
+    "null": "the JSON null",
     "point": 'an object `{"x", "y"}`',
     "selector": "an object that names a node on the screen",
 }
+OP_WORDS = {"description", "peers", "claim", "turn", "args", "result", "refusals"}
+FIELD_WORDS = {
+    "kind",
+    "description",
+    "required",
+    "minimum",
+    "maximum",
+    "minLength",
+    "enum",
+    "default",
+}
+LIMITS = ("minimum", "maximum", "minLength", "enum", "default")
+REFUSAL_WORDS = {"reason", "description"}
+ANSWER_WORDS = {"kind", "description"}
+PART_KINDS = {
+    "string": "a text within one line",
+    "integer": "a whole number in digits",
+    "lines": "one or more lines of text",
+}
+PART_WORDS = {"kind", "description", "enum"}
+TEXT_WORDS = {"text", "description"}
+PLACE = re.compile(r"\{(\w+)\}")
 AUDITS = {
     "plain": "the value as given",
     "private": "a keyed hash of the value",
@@ -225,8 +248,18 @@ def local(shapes: dict[str, Any]) -> Link:
 
 def request_rows(route: Contract, link: Link) -> Iterator[list[str]]:
     for part, where in REQUEST_PARTS:
-        for name, kind in route.get(part, {}).items():
-            yield [code(name), where, kind_text(kind, link)]
+        for name, given in route.get(part, {}).items():
+            field = rendered(
+                given, FIELD_WORDS, f"{route['method']} {route['path']} {name}"
+            )
+            yield [
+                code(name),
+                where,
+                kind_text(field["kind"], link),
+                "yes" if where == "path" or field.get("required") else "no",
+                limits(field),
+                field.get("description", ""),
+            ]
 
 
 def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
@@ -276,9 +309,7 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
     )
     rows = list(request_rows(route, link))
     if rows:
-        yield table(["Field", "In", "Kind"], rows)
-    if "body" in route:
-        yield "Every field of the body is required."
+        yield table(["Field", "In", "Kind", "Required", "Limits", "Description"], rows)
     yield from answer_blocks(route["response"], link)
 
 
@@ -347,6 +378,16 @@ def schema(kind: Kind, shapes: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"{kind!r} is no kind and no shape")
 
 
+def limited(field: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
+    return schema(field["kind"], shapes) | {
+        word: field[word] for word in LIMITS if word in field
+    }
+
+
+def described(field: Contract) -> dict[str, Any]:
+    return {"description": field["description"]} if "description" in field else {}
+
+
 def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
     response = route["response"]
     match response:
@@ -376,10 +417,11 @@ def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
         "security": [{"token": []}] if route["token"] else [],
         "parameters": [
             {"name": name, "in": where}
-            | ({"required": True} if where == "path" else {})
-            | {"schema": schema(kind, shapes)}
+            | described(field)
+            | ({"required": True} if where == "path" or field.get("required") else {})
+            | {"schema": limited(field, shapes)}
             for part, where in PARAMETERS
-            for name, kind in route.get(part, {}).items()
+            for name, field in route.get(part, {}).items()
         ],
         "responses": {
             str(response["status"]): answer,
@@ -389,9 +431,26 @@ def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
     if "description" in route:
         built["description"] = route["description"]
     if "body" in route:
+        body = route["body"]
         built["requestBody"] = {
             "required": True,
-            "content": {"application/json": {"schema": schema(route["body"], shapes)}},
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            name: limited(field, shapes) | described(field)
+                            for name, field in body.items()
+                        },
+                        "required": [
+                            name
+                            for name, field in body.items()
+                            if field.get("required")
+                        ],
+                        "additionalProperties": False,
+                    }
+                }
+            },
         }
     return built
 
@@ -515,7 +574,8 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
         yield "## Tools"
         yield (
             "An answer is one JSON object in the first text of the result. Each"
-            " tool names the shapes that its answer can have."
+            " tool names the shapes that its answer can have, and says what an"
+            " answer of each shape means."
         )
         for tool in contract["tools"]:
             name, *rest = tool_blocks(tool)
@@ -523,11 +583,25 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
             if tool["name"] in contract["needs_send"]:
                 yield "Only a client that may send is offered this tool."
             yield from rest
-            shapes = contract["answers"][tool["name"]]
-            yield f"Answers {' or '.join(map(link, shapes))}."
-            for shape in shapes:
-                yield f"An answer of the shape {code(shape)}:"
-                yield fenced(contract["examples"][shape])
+            answers = [
+                rendered(answer, ANSWER_WORDS, f"an answer of {tool['name']}")
+                for answer in contract["answers"][tool["name"]]
+            ]
+            yield (
+                "An answer has this shape:"
+                if len(answers) == 1
+                else "An answer has one of these shapes:"
+            )
+            yield table(
+                ["Shape", "The answer"],
+                (
+                    [link(answer["kind"]), answer.get("description", "")]
+                    for answer in answers
+                ),
+            )
+            for answer in answers:
+                yield f"An answer of the shape {code(answer['kind'])}:"
+                yield fenced(contract["examples"][answer["kind"]])
         yield "## Kinds"
         yield legend(("Kind", "A value that is"), KINDS)
         yield (
@@ -539,7 +613,61 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
     return page(blocks())
 
 
+def text_blocks(given: Contract, where: str, parts: dict[str, Any]) -> Iterator[str]:
+    said = rendered(given, TEXT_WORDS, where)
+    unknown = set(PLACE.findall(said["text"])) - parts.keys()
+    if unknown:
+        raise ValueError(f"{where} names {sorted(unknown)}, which are no parts")
+    yield f"```text\n{said['text']}\n```"
+    if "description" in said:
+        yield said["description"]
+
+
+def part_kind(kind: Kind, parts: dict[str, Any]) -> str:
+    match kind:
+        case str():
+            return known(kind, PART_KINDS, "kind of part")
+        case {"one_of": names} if len(kind) == 1:
+            other = [name for name in names if "text" not in parts.get(name, {})]
+            if other:
+                raise ValueError(f"{other} are no parts that are a text")
+            return " or ".join(
+                f"[{code(name)}](#{slug(f'Part {name}')})" for name in names
+            )
+    raise ValueError(f"{kind!r} is no kind of part")
+
+
+def part_blocks(parts: dict[str, Any]) -> Iterator[str]:
+    yield "## Answers"
+    yield (
+        "The result of a call that worked holds one text. A name in braces in"
+        " that text stands for a part of it. A call that failed sets `isError`,"
+        " and its text says why."
+    )
+    yield table(
+        ["Part", "Kind", "Limits", "Description"],
+        (
+            [
+                code(name),
+                part_kind(part["kind"], parts),
+                limits(part),
+                part.get("description", ""),
+            ]
+            for name, given in parts.items()
+            if "text" not in given
+            for part in [rendered(given, PART_WORDS, f"the part {name}")]
+        ),
+    )
+    yield legend(("Kind", "A part that is"), PART_KINDS)
+    for name, given in parts.items():
+        if "text" in given:
+            yield f"### Part {code(name)}"
+            yield from text_blocks(given, f"the part {name}", parts)
+
+
 def mcp(contract: Contract) -> str:
+    parts = contract["parts"]
+
     def blocks() -> Iterator[str]:
         yield "# The tools of the MCP adapter"
         yield notice("mcp.json")
@@ -562,11 +690,56 @@ def mcp(contract: Contract) -> str:
         yield "`tools/list` answers these tools."
         for tool in contract["tools"]:
             yield from tool_blocks(tool)
+            if tool["name"] not in contract["answers"]:
+                raise ValueError(f"the contract lists no answer of {tool['name']}")
+            yield (
+                "A call that worked answers this text, with the [parts](#answers)"
+                " in braces:"
+            )
+            yield from text_blocks(
+                contract["answers"][tool["name"]],
+                f"the answer of {tool['name']}",
+                parts,
+            )
+        yield from part_blocks(parts)
 
     return page(blocks())
 
 
-def op_blocks(name: str, op: Contract) -> Iterator[str]:
+def rendered(given: Contract, words: set[str], where: str) -> Contract:
+    unknown = given.keys() - words
+    if unknown:
+        raise ValueError(f"the generator renders no {sorted(unknown)} of {where}")
+    return given
+
+
+def value_kind(kind: Kind) -> str:
+    match kind:
+        case str():
+            return known(kind, VALUE_KINDS, "kind of value")
+        case {"one_of": kinds} if len(kind) == 1:
+            return " or ".join(map(value_kind, kinds))
+    raise ValueError(f"{kind!r} is no kind of value")
+
+
+def field_rows(
+    fields: dict[str, Contract], where: str, audited: bool
+) -> Iterator[list[str]]:
+    words = FIELD_WORDS | ({"audit"} if audited else set())
+    for name, given in fields.items():
+        field = rendered(given, words, f"{where}.{name}")
+        yield [
+            code(name),
+            value_kind(field["kind"]),
+            "yes" if field.get("required") else "no",
+            limits(field),
+            *([known(field["audit"], AUDITS, "audit rule")] if audited else []),
+            field.get("description", ""),
+        ]
+
+
+def op_blocks(name: str, given: Contract) -> Iterator[str]:
+    op = rendered(given, OP_WORDS, name)
     yield f"### {code(name)}"
     if "description" in op:
         yield op["description"]
@@ -577,20 +750,37 @@ def op_blocks(name: str, op: Contract) -> Iterator[str]:
             f"- Turn: {code(op['turn'])}",
         ]
     )
-    if not op["args"]:
+    if op["args"]:
+        yield table(
+            ["Argument", "Kind", "Required", "Limits", "Audit", "Description"],
+            field_rows(op["args"], name, audited=True),
+        )
+    else:
         yield "It takes no arguments."
-        return
-    yield table(
-        ["Argument", "Kind", "Audit"],
-        (
-            [
-                code(argument),
-                known(rules["kind"], ARGUMENT_KINDS, "kind of argument"),
-                known(rules["audit"], AUDITS, "audit rule"),
-            ]
-            for argument, rules in op["args"].items()
-        ),
-    )
+    match op.get("result"):
+        case None:
+            pass
+        case {**fields} if not fields:
+            yield "The result is `{}`."
+        case fields:
+            yield "The result is a JSON object of these fields:"
+            yield table(
+                ["Field", "Kind", "Always", "Limits", "Description"],
+                field_rows(fields, f"the result of {name}", audited=False),
+            )
+    if op.get("refusals"):
+        yield "The owner refuses the request with an error in these cases of its own:"
+        yield table(
+            ["`reason`", "When"],
+            (
+                [
+                    code(refusal["reason"]) if "reason" in refusal else "none",
+                    refusal["description"],
+                ]
+                for each in op["refusals"]
+                for refusal in [rendered(each, REFUSAL_WORDS, f"a refusal of {name}")]
+            ),
+        )
 
 
 def owner(contract: Contract) -> str:
@@ -628,8 +818,21 @@ def owner(contract: Contract) -> str:
         yield "## The write turn"
         yield "The turn of an op says how it meets the write turn of its device."
         yield legend(("Turn", "The op"), TURNS)
-        yield "## Kinds of argument"
-        yield legend(("Kind", "A value that is"), ARGUMENT_KINDS)
+        yield "## Answers"
+        yield (
+            "The owner answers a request that worked with"
+            ' `{"id", "ok": true, "result"}`. It refuses a request with'
+            ' `{"id", "ok": false, "error"}`, where `error` is a sentence for a'
+            " person. Some refusals also carry `reason`, a code that a caller can"
+            " branch on. Each op lists the fields of its result and the refusals"
+            " of its own. Every op is also refused to a caller that is none of its"
+            " peers, to an adapter without its claim, without the lease that its"
+            " turn needs, and for an argument of another kind or outside its"
+            " limits."
+        )
+        yield "## Kinds"
+        yield "An argument and a field of a result each have a kind."
+        yield legend(("Kind", "A value that is"), VALUE_KINDS)
         yield "## Audit rules"
         yield "The audit rule of an argument says what the op's record keeps of it."
         yield legend(("Rule", "The record keeps"), AUDITS)

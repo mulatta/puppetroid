@@ -27,6 +27,13 @@ Read the window in front, in document order: a line for each node that can be ta
 | --- | --- | --- | --- | --- |
 | `within` | object | no |  | a selector, with the same fields, of a node that holds this one |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+Screen {screen}:
+{lines}
+```
+
 ### `click`
 
 Tap the node of ref, or the one node that the selector names.
@@ -43,6 +50,12 @@ Tap the node of ref, or the one node that the selector names.
 | `instance` | integer | no | at least 0 | which of several matches, in the order of nodes, from 0 |
 | `within` | object | no |  | a selector, with the same fields, of a node that holds this one |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
 
 ### `long_click`
 
@@ -61,6 +74,12 @@ Press the node of ref, or the one node that the selector names, for a second.
 | `within` | object | no |  | a selector, with the same fields, of a node that holds this one |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
 ### `set_text`
 
 Replace the content of the field of ref, or of the one field that the selector names. A selector names the field by resourceId, description, className, instance or within, since text is what goes in.
@@ -78,6 +97,12 @@ Replace the content of the field of ref, or of the one field that the selector n
 | `text` | string | yes |  | the text to put in |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
 ### `wait`
 
 Wait until the node that the selector names is present, or absent with exists false, and say which it is at the end. It shows no screen: the next write takes the name of the last one you got.
@@ -94,6 +119,12 @@ Wait until the node that the selector names is present, or absent with exists fa
 | `exists` | boolean | no | true by default |  |
 | `timeout` | number | no | at least 0, 10 by default |  |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+{met}
+```
+
 ### `wait_idle`
 
 Wait until the screen comes to rest, when no window has changed for a second, and say whether it did before the timeout. A list or a web page may draw for seconds after its screen opens. It shows no screen: read with nodes after it to see one.
@@ -101,6 +132,12 @@ Wait until the screen comes to rest, when no window has changed for a second, an
 | Argument | Type | Required | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `timeout` | number | no | at least 0, 10 by default |  |
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+{state}
+```
 
 ### `scroll`
 
@@ -120,6 +157,12 @@ Scroll the list that container names until the node that the selector names is i
 | `direction` | string | no | one of `vertical`, `horizontal`, "vertical" by default |  |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+{found}. {after}
+```
+
 ### `swipe`
 
 Swipe once across the node of ref, or the one node that the selector names, such as a pager, a row of cards or a list. direction is the way the finger moves: left brings in what lies to the right, such as the next page, and up brings in what lies below. The swipe spans the node it names, so name the list by resourceId or className for a full swipe; a text inside it gets a swipe as short as the text. To bring a node you can name into view, use scroll.
@@ -138,11 +181,23 @@ Swipe once across the node of ref, or the one node that the selector names, such
 | `direction` | string | yes | one of `left`, `right`, `up`, `down` |  |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
 ### `info`
 
 Say the window's size in pixels, its rotation in quarter turns, and the package of the app in front. It shows no screen: a write still needs the name of one.
 
 It takes no arguments.
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+{width}x{height}, rotation {rotation}, {package} in front
+```
 
 ### `press`
 
@@ -154,6 +209,12 @@ Press a key.
 | `key` | string | yes | one of `home`, `back`, `enter` |  |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
 ### `app_start`
 
 Start an app on its first screen, or open a link with url, in the app of package_name when it is given.
@@ -164,3 +225,77 @@ Start an app on its first screen, or open a link with url, in the app of package
 | `package_name` | string | no |  |  |
 | `url` | string | no |  | a link with its scheme, such as https: |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
+## Answers
+
+The result of a call that worked holds one text. A name in braces in that text stands for a part of it. A call that failed sets `isError`, and its text says why.
+
+| Part | Kind | Limits | Description |
+| --- | --- | --- | --- |
+| `screen` | `string` |  | The name of the screen that the answer shows, which is five letters. Each write tool takes it as `screen`. |
+| `lines` | `lines` |  | A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [The MCP adapter](../design/mcp.md) says how the adapter builds the lines. |
+| `met` | `string` | one of `present`, `absent` | Whether the node that the selector names is there at the end of the wait. |
+| `state` | `string` | one of `at rest`, `still changing` | Whether the screen came to rest, which it does when no window has changed for a second. |
+| `found` | `string` | one of `in view`, `not in view` | Whether the node that the selector names is in view after the scroll. |
+| `width` | `integer` |  | The width of the window in pixels. |
+| `height` | `integer` |  | The height of the window in pixels. |
+| `rotation` | `integer` |  | The rotation of the window in quarter turns. |
+| `package` | `string` |  | The package of the app in front. |
+| `after` | [`same`](#part-same) or [`changed`](#part-changed) or [`shown`](#part-shown) or [`too_large`](#part-too_large) or [`unread`](#part-unread) |  | The screen after the write. Each write tool sends `then` `read`, so the owner reads the screen inside the write, and the answer names it for the next write. |
+| `given` | `string` |  | The name of the screen that the write named in `screen`. |
+| `unchanged` | `integer` |  | The number of lines of the screen after the write that the screen before it had too. |
+| `changes` | `lines` |  | A line that starts with `- ` for each line that is gone, and one that starts with `+ ` for each new line, in the order of the screens. |
+
+| Kind | A part that is |
+| --- | --- |
+| `string` | a text within one line |
+| `integer` | a whole number in digits |
+| `lines` | one or more lines of text |
+
+### Part `same`
+
+```text
+Screen {screen} after it, {state}, shows the same lines as screen {given}.
+```
+
+No line changed since the screen that the write named.
+
+### Part `changed`
+
+```text
+Screen {screen} after it, {state}, as changes since screen {given} (- gone, + new; {unchanged} other lines unchanged):
+{changes}
+```
+
+Only the lines that changed since the screen that the write named. It comes when that answer takes at most half the characters of the whole screen's answer.
+
+### Part `shown`
+
+```text
+Screen {screen} after it, {state}:
+{lines}
+```
+
+The whole screen. It comes in every other case: when the changes take more than half the characters of this answer, when the app in front changed, when the agent did not see all lines of the screen that the write named, and with `full` true.
+
+### Part `too_large`
+
+```text
+The screen after it is too large for one answer. Read it with nodes within a node that holds a part of it before the next write.
+```
+
+The screen is too large for one answer of the owner, so the adapter shows none. The answer names no screen, so the next write needs a read.
+
+### Part `unread`
+
+```text
+The screen after it was not read. Read it with nodes before the next write.
+```
+
+The write ran, and the owner could not read the screen after it. The answer names no screen, so the next write needs a read.

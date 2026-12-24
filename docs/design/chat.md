@@ -286,17 +286,9 @@ own process with its own user and its own store. What a client sees on an
 adapter is set by the operator there, with `chats allow`, and not by the
 token.
 
-| Request | Does |
-| --- | --- |
-| `GET /v1/messages?chat=&sender=&since=&until=&q=&limit=&cursor=` | Looks up the client's messages and returns them with the newest first. See [Lookups](#lookups) |
-| `GET /v1/events?after=<seq>&chat=&sender=` or with `Last-Event-ID: <seq>` | Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open |
-| `POST /v1/outbox` with `chat_id`, `text`, `client_key` | Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias |
-| `GET /v1/outbox/<id>` | Returns an item of the client |
-| `GET /v1/files/<id>` | Returns a kept file by the `id` that its message lists. See [The files of a message](#the-files-of-a-message) |
-| `GET /v1/chats` | Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it |
-| `GET /v1/chats/<id>` | Returns one of them, by chat ID or alias, without `can_reply` and `last_message_ms` |
-| `GET /v1/health` | Returns the state of the service and the client's part of the store and the outbox |
-| `GET /healthz` | Answers 200 while the owner link is up and the account is not stopped, and 503 otherwise |
+[The reference of the chat API](../reference/chat-api.md) lists each route
+with what it does, the fields of its request, its status, the shape of its
+answer with an example, and the errors.
 
 The API has no path that names a client, lists the senders of a chat, or changes
 what is allowed. The `chats` command on the host does that.
@@ -310,15 +302,8 @@ checks the API against it.
 `GET /v1/messages` answers `{"messages": [...], "next": <cursor or null>}`.
 Each message is the JSON of a [`message` event](#the-stream).
 
-| Parameter | Keeps |
-| --- | --- |
-| `chat` | The messages of one chat, named by its chat ID or its alias |
-| `sender` | The messages of one sender, named by the whole `sender_key` |
-| `since` | The messages whose `time_ms` is this number or a later one |
-| `until` | The messages whose `time_ms` is before this number |
-| `q` | The messages whose text holds this text |
-| `limit` | This many messages at most, from 1 to 500. It is 50 without the parameter |
-| `cursor` | The page that follows the one whose `next` this value was |
+[The reference](../reference/chat-api.md#get-v1messages) lists the parameters
+of the request, with what each keeps and its limits.
 
 A parameter without a value filters nothing. A value that cannot be read is
 refused with `invalid_request`. A chat that the client is not served finds
@@ -573,13 +558,8 @@ request without a known token gets 401, and one with an `Origin` header gets 403
 instructions, the tools and the shapes of their answers, and a test checks the
 service against it.
 
-| Tool | Arguments | Answers |
-| --- | --- | --- |
-| `chats` | | The chats that the client reads, as `GET /v1/chats` does |
-| `messages` | `chat`, `q`, `since`, `until`, `after`, `limit` | `messages`, the oldest first, `position`, and `more` |
-| `file` | `id` | A picture as an image, with its `name`, `mime` and `size`. The service keeps no other kind of file |
-| `send` | `chat`, `text`, `after` | The [outbox item](#the-outbox), or `not_sent` with the newer messages |
-| `sent` | `id` | The outbox item as it is now |
+[The reference of the chat tools](../reference/chat-mcp.md) lists each tool
+with its input schema and its answers.
 
 MCP is for reading on demand. A program that has to react to each message uses the
 stream. The endpoint is always on, because it shows a token nothing that the API

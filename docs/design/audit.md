@@ -293,10 +293,9 @@ every record and the key itself, and hash numbers without a record of it.
 Through the owner, each check and each search is a record. Only a CLI peer
 gets an answer, and an adapter gets an error.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `audit.verify` | None | `intact`: whether the chain holds. When it holds, `first` and `last`, the first and the last id in the files, and `deleted_before`, whether the first record follows a month that the retention deleted. When it does not, `id`, the first id that was removed or changed, and `why` |
-| `audit.find` | `value`: a number or a text | `hash`: the keyed hash of `value`. `found`: the number of records that name it. Before the result, an event `{"event": "record", "line": …}` for each record, with its line as the file holds it |
+[The reference of the owner's ops](../reference/owner.md) lists `audit.verify`
+and `audit.find`: who may call each, its claim, its write turn, its arguments
+and its result.
 
 - `audit.verify` reads the files of the months kept, in order, up to the
   record that the owner wrote last when the request came, and checks that line

@@ -451,5 +451,134 @@
         ]
       }
     }
-  ]
+  ],
+  "answers": {
+    "nodes": {
+      "text": "Screen {screen}:\n{lines}"
+    },
+    "click": {
+      "text": "done. {after}"
+    },
+    "long_click": {
+      "text": "done. {after}"
+    },
+    "set_text": {
+      "text": "done. {after}"
+    },
+    "wait": {
+      "text": "{met}"
+    },
+    "wait_idle": {
+      "text": "{state}"
+    },
+    "scroll": {
+      "text": "{found}. {after}"
+    },
+    "swipe": {
+      "text": "done. {after}"
+    },
+    "info": {
+      "text": "{width}x{height}, rotation {rotation}, {package} in front"
+    },
+    "press": {
+      "text": "done. {after}"
+    },
+    "app_start": {
+      "text": "done. {after}"
+    }
+  },
+  "parts": {
+    "screen": {
+      "kind": "string",
+      "description": "The name of the screen that the answer shows, which is five letters. Each write tool takes it as `screen`."
+    },
+    "lines": {
+      "kind": "lines",
+      "description": "A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [The MCP adapter](../design/mcp.md) says how the adapter builds the lines."
+    },
+    "met": {
+      "kind": "string",
+      "enum": [
+        "present",
+        "absent"
+      ],
+      "description": "Whether the node that the selector names is there at the end of the wait."
+    },
+    "state": {
+      "kind": "string",
+      "enum": [
+        "at rest",
+        "still changing"
+      ],
+      "description": "Whether the screen came to rest, which it does when no window has changed for a second."
+    },
+    "found": {
+      "kind": "string",
+      "enum": [
+        "in view",
+        "not in view"
+      ],
+      "description": "Whether the node that the selector names is in view after the scroll."
+    },
+    "width": {
+      "kind": "integer",
+      "description": "The width of the window in pixels."
+    },
+    "height": {
+      "kind": "integer",
+      "description": "The height of the window in pixels."
+    },
+    "rotation": {
+      "kind": "integer",
+      "description": "The rotation of the window in quarter turns."
+    },
+    "package": {
+      "kind": "string",
+      "description": "The package of the app in front."
+    },
+    "after": {
+      "kind": {
+        "one_of": [
+          "same",
+          "changed",
+          "shown",
+          "too_large",
+          "unread"
+        ]
+      },
+      "description": "The screen after the write. Each write tool sends `then` `read`, so the owner reads the screen inside the write, and the answer names it for the next write."
+    },
+    "same": {
+      "text": "Screen {screen} after it, {state}, shows the same lines as screen {given}.",
+      "description": "No line changed since the screen that the write named."
+    },
+    "changed": {
+      "text": "Screen {screen} after it, {state}, as changes since screen {given} (- gone, + new; {unchanged} other lines unchanged):\n{changes}",
+      "description": "Only the lines that changed since the screen that the write named. It comes when that answer takes at most half the characters of the whole screen's answer."
+    },
+    "shown": {
+      "text": "Screen {screen} after it, {state}:\n{lines}",
+      "description": "The whole screen. It comes in every other case: when the changes take more than half the characters of this answer, when the app in front changed, when the agent did not see all lines of the screen that the write named, and with `full` true."
+    },
+    "too_large": {
+      "text": "The screen after it is too large for one answer. Read it with nodes within a node that holds a part of it before the next write.",
+      "description": "The screen is too large for one answer of the owner, so the adapter shows none. The answer names no screen, so the next write needs a read."
+    },
+    "unread": {
+      "text": "The screen after it was not read. Read it with nodes before the next write.",
+      "description": "The write ran, and the owner could not read the screen after it. The answer names no screen, so the next write needs a read."
+    },
+    "given": {
+      "kind": "string",
+      "description": "The name of the screen that the write named in `screen`."
+    },
+    "unchanged": {
+      "kind": "integer",
+      "description": "The number of lines of the screen after the write that the screen before it had too."
+    },
+    "changes": {
+      "kind": "lines",
+      "description": "A line that starts with `- ` for each line that is gone, and one that starts with `+ ` for each new line, in the order of the screens."
+    }
+  }
 }

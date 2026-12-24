@@ -19,10 +19,12 @@ in
           options.screenMcp = {
             enable = lib.mkEnableOption ''
               the adapter as an MCP server: the module runs
-              `puppetroid adapter-mcp ${name}` as the service
-              `puppetroid-${name}`, makes its user, and sets `screen` in
-              {option}`requires`. An agent reads and drives the screen through
-              its tools without a lease
+              `puppetroid adapter-mcp ${name}` from the puppetroid package as
+              the service `puppetroid-${name}`, makes its user, and sets
+              `screen = true` in {option}`requires`. An agent reads and drives
+              the screen through its tools without a lease. It and
+              {option}`chat.enable` both name that service, so one adapter
+              that sets both fails evaluation
             '';
             listen = mkOption {
               type = types.strMatching ".+:[0-9]+";
@@ -42,7 +44,8 @@ in
                     example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
                     description = ''
                       The SHA-256 hash of the client's bearer token, made as for
-                      {option}`chat.clients`.
+                      {option}`chat.clients`. Two clients do not share a hash,
+                      or evaluation fails.
                     '';
                   };
                 }
@@ -52,8 +55,8 @@ in
                 The clients of the endpoint, by name. The adapter keeps the refs
                 and the screens it showed for each client. Several conversations
                 may share a client: each write names a screen that its own
-                conversation got. A name starts with a lower-case letter and has
-                up to 32 lower-case letters, digits and hyphens.
+                conversation got. At least one client is declared, and a name
+                matches `[a-z][a-z0-9-]{0,31}`, or evaluation fails.
               '';
             };
           };

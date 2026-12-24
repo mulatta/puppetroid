@@ -157,11 +157,25 @@
       "description": "Streams the client's messages and the state changes of its items with a higher `seq` as server-sent events and stays open.",
       "token": true,
       "query": {
-        "after": "integer",
-        "chat": "chat_or_alias",
-        "sender": "string"
+        "after": {
+          "kind": "integer",
+          "description": "The `seq` after which the stream starts. `after=0` starts at the client's first message. A request with neither `after` nor `Last-Event-ID` is refused with `invalid_request`."
+        },
+        "chat": {
+          "kind": "chat_or_alias",
+          "description": "Keeps the `message` events of one chat, named by its chat ID or its alias. An `item` event reaches its client whatever the filters are, because a client that resumes relies on the state of each of its items."
+        },
+        "sender": {
+          "kind": "string",
+          "description": "Keeps the `message` events of one sender, named by the whole `sender_key`."
+        }
       },
-      "headers": { "Last-Event-ID": "integer" },
+      "headers": {
+        "Last-Event-ID": {
+          "kind": "integer",
+          "description": "The `seq` after which the stream starts. The header wins over `after`, because a browser's `EventSource` reconnects to the URL that it first opened, with its first `after`, and puts the `id` of the last event it read in the header."
+        }
+      },
       "response": {
         "status": 200,
         "content_type": "text/event-stream",
@@ -197,16 +211,40 @@
     {
       "method": "GET",
       "path": "/v1/messages",
-      "description": "Looks up the client's messages and returns them with the newest first.",
+      "description": "Looks up the client's messages and returns them with the newest first. See [Lookups](../design/chat.md#lookups).",
       "token": true,
       "query": {
-        "chat": "chat_or_alias",
-        "sender": "string",
-        "since": "integer",
-        "until": "integer",
-        "q": "string",
-        "limit": "integer",
-        "cursor": "string"
+        "chat": {
+          "kind": "chat_or_alias",
+          "description": "Keeps the messages of one chat, named by its chat ID or its alias."
+        },
+        "sender": {
+          "kind": "string",
+          "description": "Keeps the messages of one sender, named by the whole `sender_key`."
+        },
+        "since": {
+          "kind": "integer",
+          "description": "Keeps the messages whose `time_ms` is this number or a later one."
+        },
+        "until": {
+          "kind": "integer",
+          "description": "Keeps the messages whose `time_ms` is before this number."
+        },
+        "q": {
+          "kind": "string",
+          "description": "Keeps the messages whose text holds this text."
+        },
+        "limit": {
+          "kind": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50,
+          "description": "Keeps this many messages at most."
+        },
+        "cursor": {
+          "kind": "string",
+          "description": "Keeps the page that follows the one whose `next` this value was."
+        }
       },
       "response": {
         "status": 200,
@@ -283,9 +321,24 @@
       "description": "Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias.",
       "token": true,
       "body": {
-        "chat_id": "chat_or_alias",
-        "text": "string",
-        "client_key": "string"
+        "chat_id": {
+          "kind": "chat_or_alias",
+          "required": true,
+          "minLength": 1,
+          "description": "The chat of the reply, named by its chat ID or its alias."
+        },
+        "text": {
+          "kind": "string",
+          "required": true,
+          "minLength": 1,
+          "description": "The text of the reply."
+        },
+        "client_key": {
+          "kind": "string",
+          "required": true,
+          "minLength": 1,
+          "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text."
+        }
       },
       "response": {
         "status": 202,
@@ -304,7 +357,12 @@
       "path": "/v1/outbox/{id}",
       "description": "Returns an item of the client.",
       "token": true,
-      "params": { "id": "integer" },
+      "params": {
+        "id": {
+          "kind": "integer",
+          "description": "The `id` of the item, as `POST /v1/outbox` answered it."
+        }
+      },
       "response": {
         "status": 200,
         "body": "item",
@@ -320,9 +378,14 @@
     {
       "method": "GET",
       "path": "/v1/files/{id}",
-      "description": "Returns a kept file by the `id` that its message lists.",
+      "description": "Returns a kept file by the `id` that its message lists. See [The files of a message](../design/chat.md#the-files-of-a-message).",
       "token": true,
-      "params": { "id": "integer" },
+      "params": {
+        "id": {
+          "kind": "integer",
+          "description": "The `id` of the file, as its message lists it."
+        }
+      },
       "response": { "status": 200, "content_type": "file", "body": "bytes" }
     },
     {
@@ -353,7 +416,12 @@
       "path": "/v1/chats/{chat}",
       "description": "Returns one of the chats that the client reads, by chat ID or alias, without `can_reply` and `last_message_ms`.",
       "token": true,
-      "params": { "chat": "chat_or_alias" },
+      "params": {
+        "chat": {
+          "kind": "chat_or_alias",
+          "description": "The chat, named by its chat ID or its alias."
+        }
+      },
       "response": {
         "status": 200,
         "body": "chat",

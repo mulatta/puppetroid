@@ -16,11 +16,8 @@ puppetroid.devices.phone1 = {
 };
 ```
 
-| Option | Rule |
-| --- | --- |
-| `audioLink.enable` | `true` declares the link and everything that [the design](../design/audio-link.md) describes. It needs `calls`. An adapter's `requires` cannot set it. One device of a host may set it |
-| `audioLink.name` | The radio name that the phone shows. `puppetroid` by default, so that the host's own name is not sent over the radio |
-| `audioLink.wideband` | `true` by default, for mSBC at 16 kHz. `false` leaves CVSD at 8 kHz only |
+[The options reference](../reference/options.md) lists each option of
+`audioLink` with its type, its default and its rule.
 
 `audioLink.enable` replaced `audioLink = "<user>"`, which no host had set. The
 module makes the user, so nobody names it. The config file of the

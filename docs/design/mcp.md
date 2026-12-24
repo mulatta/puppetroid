@@ -25,6 +25,10 @@ node around it.
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It shows no screen |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
 
+[The reference of the screen tools](../reference/mcp.md) lists each tool with its
+input schema and the text that a call that worked answers. It does not list
+the texts of a call that failed, which this page describes.
+
 No tool taps or swipes by point, and no answer shows a bound. A popup that
 closes on its own does not move the version, and a tap at its old point
 lands on what lies under it. A selector that no longer matches fails with

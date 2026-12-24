@@ -21,10 +21,10 @@ clients that were built before it.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
-| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
-| `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
-| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
+| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
+| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
+| `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
+| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the adapter |
 
 A public file owes its clients two things. One is a version. The other is a
 rule that says which changes raise the version and which changes an older
@@ -38,11 +38,60 @@ most, and no rule:
 | `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
 | `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
 
+### How a contract says what a value means
+
+A public file names values: the arguments of an op, the fields of a result,
+the parameters of a route. Each named value is an object of the words below.
+Every public file uses the same words, so that the generator renders them in
+one way and a reader learns them once. They are the words of JSON Schema that
+`mcp.json` holds already, and `required`.
+
+| Word | Says |
+| --- | --- |
+| `kind` | the kind of the value, one of the kinds of its file |
+| `description` | what the value means, in sentences. A rule that the value follows stands here with the reason for the rule |
+| `required` | true when the value is always there: the request is refused without the argument, or every answer has the field. Left out, it is false |
+| `minimum`, `maximum` | the least and the greatest integer that the code takes |
+| `minLength` | the least number of characters of a string |
+| `enum` | the strings that the value may be |
+| `default` | the value that the code uses when the argument is left out |
+
+For example, an argument of `sms.read` in `owner.json`, which adds the
+`audit` rule of that file:
+
+```json
+"limit": {
+  "kind": "integer",
+  "audit": "plain",
+  "description": "The most rows that the read returns.",
+  "minimum": 1,
+  "maximum": 1000,
+  "default": 1000
+}
+```
+
+Every word but `kind` and `description` holds a constant that the code
+enforces, so that a test can check it against the code. A limit or a default
+that the host's config sets is no constant, such as a timeout of at most the
+device's `leaseTimeout`. It stands in `description`.
+
+A `description` is Markdown. So is the `description` of an op, a route or a
+tool, which says what the whole request does. The generator copies each to
+the page of its file in `docs/reference`, so a link in a description is
+relative to that directory.
+
+The reason for a rule has no word of its own. It stands in the `description`
+of the thing that the rule binds: of the argument when the rule is about one
+argument, of the op when it is about the whole op, and of the option when it
+is an option of the NixOS module. The rule and its reason are one sentence,
+or the reason is the next sentence, so that nobody reads one without the
+other.
+
 ### owner.json
 
 Adapters and the CLI send ops to the owner over `owner.sock`. The design's
-[socket section](../docs/design/owner.md#the-socket) says what each op does and
-returns; this file lists what a caller and the owner must agree on. The
+[socket section](../docs/design/owner.md#the-socket) says what each op does.
+This file lists what a caller and the owner must agree on, the results too. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
 version, the peers, the claim and the turn of each op, and the audit rules of
 its arguments from there. The adapter package carries it too, for [the fake
@@ -142,7 +191,8 @@ whenever the owner named one.
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
-`args` names each argument with its `kind` and its `audit` rule. A kind is
+`args` names each argument with its `kind`, its `audit` rule, and [the words
+that say what it means](#how-a-contract-says-what-a-value-means). A kind is
 `string`, `integer`, `boolean`, `array`, `object`, `point`, which is
 `{"x", "y"}`, or `selector`, an object with the fields of a
 [selector](../docs/design/screen.md#phone-ops). The audit rule says what the op's
@@ -156,6 +206,22 @@ record keeps of the argument:
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
 | `count` | the number of entries of the list |
 | `device` | nothing in `args`: the record's `device` holds it |
+
+`result` names each field of the op's result with the same words, without
+`audit`. An op that answers `{}` has an empty `result`. A field may also have
+the kind `null`, or `{"one_of": [...]}` when its value has one of several
+kinds, as in `chat-api.json`. `required` marks a field that every result has,
+and the description of any other field says when it is there. The fields of
+an object inside a result are named in the description of that field.
+
+`refusals` lists the cases of its own in which the op answers an error. Each
+case is an object with a `description` and, when the error carries a code
+that a caller can branch on, that code as `reason`. The owner sends the code
+as `reason` beside `error`. The refusals that hold for every op are not
+listed: a caller that is none of the peers, an adapter without the claim, an
+op without the lease that its turn needs, and an argument of another kind or
+outside its limits. A result whose `outcome` is `failed` is no refusal of
+this list. Its `reason` is a field of the result.
 
 The owner's test starts an owner with fake phones, a fake companion link and
 fake adapters, and sends each op an example request of its own. It checks
@@ -180,22 +246,48 @@ that:
 - the values of each example have the listed kinds, a value of another kind
   is refused, and no op reads an argument that is not listed;
 - the record of each example keeps each argument by its rule;
+- each op has a `description` and a `result`, and each argument, each field
+  of a result and each refusal has a `description`;
+- the result of each example has no field that `result` does not list, has
+  every field that is `required`, and each value has the listed kind and is
+  one of the values of the field's `enum`, when it has one;
+- an argument that is `required` is in every example, and the op refuses its
+  example without it. An argument that is not `required` is left out of an
+  example that the op answers;
+- an op answers its example with an argument at its `minimum`, its `maximum`
+  or its `minLength`, and refuses the same request one beyond it. The
+  examples bring each value of an `enum` and no other, and a string outside
+  it is refused;
+- each example without an argument that has a `default` returns the same
+  result, and asks the same of the phone, as with the argument at that
+  default;
+- with the companion link down, an op that lists the refusal `not_connected`
+  answers an error with that `reason`, and no other op answers an error with
+  a `reason` that it does not list;
 - `spec/owner.qnt`, which tells the write turn model which ops take the
   turn, names the ops whose turn is `takes`.
+
+The test does not check a `description`, a refusal other than
+`not_connected`, or a field of a result that no example brings, such as the
+`reason` of a `failed` outcome. For a field of a result with an `enum` it
+checks only the values that the examples bring. A listed value that no example
+brings, such as `unknown`, may be one that the owner never returns.
 
 To change an op, change its handler and its entry. The test then says
 whether the two agree.
 
 ### chat-api.json
 
-[The chat core's API](../docs/design/chat.md#api) says what each route does. This
+[The chat core's API](../docs/design/chat.md#api) says how the API works. This
 file lists what a client such as the Hermes plugin reads and sends.
 
 `routes` holds one entry per route. `path` is the path, with `{name}` for a
 part that `params` names. `token` says whether the request needs
-`Authorization: Bearer <token>`. `query`, `headers` and `body` name the
-fields a request may carry, each with its kind. Every field of `body` is
-required. `response` holds the status of an answer that worked and the
+`Authorization: Bearer <token>`. `params`, `query`, `headers` and `body` name
+the fields that a request may carry. Each field is an object of [the words
+that say what a value means](#how-a-contract-says-what-a-value-means). A
+part of the path is always there, so `required` stands on the other fields
+only. `response` holds the status of an answer that worked and the
 shape of its body. A route that streams names the kind of each event in
 `events`, and the shape of its `data`. A route whose `content_type` is
 `file` answers the bytes of a file with the file's own type. `headers` in
@@ -224,16 +316,30 @@ The adapter's test checks that:
 - each example has the shape listed;
 - each route answers with its status and a body of its shape, and the
   stream sends each kind of event with `data` of its shape;
-- a body without one of the listed fields, and a query integer that is no
+- each field of a request has a kind and a `description`;
+- a body without a field that is `required`, and a query integer that is no
   number, are refused with `invalid_request`;
+- a query integer at its `minimum` or its `maximum` gets the answer of its
+  route, and one beyond it is refused. A string of the body that is
+  `minLength` characters long is taken, and a shorter one is refused;
+- a request without a query field that has a `default` gets the same answer
+  as with the field at that default, and another answer with the field one
+  above or one below it;
 - each listed error comes with its status.
 
 A new field in an answer, a field that goes away, or a kind that changes
-fails the test. Change the file with the API, and tell the clients.
+fails the test. Change the file with the API, and tell the clients. The test
+does not check a `description`.
+
+The test of the Hermes plugin serves the examples in place of the adapter.
+It refuses a request of the plugin to a route that is not listed, with a
+field that is not listed, without a `required` field of the body, or with a
+value of another kind or outside its limits, and each such request fails the
+test.
 
 ### chat-mcp.json
 
-[The chat core's MCP](../docs/design/chat.md#mcp) says what each tool does. This file
+[The chat core's MCP](../docs/design/chat.md#mcp) says how the tools work. This file
 lists what an agent reads and sends.
 
 `tools` is the answer of `tools/list` for a client that may send, and
@@ -241,14 +347,23 @@ lists what an agent reads and sends.
 way, `instructions` holds the text `read` for every client, with the app's name
 in place of `{app}`, and `send`, which follows it for a client that may send.
 
-`answers` names the shapes of each tool's answer. An answer is a JSON object in
+`answers` lists the answers that each tool can give. Each is an object with
+the shape of the answer as `kind`, and a `description` that says what an
+answer of that shape means. An answer is a JSON object in
 the first text of the result, and a picture follows it as an image. The kinds are
 those of `chat-api.json`, and a name that `shapes` here does not hold is a shape
 of that file. `examples` holds one answer of each shape. `isError` is set on
 `not_sent`, and on a refusal, whose text is a sentence and no JSON.
 
 The adapter's test compares the tools and the instructions of both kinds of
-client with the file, and checks the shape of each answer and of each example.
+client with the file, and checks the shape of each answer and of each example,
+and that each answer has a `description`. It calls each tool with an argument
+at the `minimum`, the `maximum` or the `minLength` of its input schema, which
+gets an answer of a listed shape, and with one beyond it, which is refused
+with a sentence. A call without an argument that has a `default` gets the
+same answer as with the argument at that default, and another answer with
+the argument one above or one below it. The test does not check a
+`description`.
 
 ### mcp.json
 
@@ -265,6 +380,32 @@ reads the instructions and the descriptions to choose a tool, so they are
 part of the file. The adapter's test asks a running MCP adapter for each
 and compares it with the file, so a version, a tool, an argument, or a
 text that changes on one side alone fails it.
+
+`answers` holds, for each tool, the `text` of the result of a call that
+worked. A name in braces in a text stands for a part of it, as `{app}` does
+in the instructions of `chat-mcp.json`. `parts` names each part with [the
+words that say what a value means](#how-a-contract-says-what-a-value-means).
+The kind of a part is `string`, a text within one line, `integer`, a whole
+number in digits, or `lines`, one or more lines of text. A part with `text`
+in place of `kind` is itself a text of other parts, and a part whose kind is
+`{"one_of": [...]}` is one of the parts that it names. An agent reads these
+texts as it reads the descriptions, so they are part of the file too. A call
+that failed sets `isError`, and its text says why. The file does not list
+those texts.
+
+The adapter's test also calls each tool on a fake phone, and checks that:
+
+- each tool has an answer, and each part has a `description`;
+- the text of each answer is the `text` of its tool, with a part of the
+  listed kind in place of each name;
+- the calls bring each part, each value of an `enum`, and each part that a
+  `one_of` names, so the file lists no text that the adapter never gives;
+- the parts hold what the phone shows: the size of the window and the app in
+  front, the lines of the screen, and the name of the screen that a write
+  named.
+
+The test does not check a `description`, and it takes digits for a part of
+the kind `string`.
 
 ## Internal contracts
 

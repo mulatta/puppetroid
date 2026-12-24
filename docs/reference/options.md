@@ -6,7 +6,7 @@ This page is generated from the options that [`nix/modules`](../../nix/modules) 
 
 
 
-Whether to enable the puppetroid owner, its adb server, and the udev rule for Android phones\.
+Whether to enable the puppetroid owner, its socket, its adb server, and the udev rule for Android phones\.
 
 
 
@@ -38,7 +38,7 @@ true
 
 
 
-The puppetroid package\.
+The package of the owner and the CLI\. The flake’s module sets it\.
 
 
 
@@ -60,7 +60,9 @@ its other ` wifi ` labels name\.
 hostapd, systemd-networkd, dnsmasq, and an nftables table run the access
 point, not the owner: the owner parses what the phone sends, so it gets
 no network capability, and it only reads the SSID and passphrase as
-credentials
+credentials\. It needs ` puppetroid.enable `,
+` networking.firewall.enable `, and
+` networking.nftables.enable `, or evaluation fails
 \.
 
 
@@ -166,9 +168,10 @@ string
 
 
 
-The declared device that joins the access point\. The module declares
-` wifi.access_point ` for it, with the SSID and passphrase from
-` ssidFile ` and ` passphraseFile `\.
+The declared device that joins the access point\. It names a device
+that this machine declares, or evaluation fails\. The module declares
+` wifi.access_point ` for it, with ` security = "wpa2" ` and the SSID and
+passphrase from ` ssidFile ` and ` passphraseFile `\.
 
 
 
@@ -216,8 +219,8 @@ string
 
 
 
-Write each DNS query of the phone and its answer to the journal of
-` dnsmasq.service `\. The connection log holds addresses only, and this
+` true ` writes each DNS query of the phone and its answer to the journal
+of ` dnsmasq.service `\. The connection log holds addresses only, and this
 gives the names that go with them\.
 
 
@@ -243,8 +246,11 @@ false
 
 
 A file outside the store that holds the WPA2 passphrase, 8 to 63
-characters\. The passphrase is what identifies the phone, since a phone
-that randomizes its MAC address has no other stable identity\.
+characters\. hostapd reads it, and the owner gets it as the credential
+` wifi-<device>-access_point-psk `, the way it gets any ` wifi ` label, so
+the passphrase is named once\. The passphrase is what identifies the
+phone, since a phone that randomizes its MAC address has no other
+stable identity\.
 
 
 
@@ -268,7 +274,7 @@ absolute path not in the Nix store
 
 
 
-The resolvers that the phone’s queries are forwarded to\. They are named
+The resolvers that dnsmasq forwards the phone’s queries to\. They are named
 here and not taken from the host, whose own resolvers may answer for
 private zones\.
 
@@ -297,7 +303,9 @@ non-empty (list of string)
 
 
 
-A file outside the store that holds the SSID\.
+A file outside the store that holds the SSID\. hostapd reads it, and
+the owner gets it as the credential ` wifi-<device>-access_point-ssid `,
+the way it gets any ` wifi ` label, so the SSID is named once\.
 
 
 
@@ -404,12 +412,17 @@ null
 
 
 
-Whether to enable the adapter as the call service: the module runs
-` puppetroid-‹name› serve ` from ` package ` as the service
-` puppetroid-‹name› `, makes its user, and puts a command of the
-same name on the PATH that runs the program as that user\. The
-service answers no call of a number that
-` puppetroid-‹name› allow <number> ` did not allow on this machine
+Whether to enable the adapter as
+[the call service](\.\./guide/call-service\.md\#declaring-it): the
+module runs ` bin/puppetroid-‹name› serve ` from ` package `
+as the service ` puppetroid-‹name› `, makes its user, and puts a
+command of the same name on the PATH that runs the program as
+that user\. The service has a state directory of its own and the
+sandbox of a chat adapter\. It answers no call of a number that
+` puppetroid-‹name› allow <number> ` did not allow on this
+machine\. It needs the claim ` calls ` in ` claims `, and an
+adapter sets one of ` chat `, ` screenMcp ` and
+` calls `, or evaluation fails
 \.
 
 
@@ -444,8 +457,8 @@ true
 
 The clients of the API, by name\. Each one sees the calls of the
 allowed numbers and may answer them\. The one that answers a call
-has it alone\. A name starts with a lower-case letter and has up
-to 32 lower-case letters, digits and hyphens\.
+has it alone\. At least one client is declared, and a name
+matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
 
 
@@ -470,7 +483,9 @@ attribute set of (submodule)
 
 
 The SHA-256 hash of the client’s bearer token, made as for
-` chat.clients `\.
+` chat.clients `, as
+[the chat API](\.\./design/chat\.md\#api) has it\. Two clients
+do not share a hash, or evaluation fails\.
 
 
 
@@ -498,6 +513,7 @@ The calling code of the country whose numbers the phone shows
 in the national form, with a single leading ` 0 `\. The service
 puts it in place of that ` 0 ` before it looks the number up\.
 With ` null `, a call that shows such a number reaches no client\.
+See [Numbers](\.\./guide/call-service\.md\#numbers)\.
 
 
 
@@ -530,9 +546,9 @@ null
 
 
 The address and port of the API, as ` HOST:PORT `\. The API has no
-TLS, and it carries tokens and the voices of a call, so use an
-address that only the clients reach over a network that
-encrypts\. The module opens no firewall port\.
+TLS, and it carries tokens and the voices of a call, so the
+network has to encrypt\. Use an address that only the clients
+reach\. The module opens no firewall port\.
 
 
 
@@ -593,7 +609,9 @@ or cannot be read as a number\. No client sees it\. With ` ring `,
 it rings on\. With ` decline `, the service declines it as soon as
 it hears of it, so nobody can reach a person at the phone
 without being on the list, emergency services that call back
-included\. ` decline ` needs ` calls.country `\.
+included\. ` decline ` needs ` calls.country `, or
+evaluation fails\. See
+[Calls of others](\.\./guide/call-service\.md\#calls-of-others)\.
 
 
 
@@ -618,7 +636,7 @@ one of “ring”, “decline”
 
 
 Whether to enable the adapter as a chat adapter: the module runs
-` puppetroid-‹name› serve ` from ` package ` as the service
+` bin/puppetroid-‹name› serve ` from ` package ` as the service
 ` puppetroid-‹name› `, makes its user, and puts a command of the
 same name on the PATH that runs the program as that user
 \.
@@ -655,8 +673,9 @@ true
 
 The clients of the API, by name\. A client is served only the
 chats that ` puppetroid-‹name› chats allow <chat-id> ` gave it on
-this machine, with ` --client ` or ` --reader `\. A name starts with a lower-case letter
-and has up to 32 lower-case letters, digits and hyphens\.
+this machine, with ` --client ` or ` --reader `\. At least one
+client is declared, and a name matches ` [a-z][a-z0-9-]{0,31} `,
+or evaluation fails\.
 
 
 
@@ -680,11 +699,13 @@ attribute set of (submodule)
 
 
 
-Whether the client may send\. It has no default, because a
-message can carry instructions from a stranger, and a
-program that follows them must not answer unless the host
-says so\. With ` false `, the client only reads: it cannot
-be the client that answers in a chat, and its replies are
+Whether the client may send\. It has no default, so
+evaluation fails with the client’s name until the host
+states it\. A message can carry instructions from a
+stranger, and a program that follows them must not
+answer unless the host says so\. With ` false `, the client
+only reads, whatever ` chats allow ` said: it cannot be the
+client that answers in a chat, and its replies are
 refused also in a chat where it answered before\.
 
 
@@ -701,7 +722,9 @@ boolean
 
 
 
-The SHA-256 hash of the client’s bearer token\. The token
+The SHA-256 hash of the client’s bearer token, as
+` sha256:<hex> `\. Two clients do not share a hash, or
+evaluation fails\. The token
 stays out of the configuration, and its hash may be public
 when the token has 256 random bits:
 
@@ -769,6 +792,7 @@ string matching the pattern \.+:\[0-9]+
 The bytes of the largest received file that the adapter keeps\.
 A message with a larger one is stored without it and says
 ` too_large `\. The device’s ` media.maxFileBytes ` applies first\.
+A value above ` chat.maxTotalBytes ` fails evaluation\.
 
 
 
@@ -850,8 +874,12 @@ notifications of one app\. Any number of adapters may read a
 channel, and one adapter of a device may claim it, or
 evaluation fails\. A claim adds its read requirement to
 ` requires `: ` sms = true `, ` calls = true `, or
-` apps.<package>.notifications = true `\. The owner refuses an
-op that acts on a channel to an adapter without its claim\.
+` apps.<package>.notifications = true `\. The owner reads the
+claims, and refuses a config with a malformed key, a key
+that two adapters of one device claim, or a key without its
+read requirement\. The owner’s gate refuses an op that acts
+on a channel to an adapter that does not hold its claim, see
+[The socket](\.\./design/owner\.md\#the-socket)\.
 
 
 
@@ -885,7 +913,8 @@ list of string matching the pattern sms|calls|notifications/\[A-Za-z]\[A-Za-z0-9
 
 
 
-The device that the adapter may use\. This machine must declare it\.
+The device that the adapter may use\. It names a device that
+this machine declares, or evaluation fails\.
 
 
 
@@ -905,9 +934,11 @@ What each macro of the adapter may do on the screen, by the
 macro’s name\. ` rights ` sets them from the adapter’s
 file, and an adapter without a file sets them here\. An
 adapter has grants or the whole screen, so grants beside
-` screen = true ` in ` requires ` fail evaluation\. The
-owner holds each lease of such an adapter to one grant, and
-refuses a tap or a text on any other ID\.
+` screen = true ` in ` requires `, which
+` screenMcp.enable ` sets too, fail evaluation and
+parsing\. The owner holds each lease of such an adapter to
+one grant, and refuses a tap or a text on any other ID, see
+[The screen of a macro](\.\./design/screen\.md\#the-screen-of-a-macro)\.
 
 
 
@@ -1041,9 +1072,14 @@ list of string matching the pattern \[A-Za-z_]\[A-Za-z0-9_\.]\*
 
 
 
-Device state that the adapter needs, in the shape of a device\.
-It merges into the declaration of ` device `, and two
-different values for one item fail evaluation\.
+Device state that the adapter needs, in the shape of the
+device options, such as
+` apps.<package>.notifications = true `\. The module system
+merges it into the declaration of ` device `\. When the
+device and an adapter, or two adapters, give one item
+different values, evaluation fails\. An adapter gets the
+whole screen only when it sets ` screen = true ` here, see
+[The socket](\.\./design/owner\.md\#the-socket)\.
 
 
 
@@ -1090,6 +1126,8 @@ knows, ` claims `, a list of ` notifications ` for those of
 ` claims ` and ` grants `, and to
 ` requires ` that ` app ` is installed\. What the host
 sets there merges with it\. An unknown key fails evaluation\.
+See
+[The adapter’s file](\.\./design/adapters\.md\#the-adapters-file)\.
 
 
 
@@ -1122,10 +1160,12 @@ null
 
 
 Whether to enable the adapter as an MCP server: the module runs
-` puppetroid adapter-mcp ‹name› ` as the service
-` puppetroid-‹name› `, makes its user, and sets ` screen ` in
-` requires `\. An agent reads and drives the screen through
-its tools without a lease
+` puppetroid adapter-mcp ‹name› ` from the puppetroid package as
+the service ` puppetroid-‹name› `, makes its user, and sets
+` screen = true ` in ` requires `\. An agent reads and drives
+the screen through its tools without a lease\. It and
+` chat.enable ` both name that service, so one adapter
+that sets both fails evaluation
 \.
 
 
@@ -1161,8 +1201,8 @@ true
 The clients of the endpoint, by name\. The adapter keeps the refs
 and the screens it showed for each client\. Several conversations
 may share a client: each write names a screen that its own
-conversation got\. A name starts with a lower-case letter and has
-up to 32 lower-case letters, digits and hyphens\.
+conversation got\. At least one client is declared, and a name
+matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
 
 
@@ -1187,7 +1227,8 @@ attribute set of (submodule)
 
 
 The SHA-256 hash of the client’s bearer token, made as for
-` chat.clients `\.
+` chat.clients `\. Two clients do not share a hash,
+or evaluation fails\.
 
 
 
@@ -1246,11 +1287,13 @@ string matching the pattern \.+:\[0-9]+
 
 
 The calling code of the country whose numbers the phone’s SMS store
-holds in the national form, with a single leading ` 0 `\. The SMS
-adapter puts it in place of that ` 0 `, so both forms of a number are
-one chat\. With ` null `, they are two chats\. Only the adapter of
-` nixosModules.sms ` reads it\. A change gives the later messages of
-such a number another chat ID\.
+holds in the national form, with a single leading ` 0 `\. The
+[SMS adapter](\.\./design/chat\.md) puts it in place of that ` 0 `,
+so both forms of a number are one chat\. With ` null `, they are
+two chats\. Only the adapter of ` nixosModules.sms ` reads it, and
+evaluation warns when it is set without ` chat.enable `\.
+A change gives the later messages of such a number another
+chat ID\.
 
 
 
@@ -1282,10 +1325,14 @@ null
 
 
 
-The unix user that the adapter’s service runs as\. The module
-adds it to the group ` puppetroid-adapters `, whose members may
-open the owner’s socket\. It is not ` root ` or ` puppetroid `, and
-two adapters do not share one\.
+The unix user that the adapter’s service runs as\. It is a
+fixed user, because the owner looks it up by name\. With
+` chat.enable `, ` screenMcp.enable ` or
+` calls.enable ` the module declares it, and otherwise
+the host does\. The module adds it to the group
+` puppetroid-adapters `, whose members may open the owner’s
+socket\. It is not ` root ` or ` puppetroid `, and two adapters do
+not share one, or evaluation fails\.
 
 
 
@@ -1311,8 +1358,10 @@ string
 
 A file outside the store that holds the private key that the phones
 authorized for USB debugging, as ` adb keygen ` writes it\. The owner’s
-unit gets it as a credential and names it to the adb server alone\.
-With ` null `, adb makes a key of its own in the owner’s home\.
+unit loads it as the credential ` adb-key `, and the owner names it to
+the adb server alone\. With ` null `, adb makes a key of its own in the
+owner’s home\. See
+[The adb key](\.\./guide/host-and-phone\.md\#the-adb-key)\.
 
 
 
@@ -1345,7 +1394,8 @@ null
 
 
 The helper that carries the audio of a phone’s calls between Bluetooth
-and the owner\. A device with ` audioLink.enable ` runs it\.
+and the owner\. A device with ` audioLink.enable ` runs it\. The flake’s
+module sets it\.
 
 
 
@@ -1370,7 +1420,8 @@ puppetroid.packages.x86_64-linux.puppetroid-audio
 
 
 A file outside the store that holds the key with which the owner
-hashes a number or a text in an audit record\. The owner’s unit gets it
+hashes a number or a text in an
+[audit record](\.\./design/audit\.md\#the-audit)\. The owner’s unit loads it
 as the credential ` audit-hash-key `\. With ` null `, the owner picks a
 random key each time it starts, so a hash matches only records since
 that start\.
@@ -1405,9 +1456,12 @@ null
 
 
 
-The unsigned APK of the companion app, which an app with
-` notifications ` or a device with ` lockOnUnplug `, ` sms `, or ` calls `
-needs\. The owner’s unit signs it each time it starts\.
+The unsigned APK of the
+[companion](\.\./design/companion\.md\#the-companion) app, which an app
+with ` notifications ` or a device with ` lockOnUnplug `, ` sms `, or
+` calls ` needs\. The owner’s unit signs it each time it starts\. The
+flake’s module sets it to the ` companion ` package of
+` x86_64-linux `\.
 
 
 
@@ -1434,9 +1488,13 @@ puppetroid.packages.x86_64-linux.companion
 A keystore outside the store that holds the one key that signs the
 companion\. Android refuses an update that another key signed, so a
 new key means uninstalling the companion from each phone\. With
-` null `, the owner installs no companion, and a device must already
-have it when it sets ` lockOnUnplug `, ` sms ` or
-` calls `, or has an app with ` notifications `\.
+` null `, the owner has no companion to install, so a device that
+needs it, for an app’s ` notifications `, ` lockOnUnplug `,
+` sms ` or ` calls `, must already have it, or it gets
+the finding ` NOT_INSTALLABLE `\. It and
+` puppetroid.companion.keystorePasswordFile ` are both set or
+both ` null `, or evaluation fails\. See
+[The companion’s signing key](\.\./guide/host-and-phone\.md\#the-companions-signing-key)\.
 
 
 
@@ -1469,7 +1527,8 @@ null
 
 
 A file outside the store whose first line is the password of
-` puppetroid.companion.keystoreFile ` and of its key\.
+` puppetroid.companion.keystoreFile ` and of its key\. Both
+are set or both are ` null `, or evaluation fails\.
 
 
 
@@ -1571,7 +1630,11 @@ attribute set of (submodule)
 
 
 
-The APK to install\. Its versionCode is a floor\. It needs a ` state `\.
+The APK to install\. Its versionCode is a floor: an installed
+version that is equal or newer satisfies it\. For an
+` installed ` app without an APK, puppetroid checks that the
+app is present and never installs it\. An APK without a
+` state ` fails evaluation and parsing\.
 
 
 
@@ -1595,7 +1658,15 @@ null
 
 
 
-App op modes by op name as ` cmd appops get ` prints it\.
+App op modes by op name\. The UID scope and the package
+scope are declared apart\. A name is the one that
+` cmd appops get ` prints, such as ` RUN_IN_BACKGROUND `,
+not the ` android: ` form\. When the package is not on the
+phone and this run does not install it, ` ignore `,
+` deny `, and ` default ` need nothing, and ` allow ` and
+` foreground ` get the finding ` NO_PACKAGE `\. An op that
+` cmd appops get ` cannot read gets ` COMMAND_FAILED `, and
+the rest of the run goes on\.
 
 
 
@@ -1629,7 +1700,15 @@ attribute set of (one of “allow”, “ignore”, “deny”, “default”, �
 
 
 
-App op modes by op name as ` cmd appops get ` prints it\.
+App op modes by op name\. The UID scope and the package
+scope are declared apart\. A name is the one that
+` cmd appops get ` prints, such as ` RUN_IN_BACKGROUND `,
+not the ` android: ` form\. When the package is not on the
+phone and this run does not install it, ` ignore `,
+` deny `, and ` default ` need nothing, and ` allow ` and
+` foreground ` get the finding ` NO_PACKAGE `\. An op that
+` cmd appops get ` cannot read gets ` COMMAND_FAILED `, and
+the rest of the run goes on\.
 
 
 
@@ -1663,8 +1742,9 @@ attribute set of (one of “allow”, “ignore”, “deny”, “default”, �
 
 
 
-Let adapters receive the app’s notifications\. It makes the
-owner install the companion that
+` true ` lets adapters receive the app’s notifications\. One
+app with ` true ` makes the owner install the
+[companion](\.\./design/companion\.md\#the-companion) that
 ` puppetroid.companion.keystoreFile ` signs and allow
 it as a notification listener\.
 
@@ -1690,7 +1770,14 @@ false
 
 
 
-Runtime permissions of the app by permission name\.
+Runtime permissions of the app by permission name, each
+` grant ` or ` deny `\. puppetroid leaves undeclared permissions
+alone\. A granted install-time permission satisfies ` grant `\.
+A declaration that would change an install-time permission,
+or that names a permission the package does not request,
+gets the finding ` NOT_RUNTIME `\. When the package is not on
+the phone and this run does not install it, ` deny ` needs
+nothing and ` grant ` gets the finding ` NO_PACKAGE `\.
 
 
 
@@ -1724,13 +1811,19 @@ attribute set of (one of “grant”, “deny”)
 
 
 
-Popups the app is known to show, by name\. Before each write of
+Popups the app is known to show, by name\. A popup has ` when `, a
+node that the popup shows, and ` tap `, the node that closes it\.
+Each is one step of a selector: ` text `, ` desc `, ` res_id `,
+` class `, and ` index `\. The owner searches both in the app’s
+package\. Before each write of
 a lease or of a ` screen ` adapter, the owner closes the popups
 whose ` when ` is on the screen, one after another and each at
 most once: it taps the popup’s ` tap `, records the tap with the
 name, and moves the version\. A write with ` seen ` is then
-refused with ` stale ` and the name of the last one\. An
-adapter’s ` requires ` cannot set it\.
+refused with ` stale ` and the name of the last one\. See
+[Known popups](\.\./design/screen\.md\#known-popups)\. An adapter
+that sets it in ` requires ` fails evaluation and parsing,
+because a rule taps on the device for every writer\.
 
 
 
@@ -2043,9 +2136,12 @@ null
 
 
 
-The state of the app for user 0\. ` null ` leaves the install
-alone, and the app still counts as listed for
-` unlistedApps `\.
+The state of the app for user 0\. A ` disabled ` app without
+` apk ` that is not on the phone needs nothing\. An
+` absent ` app is uninstalled for user 0\. ` null ` leaves the
+install alone, so an app listed only for its permissions,
+app ops, or notifications is neither installed nor removed\.
+The app still counts as listed for ` unlistedApps `\.
 
 
 
@@ -2069,10 +2165,12 @@ null
 
 
 
-Carry the audio of the phone’s calls between the phone and this
-host over Bluetooth\. An adapter that answered a call then gets its
+` true ` carries the audio of the phone’s calls between the phone and
+this host over Bluetooth\. An adapter that answered a call then gets its
 audio, and the owner ends the call when the audio link drops\. The
-phone stays connected to this host between calls, so declare this
+phone stays connected to this host
+[all the time](\.\./design/audio-link\.md\#why-the-link-stays-up), so
+declare this
 for a phone on which nobody takes or places calls by hand\. The start
 of such a call reaches the host\. Other users of this host can open
 a Bluetooth socket of their own and try to reach the phone at any
@@ -2080,10 +2178,13 @@ time\. The module does not stop that\. ` docs/design/boundary.md ` names
 settings of the host that narrow it and says what they leave open\.
 If the bond is missing, the owner opens Bluetooth settings on the
 unlocked phone and pairs it with this host\. Pairing replaces any old
-bond on the host\. The module runs BlueZ as root, and BlueALSA and a helper
-each as a user of its own\. Nobody but root and these two users can
-call BlueZ\. It needs ` calls `,
-one device of a host may set it, and an adapter’s ` requires ` cannot
+bond on the host\. The module runs BlueZ as root, and BlueALSA and the
+[helper](\.\./design/calls\.md\#the-audio-of-a-call)
+each as a user of its own, and takes over the host’s bus policy for
+BlueZ and BlueALSA\. Nobody but root and these two users can
+call BlueZ\. It needs ` calls `, and
+one device of a host may set it, because one controller serves one
+phone\. Evaluation fails otherwise\. An adapter’s ` requires ` cannot
 set it\. With ` false ` the calls carry no audio\.
 
 
@@ -2108,7 +2209,9 @@ false
 
 
 
-The name of this host that the phone shows\. It is sent over the radio\.
+The radio name of this host that the phone shows\. It is
+` puppetroid ` by default, so that the host’s own name is not sent
+over the radio\.
 
 
 
@@ -2132,8 +2235,9 @@ string matching the pattern \[A-Za-z0-9]\[A-Za-z0-9 \._-]{0,30}
 
 
 
-Offer the phone the codec mSBC, which carries 16000 samples a
-second\. ` false ` leaves CVSD alone, which carries 8000\.
+` true ` offers the phone the codec mSBC, which carries 16000 samples
+a second, and a call has them when the phone can\. ` false ` leaves
+CVSD alone, which carries 8000\.
 
 
 
@@ -2157,11 +2261,19 @@ true
 
 
 
-Let adapters see, answer, and end the phone’s calls\. The owner
-installs the companion and makes it Android’s default dialer, so
-the phone shows no call screen and no dial pad\. Android gives the
-holder of that role the SMS permissions as well\. ` false ` takes the
-role away, and Android gives it back to the phone’s own dialer\.
+` true ` lets the adapters that require it see, answer, and end the
+phone’s calls through the
+[call ops](\.\./design/calls\.md\#call-ops)\. The owner installs the
+[companion](\.\./design/companion\.md\#the-companion) and gives it
+Android’s default dialer role, so the phone shows no call screen
+and no dial pad of its own\. Android grants the role’s holder the
+SMS permissions that it requests, see
+[The dialer role](\.\./design/calls\.md\#the-dialer-role)\. ` false `
+takes the role away from the companion whenever the companion
+holds it, and Android gives the role back to the phone’s own
+dialer\. A dialer role that another app holds is left alone\. A
+companion that Android does not let hold the role gets
+` COMMAND_FAILED `, and a missing one gets ` NO_PACKAGE `\.
 
 
 
@@ -2185,10 +2297,13 @@ false
 
 
 
-The longest time in seconds that the CLI, such as
-` puppetroid run --lease `, may ask for with one lease\. A value below
-` leaseTimeout ` counts as ` leaseTimeout `\. An adapter’s ` requires `
-cannot set it\.
+The longest time in seconds that the CLI may ask for with one lease,
+as [` puppetroid run --lease `](\.\./design/cli\.md\#run) does\. A value
+below ` leaseTimeout ` counts as ` leaseTimeout `\. A
+lease of the CLI that asks for no time still gets
+` leaseTimeout `\. An operator is trusted with the turn, as
+with ` device.shell `, so the CLI may hold it longer than an adapter\.
+An adapter that sets it in ` requires ` fails evaluation and parsing\.
 
 
 
@@ -2213,9 +2328,11 @@ integer between 1 and 86400 (both inclusive)
 
 
 Do Not Disturb, as ` cmd notification set_dnd ` names its states\.
-` none ` silences every notification, alarm, and call\. Notification
-listeners such as the companion still receive every notification\.
-` null ` leaves Do Not Disturb alone\.
+` none ` silences every notification, alarm, and call, so a phone
+that only feeds adapters makes no sound\. Notification listeners,
+the companion among them, still receive every notification, and a
+reply still runs\. ` null ` leaves Do Not Disturb alone, and a
+reconcile run does not read it\.
 
 
 
@@ -2248,7 +2365,8 @@ null
 
 
 The screen that the owner restores after each lease\. ` home ` presses
-the home key\. ` null ` restores nothing\.
+the home key\. ` null ` restores nothing\. An adapter may set it in
+` requires `\.
 
 
 
@@ -2312,15 +2430,21 @@ null
 
 
 
-Third-party apps that ` unlistedApps ` = ` "remove" ` leaves on
-the phone, such as apps that a person installs from the store\. A
+Patterns of third-party apps that ` unlistedApps = "remove" ` leaves
+on the phone, such as apps that a person installs from the store\. A
 pattern is a package name, or a package name and ` .* ` for every
 package under it: ` com.example.shop.* ` keeps
 ` com.example.shop.app ` and not ` com.example.shop ` or
-` com.example.shopping `\. A pattern never installs or removes an app,
+` com.example.shopping `\. Any other pattern fails evaluation and
+parsing\. Wildcards elsewhere in a name would match apps whose names
+only look alike, while a prefix of whole name segments stays inside
+one reverse-domain name\. A pattern never installs or removes an app,
 and an app under ` apps ` follows its ` state `\.
-Patterns beside ` unlistedApps ` = ` "keep" ` fail evaluation\.
-An adapter’s ` requires ` cannot set it\.
+Patterns beside ` unlistedApps = "keep" ` fail evaluation and parsing,
+because they would do nothing\. An adapter that sets it in ` requires `
+fails evaluation and parsing, because it narrows a removal that the
+device declares\. An adapter that needs an app lists it under
+` apps `\.
 
 
 
@@ -2357,7 +2481,9 @@ list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za
 
 The longest time in seconds that an adapter may hold the phone with
 one lease, and the time of a lease that asks for none\. Reconcile
-waits for the lease to end\. An adapter’s ` requires ` cannot set it\.
+waits for the lease to end\. It belongs to the device, because it
+bounds how long reconcile is held off\. An adapter that sets it in
+` requires ` fails evaluation and parsing\.
 
 
 
@@ -2381,11 +2507,13 @@ integer between 1 and 86400 (both inclusive)
 
 
 
-Lock the phone when it loses USB power\. The owner installs the
-companion, allows it as a notification listener, and makes it a
-device admin that may only lock the screen\. ` false ` removes that
-admin\. A lock stops nobody unless the phone has a PIN, a pattern,
-or a password\.
+` true ` locks the phone when it loses USB power\. The owner installs
+the companion, allows it as a notification listener, and makes it
+a device admin that may only lock the screen\. See
+[Locking on unplug](\.\./design/companion\.md\#locking-on-unplug)\.
+` false ` removes that admin\. A lock stops nobody unless the phone
+has a PIN, a pattern, or a password, and puppetroid does not set
+one\.
 
 
 
@@ -2410,7 +2538,9 @@ false
 
 
 The most seconds that the owner keeps a file while an adapter that
-reads it has not acknowledged its notification\.
+reads it has not acknowledged its notification\. An adapter that
+sets it in ` requires ` fails evaluation and parsing, as with
+` maxFileBytes `\.
 
 
 
@@ -2435,8 +2565,15 @@ integer between 1 and 86400 (both inclusive)
 
 
 The largest file in bytes that the companion reads from a
-notification’s message or from an MMS\. A larger one is not read, and
-its message says ` too_large `\. An adapter’s ` requires ` cannot set it\.
+notification’s message or from an MMS\. It also bounds a part that
+[` sms.media `](\.\./design/messages\.md\#sms-ops) reads\. A larger one is
+not read, and its message says ` too_large `\. A value above
+` maxTotalBytes ` fails evaluation and parsing\. This option,
+` maxTotalBytes ` and ` maxAge ` belong to the device,
+because they bound the owner’s memory and the phone’s storage, so
+an adapter that sets one in ` requires ` fails evaluation and
+parsing\. See
+[Media of a message](\.\./design/messages\.md\#media-of-a-message)\.
 
 
 
@@ -2462,7 +2599,9 @@ unsigned integer, meaning >=0
 
 The bytes of such files that the companion keeps on the phone, and
 that the owner keeps in memory, until adapters acknowledge their
-notifications\. Past it the oldest file goes first\.
+notifications\. Past it the oldest file goes first\. An adapter that
+sets it in ` requires ` fails evaluation and parsing, as with
+` maxFileBytes `\.
 
 
 
@@ -2486,9 +2625,10 @@ unsigned integer, meaning >=0
 
 
 
-The display panel\. ` off ` turns the panel off while Android keeps
-drawing, and turns it off again within seconds when the phone wakes\.
-` null ` leaves the panel alone\.
+The display panel\. ` off ` turns the display panel off while Android
+keeps running and drawing, so a phone that serves as a host’s
+device does not burn in its screen\. It turns the panel off again
+within seconds when the phone wakes\. ` null ` leaves the panel alone\.
 
 
 
@@ -2512,10 +2652,14 @@ null
 
 
 
-Let adapters lease the phone and read and drive its screen\. Any
-number of adapters may set it in ` requires `, and the write
-turn lets one of them act at a time\. It changes nothing on the
-phone\. The CLI leases without it\.
+` true ` lets the adapters that require it lease the phone and read
+and write its screen through ` lease.open ` and the
+[phone ops](\.\./design/screen\.md\#phone-ops)\. Any number of adapters
+may require it, and
+[the write turn](\.\./design/write-turn\.md\#the-write-turn) lets one
+of them write at a time\. It changes nothing on the phone and needs
+no companion, and reconcile does not read it\. The CLI leases
+without it\.
 
 
 
@@ -2540,9 +2684,10 @@ false
 
 
 A file outside the store that holds the serial of the phone, as
-` adb devices ` prints it\. The owner’s unit gets it as a credential\.
-Without it the device gets the finding ` NO_SERIAL `\. An adapter’s
-` requires ` cannot set it\.
+` adb devices ` prints it\. The owner’s unit loads it as the credential
+` serial-<name> `\. Without it the device gets the finding ` NO_SERIAL `\.
+An adapter that sets it in ` requires ` fails evaluation\. See
+[Serial numbers](\.\./guide/host-and-phone\.md\#serial-numbers)\.
 
 
 
@@ -2574,12 +2719,16 @@ null
 
 
 
-The seconds that the uiautomator server keeps running after a phone
-op outside a lease, so that the next such op of any adapter skips
-its start\. A lease, a reconcile run, and ` device.shell ` stop it
-first\. 0 stops it after each op, for a phone whose accessibility
-services must stay bound, because Android unbinds them while the
-server runs\. An adapter’s ` requires ` cannot set it\.
+The seconds that the
+[uiautomator server](\.\./design/screen\.md\#the-uiautomator-server)
+keeps running after a
+[phone op outside a lease](\.\./design/screen\.md\#a-phone-op-outside-a-lease),
+so that the next such op of any party skips the start\. A lease, a
+reconcile run, and ` device.shell ` stop it first\. 0 stops it after
+each op, as for a phone whose accessibility services must stay
+bound, because Android unbinds them while the server runs\. It
+belongs to the device, because one server serves every party, so an
+adapter that sets it in ` requires ` fails evaluation and parsing\.
 
 
 
@@ -2611,7 +2760,11 @@ integer between 0 and 86400 (both inclusive)
 
 
 
-Settings in the ` global ` namespace\.
+Settings in the ` global ` namespace by key, each a string
+value\. ` global.zen_mode ` fails evaluation and parsing, because it
+never converges\. Android writes its own ` zen_mode ` back over
+a settings put\. Declare ` dnd ` instead\.
+See [Types](\.\./design/reconcile\.md\#types)\.
 
 
 
@@ -2635,7 +2788,8 @@ attribute set of string
 
 
 
-Settings in the ` secure ` namespace\.
+Settings in the ` secure ` namespace by key, each a string
+value\. See [Types](\.\./design/reconcile\.md\#types)\.
 
 
 
@@ -2659,7 +2813,8 @@ attribute set of string
 
 
 
-Settings in the ` system ` namespace\.
+Settings in the ` system ` namespace by key, each a string
+value\. See [Types](\.\./design/reconcile\.md\#types)\.
 
 
 
@@ -2683,10 +2838,22 @@ attribute set of string
 
 
 
-Let adapters read the phone’s SMS store and send SMS\. The owner
-installs the companion and grants it ` READ_SMS `, ` RECEIVE_SMS `, and
-` SEND_SMS `\. ` false ` revokes them, unless the device sets
-` calls `, whose role brings them\.
+` true ` lets the adapters that require it read the phone’s SMS store
+and send SMS through the
+[SMS ops](\.\./design/messages\.md\#sms-ops)\. The owner installs the
+[companion](\.\./design/companion\.md\#the-companion) and grants it
+` READ_SMS `, ` RECEIVE_SMS `, and ` SEND_SMS `\. ` false ` revokes the
+three whenever the companion is on the phone and the device does
+not declare ` calls `, so a companion keeps none that the
+declaration does not ask for\. With ` calls `, Android grants
+the three with the dialer role, and the owner leaves them\. A
+companion that does not request them gets the finding
+` NOT_RUNTIME ` for each, and a missing one gets ` NO_PACKAGE `\.
+Android grants the three only to an app whose installer exempted
+it from their restriction, and an install through ` adb install `
+does that, so a companion that another installer put on the phone
+gets ` COMMAND_FAILED `\. Android ends the companion’s process when
+it revokes one, and the owner opens the link again\.
 
 
 
@@ -2710,7 +2877,12 @@ false
 
 
 
-What to do with apps that the declaration does not list\.
+What to do with apps that the declaration does not list\. ` keep `
+leaves them\. ` remove ` uninstalls the third-party apps among them,
+the ones that ` pm list packages -3 ` lists\. It never touches a
+system app, and it keeps every package under ` apps `,
+whatever its ` state `, the package of the input method, and every
+package that ` keepApps ` matches\.
 
 
 
@@ -2735,9 +2907,14 @@ one of “keep”, “remove”
 
 
 Wi-Fi networks by label, which the owner keeps suggested to the phone\.
-The owner’s unit gets both files as credentials\. Other networks that
-adb suggested are removed, unless adding one of these fails in the
-same run\.
+A label matches ` [a-z][a-z0-9_]* `, or evaluation and parsing fail\.
+The owner’s unit loads both files of a label as credentials, so
+neither the SSID nor the passphrase enters the repository or the
+store\. A label whose credential is missing or empty gets the finding
+` NO_SECRET `, and then the run removes no network\. Once any network
+is declared, every other network that adb suggested is removed,
+unless adding a declared one fails in the same run\. Networks that a
+person saved in Settings are left alone\.
 
 
 
@@ -2775,7 +2952,10 @@ attribute set of (submodule)
 
 
 
-A file outside the store that holds the passphrase, which ` wpa2 ` and ` wpa3 ` need\.
+A file outside the store that holds the passphrase\. The
+owner’s unit loads it as the credential
+` wifi-<name>-<label>-psk `\. ` wpa2 ` and ` wpa3 ` without it
+fail evaluation\.
 
 
 
@@ -2807,7 +2987,8 @@ null
 
 
 
-The security type of the network\.
+The security type of the network, which the phone keeps as
+a network suggestion\.
 
 
 
@@ -2824,7 +3005,8 @@ one of “open”, “owe”, “wpa2”, “wpa3”
 
 
 A file outside the store that holds the SSID\. An SSID names a
-place, so it stays out of the repository\.
+place, so it stays out of the repository\. The owner’s unit
+loads it as the credential ` wifi-<name>-<label>-ssid `\.
 
 
 
@@ -2873,10 +3055,13 @@ positive integer, meaning >0
 
 
 Users who work on the phones without root\. The module adds them to
-the group ` puppetroid-operators `, which may open the owner’s socket
-and the CLI socket of each chat adapter and of the call service, and
+the group ` puppetroid-operators `, writes them to ` config.json `, and
+puts ` puppetroid ` on the PATH\. The group may open the owner’s socket
+and [the CLI socket](\.\./design/adapters\.md\#adapter-options) of each
+chat adapter and of the call service, and
 may start, stop and restart the services of these\. The owner counts
-them as the CLI, and its audit records each of their requests:
+them as [the CLI](\.\./design/owner\.md\#the-socket), and its audit
+records each of their requests:
 ` puppetroid observe `, ` plan `, and ` apply ` read the phone’s state,
 show what a run would change, and run reconcile now;
 ` puppetroid shell [<device>] -- <argv> ` runs a command on the phone;
@@ -2885,7 +3070,7 @@ show what a run would change, and run reconcile now;
 ` puppetroid audit verify ` and ` audit find ` check and search the
 audit\. ` puppetroid <name> `, or ` puppetroid-<name> `, runs the CLI
 of such an adapter as the adapter’s user, and the adapter’s relay logs
-each command\. An adapter’s user is no operator\.
+each command\. An adapter’s user is no operator, or evaluation fails\.
 
 
 
@@ -2917,8 +3102,14 @@ list of string
 
 ## puppetroid\.uiautomator\.apk
 
-The APK of the uiautomator server, which the owner runs on a phone
-to read and change its screen\.
+The APK of
+[the uiautomator server](\.\./design/screen\.md\#the-uiautomator-server),
+which the owner runs on a phone to read and change its screen\. The
+flake’s module sets it to the ` uiautomator ` package of
+` x86_64-linux `\. The owner’s unit gets its path in
+` PUPPETROID_UIAUTOMATOR_APK `, also on a machine without adapters,
+because [the CLI](\.\./design/owner\.md\#a-lease-of-the-cli) opens
+leases too\.
 
 
 

@@ -39,6 +39,16 @@ Start with [the overview](design/overview.md) and
 | [CLI](design/cli.md) | The commands, `run`, and commands on another host |
 | [Package](design/package.md) | The packages, the units and the udev rule |
 
+## Reference
+
+The reference is generated from the contract files and from the NixOS module.
+
+- [The NixOS options](reference/options.md)
+- [The owner's ops](reference/owner.md)
+- [The chat API](reference/chat-api.md)
+- [The chat tools over MCP](reference/chat-mcp.md)
+- [The screen tools over MCP](reference/mcp.md)
+
 ## Plans
 
 - [The roadmap](plan/roadmap.md) gives the order of what is left.

@@ -99,7 +99,8 @@ in
     defaultText = lib.literalExpression "puppetroid.packages.x86_64-linux.puppetroid-audio";
     description = ''
       The helper that carries the audio of a phone's calls between Bluetooth
-      and the owner. A device with `audioLink.enable` runs it.
+      and the owner. A device with `audioLink.enable` runs it. The flake's
+      module sets it.
     '';
   };
 

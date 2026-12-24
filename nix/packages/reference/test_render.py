@@ -32,16 +32,32 @@ API: dict[str, Any] = {
             "path": "/v1/outbox",
             "description": "Queues a reply.",
             "token": True,
-            "body": {"chat_id": "chat_or_alias"},
+            "body": {
+                "chat_id": {
+                    "kind": "chat_or_alias",
+                    "required": True,
+                    "minLength": 1,
+                    "description": "The chat of the reply.",
+                },
+                "note": {"kind": "string"},
+            },
             "response": {"status": 202, "body": "item", "example": ITEM},
         },
         {
             "method": "GET",
             "path": "/v1/outbox/{id}",
             "token": True,
-            "params": {"id": "integer"},
-            "query": {"limit": "integer"},
-            "headers": {"Last-Event-ID": "integer"},
+            "params": {"id": {"kind": "integer", "description": "The `id` of it."}},
+            "query": {
+                "limit": {
+                    "kind": "integer",
+                    "minimum": 1,
+                    "maximum": 500,
+                    "default": 50,
+                    "description": "Keeps this many items at most.",
+                }
+            },
+            "headers": {"Last-Event-ID": {"kind": "integer"}},
             "response": {
                 "status": 200,
                 "headers": ["Feed-Position", "Store-Generation"],
@@ -66,7 +82,7 @@ API: dict[str, Any] = {
             "method": "GET",
             "path": "/v1/files/{id}",
             "token": True,
-            "params": {"id": "integer"},
+            "params": {"id": {"kind": "integer"}},
             "response": {"status": 200, "content_type": "file", "body": "bytes"},
         },
     ],
@@ -89,7 +105,13 @@ CHAT_MCP: dict[str, Any] = {
     "instructions": {"read": "Read the {app} chats.", "send": " To answer, call send."},
     "needs_send": ["send"],
     "shapes": {"not_sent": {"state": "string", "messages": {"array": "item"}}},
-    "answers": {"chats": ["not_sent"], "send": ["item", "not_sent"]},
+    "answers": {
+        "chats": [{"kind": "not_sent"}],
+        "send": [
+            {"kind": "item", "description": "The item of the text."},
+            {"kind": "not_sent", "description": "Nothing was sent."},
+        ],
+    },
     "examples": {"item": ITEM, "not_sent": {"state": "not_sent", "messages": []}},
     "tools": [
         {
@@ -104,8 +126,25 @@ MCP: dict[str, Any] = {
     "versions": {"modern": ["2026-07-28"], "handshake": ["2024-11-05", "2025-03-26"]},
     "instructions": "Drive one Android phone.",
     "tools": [
-        {"name": "info", "description": "Say the size.", "inputSchema": NO_ARGUMENTS}
+        {"name": "info", "description": "Say the size.", "inputSchema": NO_ARGUMENTS},
+        {"name": "press", "description": "Press a key.", "inputSchema": NO_ARGUMENTS},
     ],
+    "answers": {
+        "info": {"text": "{width} wide, {state}"},
+        "press": {"text": "done. {after}", "description": "The key went down."},
+    },
+    "parts": {
+        "width": {"kind": "integer", "description": "The width in pixels."},
+        "state": {"kind": "string", "enum": ["at rest", "still changing"]},
+        "after": {
+            "kind": {"one_of": ["same", "shown"]},
+            "description": "The screen after the write.",
+        },
+        "same": {"text": "Screen {name} is the same.", "description": "No change."},
+        "shown": {"text": "Screen {name}:\n{rows}"},
+        "name": {"kind": "string"},
+        "rows": {"kind": "lines"},
+    },
 }
 OWNER: dict[str, Any] = {
     "version": 1,
@@ -119,8 +158,44 @@ OWNER: dict[str, Any] = {
             "args": {"address": {"kind": "string", "audit": "private"}},
         },
         "lease.close": {"peers": ["screen", "cli"], "turn": "lease", "args": {}},
+        "sms.read": {
+            "peers": ["sms"],
+            "turn": "none",
+            "args": {
+                "after": {
+                    "kind": "object",
+                    "audit": "plain",
+                    "required": True,
+                    "description": "The last row that the adapter holds.",
+                },
+                "limit": {
+                    "kind": "integer",
+                    "audit": "plain",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 1000,
+                },
+                "order": {"kind": "string", "audit": "plain", "enum": ["up", "down"]},
+            },
+            "result": {
+                "rows": {
+                    "kind": "array",
+                    "required": True,
+                    "description": "The rows, oldest first.",
+                },
+                "next": {"kind": {"one_of": ["integer", "null"]}},
+            },
+            "refusals": [
+                {"reason": "not_connected", "description": "The link is down."},
+                {"description": "The companion gave no answer."},
+            ],
+        },
+        "sms.subscribe": {"peers": ["sms"], "turn": "none", "args": {}, "result": {}},
     },
 }
+
+
+ADDRESS = OWNER["ops"]["sms.send"]["args"]["address"]
 
 
 def lines(*each: str) -> str:
@@ -176,23 +251,37 @@ class ChatApi(unittest.TestCase):
     def test_a_route_lists_each_field_of_its_request_and_where_it_goes(self):
         self.assertIn(
             lines(
-                "| Field | In | Kind |",
-                "| --- | --- | --- |",
-                "| `id` | path | `integer` |",
-                "| `limit` | query | `integer` |",
-                "| `Last-Event-ID` | header | `integer` |",
+                "| Field | In | Kind | Required | Limits | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `id` | path | `integer` | yes |  | The `id` of it. |",
+                "| `limit` | query | `integer` | no | from 1 to 500, 50 by default"
+                " | Keeps this many items at most. |",
+                "| `Last-Event-ID` | header | `integer` | no |  |  |",
             ),
             section(self.page, "### `GET /v1/outbox/{id}`"),
         )
         self.assertNotIn("| Field |", section(self.page, "### `GET /healthz`"))
 
-    def test_a_route_with_a_body_says_that_each_of_its_fields_is_required(self):
-        required = "Every field of the body is required."
+    def test_a_field_of_a_body_is_required_when_the_contract_says_so(self):
         self.assertIn(
-            lines("| `chat_id` | body | `chat_or_alias` |", "", required),
+            lines(
+                "| `chat_id` | body | `chat_or_alias` | yes | at least 1 character"
+                " | The chat of the reply. |",
+                "| `note` | body | `string` | no |  |  |",
+            ),
             section(self.page, "### `POST /v1/outbox`"),
         )
-        self.assertNotIn(required, section(self.page, "### `GET /v1/outbox/{id}`"))
+
+    def test_a_word_of_a_field_that_the_generator_does_not_render_fails(self):
+        route = {
+            "method": "GET",
+            "path": "/v1/chats",
+            "token": True,
+            "query": {"limit": {"kind": "integer", "least": 1}},
+            "response": {"status": 200, "body": {}},
+        }
+        with self.assertRaisesRegex(ValueError, "least.*GET /v1/chats limit"):
+            render.chat_api(API | {"routes": [route]})
 
     def test_an_answer_of_a_named_shape_links_to_it_and_shows_its_example(self):
         self.assertIn(
@@ -349,12 +438,31 @@ class ChatMcp(unittest.TestCase):
         self.assertIn(offered, section(self.page, "### `send`"))
         self.assertNotIn(offered, section(self.page, "### `chats`"))
 
-    def test_a_tool_links_each_shape_of_its_answer_and_shows_an_example(self):
-        tool = section(self.page, "### `send`")
+    def test_a_tool_links_each_shape_of_its_answer_and_says_what_it_means(self):
         self.assertIn(
-            "Answers [`item`](chat-api.md#shape-item) or [`not_sent`](#shape-not_sent).",
-            tool,
+            lines(
+                "An answer has one of these shapes:",
+                "",
+                "| Shape | The answer |",
+                "| --- | --- |",
+                "| [`item`](chat-api.md#shape-item) | The item of the text. |",
+                "| [`not_sent`](#shape-not_sent) | Nothing was sent. |",
+            ),
+            section(self.page, "### `send`"),
         )
+        self.assertIn(
+            lines(
+                "An answer has this shape:",
+                "",
+                "| Shape | The answer |",
+                "| --- | --- |",
+                "| [`not_sent`](#shape-not_sent) |  |",
+            ),
+            section(self.page, "### `chats`"),
+        )
+
+    def test_a_tool_shows_an_example_of_each_shape_of_its_answer(self):
+        tool = section(self.page, "### `send`")
         self.assertIn(
             lines("An answer of the shape `item`:", "", "```json", "{", '  "id": 5,'),
             tool,
@@ -373,8 +481,14 @@ class ChatMcp(unittest.TestCase):
         )
 
     def test_a_shape_that_neither_contract_holds_fails(self):
-        broken = CHAT_MCP | {"answers": {"chats": ["unheard"]}}
+        broken = CHAT_MCP | {"answers": {"chats": [{"kind": "unheard"}]}}
         with self.assertRaisesRegex(ValueError, "unheard"):
+            render.chat_mcp(broken, API)
+
+    def test_a_word_of_an_answer_that_the_generator_does_not_render_fails(self):
+        answer = {"kind": "item", "when": "always"}
+        broken = CHAT_MCP | {"answers": {"chats": [answer]}}
+        with self.assertRaisesRegex(ValueError, "when.*an answer of chats"):
             render.chat_mcp(broken, API)
 
 
@@ -396,6 +510,78 @@ class Mcp(unittest.TestCase):
             "> Drive one Android phone.", section(self.page, "## Instructions")
         )
 
+    def test_a_tool_shows_the_text_of_its_answer(self):
+        self.assertIn(
+            lines(
+                "A call that worked answers this text, with the"
+                " [parts](#answers) in braces:",
+                "",
+                "```text",
+                "{width} wide, {state}",
+                "```",
+            ),
+            section(self.page, "### `info`"),
+        )
+        self.assertIn(
+            lines("```text", "done. {after}", "```", "", "The key went down."),
+            section(self.page, "### `press`"),
+        )
+
+    def test_a_part_of_an_answer_says_what_it_is_and_which_values_it_takes(self):
+        self.assertIn(
+            lines(
+                "| Part | Kind | Limits | Description |",
+                "| --- | --- | --- | --- |",
+                "| `width` | `integer` |  | The width in pixels. |",
+                "| `state` | `string` | one of `at rest`, `still changing` |  |",
+                "| `after` | [`same`](#part-same) or [`shown`](#part-shown) |"
+                "  | The screen after the write. |",
+                "| `name` | `string` |  |  |",
+                "| `rows` | `lines` |  |  |",
+            ),
+            section(self.page, "## Answers"),
+        )
+
+    def test_a_part_that_is_a_text_of_other_parts_shows_that_text(self):
+        self.assertEqual(
+            section(self.page, "### Part `same`").strip(),
+            lines("```text", "Screen {name} is the same.", "```", "", "No change."),
+        )
+        self.assertEqual(
+            section(self.page, "### Part `shown`").strip(),
+            lines("```text", "Screen {name}:", "{rows}", "```"),
+        )
+
+    def test_each_kind_of_part_is_explained(self):
+        answers = section(self.page, "## Answers")
+        for kind in ("string", "integer", "lines"):
+            with self.subTest(kind=kind):
+                self.assertRegex(answers, rf"\| `{kind}` \| \w")
+
+    def test_a_tool_without_an_answer_fails(self):
+        with self.assertRaisesRegex(ValueError, "no answer of press"):
+            render.mcp(MCP | {"answers": {"info": MCP["answers"]["info"]}})
+
+    def test_a_text_that_names_a_part_the_contract_does_not_hold_fails(self):
+        for where in ("answers", "parts"):
+            broken = MCP | {where: MCP[where] | {"info": {"text": "{depth} deep"}}}
+            with self.subTest(where=where), self.assertRaisesRegex(ValueError, "depth"):
+                render.mcp(broken)
+
+    def test_a_part_that_is_one_of_parts_without_a_text_fails(self):
+        after = {"kind": {"one_of": ["same", "width"]}}
+        with self.assertRaisesRegex(ValueError, "width"):
+            render.mcp(MCP | {"parts": MCP["parts"] | {"after": after}})
+
+    def test_a_kind_or_a_word_of_a_part_that_the_generator_does_not_know_fails(self):
+        for part, said in (
+            ({"kind": "number"}, "number"),
+            ({"kind": "string", "pattern": "a"}, "pattern"),
+            ({"text": "x", "enum": ["x"]}, "enum"),
+        ):
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, said):
+                render.mcp(MCP | {"parts": MCP["parts"] | {"name": part}})
+
 
 class Owner(unittest.TestCase):
     def setUp(self):
@@ -411,6 +597,8 @@ class Owner(unittest.TestCase):
                 "| --- | --- | --- | --- |",
                 "| [`sms.send`](#smssend) | `sms` | `sms` | `none` |",
                 "| [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |",
+                "| [`sms.read`](#smsread) | `sms` |  | `none` |",
+                "| [`sms.subscribe`](#smssubscribe) | `sms` |  | `none` |",
             ),
             section(self.page, "## Ops"),
         )
@@ -425,11 +613,66 @@ class Owner(unittest.TestCase):
                 "- Claim: `sms`",
                 "- Turn: `none`",
                 "",
-                "| Argument | Kind | Audit |",
-                "| --- | --- | --- |",
-                "| `address` | `string` | `private` |",
+                "| Argument | Kind | Required | Limits | Audit | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `address` | `string` | no |  | `private` |  |",
             ),
         )
+
+    def test_an_argument_says_what_it_means_and_which_values_it_takes(self):
+        self.assertIn(
+            lines(
+                "| Argument | Kind | Required | Limits | Audit | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `after` | `object` | yes |  | `plain` |"
+                " The last row that the adapter holds. |",
+                "| `limit` | `integer` | no | from 1 to 1000, 1000 by default |"
+                " `plain` |  |",
+                "| `order` | `string` | no | one of `up`, `down` | `plain` |  |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_an_op_lists_the_fields_of_its_result(self):
+        self.assertIn(
+            lines(
+                "The result is a JSON object of these fields:",
+                "",
+                "| Field | Kind | Always | Limits | Description |",
+                "| --- | --- | --- | --- | --- |",
+                "| `rows` | `array` | yes |  | The rows, oldest first. |",
+                "| `next` | `integer` or `null` | no |  |  |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_a_result_without_fields_says_so(self):
+        self.assertIn("The result is `{}`.", section(self.page, "### `sms.subscribe`"))
+
+    def test_an_op_lists_the_refusals_of_its_own_with_their_reasons(self):
+        self.assertIn(
+            lines(
+                "The owner refuses the request with an error in these cases of"
+                " its own:",
+                "",
+                "| `reason` | When |",
+                "| --- | --- |",
+                "| `not_connected` | The link is down. |",
+                "| none | The companion gave no answer. |",
+            ),
+            section(self.page, "### `sms.read`"),
+        )
+
+    def test_an_op_that_names_no_result_and_no_refusal_lists_neither(self):
+        op = section(self.page, "### `sms.send`")
+        self.assertNotIn("The result", op)
+        self.assertNotIn("refuses", op)
+
+    def test_the_page_says_how_the_owner_answers_and_refuses(self):
+        answers = section(self.page, "## Answers")
+        self.assertIn('`{"id", "ok": true, "result"}`', answers)
+        self.assertIn('`{"id", "ok": false, "error"}`', answers)
+        self.assertIn("`reason`", answers)
 
     def test_an_op_without_a_description_a_claim_or_arguments_says_so(self):
         self.assertEqual(
@@ -447,10 +690,11 @@ class Owner(unittest.TestCase):
         self.assertIn("| `cli` |", section(self.page, "## Peers"))
         self.assertIn("| `sms` |", section(self.page, "## Claims"))
         self.assertIn("| `lease or seen` |", section(self.page, "## The write turn"))
-        self.assertIn("| `selector` |", section(self.page, "## Kinds of argument"))
+        self.assertIn("| `selector` |", section(self.page, "## Kinds"))
+        self.assertIn("| `null` |", section(self.page, "## Kinds"))
         self.assertIn("| `private` |", section(self.page, "## Audit rules"))
 
-    def test_a_word_without_an_explanation_fails(self):
+    def test_a_word_that_the_generator_does_not_explain_or_render_fails(self):
         op = OWNER["ops"]["sms.send"]
         for change, word in (
             ({"peers": ["guest"]}, "guest"),
@@ -458,6 +702,13 @@ class Owner(unittest.TestCase):
             ({"turn": "borrows"}, "borrows"),
             ({"args": {"address": {"kind": "number", "audit": "plain"}}}, "number"),
             ({"args": {"address": {"kind": "string", "audit": "secret"}}}, "secret"),
+            ({"result": {"rows": {"kind": "list"}}}, "list"),
+            ({"result": {"rows": {"kind": {"either": ["array"]}}}}, "either"),
+            ({"result": {"rows": {"kind": "array", "audit": "plain"}}}, "audit"),
+            ({"result": {"rows": {"kind": "array", "pattern": "x"}}}, "pattern"),
+            ({"args": {"address": ADDRESS | {"maxLength": 5}}}, "maxLength"),
+            ({"refusals": [{"description": "Busy.", "status": 5}]}, "status"),
+            ({"answers": {}}, "answers"),
         ):
             with self.subTest(word=word), self.assertRaisesRegex(ValueError, word):
                 render.owner(OWNER | {"ops": {"sms.send": op | change}})
@@ -496,10 +747,21 @@ class OpenApi(unittest.TestCase):
                 {
                     "name": "id",
                     "in": "path",
+                    "description": "The `id` of it.",
                     "required": True,
                     "schema": {"type": "integer"},
                 },
-                {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                {
+                    "name": "limit",
+                    "in": "query",
+                    "description": "Keeps this many items at most.",
+                    "schema": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 500,
+                        "default": 50,
+                    },
+                },
                 {
                     "name": "Last-Event-ID",
                     "in": "header",
@@ -515,7 +777,14 @@ class OpenApi(unittest.TestCase):
                     "application/json": {
                         "schema": {
                             "type": "object",
-                            "properties": {"chat_id": {"type": "string"}},
+                            "properties": {
+                                "chat_id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "The chat of the reply.",
+                                },
+                                "note": {"type": "string"},
+                            },
                             "required": ["chat_id"],
                             "additionalProperties": False,
                         }

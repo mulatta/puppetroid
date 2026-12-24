@@ -111,21 +111,42 @@
   },
   "answers": {
     "chats": [
-      "chats"
+      {
+        "kind": "chats",
+        "description": "The chats that the client reads, as [`GET /v1/chats`](chat-api.md#get-v1chats) does."
+      }
     ],
     "messages": [
-      "messages"
+      {
+        "kind": "messages",
+        "description": "`messages`, the oldest first, `position`, and `more`."
+      }
     ],
     "file": [
-      "file",
-      "text_file"
+      {
+        "kind": "file",
+        "description": "A picture as an image, with its `name`, `mime` and `size`. The service keeps no other kind of file."
+      },
+      {
+        "kind": "text_file",
+        "description": "A file whose type starts with `text/`, with its content in `text`. No channel brings one, because the service keeps pictures only."
+      }
     ],
     "send": [
-      "item",
-      "not_sent"
+      {
+        "kind": "item",
+        "description": "The [outbox item](../design/chat.md#the-outbox) of the text."
+      },
+      {
+        "kind": "not_sent",
+        "description": "Nothing was sent, because a message came to the chat after `after`. `messages` holds the first 50 of the newer messages, and `position` is the `after` of the next call. The result has `isError`."
+      }
     ],
     "sent": [
-      "item"
+      {
+        "kind": "item",
+        "description": "The outbox item as it is now."
+      }
     ]
   },
   "examples": {

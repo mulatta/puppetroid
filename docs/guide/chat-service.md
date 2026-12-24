@@ -3,7 +3,8 @@
 A chat adapter stores the messages of one app and serves them to clients.
 You declare the adapter on the host, and you decide on the host which chats
 each client gets. [The chat core](../design/chat.md) describes how the
-service works.
+service works. A client reads [the chat API](../reference/chat-api.md), and an
+agent [the chat tools](../reference/chat-mcp.md).
 
 ## Declaring an adapter
 
@@ -38,7 +39,8 @@ and the command `puppetroid-example` that runs the CLI as that user. Without
 the claim the adapter reads the chats, and the owner refuses each reply. An
 adapter's own NixOS module, when it has one, only sets `package`, `claims`
 and `requires` and leaves the rest to the host. See
-[Adapter options](../design/adapters.md#adapter-options).
+[Adapter options](../design/adapters.md#adapter-options) and
+[the options reference](../reference/options.md).
 
 ## Chats, senders, aliases, and clients
 

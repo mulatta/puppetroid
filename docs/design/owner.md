@@ -171,10 +171,14 @@ joins.
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
 
 [`contract/public/owner.json`](../../contract/public/owner.json) lists each op
-with the peers that may
-call it, whether it needs a lease or takes the write turn, and the kind and
-the audit rule of each argument. The owner reads the audit rules from it, and
-`tests/test_contract_owner.py` checks the owner's answers against the rest.
+with what it does, the peers that may call it, and whether it needs a lease or
+takes the write turn. It lists each argument with what it means, its kind, its
+limits, its default and its audit rule, each field of the result with what it
+means and its kind, and the cases of its own in which the op answers an error.
+The owner reads the audit rules from it, and `tests/test_contract_owner.py`
+checks the owner's answers against it.
+[The README of the contracts](../../contract/README.md#ownerjson) says what
+that test checks.
 
 A request line is at most 262144 bytes before its newline. The owner answers
 each request when it is done, so the responses to requests on one connection
@@ -193,18 +197,10 @@ exception's class. The exception's text goes only to the owner's log. A write
 may have run before that error, so its caller reads the screen before it
 repeats the write.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `hello` | `adapter`: the registered name. `protocol`: the version that the adapter speaks | `device`: the adapter's device. `protocol`: the version that the owner speaks |
-| `device.wait_ready` | None | `{}`, once the phone is connected and the last reconcile run for the current config left no finding on an item of the adapter's `requires` and none on the whole device |
-| `health.report` | `findings`: a list of `{"path", "detail"}` | `{}`. The list replaces the adapter's last report, and an empty list clears it. `status.json` lists each finding with the path `adapters.<adapter>.<path>` and the reason `UNHEALTHY` |
-| `notifications.subscribe` | None | `{}`, followed by events on the same connection |
-| `notifications.ack` | `session`, `seq` | `{}`. The adapter stored every notification of `session` with a `seq` up to this one |
-| `notifications.reply` | `session`, `key`, `action`: the `index` of one of the event's `actions`, `text` | `outcome`. A `failed` outcome also has `reason`, one of the codes in [The companion](companion.md#the-companion), and `detail` when the companion gave a text |
-| `notifications.act` | `session`, `key`, `action`: the `index` of an action whose `inputs` is empty | The same result as `notifications.reply` |
-| `notifications.media` | `session` and `seq` of the event. `media`: the `id` in the entry's `media`. `offset`: the byte to start at, from 0 to the file's size | `data`: at most 180000 bytes from `offset`, in base64. `last`: true when they end the file. An error when the owner holds no such file for the adapter |
-| `lease.open` | `timeout`: seconds, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. `wait`: the seconds to wait for the turn, from 0 to 86400. Without it the request waits with no limit. From the CLI only, `device` and `script`. See [A lease of the CLI](#a-lease-of-the-cli). From an adapter with grants only, and always, `grant`: the name of the macro | `timeout`: the seconds until the lease ends, counted from this response. `app`, when the request brought a `grant`: the grant's package. `record`, when the request brought a `script`: the id of its audit record. An error when the turn was not free within `wait` |
-| `lease.close` | None | `{}`. The owner then restores the phone, and the next `lease.open` waits for that |
+[The reference of the owner's ops](../reference/owner.md) lists `hello`,
+`device.wait_ready`, the ops on notifications, `health.report` and the lease
+ops: who may call each, its claim, its write turn, its arguments, its result
+and the refusals of its own.
 
 An event line has `event` and no `id`, so a client tells it from a response.
 `notifications.subscribe` sends one event per notification:
@@ -305,9 +301,9 @@ and `getprop`. A maintenance op does that through the owner, so the operator
 needs neither root nor the adb server's socket, and the audit records the
 command.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `device.shell` | `device`: a declared device, optional when the owner declares one device. `argv`: the command, a non-empty list of strings. `stdin`: optional text of at most 16 KiB in UTF-8, which the command reads on its standard input | `status`: the exit status. `stdout`, `stderr`: the output as text |
+[The reference of the owner's ops](../reference/owner.md) lists
+`device.shell`: who may call it, its claim, its write turn, its arguments and
+its result.
 
 - Only a CLI peer gets an answer. An adapter gets an error, so no adapter has
   a shell on the phone.
@@ -398,11 +394,9 @@ opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
 checks and fixes drift on a host where the owner runs, and the audit records
 who asked.
 
-| Op | Arguments | Result |
-| --- | --- | --- |
-| `device.observe` | `device`, as in `device.shell`. `packages`: optional names of packages whose runtime permissions to read | The state in the shape of a declaration, as [the CLI](cli.md#cli) prints it for `observe` |
-| `device.plan` | `device` | `device`. `actions`: each with `action`, `path`, `current`, and `desired`. `findings`: each with `path`, `reason`, `current`, `desired`, and `detail` |
-| `device.reconcile` | `device` | `device`. `run`: the id of the run's `start` record in the audit. `findings`: what the run left, in the shape of `device.plan` |
+[The reference of the owner's ops](../reference/owner.md) lists
+`device.observe`, `device.plan` and `device.reconcile`: who may call each, its
+claim, its write turn, its arguments and its result.
 
 - Only a CLI peer gets an answer, as with `device.shell`. Without `device`,
   the owner picks its only device.
