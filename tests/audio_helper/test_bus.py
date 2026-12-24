@@ -3,16 +3,18 @@ import os
 import unittest
 
 from clock import Clock
+from dbus_fast import Variant
 from dbus_fast.errors import DBusError
 from fakebluez import FIRST, SECOND, STRANGER, FakeBluez, controller, device
 from fakeradio import HOST, OTHER, PHONE, FakeRadio
 
-from puppetroid.audio_helper.bus import ADAPTER, DBUS, Agent, Bus
+from puppetroid.audio_helper.bus import ADAPTER, DBUS, DEVICE, Agent, Bus
 from puppetroid.audio_helper.errors import Broken, Busy, Refused
 from puppetroid.audio_helper.link import Link, Pcm, Side
 from puppetroid.tell import Pair, Want
 
 HANDS_FREE = "0000111e-0000-1000-8000-00805f9b34fb"
+BONDED = f"{FIRST}/dev"
 
 
 class Bluez(unittest.IsolatedAsyncioTestCase):
@@ -158,6 +160,74 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(Refused, text) as refused:
                     await bus.connect(PHONE)
                 self.assertIs(type(refused.exception), kind)
+
+    async def wanted(self, bluez: FakeBluez) -> None:
+        bus = await self.met(bluez)
+        await bus.appear()
+        link = Link(bus, lambda _: None, bus.host, Want.UP)
+        await bus.serve(link)
+
+        async def repeat() -> None:
+            while True:
+                await asyncio.sleep(3)
+                link.told(Want.UP)
+
+        tasks = [asyncio.create_task(link.run()), asyncio.create_task(repeat())]
+
+        async def stop() -> None:
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks)
+
+        self.addAsyncCleanup(stop)
+        await asyncio.sleep(0.1)
+        bluez.did.clear()
+
+    def out_of_reach(self) -> FakeBluez:
+        bluez = FakeBluez({FIRST: controller(), BONDED: device(FIRST, PHONE.address)})
+        bluez.unreached = "br-connection-page-timeout"
+        return bluez
+
+    def connected(self, bluez: FakeBluez, connected: bool) -> None:
+        said = {"Connected": Variant("b", connected)}
+        bluez.says(BONDED, "PropertiesChanged", DEVICE, said, [])
+
+    def turns_off(self, bluez: FakeBluez) -> int:
+        return bluez.did.count(("Powered", False))
+
+    async def test_a_phone_that_bluez_has_connected_and_that_refuses_starts_afresh(
+        self,
+    ):
+        bluez = self.out_of_reach()
+        await self.wanted(bluez)
+        await asyncio.sleep(60)
+        self.assertEqual(self.turns_off(bluez), 0)
+        self.connected(bluez, True)
+        await asyncio.sleep(29)
+        self.assertEqual(self.turns_off(bluez), 0)
+        await asyncio.sleep(2)
+        self.assertEqual(self.turns_off(bluez), 1)
+        self.assertEqual(bluez.did[-1], ("Powered", True))
+
+    async def test_a_phone_that_bluez_no_longer_has_connected_is_only_away(self):
+        bluez = self.out_of_reach()
+        await self.wanted(bluez)
+        self.connected(bluez, True)
+        await asyncio.sleep(20)
+        self.connected(bluez, False)
+        await asyncio.sleep(300)
+        self.assertEqual(self.turns_off(bluez), 0)
+
+    async def test_a_radio_that_went_off_has_nobody_connected_whatever_bluez_said_last(
+        self,
+    ):
+        bluez = self.out_of_reach()
+        await self.wanted(bluez)
+        self.connected(bluez, True)
+        await asyncio.sleep(31)
+        self.assertEqual(self.turns_off(bluez), 1)
+        await asyncio.sleep(600)
+        self.assertEqual(self.turns_off(bluez), 1)
 
     async def test_a_pairing_without_a_passkey_is_refused_in_an_open_window(self):
         link = self.link()
