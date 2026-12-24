@@ -23,6 +23,22 @@ module radio_stays_on {
       .expect(not(theLinkHasAReason))
 }
 
+module both_sides_open {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("only_the_host_opens")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run anAnswerWaitsForAPhoneThatIsSilentTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(phoneOpensFirst)
+      .expect(and { ready(s), wants(s), not(s.link) })
+      .then(helperConnects)
+      .fail()
+}
+
 module answers_at_once {
   import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("answer_waits")).* from "./audio_link"
 
@@ -283,6 +299,16 @@ module designed {
       .then(adapterAsks("a"))
       .expect(s.calls.get("a") == "ringing")
       .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerAnswers)
+      .expect(heard(s))
+
+  run anAnswerOutlivesAPhoneThatOpensFirstTest =
+    bonded
+      .then(rings("a"))
+      .then(adapterAsks("a"))
+      .then(ownerNotices)
+      .then(phoneOpensFirst)
       .then(helperConnects)
       .then(ownerAnswers)
       .expect(heard(s))

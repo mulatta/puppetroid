@@ -759,7 +759,9 @@ test, calls of apps, and an owner that notices each change late or not at all. A
 call may stay on hold for good, with chunks that go on and an audio mode that
 still is the app's. The helper and its stack die and hang, the link drops, the
 bond is lost, USB is lost, a run cannot read the phone, and the owner hangs and
-restarts. At most three of these happen in one run, which gives 45728 states.
+restarts. At most three of these happen in one run, which gives 45728 states. The
+phone may open the hands-free profile before the host does. The host refuses it, so
+this adds no state.
 
 | Property | Meaning |
 | --- | --- |
