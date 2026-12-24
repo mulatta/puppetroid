@@ -101,6 +101,7 @@ FIELD_WORDS = {
     "enum",
     "default",
 }
+LIMITS = ("minimum", "maximum", "minLength", "enum", "default")
 REFUSAL_WORDS = {"reason", "description"}
 AUDITS = {
     "plain": "the value as given",
@@ -238,8 +239,18 @@ def local(shapes: dict[str, Any]) -> Link:
 
 def request_rows(route: Contract, link: Link) -> Iterator[list[str]]:
     for part, where in REQUEST_PARTS:
-        for name, kind in route.get(part, {}).items():
-            yield [code(name), where, kind_text(kind, link)]
+        for name, given in route.get(part, {}).items():
+            field = rendered(
+                given, FIELD_WORDS, f"{route['method']} {route['path']} {name}"
+            )
+            yield [
+                code(name),
+                where,
+                kind_text(field["kind"], link),
+                "yes" if where == "path" or field.get("required") else "no",
+                limits(field),
+                field.get("description", ""),
+            ]
 
 
 def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
@@ -289,9 +300,7 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
     )
     rows = list(request_rows(route, link))
     if rows:
-        yield table(["Field", "In", "Kind"], rows)
-    if "body" in route:
-        yield "Every field of the body is required."
+        yield table(["Field", "In", "Kind", "Required", "Limits", "Description"], rows)
     yield from answer_blocks(route["response"], link)
 
 
@@ -360,6 +369,16 @@ def schema(kind: Kind, shapes: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"{kind!r} is no kind and no shape")
 
 
+def limited(field: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
+    return schema(field["kind"], shapes) | {
+        word: field[word] for word in LIMITS if word in field
+    }
+
+
+def described(field: Contract) -> dict[str, Any]:
+    return {"description": field["description"]} if "description" in field else {}
+
+
 def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
     response = route["response"]
     match response:
@@ -389,10 +408,11 @@ def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
         "security": [{"token": []}] if route["token"] else [],
         "parameters": [
             {"name": name, "in": where}
-            | ({"required": True} if where == "path" else {})
-            | {"schema": schema(kind, shapes)}
+            | described(field)
+            | ({"required": True} if where == "path" or field.get("required") else {})
+            | {"schema": limited(field, shapes)}
             for part, where in PARAMETERS
-            for name, kind in route.get(part, {}).items()
+            for name, field in route.get(part, {}).items()
         ],
         "responses": {
             str(response["status"]): answer,
@@ -402,9 +422,26 @@ def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
     if "description" in route:
         built["description"] = route["description"]
     if "body" in route:
+        body = route["body"]
         built["requestBody"] = {
             "required": True,
-            "content": {"application/json": {"schema": schema(route["body"], shapes)}},
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            name: limited(field, shapes) | described(field)
+                            for name, field in body.items()
+                        },
+                        "required": [
+                            name
+                            for name, field in body.items()
+                            if field.get("required")
+                        ],
+                        "additionalProperties": False,
+                    }
+                }
+            },
         }
     return built
 

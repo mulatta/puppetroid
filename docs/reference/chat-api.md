@@ -79,12 +79,12 @@ Streams the client's messages and the state changes of its items with a higher `
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `after` | query | `integer` |
-| `chat` | query | `chat_or_alias` |
-| `sender` | query | `string` |
-| `Last-Event-ID` | header | `integer` |
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `after` | query | `integer` | no |  | The `seq` after which the stream starts. `after=0` starts at the client's first message. A request with neither `after` nor `Last-Event-ID` is refused with `invalid_request`. |
+| `chat` | query | `chat_or_alias` | no |  | Keeps the `message` events of one chat, named by its chat ID or its alias. An `item` event reaches its client whatever the filters are, because a client that resumes relies on the state of each of its items. |
+| `sender` | query | `string` | no |  | Keeps the `message` events of one sender, named by the whole `sender_key`. |
+| `Last-Event-ID` | header | `integer` | no |  | The `seq` after which the stream starts. The header wins over `after`, because a browser's `EventSource` reconnects to the URL that it first opened, with its first `after`, and puts the `id` of the last event it read in the header. |
 
 Answers 200 with server-sent events, as `text/event-stream`:
 
@@ -130,19 +130,19 @@ The `data` of the event `item`, for example:
 
 ### `GET /v1/messages`
 
-Looks up the client's messages and returns them with the newest first.
+Looks up the client's messages and returns them with the newest first. See [Lookups](../design/chat.md#lookups).
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `chat` | query | `chat_or_alias` |
-| `sender` | query | `string` |
-| `since` | query | `integer` |
-| `until` | query | `integer` |
-| `q` | query | `string` |
-| `limit` | query | `integer` |
-| `cursor` | query | `string` |
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `chat` | query | `chat_or_alias` | no |  | Keeps the messages of one chat, named by its chat ID or its alias. |
+| `sender` | query | `string` | no |  | Keeps the messages of one sender, named by the whole `sender_key`. |
+| `since` | query | `integer` | no |  | Keeps the messages whose `time_ms` is this number or a later one. |
+| `until` | query | `integer` | no |  | Keeps the messages whose `time_ms` is before this number. |
+| `q` | query | `string` | no |  | Keeps the messages whose text holds this text. |
+| `limit` | query | `integer` | no | from 1 to 500, 50 by default | Keeps this many messages at most. |
+| `cursor` | query | `string` | no |  | Keeps the page that follows the one whose `next` this value was. |
 
 Answers 200 with a JSON object of these fields:
 
@@ -224,13 +224,11 @@ Queues a reply and answers 202 with the item. `chat_id` is a chat ID or an alias
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `chat_id` | body | `chat_or_alias` |
-| `text` | body | `string` |
-| `client_key` | body | `string` |
-
-Every field of the body is required.
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
+| `text` | body | `string` | yes | at least 1 character | The text of the reply. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. |
 
 Answers 202 with [`item`](#shape-item).
 
@@ -252,9 +250,9 @@ Returns an item of the client.
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `id` | path | `integer` |
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | path | `integer` | yes |  | The `id` of the item, as `POST /v1/outbox` answered it. |
 
 Answers 200 with [`item`](#shape-item).
 
@@ -272,13 +270,13 @@ For example:
 
 ### `GET /v1/files/{id}`
 
-Returns a kept file by the `id` that its message lists.
+Returns a kept file by the `id` that its message lists. See [The files of a message](../design/chat.md#the-files-of-a-message).
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `id` | path | `integer` |
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | path | `integer` | yes |  | The `id` of the file, as its message lists it. |
 
 Answers 200 with the bytes of a file, under the file's own content type.
 
@@ -318,9 +316,9 @@ Returns one of the chats that the client reads, by chat ID or alias, without `ca
 
 The request needs `Authorization: Bearer <token>`.
 
-| Field | In | Kind |
-| --- | --- | --- |
-| `chat` | path | `chat_or_alias` |
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `chat` | path | `chat_or_alias` | yes |  | The chat, named by its chat ID or its alias. |
 
 Answers 200 with [`chat`](#shape-chat).
 

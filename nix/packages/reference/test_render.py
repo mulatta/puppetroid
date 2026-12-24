@@ -32,16 +32,32 @@ API: dict[str, Any] = {
             "path": "/v1/outbox",
             "description": "Queues a reply.",
             "token": True,
-            "body": {"chat_id": "chat_or_alias"},
+            "body": {
+                "chat_id": {
+                    "kind": "chat_or_alias",
+                    "required": True,
+                    "minLength": 1,
+                    "description": "The chat of the reply.",
+                },
+                "note": {"kind": "string"},
+            },
             "response": {"status": 202, "body": "item", "example": ITEM},
         },
         {
             "method": "GET",
             "path": "/v1/outbox/{id}",
             "token": True,
-            "params": {"id": "integer"},
-            "query": {"limit": "integer"},
-            "headers": {"Last-Event-ID": "integer"},
+            "params": {"id": {"kind": "integer", "description": "The `id` of it."}},
+            "query": {
+                "limit": {
+                    "kind": "integer",
+                    "minimum": 1,
+                    "maximum": 500,
+                    "default": 50,
+                    "description": "Keeps this many items at most.",
+                }
+            },
+            "headers": {"Last-Event-ID": {"kind": "integer"}},
             "response": {
                 "status": 200,
                 "headers": ["Feed-Position", "Store-Generation"],
@@ -66,7 +82,7 @@ API: dict[str, Any] = {
             "method": "GET",
             "path": "/v1/files/{id}",
             "token": True,
-            "params": {"id": "integer"},
+            "params": {"id": {"kind": "integer"}},
             "response": {"status": 200, "content_type": "file", "body": "bytes"},
         },
     ],
@@ -212,23 +228,37 @@ class ChatApi(unittest.TestCase):
     def test_a_route_lists_each_field_of_its_request_and_where_it_goes(self):
         self.assertIn(
             lines(
-                "| Field | In | Kind |",
-                "| --- | --- | --- |",
-                "| `id` | path | `integer` |",
-                "| `limit` | query | `integer` |",
-                "| `Last-Event-ID` | header | `integer` |",
+                "| Field | In | Kind | Required | Limits | Description |",
+                "| --- | --- | --- | --- | --- | --- |",
+                "| `id` | path | `integer` | yes |  | The `id` of it. |",
+                "| `limit` | query | `integer` | no | from 1 to 500, 50 by default"
+                " | Keeps this many items at most. |",
+                "| `Last-Event-ID` | header | `integer` | no |  |  |",
             ),
             section(self.page, "### `GET /v1/outbox/{id}`"),
         )
         self.assertNotIn("| Field |", section(self.page, "### `GET /healthz`"))
 
-    def test_a_route_with_a_body_says_that_each_of_its_fields_is_required(self):
-        required = "Every field of the body is required."
+    def test_a_field_of_a_body_is_required_when_the_contract_says_so(self):
         self.assertIn(
-            lines("| `chat_id` | body | `chat_or_alias` |", "", required),
+            lines(
+                "| `chat_id` | body | `chat_or_alias` | yes | at least 1 character"
+                " | The chat of the reply. |",
+                "| `note` | body | `string` | no |  |  |",
+            ),
             section(self.page, "### `POST /v1/outbox`"),
         )
-        self.assertNotIn(required, section(self.page, "### `GET /v1/outbox/{id}`"))
+
+    def test_a_word_of_a_field_that_the_generator_does_not_render_fails(self):
+        route = {
+            "method": "GET",
+            "path": "/v1/chats",
+            "token": True,
+            "query": {"limit": {"kind": "integer", "least": 1}},
+            "response": {"status": 200, "body": {}},
+        }
+        with self.assertRaisesRegex(ValueError, "least.*GET /v1/chats limit"):
+            render.chat_api(API | {"routes": [route]})
 
     def test_an_answer_of_a_named_shape_links_to_it_and_shows_its_example(self):
         self.assertIn(
@@ -597,10 +627,21 @@ class OpenApi(unittest.TestCase):
                 {
                     "name": "id",
                     "in": "path",
+                    "description": "The `id` of it.",
                     "required": True,
                     "schema": {"type": "integer"},
                 },
-                {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                {
+                    "name": "limit",
+                    "in": "query",
+                    "description": "Keeps this many items at most.",
+                    "schema": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 500,
+                        "default": 50,
+                    },
+                },
                 {
                     "name": "Last-Event-ID",
                     "in": "header",
@@ -616,7 +657,14 @@ class OpenApi(unittest.TestCase):
                     "application/json": {
                         "schema": {
                             "type": "object",
-                            "properties": {"chat_id": {"type": "string"}},
+                            "properties": {
+                                "chat_id": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "The chat of the reply.",
+                                },
+                                "note": {"type": "string"},
+                            },
                             "required": ["chat_id"],
                             "additionalProperties": False,
                         }

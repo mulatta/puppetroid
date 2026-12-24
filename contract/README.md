@@ -22,7 +22,7 @@ clients that were built before it.
 | File | What it lists | Checked by |
 | --- | --- | --- |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
-| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
+| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
@@ -283,9 +283,11 @@ file lists what a client such as the Hermes plugin reads and sends.
 
 `routes` holds one entry per route. `path` is the path, with `{name}` for a
 part that `params` names. `token` says whether the request needs
-`Authorization: Bearer <token>`. `query`, `headers` and `body` name the
-fields a request may carry, each with its kind. Every field of `body` is
-required. `response` holds the status of an answer that worked and the
+`Authorization: Bearer <token>`. `params`, `query`, `headers` and `body` name
+the fields that a request may carry. Each field is an object of [the words
+that say what a value means](#how-a-contract-says-what-a-value-means). A
+part of the path is always there, so `required` stands on the other fields
+only. `response` holds the status of an answer that worked and the
 shape of its body. A route that streams names the kind of each event in
 `events`, and the shape of its `data`. A route whose `content_type` is
 `file` answers the bytes of a file with the file's own type. `headers` in
@@ -314,12 +316,26 @@ The adapter's test checks that:
 - each example has the shape listed;
 - each route answers with its status and a body of its shape, and the
   stream sends each kind of event with `data` of its shape;
-- a body without one of the listed fields, and a query integer that is no
+- each field of a request has a kind and a `description`;
+- a body without a field that is `required`, and a query integer that is no
   number, are refused with `invalid_request`;
+- a query integer at its `minimum` or its `maximum` gets the answer of its
+  route, and one beyond it is refused. A string of the body that is
+  `minLength` characters long is taken, and a shorter one is refused;
+- a request without a query field that has a `default` gets the same answer
+  as with the field at that default, and another answer with the field one
+  above or one below it;
 - each listed error comes with its status.
 
 A new field in an answer, a field that goes away, or a kind that changes
-fails the test. Change the file with the API, and tell the clients.
+fails the test. Change the file with the API, and tell the clients. The test
+does not check a `description`.
+
+The test of the Hermes plugin serves the examples in place of the adapter.
+It refuses a request of the plugin to a route that is not listed, with a
+field that is not listed, without a `required` field of the body, or with a
+value of another kind or outside its limits, and each such request fails the
+test.
 
 ### chat-mcp.json
 

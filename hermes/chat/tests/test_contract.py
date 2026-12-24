@@ -72,8 +72,27 @@ def conforms(value, kind):
     }[kind]
 
 
-def text_conforms(text, kind):
-    return text.isdigit() if kind == "integer" else conforms(text, kind)
+def within(value, field):
+    if not conforms(value, field["kind"]):
+        return False
+    if isinstance(value, str):
+        return len(value) >= field.get("minLength", 0)
+    return field.get("minimum", value) <= value <= field.get("maximum", value)
+
+
+def text_within(text, field):
+    if field["kind"] == "integer":
+        return text.isdigit() and within(int(text), field)
+    return within(text, field)
+
+
+def body_within(body, fields):
+    required = {name for name, field in fields.items() if field.get("required")}
+    return (
+        isinstance(body, dict)
+        and required <= body.keys() <= fields.keys()
+        and all(within(body[name], fields[name]) for name in body)
+    )
 
 
 class Adapter(ThreadingHTTPServer):
@@ -126,16 +145,16 @@ class Answer(BaseHTTPRequestHandler):
         if listed["token"] and self.headers["Authorization"] != f"Bearer {TOKEN}":
             problems.append(f"{where} lacks the token")
         for name, value in params.items():
-            if not text_conforms(value, listed["params"][name]):
+            if not text_within(value, listed["params"][name]):
                 problems.append(f"{where} has {name} {value!r}")
         for name, value in query:
-            kind = listed.get("query", {}).get(name)
-            if kind is None or not text_conforms(value, kind):
+            field = listed.get("query", {}).get(name)
+            if field is None or not text_within(value, field):
                 problems.append(f"{where} has the query {name}={value!r}")
         length = int(self.headers["Content-Length"] or 0)
         if "body" in listed:
             body = json.loads(self.rfile.read(length))
-            if not conforms(body, listed["body"]):
+            if not body_within(body, listed["body"]):
                 problems.append(f"{where} has the body {body!r}")
         elif length:
             problems.append(f"{where} has a body")
