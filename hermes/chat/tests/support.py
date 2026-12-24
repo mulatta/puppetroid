@@ -1,0 +1,262 @@
+import asyncio
+import hashlib
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.feed import Feed
+from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.model import Kept, Message, Parsed, Stored, StoredMessage
+from puppetroid.adapter.chat.notification import App as NotificationApp
+from puppetroid.adapter.chat.outbox import clock_ms
+from puppetroid.adapter.chat.sms import App as SmsApp
+from puppetroid.adapter.chat.status import Board, Down, Status
+from puppetroid.adapter.chat.store import Store
+from puppetroid.adapter.clients import read_token_hash
+
+CODE = Path(__file__).resolve().parent.parent
+TOKEN = "invented-token"
+TOKEN_HASH = "sha256:" + hashlib.sha256(TOKEN.encode()).hexdigest()
+CLIENT = "first"
+NOW_MS = 1_800_000_000_000
+ALLOWED = "2002"
+DENIED = "2003"
+PHOTO = "[invented photo]"
+PHOTOS = "[3 invented photos]"
+VIDEO = "[invented video]"
+EMOTICON = "[invented emoticon]"
+KINDS = {PHOTO: "photo", PHOTOS: "photos", VIDEO: "video", EMOTICON: "emoticon"}
+CUT_AT = 100
+JPEG = b"\xff\xd8\xff\xe0 invented picture"
+WEBP = b"RIFF\x18\x00\x00\x00WEBPVP8 invented"
+INVENTED = NotificationApp(
+    "invented",
+    "Invented",
+    lambda event: Parsed(),
+    lambda text: KINDS.get(text, "text"),
+    lambda text: len(text) >= CUT_AT,
+)
+SMS = SmsApp(None)
+MANIFESTS = {
+    "puppetroid-invented": CODE / "tests" / "puppetroid-invented" / "plugin.yaml",
+    "puppetroid-sms": CODE.parent / "puppetroid-sms" / "plugin.yaml",
+}
+if packaged := os.environ.get("PUPPETROID_PLUGIN"):
+    MANIFESTS[packaged] = Path(os.environ["PUPPETROID_PLUGIN_MANIFEST"])
+
+
+def message_event(seq, **fields):
+    return {
+        "seq": seq,
+        "chat_id": ALLOWED,
+        "chat_name": "Invented Chat",
+        "chat_kind": "direct",
+        "message_id": str(3000 + seq),
+        "sender": "Invented Sender",
+        "sender_key": None,
+        "text": "invented text",
+        "message_kind": "text",
+        "truncated": False,
+        "time_ms": NOW_MS,
+        "files": [],
+    } | fields
+
+
+def plugin_dir(channel, where):
+    made = where / channel
+    made.mkdir(parents=True)
+    for source in CODE.glob("*.py"):
+        (made / source.name).symlink_to(source)
+    (made / "plugin.yaml").symlink_to(MANIFESTS[channel])
+    return made
+
+
+class Served:
+    app = INVENTED
+
+    def now_ms(self):
+        return clock_ms()
+
+    def serve(self, home, cleanup):
+        self.home = home
+        self.database = self.home / "db"
+        self.files = Files(self.home / "files")
+        self.store = Store(self.database, self.app.schema)
+        cleanup(self.store.close)
+        self.store.declare([CLIENT])
+        self.feed = Feed()
+        api = Api(
+            self.database,
+            self.app,
+            {CLIENT: read_token_hash(TOKEN_HASH)},
+            self.feed,
+            threading.Event(),
+            Board(Status(Down(NOW_MS))),
+            self.files,
+        )
+        self.server = Server(("127.0.0.1", 0), api)
+        cleanup(self.server.server_close)
+        cleanup(self.server.shutdown)
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.allow(ALLOWED)
+        self.posted = 0
+
+    def allow(self, chat_id):
+        self.store.allow(chat_id)
+        self.store.assign(chat_id, CLIENT)
+
+    def post(self, chat_id=ALLOWED, **fields):
+        return self.record(chat_id, **fields).seq
+
+    def record(
+        self,
+        chat_id=ALLOWED,
+        age_ms=0,
+        text="invented text",
+        is_group=False,
+        file=None,
+        sender_key="invented-sender",
+        sender="Invented Sender",
+    ) -> StoredMessage:
+        self.posted += 1
+        message = Message(
+            chat_id=chat_id,
+            account_id="1001",
+            message_id=str(3000 + self.posted),
+            sender=sender,
+            sender_key=sender_key,
+            text=text,
+            time_ms=self.now_ms() - age_ms,
+            is_group=is_group,
+            chat_name=f"Invented Chat {chat_id}",
+        )
+        files = {} if file is None else {message.message_id: [file]}
+        stored = self.store.record(Parsed((message,)), files)
+        assert isinstance(stored, Stored)
+        self.feed.publish(stored.new[-1].seq)
+        return stored.new[-1]
+
+    def keep(self, data, mime="image/jpeg", text=PHOTO, chat_id=ALLOWED):
+        kept = Kept(hashlib.sha256(data).hexdigest(), mime, len(data))
+        self.files.write(kept.sha256, data)
+        return self.record(chat_id, text=text, file=kept).files[0].id
+
+    def outbox(self):
+        return [
+            tuple(row)
+            for row in self.store.db.execute(
+                "SELECT chat_id, text FROM outbox ORDER BY id"
+            )
+        ]
+
+
+class AdapterCase(Served, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.serve(home, self.addCleanup)
+
+
+class ListingApi(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, messages, files):
+        super().__init__(("127.0.0.1", 0), ListingAnswer)
+        self.messages = messages
+        self.files = files
+        self.outbox = []
+        self.url = f"http://127.0.0.1:{self.server_address[1]}"
+
+    def serve(self, cleanup):
+        cleanup(self.server_close)
+        cleanup(self.shutdown)
+        threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
+
+
+class ListingAnswer(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        api = self.server
+        assert isinstance(api, ListingApi)
+        url = urlsplit(self.path)
+        if url.path == "/v1/events":
+            after = int(parse_qs(url.query)["after"][0])
+            events = [
+                f"id: {message['seq']}\ndata: {json.dumps(message)}\n\n"
+                for message in api.messages
+                if message["seq"] > after
+            ]
+            return self.reply(200, "".join(events).encode())
+        file = api.files.get(url.path.removeprefix("/v1/files/"))
+        return self.reply(404, b"{}") if file is None else self.reply(200, file)
+
+    def do_POST(self):
+        api = self.server
+        assert isinstance(api, ListingApi)
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        api.outbox.append((body["chat_id"], body["text"]))
+        item = {"id": len(api.outbox), "state": "queued"}
+        self.reply(202, json.dumps(item).encode())
+
+    def reply(self, status, body):
+        self.send_response(status)
+        self.send_header("Store-Generation", "invented-generation")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class LossyProxy:
+    def __init__(self, port):
+        self.port = port
+        self.lose = 0
+        self.requests = 0
+
+    async def start(self):
+        self.server = await asyncio.start_server(self.relay, "127.0.0.1", 0)
+        return f"http://127.0.0.1:{self.server.sockets[0].getsockname()[1]}"
+
+    async def close(self):
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def relay(self, reader, writer):
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+            lines = [
+                line
+                for line in head.rstrip(b"\r\n").split(b"\r\n")
+                if not line.lower().startswith(b"connection:")
+            ]
+            length = 0
+            for line in lines:
+                name, _, value = line.partition(b":")
+                if name.lower() == b"content-length":
+                    length = int(value)
+            body = await reader.readexactly(length)
+            self.requests += 1
+            upstream_reader, upstream_writer = await asyncio.open_connection(
+                "127.0.0.1", self.port
+            )
+            upstream_writer.write(
+                b"\r\n".join([*lines, b"Connection: close", b"", b""]) + body
+            )
+            answer = await upstream_reader.read()
+            upstream_writer.close()
+            if self.lose:
+                self.lose -= 1
+            else:
+                writer.write(answer)
+                await writer.drain()
+        finally:
+            writer.close()

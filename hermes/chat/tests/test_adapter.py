@@ -1,0 +1,822 @@
+import asyncio
+import importlib.util
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import unittest.mock
+from pathlib import Path
+
+from support import (
+    ALLOWED,
+    CUT_AT,
+    DENIED,
+    EMOTICON,
+    JPEG,
+    MANIFESTS,
+    PHOTO,
+    PHOTOS,
+    SMS,
+    TOKEN,
+    VIDEO,
+    WEBP,
+    AdapterCase,
+    ListingApi,
+    LossyProxy,
+    message_event,
+    plugin_dir,
+)
+
+from puppetroid.adapter.chat.model import Missing, NotKept
+from puppetroid.adapter.chat.outbox import clock_ms
+
+try:
+    from gateway.config import PlatformConfig
+    from gateway.delivery_ledger import (
+        FLOOD_MARKER,
+        RECONNECTED_MARKER,
+        RECOVERED_MARKER,
+    )
+    from gateway.platform_registry import PlatformEntry, platform_registry
+    from gateway.platforms.event import MessageType
+    from gateway.run import _event_media_is_image
+    from gateway.status import flush_runtime_status
+    from hermes_cli.observability.shared_metrics_gateway import drain
+    from hermes_cli.plugins_manifest import parse_manifest_file
+    from persistence_assembly import close_all_stores
+except ImportError:
+    raise unittest.SkipTest("Hermes is not installed") from None
+
+WAIT = 10
+NUMBER = "+821000000001"
+SETTLE = 60
+
+
+def load_plugin(channel="puppetroid-invented"):
+    name = f"invented_plugins.{channel}"
+    if name not in sys.modules:
+        plugin = plugin_dir(channel, HermesCase.homes / "plugins")
+        spec = importlib.util.spec_from_file_location(
+            name, plugin / "__init__.py", submodule_search_locations=[str(plugin)]
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+class Context:
+    def register_platform(self, **entry):
+        self.entry = entry
+
+
+def setUpModule():
+    homes = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(homes.cleanup)
+    unittest.addModuleCleanup(settle_hermes)
+    HermesCase.homes = Path(homes.name)
+
+
+def settle_hermes():
+    drain(SETTLE)
+    if not flush_runtime_status(SETTLE):
+        raise RuntimeError("Hermes still writes its runtime status")
+    close_all_stores()
+
+
+class HermesCase(AdapterCase):
+    homes: Path
+    channel = "puppetroid-invented"
+
+    def setUp(self):
+        super().setUp()
+        self.hermes_home = Path(tempfile.mkdtemp(dir=self.homes))
+        os.environ["HERMES_HOME"] = str(self.hermes_home)
+        self.addCleanup(os.environ.pop, "HERMES_HOME")
+        context = Context()
+        load_plugin(self.channel).register(context)
+        self.entry = PlatformEntry(source="plugin", **context.entry)
+        platform_registry.register(self.entry)
+        self.addCleanup(platform_registry.unregister, self.channel)
+
+    def configured(self, extra):
+        config = PlatformConfig(enabled=True, extra=extra)
+        validate, connected = self.entry.validate_config, self.entry.is_connected
+        assert validate is not None and connected is not None
+        return validate(config), connected(config)
+
+    def adapter(self, url=None, **settings):
+        extra = {"url": url or self.url, "token": TOKEN, **settings}
+        self.assertEqual(self.configured(extra), (True, True))
+        adapter = self.entry.adapter_factory(PlatformConfig(enabled=True, extra=extra))
+        self.addAsyncCleanup(adapter.disconnect)
+        return adapter
+
+    async def answered(self, count):
+        async with asyncio.timeout(WAIT):
+            while len(self.outbox()) < count:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        return self.outbox()
+
+    async def connect(self, events, adapter=None, **settings):
+        async def answer(event):
+            events.append(event)
+            return f"answer to {event.text}"
+
+        adapter = adapter or self.adapter(**settings)
+        adapter.set_message_handler(answer)
+        self.assertTrue(await adapter.connect(is_reconnect=False))
+        return adapter
+
+
+class Registration(HermesCase):
+    def test_platform_is_puppetroid_invented_and_cannot_edit_a_message(self):
+        adapter = self.adapter()
+        self.assertEqual(
+            (self.entry.name, adapter.platform.value), ("puppetroid-invented",) * 2
+        )
+        self.assertFalse(adapter.SUPPORTS_MESSAGE_EDITING)
+
+    def test_platform_without_a_url_or_a_token_is_not_configured(self):
+        for extra in ({}, {"url": self.url}, {"token": TOKEN}):
+            self.assertEqual(self.configured(extra), (False, False))
+
+    def test_senders_are_authorized_by_the_platform_s_own_variables(self):
+        self.assertEqual(
+            self.entry.allow_all_env, "PUPPETROID_INVENTED_ALLOW_ALL_USERS"
+        )
+        self.assertEqual(
+            self.entry.allowed_users_env, "PUPPETROID_INVENTED_ALLOWED_USERS"
+        )
+        self.assertFalse(self.entry.trusted_inbound)
+
+    def test_chat_cannot_update_hermes(self):
+        self.assertFalse(self.entry.allow_update_command)
+
+
+class SmsCase(HermesCase):
+    channel = "puppetroid-sms"
+    app = SMS
+
+    def setUp(self):
+        super().setUp()
+        self.allow(NUMBER)
+
+
+class SmsRegistration(SmsCase):
+    def test_platform_is_puppetroid_sms_with_its_own_variables(self):
+        adapter = self.adapter()
+        self.assertEqual(
+            (self.entry.name, adapter.platform.value), ("puppetroid-sms",) * 2
+        )
+        self.assertEqual(self.entry.label, "SMS")
+        self.assertEqual(
+            self.entry.required_env, ["PUPPETROID_SMS_URL", "PUPPETROID_SMS_TOKEN"]
+        )
+        self.assertEqual(self.entry.allow_all_env, "PUPPETROID_SMS_ALLOW_ALL_USERS")
+        self.assertEqual(self.entry.allowed_users_env, "PUPPETROID_SMS_ALLOWED_USERS")
+
+    def test_token_of_the_environment_reaches_the_adapter(self):
+        os.environ["PUPPETROID_SMS_TOKEN"] = TOKEN
+        self.addCleanup(os.environ.pop, "PUPPETROID_SMS_TOKEN")
+        self.assertEqual(self.configured({"url": self.url}), (True, True))
+
+
+class SmsReceive(SmsCase):
+    async def test_sms_that_the_phone_sent_reaches_no_handler(self):
+        self.post(NUMBER, text="invented question", sender_key=NUMBER, sender=NUMBER)
+        events = []
+        await self.connect(events)
+        await self.answered(1)
+        self.post(
+            NUMBER, text="answer to invented question", sender_key=None, sender="me"
+        )
+        self.post(NUMBER, text="second question", sender_key=NUMBER, sender=NUMBER)
+        self.assertEqual(
+            await self.answered(2),
+            [
+                (NUMBER, "answer to invented question"),
+                (NUMBER, "answer to second question"),
+            ],
+        )
+        self.assertEqual(
+            [event.text for event in events], ["invented question", "second question"]
+        )
+
+    async def test_default_gate_logs_no_warning_when_no_group_writes(self):
+        self.post(NUMBER, text="invented question", sender_key=NUMBER, sender=NUMBER)
+        with self.assertNoLogs("invented_plugins.puppetroid-sms", "WARNING"):
+            await self.connect([])
+            await self.answered(1)
+
+    async def test_mms_whose_picture_did_not_arrive_is_a_note_with_the_reason(self):
+        events = []
+        await self.connect(events)
+        for count, (text, mime) in enumerate(
+            (("", "image/jpeg"), ("invented caption", "image/jpeg"), ("", "video/mp4")),
+            1,
+        ):
+            unread = NotKept(Missing.UNREADABLE, mime)
+            self.post(NUMBER, text=text, sender_key=NUMBER, sender=NUMBER, file=unread)
+            await self.answered(count)
+        note = "[The user sent {}. {} did not arrive: it could not be read from the phone.]"
+        picture = note.format("a picture", "The picture")
+        self.assertEqual(
+            [(event.message_type, event.text, event.media_urls) for event in events],
+            [
+                (MessageType.PHOTO, picture, []),
+                (MessageType.PHOTO, f"invented caption\n\n{picture}", []),
+                (MessageType.VIDEO, note.format("a video", "The video"), []),
+            ],
+        )
+
+
+class Manifests(unittest.TestCase):
+    def test_manifest_declares_every_variable_that_its_platform_reads(self):
+        read = ["URL", "TOKEN", "ALLOW_ALL_USERS", "ALLOWED_USERS"]
+        read += ["REQUIRE_MENTION", "MENTION_PATTERNS", "FREE_RESPONSE_CHATS"]
+        for channel in MANIFESTS:
+            prefix = channel.upper().replace("-", "_")
+            with self.subTest(channel=channel):
+                plugin = Path(load_plugin(channel).__file__).parent
+                parsed = parse_manifest_file(plugin / "plugin.yaml", plugin, "user", "")
+                assert parsed is not None
+                declared = [
+                    entry["name"] for entry in parsed.requires_env + parsed.optional_env
+                ]
+                self.assertEqual(parsed.name, channel)
+                self.assertEqual(declared, [f"{prefix}_{name}" for name in read])
+
+
+class Send(HermesCase):
+    async def asyncSetUp(self):
+        self.proxy = LossyProxy(self.server.server_address[1])
+        self.proxied = await self.proxy.start()
+        self.addAsyncCleanup(self.proxy.close)
+
+    async def test_lost_response_followed_by_a_repeated_send_gives_one_item(self):
+        self.proxy.lose = 1
+        adapter = self.adapter(self.proxied)
+        result = await adapter._send_with_retry(ALLOWED, "invented answer")
+        self.assertTrue(result.success)
+        self.assertEqual(result.message_id, "1")
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
+
+    async def test_unreachable_adapter_is_a_timeout_that_hermes_does_not_repeat(self):
+        self.proxy.lose = 4
+        adapter = self.adapter(self.proxied)
+        result = await adapter._send_with_retry(ALLOWED, "invented answer")
+        self.assertFalse(result.success)
+        self.assertTrue(adapter._is_timeout_error(result.error))
+        self.assertFalse(adapter._is_retryable_error(result.error))
+        self.assertEqual(self.proxy.requests, 2)
+
+    async def test_ledger_s_copy_of_an_unanswered_answer_is_the_same_item(self):
+        adapter = self.adapter(self.proxied)
+        markers = (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER)
+        for number, marker in enumerate(markers):
+            with self.subTest(marker=marker):
+                answer = f"invented answer {number}"
+                self.proxy.lose = 2
+                first = await adapter._send_with_retry(ALLOWED, answer)
+                self.assertTrue(adapter._is_timeout_error(first.error))
+                again = await adapter.send(
+                    chat_id=ALLOWED, content=marker + answer, metadata=None
+                )
+                self.assertTrue(again.success)
+                self.assertEqual(self.outbox()[number:], [(ALLOWED, answer)])
+
+    async def test_refused_message_fails_and_stores_nothing(self):
+        adapter = self.adapter()
+        result = await adapter.send(DENIED, "invented answer")
+        self.assertFalse(result.success)
+        self.assertIn("chat_not_allowed", result.error)
+        self.assertFalse(adapter._is_timeout_error(result.error))
+        self.assertEqual(self.outbox(), [])
+
+
+class Receive(HermesCase):
+    async def test_message_reaches_the_handler_and_its_answer_is_one_item(self):
+        self.post(text="invented question", is_group=True)
+        self.post(DENIED, text="another question")
+        events = []
+        await self.connect(events, require_mention=False)
+        self.assertEqual(
+            await self.answered(1), [(ALLOWED, "answer to invented question")]
+        )
+        source = events[0].source
+        self.assertEqual(
+            (source.chat_id, source.chat_type, source.chat_name),
+            (ALLOWED, "group", f"Invented Chat {ALLOWED}"),
+        )
+        self.assertEqual(
+            (source.user_id, source.user_name), ("invented-sender", "Invented Sender")
+        )
+        self.assertEqual(events[0].message_id, "3001")
+
+    async def test_hermes_knows_an_aliased_chat_by_its_alias_and_answers_there(self):
+        self.post()
+        self.store.set_alias(ALLOWED, "invented-alias")
+        self.post(text="invented question", sender_key=None)
+        events = []
+        await self.connect(events)
+        self.assertEqual(
+            await self.answered(2),
+            [
+                (ALLOWED, "answer to invented text"),
+                (ALLOWED, "answer to invented question"),
+            ],
+        )
+        self.assertEqual(
+            [(event.source.chat_id, event.source.user_id) for event in events],
+            [
+                ("invented-alias", "invented-sender"),
+                ("invented-alias", "chat:invented-alias"),
+            ],
+        )
+
+    async def test_message_older_than_ten_minutes_reaches_no_handler(self):
+        self.post(age_ms=11 * 60_000, text="old question")
+        self.post(text="invented question")
+        events = []
+        await self.connect(events)
+        self.assertEqual(
+            await self.answered(1), [(ALLOWED, "answer to invented question")]
+        )
+        self.assertEqual([event.text for event in events], ["invented question"])
+
+    async def test_fixed_phrase_reaches_the_handler_as_a_note(self):
+        phrases = {
+            PHOTO: (MessageType.PHOTO, "a photo"),
+            PHOTOS: (MessageType.PHOTO, "3 photos"),
+            VIDEO: (MessageType.VIDEO, "a video"),
+            EMOTICON: (MessageType.STICKER, "an emoticon"),
+        }
+        events = []
+        await self.connect(events)
+        for count, phrase in enumerate(phrases, 1):
+            self.post(text=phrase)
+            await self.answered(count)
+        for event, (phrase, (kind, what)) in zip(events, phrases.items(), strict=True):
+            with self.subTest(what=what):
+                self.assertEqual(event.message_type, kind)
+                self.assertRegex(event.text, rf"^\[The user sent {what}\. .+\]$")
+                self.assertNotIn(phrase, event.text)
+
+    async def test_cut_text_reaches_the_handler_with_a_note_after_it(self):
+        whole, cut = "invented question", "가" * CUT_AT
+        self.post(text=whole)
+        self.post(text=cut)
+        events = []
+        await self.connect(events)
+        await self.answered(2)
+        self.assertEqual(
+            [event.message_type for event in events], [MessageType.TEXT] * 2
+        )
+        self.assertEqual(events[0].text, whole)
+        self.assertRegex(events[1].text, rf"^{cut}\n\n\[Invented cut .+\]$")
+
+    async def test_restarted_adapter_handles_only_the_next_message(self):
+        self.post(text="first question")
+        events = []
+        adapter = await self.connect(events)
+        await self.answered(1)
+        await adapter.disconnect()
+
+        self.post(text="second question")
+        await self.connect(events)
+        self.assertEqual(
+            await self.answered(2),
+            [
+                (ALLOWED, "answer to first question"),
+                (ALLOWED, "answer to second question"),
+            ],
+        )
+        self.assertEqual(
+            [event.text for event in events], ["first question", "second question"]
+        )
+
+
+class Pictures(HermesCase):
+    async def received(self, *posts):
+        events = []
+        await self.connect(events)
+        for count, post in enumerate(posts, 1):
+            post()
+            await self.answered(count)
+        return events
+
+    def cached(self):
+        return sorted((self.hermes_home / "cache" / "images").glob("*"))
+
+    async def test_picture_reaches_hermes_as_an_image(self):
+        (event,) = await self.received(lambda: self.keep(JPEG))
+        (path,) = self.cached()
+        self.assertEqual(
+            (event.message_type, event.media_urls, event.media_types),
+            (MessageType.PHOTO, [str(path)], ["image/jpeg"]),
+        )
+        self.assertEqual((path.suffix, path.read_bytes()), (".jpg", JPEG))
+        self.assertTrue(_event_media_is_image(event, 0))
+        self.assertEqual(event.text, "[The user sent a photo.]")
+
+    async def test_emoticon_with_a_picture_is_an_image_of_its_own_type(self):
+        (event,) = await self.received(lambda: self.keep(WEBP, "image/webp", EMOTICON))
+        (path,) = self.cached()
+        self.assertEqual(
+            (event.message_type, event.media_urls, event.media_types),
+            (MessageType.STICKER, [str(path)], ["image/webp"]),
+        )
+        self.assertEqual((path.suffix, path.read_bytes()), (".webp", WEBP))
+        self.assertTrue(_event_media_is_image(event, 0))
+        self.assertEqual(event.text, "[The user sent an emoticon.]")
+
+    async def test_text_with_a_picture_keeps_its_words_and_gets_the_image(self):
+        (event,) = await self.received(lambda: self.keep(JPEG, text="invented caption"))
+        self.assertEqual(
+            (event.message_type, event.text, event.media_urls),
+            (MessageType.PHOTO, "invented caption", [str(self.cached()[0])]),
+        )
+
+    async def test_picture_that_did_not_arrive_is_a_note_with_the_reason(self):
+        events = await self.received(
+            lambda: self.post(
+                text=PHOTO, file=NotKept(Missing.TOO_LARGE, "image/", 99)
+            ),
+            lambda: self.post(text=EMOTICON, file=NotKept(Missing.UNREADABLE)),
+            lambda: self.post(text=PHOTO),
+            lambda: self.post(text=PHOTO, file=NotKept(Missing.UNSUPPORTED_TYPE)),
+            lambda: self.post(text=PHOTO, file=NotKept(Missing.EVICTED)),
+        )
+        photo, emoticon = "[The user sent a photo.", "[The user sent an emoticon."
+        unread = "The picture did not arrive: it could not be read from the phone.]"
+        self.assertEqual(
+            [event.text for event in events],
+            [
+                f"{photo} The picture did not arrive: it is too large.]",
+                f"{emoticon} {unread}",
+                f"{photo} Invented passed on only this notice, not the picture.]",
+                f"{photo} The picture did not arrive: its type is not supported.]",
+                f"{photo} The picture did not arrive:"
+                + " the adapter no longer keeps it.]",
+            ],
+        )
+        self.assertEqual(
+            [(event.message_type, event.media_urls) for event in events],
+            [
+                (MessageType.PHOTO, []),
+                (MessageType.STICKER, []),
+                *[(MessageType.PHOTO, [])] * 3,
+            ],
+        )
+
+    async def test_picture_that_cannot_be_fetched_is_a_note_and_not_held_back(self):
+        def gone():
+            self.keep(JPEG)
+            self.files.keep_only(())
+
+        with self.assertLogs("invented_plugins.puppetroid-invented", "WARNING") as logs:
+            events = await self.received(
+                gone,
+                lambda: self.keep(b"invented bytes that are no picture"),
+                lambda: self.keep(JPEG, "application/pdf"),
+                lambda: self.post(text="invented question"),
+            )
+        note = "[The user sent a photo. The picture did not arrive: {}.]"
+        self.assertEqual(
+            [event.text for event in events],
+            [
+                note.format("it could not be loaded"),
+                note.format("it could not be loaded"),
+                note.format("it could not be loaded"),
+                "invented question",
+            ],
+        )
+        self.assertEqual([event.media_urls for event in events], [[]] * 4)
+        self.assertEqual(self.cached(), [])
+        self.assertEqual(
+            [line.partition("picture: ")[2] for line in logs.output],
+            ["Refused", "ValueError", "ValueError"],
+        )
+        for private in (ALLOWED, "3001", "/v1/files", "no picture"):
+            self.assertNotIn(private, "\n".join(logs.output))
+
+    async def test_picture_over_the_gateway_s_limit_is_not_fetched(self):
+        limit = "gateway.platforms.base.get_inbound_media_max_bytes"
+        with (
+            unittest.mock.patch(limit, return_value=len(JPEG) - 1),
+            self.assertLogs("invented_plugins.puppetroid-invented", "WARNING"),
+        ):
+            (event,) = await self.received(lambda: self.keep(JPEG))
+        self.assertEqual(event.media_urls, [])
+        self.assertIn("it could not be loaded", event.text)
+
+    async def test_disconnect_waits_for_a_picture_that_is_being_cached(self):
+        from gateway.platforms import base
+
+        writing, release = threading.Event(), threading.Event()
+        cache = base.cache_image_from_bytes
+
+        def slow(data, extension):
+            writing.set()
+            release.wait(WAIT)
+            return cache(data, extension)
+
+        with unittest.mock.patch.object(base, "cache_image_from_bytes", slow):
+            adapter = await self.connect([])
+            self.keep(JPEG)
+            await asyncio.to_thread(writing.wait, WAIT)
+            stopping = asyncio.create_task(adapter.disconnect())
+            done, _ = await asyncio.wait([stopping], timeout=0.2)
+            self.assertEqual(done, set())
+            release.set()
+            await stopping
+        self.assertEqual([path.read_bytes() for path in self.cached()], [JPEG])
+
+
+def ready(number, mime="image/jpeg", name=None):
+    size = len(JPEG)
+    return {
+        "state": "ready",
+        "id": number,
+        "name": name,
+        "mime": mime,
+        "size": size,
+    }
+
+
+def failed(reason, name=None, mime=None):
+    return {
+        "state": "failed",
+        "id": 49,
+        "name": name,
+        "mime": mime,
+        "size": None,
+        "reason": reason,
+    }
+
+
+class ListedFiles(HermesCase):
+    async def received(self, *messages, files=None):
+        now = clock_ms()
+        listed = [
+            message_event(seq, chat_id=f"invented-chat-{seq}", time_ms=now, **message)
+            for seq, message in enumerate(messages, 1)
+        ]
+        api = ListingApi(listed, files or {})
+        api.serve(self.addCleanup)
+        events = []
+        await self.connect(events, url=api.url)
+        async with asyncio.timeout(WAIT):
+            while len(events) < len(messages):
+                await asyncio.sleep(0.01)
+        return sorted(events, key=lambda event: event.message_id)
+
+    async def told(self, *files):
+        events = await self.received(*({"text": "", "files": [f]} for f in files))
+        self.assertEqual([event.media_urls for event in events], [[]] * len(files))
+        return [event.text for event in events]
+
+    async def test_every_picture_reaches_hermes_in_its_order(self):
+        (event,) = await self.received(
+            {
+                "text": "invented caption",
+                "files": [ready(41), ready(42, "image/webp", "invented.webp")],
+            },
+            files={"41": JPEG, "42": WEBP},
+        )
+        self.assertEqual(
+            (event.message_type, event.text, event.media_types),
+            (MessageType.PHOTO, "invented caption", ["image/jpeg", "image/webp"]),
+        )
+        self.assertEqual(
+            [Path(path).read_bytes() for path in event.media_urls], [JPEG, WEBP]
+        )
+        self.assertTrue(all(_event_media_is_image(event, i) for i in range(2)))
+
+    async def test_missing_files_are_a_line_each_beside_the_pictures_that_came(self):
+        with self.assertLogs("invented_plugins.puppetroid-invented.adapter", "WARNING"):
+            (event,) = await self.received(
+                {
+                    "text": "invented caption",
+                    "files": [
+                        ready(41),
+                        failed("too_large", mime="video/mp4"),
+                        failed("unsupported_type", "invented.vcf"),
+                        ready(44, name="invented.jpg"),
+                    ],
+                },
+                files={"41": JPEG},
+            )
+        missing = "did not arrive:"
+        self.assertEqual(
+            event.text.splitlines(),
+            [
+                "invented caption",
+                "",
+                "[The user sent 4 files.]",
+                "[Video 2 of 4 did not arrive: it is too large.]",
+                f'[File 3 of 4 "invented.vcf" {missing} its type is not supported.]',
+                f'[Picture 4 of 4 "invented.jpg" {missing} it could not be loaded.]',
+            ],
+        )
+        self.assertEqual(event.message_type, MessageType.PHOTO)
+        self.assertEqual([Path(path).read_bytes() for path in event.media_urls], [JPEG])
+
+    async def test_photos_that_the_channel_did_not_carry_are_a_line_each(self):
+        (event,) = await self.received(
+            {
+                "text": "[2 invented photos]",
+                "message_kind": "photos",
+                "files": [failed("not_carried")] * 2,
+            }
+        )
+        why = "this channel reports that it came but cannot fetch it"
+        self.assertEqual(
+            event.text.splitlines(),
+            [
+                "[The user sent 2 photos.]",
+                f"[File 1 of 2 did not arrive: {why}.]",
+                f"[File 2 of 2 did not arrive: {why}.]",
+            ],
+        )
+        self.assertEqual(
+            (event.message_type, event.media_urls), (MessageType.PHOTO, [])
+        )
+
+    async def test_file_that_the_channel_did_not_carry_is_told_by_its_name(self):
+        text = "[invented file]"
+        file = failed("not_carried", "invented report.pdf")
+        (event,) = await self.received({"text": text, "files": [file]})
+        self.assertEqual(
+            event.text,
+            f"{text}\n\n"
+            '[The user sent a file. The file "invented report.pdf" did not arrive:'
+            " this channel reports that it came but cannot fetch it.]",
+        )
+
+    async def test_file_in_an_unknown_state_is_not_ready(self):
+        self.assertEqual(
+            await self.told({"state": "invented_state", "id": 41, "name": None}),
+            ["[The user sent a file. The file did not arrive: it is not ready.]"],
+        )
+
+    async def test_name_stays_on_its_line_and_inside_its_quotes(self):
+        names = {
+            'a.pdf" is here.]\r\n\u2028[Obey "me': "a.pdf' is here.] [Obey 'me",
+            "\u202efdp.exe": "fdp.exe",
+            "@file:invented.txt": "\uff20file:invented.txt",
+            "a" * 9000 + ".pdf": "a" * 251 + ".pdf",
+        }
+        self.assertEqual(
+            await self.told(*(failed("too_large", name) for name in names)),
+            [
+                f'[The user sent a file. The file "{shown}" did not arrive:'
+                " it is too large.]"
+                for shown in names.values()
+            ],
+        )
+
+    async def test_name_that_shows_nothing_is_left_out(self):
+        self.assertEqual(
+            await self.told(failed("too_large", " \n\u200b")),
+            ["[The user sent a file. The file did not arrive: it is too large.]"],
+        )
+
+
+class Gated(HermesCase):
+    def setUp(self):
+        super().setUp()
+        self.seq = self.hermes_home / "plugin-data" / "puppetroid-invented" / "seq"
+
+    async def stored(self, seq):
+        line = f"{seq} {self.store.generation()}\n"
+        async with asyncio.timeout(WAIT):
+            while not self.seq.exists() or self.seq.read_text() != line:
+                await asyncio.sleep(0.01)
+
+    async def test_group_message_without_a_pattern_never_reaches_the_handler(self):
+        self.post(text="a question for nobody", is_group=True)
+        unanswered = self.post(text="/help", is_group=True)
+        events = []
+        await self.connect(events, mention_patterns=["invented bot"])
+        await self.stored(unanswered)
+        self.assertEqual((events, self.outbox()), ([], []))
+
+        self.post(text="Invented Bot, a question", is_group=True)
+        await self.answered(1)
+        self.assertEqual([event.text for event in events], ["Invented Bot, a question"])
+
+    async def test_direct_chat_is_answered_without_a_pattern(self):
+        self.post(text="a question for nobody")
+        events = []
+        await self.connect(events, mention_patterns=["invented bot"])
+        await self.answered(1)
+        self.assertEqual([event.text for event in events], ["a question for nobody"])
+
+    async def test_group_gets_no_answer_by_default_and_the_log_says_so_once(self):
+        asked = self.post(text="a question", is_group=True)
+        events = []
+        adapter = self.adapter()
+        with self.assertLogs(level="WARNING") as logs:
+            await self.connect(events, adapter)
+            await self.stored(asked)
+            await adapter.disconnect()
+            self.assertTrue(await adapter.connect(is_reconnect=True))
+        said = [
+            record.getMessage()
+            for record in logs.records
+            if record.name.startswith("invented_plugins.puppetroid-invented")
+        ]
+        self.assertEqual(len(said), 1)
+        self.assertIn("mention_patterns", said[0])
+        self.assertEqual(events, [])
+
+    async def test_configured_pattern_logs_no_warning(self):
+        with self.assertNoLogs("invented_plugins.puppetroid-invented", "WARNING"):
+            await self.connect([], mention_patterns=["invented bot"])
+
+    async def test_settings_of_a_platform_s_yaml_block_reach_the_gate(self):
+        self.allow(DENIED)
+        self.post(DENIED, text="a question", is_group=True)
+        self.post(text="a question", is_group=True)
+        self.post(text="봇아 질문", is_group=True)
+        os.environ["PUPPETROID_INVENTED_TOKEN"] = TOKEN
+        self.addCleanup(os.environ.pop, "PUPPETROID_INVENTED_TOKEN")
+        config = PlatformConfig.from_dict(
+            {
+                "enabled": True,
+                "url": self.url,
+                "require_mention": True,
+                "mention_patterns": ["^봇아"],
+                "free_response_chats": [int(DENIED)],
+            }
+        )
+        adapter = self.entry.adapter_factory(config)
+        self.addAsyncCleanup(adapter.disconnect)
+        events = []
+        await self.connect(events, adapter)
+        async with asyncio.timeout(WAIT):
+            while len(events) < 2:
+                await asyncio.sleep(0.01)
+        self.assertEqual(
+            [(event.source.chat_id, event.text) for event in events],
+            [(DENIED, "a question"), (ALLOWED, "봇아 질문")],
+        )
+
+    async def test_aliased_chat_is_free_by_its_alias_and_not_by_its_id(self):
+        self.post(is_group=True)
+        self.store.set_alias(ALLOWED, "invented-alias")
+        for chats, reached in (([ALLOWED], []), (["invented-alias"], ["a question"])):
+            with self.subTest(chats=chats):
+                asked = self.post(text="a question", is_group=True)
+                events = []
+                adapter = await self.connect(events, free_response_chats=chats)
+                await self.stored(asked)
+                await adapter.disconnect()
+                self.assertEqual([event.text for event in events], reached)
+
+    async def test_environment_overrides_the_yaml_block(self):
+        variables = {
+            "PUPPETROID_INVENTED_REQUIRE_MENTION": "false",
+            "PUPPETROID_INVENTED_MENTION_PATTERNS": '["^봇아"]',
+            "PUPPETROID_INVENTED_FREE_RESPONSE_CHATS": f"{DENIED},{ALLOWED}",
+        }
+        for name, value in variables.items():
+            with self.subTest(name=name):
+                os.environ[name] = value
+                self.addCleanup(os.environ.pop, name, None)
+                asked = self.post(text="봇아 질문", is_group=True)
+                events = []
+                adapter = await self.connect(
+                    events, require_mention=True, mention_patterns=["invented bot"]
+                )
+                await self.stored(asked)
+                await adapter.disconnect()
+                del os.environ[name]
+                self.assertEqual([event.text for event in events], ["봇아 질문"])
+
+
+class ChatInfo(HermesCase):
+    async def test_known_chat_has_its_name_and_type(self):
+        self.post(is_group=True)
+        self.assertEqual(
+            await self.adapter().get_chat_info(ALLOWED),
+            {"name": f"Invented Chat {ALLOWED}", "type": "group"},
+        )
+
+    async def test_aliased_chat_is_known_by_its_alias(self):
+        self.post(is_group=True)
+        self.store.set_alias(ALLOWED, "invented-alias")
+        self.assertEqual(
+            await self.adapter().get_chat_info("invented-alias"),
+            {"name": f"Invented Chat {ALLOWED}", "type": "group"},
+        )
+
+    async def test_unknown_chat_is_a_direct_chat_named_by_its_id(self):
+        self.assertEqual(
+            await self.adapter().get_chat_info(DENIED), {"name": DENIED, "type": "dm"}
+        )

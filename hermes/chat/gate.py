@@ -1,0 +1,66 @@
+import json
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
+
+NO = frozenset({"false", "0", "no", "off"})
+
+
+@dataclass(frozen=True, slots=True)
+class Gate:
+    require_mention: bool
+    mention_patterns: tuple[re.Pattern[str], ...]
+    free_response_chats: frozenset[str]
+
+    def answers(self, chat_id: str, is_group: bool, text: str) -> bool:
+        return (
+            not is_group
+            or not self.require_mention
+            or chat_id in self.free_response_chats
+            or any(pattern.search(text) for pattern in self.mention_patterns)
+        )
+
+    @property
+    def mute(self) -> bool:
+        return self.require_mention and not self.mention_patterns
+
+
+def read_gate(
+    require_mention: object, mention_patterns: object, free_response_chats: object
+) -> Gate:
+    return Gate(
+        str(require_mention).strip().lower() not in NO,
+        tuple(_compiled(_items(mention_patterns, "\n"))),
+        frozenset(str(chat).strip() for chat in _items(free_response_chats, ",")),
+    )
+
+
+def _items(raw: object, separator: str) -> Sequence[object]:
+    if raw is None:
+        return []
+    if isinstance(raw, list | tuple):
+        return raw
+    if not isinstance(raw, str):
+        return [raw]
+    try:
+        listed = json.loads(raw)
+    except ValueError:
+        listed = None
+    return listed if isinstance(listed, list) else raw.split(separator)
+
+
+def _compiled(patterns: Sequence[object]) -> list[re.Pattern[str]]:
+    compiled = []
+    for number, pattern in enumerate(patterns, 1):
+        if not isinstance(pattern, str) or not pattern.strip():
+            continue
+        try:
+            compiled.append(re.compile(pattern.strip(), re.IGNORECASE))
+        except re.error:
+            log.warning(
+                "mention pattern %d is no regular expression and is left out", number
+            )
+    return compiled

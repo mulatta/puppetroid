@@ -50,6 +50,11 @@
             inherit puppetroid-adapter;
           };
           puppetroid-calls = pkgsFor.${system}.callPackage ./nix/packages/calls.nix { };
+          puppetroid-sms-hermes = pkgsFor.${system}.callPackage ./nix/packages/hermes-chat.nix {
+            inherit puppetroid-adapter;
+            channel = "puppetroid-sms";
+            manifest = ./hermes/puppetroid-sms/plugin.yaml;
+          };
           puppetroid-audio = pkgsFor.${system}.callPackage ./nix/packages/audio.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
         }
@@ -115,6 +120,8 @@
           puppetroid-adapter = packages.${system}.puppetroid-adapter;
           puppetroid-sms = packages.${system}.puppetroid-sms;
           puppetroid-calls = packages.${system}.puppetroid-calls;
+          puppetroid-sms-hermes = packages.${system}.puppetroid-sms-hermes;
+          hermes-unit = packages.${system}.puppetroid-sms-hermes.overrideAttrs { doCheck = true; };
           calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
           puppetroid-audio = packages.${system}.puppetroid-audio;
           unit = packages.${system}.puppetroid.overridePythonAttrs {

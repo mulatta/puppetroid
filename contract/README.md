@@ -2,8 +2,8 @@
 
 The owner (Python) and the apps it runs on the phone (Java) are built
 separately and talk over a link. The chat adapter's HTTP API and the tools of
-the chat adapter and of the MCP adapter have clients that live elsewhere: the
-Hermes plugin in the adapters repository, and agents. The files here write down what each side
+the chat adapter and of the MCP adapter have clients that run elsewhere: the
+[Hermes plugin](../hermes/README.md), and agents. The files here write down what each side
 sends and expects of the other. Both sides test against them, so a change on
 one side fails a test until the other side and the file agree again.
 
@@ -12,7 +12,7 @@ one side fails a test until the other side and the file agree again.
 | `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
-| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter |
+| `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
