@@ -405,8 +405,10 @@ nothing restarts. The helper writes the reason once and not for each try. BlueZ 
 a line for each, and the module drops that line with `LogFilterPatterns=`.
 
 A phone that is off or that reboots has no USB link either, so the owner does not
-know its calls and wants the link down. This case is therefore left for a phone whose
-Bluetooth is off or hangs while USB is up.
+know its calls and wants the link down. A phone whose Bluetooth is off is away only
+until the next run. That run reads no bonds, so the owner wants the link down, and it
+turns Bluetooth on. This case is therefore left for a phone whose Bluetooth hangs
+while USB is up, and for one whose Bluetooth is off until that run.
 
 **A link that is stuck.** Nothing answers, not even with an error. A phone can connect
 and then stay silent, in the handshake or before it. BlueALSA waits without a limit,
@@ -479,9 +481,15 @@ no audio.
   and when the phone has been away for 30 seconds, as for a link that is stuck. A link
   that is ready again does not end it, because a ready link is what carried nothing.
 
-So a phone that never carries audio costs at most one restart of the radio every 5
-minutes, however many calls come. Before the link stayed up, the radio went off after
-each call, and each call got a new link.
+So a phone that never carries audio costs 4 restarts of the radio in the first 8
+minutes of such calls, and at most one every 5 minutes after that, however many calls
+come. With a fake radio and a call every 10.2 seconds, the radio went off at the first
+call and 61, 184, 428 and 734 seconds after it. That limit holds for a phone that is
+in reach again within 30 seconds of each restart. A fake radio that stayed out of
+reach for longer after each restart had its radio turned off for each call that heard
+nothing, and every 62 to 66 seconds in a stuck handshake, and no real phone was tried.
+Before the link stayed up, the radio went off after each call, and each call got a new
+link.
 
 ### Samples
 
