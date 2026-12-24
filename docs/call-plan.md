@@ -65,10 +65,14 @@ The operator made these. The plan does not reopen them.
   [What the audit holds](audio-link.md#what-the-audit-holds). Whether it also
   takes the ring signal and the number is [open](#open).
 - **A call does not outlive the audio link.** When the audio link drops
-  during a call, the owner ends the call through the companion. The owner brings
-  the link up for the calls of an adapter only, so a link that it takes down
-  itself during a person's call ends nothing. See
+  during a call, the owner ends the call through the companion. The owner takes
+  the link down itself during a person's call, and that ends nothing. See
   [When the link is up](audio-link.md#when-the-link-is-up).
+- **The phone serves adapters only.** Nobody takes or places calls on it by hand,
+  so the phone stays connected to the host between calls. This was decided after U6.
+  The units below up to U6 were built with a link that came up for each call.
+  [Why the link stays up](audio-link.md#why-the-link-stays-up) has the reason and the
+  price.
 - **Rule 2 of [boundary.md](boundary.md) changes.** Its second sentence
   becomes "Every operation on the phone starts on the host and travels over
   USB. Call audio alone travels over a Bluetooth link that the owner holds,
@@ -177,8 +181,8 @@ These stay open after all of that, and K0 writes them into
 
 - Root on the host.
 - A local user or a service outside a sandboxed unit, such as an operator, who can
-  still open a Bluetooth socket. He can place calls through the phone each time the
-  link comes up or a part of it dies.
+  still open a Bluetooth socket. He can try to reach the phone at any time, and he can
+  place calls through it each time the link comes up or a part of it dies.
 - The bond key on the host's disk. Whoever reads it can pose as the host.
 - Anyone in radio range, who may try to connect, and who may bond first
   while a pairing window is open. Attacks that weaken the session key of
@@ -189,8 +193,8 @@ These stay open after all of that, and K0 writes them into
   one and removes none.
 - Another process on the host while the audio link is up. The kernel refuses it
   the serial channel only while BlueALSA has it, and lets it connect one layer
-  below. While the link is down the host's radio is off, and nobody reaches the
-  phone.
+  below. The link is up day and night, except during a person's call. Only while it is
+  down is the host's radio off, and then nobody reaches the phone.
 
 Pairing compares the passkey that both sides show. hermes-phone-hfp accepts
 the pairing without the comparison, and this plan does not. The owner can read
@@ -659,8 +663,10 @@ U7 is on the real phone, with approval.
 - [ ] U7, measure: the frames lost over an hour, which decides whether BlueALSA
       stays. The access point and adb are in use during the call.
 - [ ] U7: P8 of K3 on the product's stack. After a restart of the phone, of the
-      host, and of BlueZ, and after the phone was out of range, the next test of the
-      link passes. Measure the time until it does.
+      host, and of BlueZ, and after the phone was out of range, the link is ready again
+      by itself. Measure the time until it is.
+- [ ] U7, measure: a day without calls. Whether the phone or its power saving drops the
+      link, how soon it is back, and what the link costs the battery.
 - [ ] U7, measure: the time that the Bluetooth link alone adds to the audio in each
       direction. The limit of [K5](call-api-plan.md#k5-the-call-service) is set from
       it.

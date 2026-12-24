@@ -12,7 +12,7 @@ from typing import Any
 from puppetroid import companion, owner
 from puppetroid.bond import Bonds, Policy
 from puppetroid.reconcile import Outcome
-from puppetroid.tell import Confirm, Pair, Refuse, Want, tell
+from puppetroid.tell import Confirm, Pair, Refuse, Want
 
 PHONE = "/run/phone/ask.sock"
 NUMBER = "+15550100123"
@@ -55,6 +55,7 @@ class App:
         self.writer: asyncio.StreamWriter | None = None
         self.codec = "MSBC"
         self.calls = 0
+        self.dials = False
 
     async def open(self, _: str, token: str, start: companion.Start) -> socket.socket:
         ours, theirs = socket.socketpair()
@@ -86,7 +87,21 @@ class App:
             **more,
         )
 
+    def dial(self, dials: bool) -> None:
+        if dials != self.dials:
+            self.dials = dials
+            self.say(
+                type="call",
+                call="dialed",
+                state="dialing" if dials else "ended",
+                number=NUMBER,
+                dialed=True,
+                app=False,
+                **({} if dials else {"cause": "other", "ms": None}),
+            )
+
     def ring(self, codec: str) -> None:
+        self.dial(False)
         self.codec = codec
         self.calls += 1
         self.tell("ringing")
@@ -113,27 +128,13 @@ class App:
 
 
 async def control(app: App) -> None:
-    repeat: asyncio.TimerHandle | None = None
-
-    def want(wanted: Want) -> None:
-        nonlocal repeat
-        helper = owners[0].audio_links["phone"].helper
-        if helper is not None:
-            helper.end.send(tell(wanted))
-        if wanted is Want.UP:
-            repeat = asyncio.get_running_loop().call_later(3, want, wanted)
-
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        nonlocal repeat
         op, *args = json.loads(await reader.readline())
         link = owners[0].audio_links["phone"]
         answer: object = None
-        if op in ("want", "ring", "pair") and repeat is not None:
-            repeat.cancel()
-            repeat = None
         match op:
             case "want":
-                want(Want(args[0]))
+                app.dial(Want(args[0]) is Want.DOWN)
             case "observe":
                 await owners[0].reconcile_now("phone")
                 answer = link.bonded()

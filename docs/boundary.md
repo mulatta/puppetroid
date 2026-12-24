@@ -87,7 +87,8 @@ treats it. An item is added here when it is found.
   phone and to its apps unless a declared setting turns them off. A phone
   that declares the audio link has Bluetooth on, because the audio
   link of [audio-link.md](audio-link.md) is a Bluetooth link. The phone's radio
-  then stays on between calls, and the host's does not.
+  and the host's then stay on day and night, and the two are connected except
+  during a call of a person.
 - **The time between two reconcile runs.** A setting that drifts stays
   wrong until the next run finds it.
 
@@ -182,38 +183,68 @@ The audio link is a Bluetooth hands-free link. Whoever holds a hands-free
 link to a phone can place a call, answer one, and end one, each with one AT
 command. The phone does not know which process sent the command. No such
 command is an op of the owner, and none reaches the audit.
-[audio-link.md](audio-link.md#who-can-reach-the-link) says how the module keeps
-the adapters' units and the other users of BlueZ away from the link. The items
-below stay open after that.
+[audio-link.md](audio-link.md#who-can-reach-the-link) has the trials behind this
+section.
 
+The phone trusts the host as one device. It knows no users of the host, and it
+serves whichever process reaches it over the bond. The bond says which host may
+connect, and nothing about who on that host.
+
+The link is up all the time, except while a person has a call on the phone, while
+the owner does not know the calls, or while the bond is missing. It used to be up
+only around a call. The time in which somebody on the host can try to reach the
+phone grew with it, from the seconds before and during a call to all day.
+[Why the link stays up](audio-link.md#why-the-link-stays-up) says why that was
+accepted: the phone serves adapters only, and a call no longer depends on a link
+that has to come up while the phone rings.
+
+The module closes these ways:
+
+- **The bus.** The bus policy lets only root, BlueALSA's user and the helper's user
+  call BlueZ, and only the helper call BlueALSA. So no other user pairs, connects, or
+  sends an AT command through them.
+- **The units that the module makes for adapters.** Their sandbox denies the address
+  family of Bluetooth, and `io_uring`, which opens a socket past that filter. An
+  adapter whose own module defines its service has to set the same sandbox there.
+
+The kernel closes one more. It gives no Bluetooth socket outside the first network
+namespace, so a unit with `PrivateNetwork=yes` or a container with a network of its
+own gets none.
+
+These stay open:
+
+- **A local user or a service outside a sandboxed unit.** The kernel creates a
+  Bluetooth socket for any user and asks for no capability. An operator, or a
+  service of the host that may open such a socket, can try to reach the phone at any
+  time. What he gets depends on the moment:
+
+  | Moment | What he gets |
+  | --- | --- |
+  | The link is ready, which is most of the time | No channel for commands, because BlueALSA holds the only one. He can open an L2CAP channel below it. Whether he can dial over that one was not tried, so count it as open |
+  | The link comes up, or a part of it dies, until the radio is off | The channel for commands. In a VM a user with no privilege placed a call each time |
+  | The phone's Bluetooth is off or does not answer | Nothing, until it answers again. Then he races BlueALSA for the channel |
+  | The link is down, also because the phone is off | Nothing. The host's radio is off, and he cannot turn it on |
+
+  puppetroid does not close this, because it does not own the sessions and the other
+  services of the host. The operator can, with `RestrictAddressFamilies=~AF_BLUETOOTH`
+  on `sshd.service`, `user@.service` and the other services that run other people's
+  code, and `kernel.io_uring_disabled=2`.
+  [Closing it on the host](audio-link.md#closing-it-on-the-host) has what each setting
+  covers and what it does not. On a host with other users the operator should do it.
 - **Root on the host.** Root can open a Bluetooth socket to the phone, as it
   can reach the adb server.
-- **A local user or a service outside a sandboxed unit.** The kernel creates a
-  Bluetooth socket for any user and asks for no capability. So an operator, or a
-  service of the host that may open such a socket, can place calls through the
-  phone. In a VM a user with no privilege did so each time the link came up,
-  as it does for each answer and each test, and each time a part of it died, until
-  the radio was off. While the link was ready he was refused, and while it was down
-  the radio was off and he reached nothing. While it is up he can also open a channel
-  below the one that carries commands. puppetroid does not close this. The operator
-  can, with a setting on `sshd`, `user@.service` and the other services that run
-  other people's code. [Who can reach the
-  link](audio-link.md#who-can-reach-the-link) has it, and it is recommended on a
-  host with other users.
-- **The units that the module makes for adapters** cannot open such a socket.
-  Their sandbox denies the address family of Bluetooth, and `io_uring`, which
-  opens one past that filter. An adapter whose own module defines its service
-  has to set the same sandbox there.
 - **The bond key on the host's disk.** Whoever reads it can pose as the host
   to the phone.
-- **Anyone in radio range.** A person in range may try to connect, and may
-  bond first while a pairing window is open. The host is not
-  pairable and not discoverable outside a window that the owner opens for a
-  limited time when the declared bond is missing. The owner confirms a pairing
-  only when both sides show the same passkey, and drops every other bond that is
-  made meanwhile. Attacks that weaken the session key
-  of classic Bluetooth are published. Whether the phone and the chip's firmware
-  are patched against them is unverified.
+- **Anyone in radio range.** The host's radio is on day and night, so a person in
+  range can see that the host and the phone are connected, and may try to connect to
+  either. The host opens the hands-free channel itself and refuses each one that
+  somebody else opens. A person in range may bond first while a pairing window is
+  open. The host is not pairable and not discoverable outside a window that the owner
+  opens for a limited time when the declared bond is missing. The owner confirms a
+  pairing only when both sides show the same passkey, and drops every other bond that
+  is made meanwhile. Attacks that weaken the session key of classic Bluetooth are
+  published, and a connection that stays open gives them more time. Whether the phone
+  and the chip's firmware are patched against them is unverified.
 - **Another hands-free device bonded to the phone.** It has the same
   commands. Reconcile reads the phone's list of bonds and reports
   each other device. It removes none.

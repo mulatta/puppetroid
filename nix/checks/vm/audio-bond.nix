@@ -149,16 +149,24 @@ testers.runNixOSTest {
         policy, = [row for row in metadata.splitlines() if row.strip().startswith(masked + " ")]
         assert "|PBAP=-1|" in policy and "|MAP=-1|" in policy, policy
 
+    def ready():
+        machine.wait_until_succeeds(
+            f"""jq -se 'map(select(.kind == "audio_link" and (.event | IN("ready", "lost", "down")))) | last | .event == "ready"' {ledger}""",
+            timeout=30,
+        )
+
     def bonded(count):
-        expected = ["started", "bonded", ["up", "test"], ["ready", "idle"], ["down", "call over"]] * count
+        paired = ["started", ["up", None], "bonded"]
+        expected = paired + [["down", "no bond"], *paired] * (count - 1)
         history = machine.wait_until_succeeds(
             f"""jq -sce --argjson expected '{json.dumps(expected)}' '[.[] |
                 if .kind == "pairing" then .outcome
-                elif .kind == "audio_link" and (.event | IN("up", "ready", "down")) then [.event, .why]
+                elif .kind == "audio_link" and (.event | IN("up", "down")) then [.event, .why]
                 else empty end] | select(. == $expected or . != $expected[:length])' {ledger}""",
             timeout=180,
         )
         assert json.loads(history) == expected, history
+        ready()
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=60)
         check_phone_bond()
         peers = machine.succeed("bluetoothctl devices Bonded")
@@ -186,7 +194,6 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} shell cmd locale set-app-locales com.android.settings --user 0 --locales ko-KR")
         locales = machine.succeed(f"{adb} shell cmd locale get-app-locales com.android.settings --user 0")
         assert "[ko-KR]" in locales, locales
-        machine.succeed("bluetoothctl power on")
         machine.succeed(f"bluetoothctl remove {phone}")
         check_phone_bond()
         bonded(2)
@@ -206,19 +213,42 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} shell input keyevent KEYCODE_ENDCALL")
         machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
 
+    def records():
+        rows = machine.succeed(f"jq -c 'select(.kind == \"call\" or .kind == \"audio_link\")' {ledger}")
+        return [json.loads(row) for row in rows.splitlines()]
+
+    def reached_the_host(began, before):
+        machine.wait_until_succeeds("bluetoothctl show | grep 'Powered: no'", timeout=20)
+        new = records()[before:]
+        taken, = [one["time"] for one in new if one["event"] == began]
+        for one in new:
+            print("measured:", round(one["time"] - taken, 3), {key: one[key] for key in ("kind", "event", "why", "ms", "audio_in") if key in one})
+
+    with subtest("the link is up while nobody calls"):
+        machine.sleep(20)
+        ready()
+
     with subtest("a person answers on the phone"):
+        before = len(records())
         machine.succeed(ring)
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=RINGING'", timeout=30)
+        machine.sleep(3)
         machine.succeed(f"{adb} shell input keyevent KEYCODE_CALL")
         route("Speaker")
+        reached_the_host("answered", before)
         hang_up()
 
     with subtest("a person dials on the phone"):
+        ready()
+        before = len(records())
         machine.succeed(f"{adb} shell am start -a android.intent.action.CALL -d tel:5550333")
-        route("Speaker")
+        machine.wait_until_succeeds(f"{telecom} | grep -E 'Call id=TC@[0-9]+, state=ACTIVE'", timeout=30)
+        machine.succeed(f"{adb} shell dumpsys audio | grep 'Active communication device: .* type:speaker '")
+        reached_the_host("dialed", before)
         hang_up()
+        ready()
 
-    with subtest("an adapter answers within the time that the phone rings"):
+    with subtest("an adapter answers five calls through the link that is up"):
         steps = [["expect", "ringing"], ["answer"], ["expect", "active"], ["end"], ["expect", "ended"]] * 5
         machine.succeed(
             "systemd-run --unit=answers -p User=calls-adapter -p StandardOutput=file:/run/answers"

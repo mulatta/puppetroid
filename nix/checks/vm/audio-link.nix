@@ -197,9 +197,8 @@ let
         reaches("down")
 
 
-    def call(codec="MSBC", seconds=2.0):
-        owner("want", "down")
-        reaches("down")
+    def call(codec="MSBC", seconds=2.0, cold=False):
+        down() if cold else idle()
         before = now()
         owner("ring", codec)
         after(phone, "sco", before)
@@ -228,7 +227,6 @@ let
     def hang_up():
         owner("hang_up")
         until("the end of the audio", lambda: not phone("state")["sco"])
-        reaches("down")
 
 
     host.wait_for_unit("puppetroid-audio.service")
@@ -261,8 +259,7 @@ let
         assert "Access denied" not in bus("root", f"org.bluez / {objects}")
 
     with subtest("only the helper hears both parts, and a user of the host hears none"):
-        owner("want", "down")
-        reaches("down")
+        down()
         users = ("other", "agent", "puppetroid", "root", "puppetroid-bluealsa", "puppetroid-audio")
         for user in users:
             for name in ("bluez", "bluealsa"):
@@ -270,8 +267,7 @@ let
                 host.wait_until_succeeds(f"journalctl -u hears-{user}-{name} -o cat | grep -x listening")
         call()
         hang_up()
-        owner("want", "down")
-        reaches("down")
+        down()
         time.sleep(1)
         heard = {
             user: [int(host.execute(f"journalctl -u hears-{user}-{name} -o cat | grep -c '^org.{name} '")[1]) > 0 for name in ("bluez", "bluealsa")]
@@ -394,8 +390,7 @@ let
         assert link()["state"] == "down" and link()["passkey"] is None
 
     with subtest("the helper refuses a phone that connects by itself, also when root turned the radio on"):
-        owner("want", "down")
-        reaches("down")
+        down()
         until("the radio is off", lambda: not powered())
         until("nobody connected", lambda: not phone("state")["connected"])
         before = refusals()
@@ -408,11 +403,12 @@ let
         assert "hfphf" not in host.succeed("busctl tree org.bluealsa --list 2>&1 || true")
         power("false")
 
-    with subtest("the link comes up when the owner wants it"):
+    with subtest("the link comes up without a call and is down for as long as a person has one"):
+        assert owner("observe")
+        idle()
         took = []
         for _ in range(8):
-            owner("want", "down")
-            reaches("down")
+            down()
             until("the radio is off", lambda: not powered())
             until("nobody connected", lambda: not phone("state")["connected"])
             since = now()
@@ -435,23 +431,31 @@ let
         host.succeed("systemctl stop stranger")
 
     with subtest("the adapter waits for idle and the caller can still give up"):
-        owner("want", "down")
-        reaches("down")
-        assert owner("observe")
-        reaches("down")
+        down()
         phone("deaf", True)
         since = now()
         owner("ring", "MSBC")
         reaches("handshake", 8)
         owner("hang_up")
-        reaches("down")
-        assert first(owner, "answered", since) is None
         phone("deaf", False)
+        reaches("idle")
+        time.sleep(1)
+        assert first(owner, "answered", since) is None
+
+    with subtest("a call that rings while the link is up is answered at once"):
+        for codec in ("MSBC", "CVSD"):
+            idle()
+            time.sleep(1)
+            since = now()
+            owner("ring", codec)
+            answered = after(owner, "answered", since)
+            show(codec, "seconds from ringing to answer", answered, "to SCO", after(phone, "sco", since), "to the first samples", link_was("carrying", since))
+            assert answered < 0.5, answered
+            hang_up()
 
     with subtest("a call that is answered as soon as the link is idle has its audio"):
         for codec in ("MSBC", "CVSD"):
-            owner("want", "down")
-            reaches("down")
+            down()
             until("nobody connected", lambda: not phone("state")["connected"])
             since = now()
             owner("ring", codec)
@@ -459,7 +463,6 @@ let
             answered = after(owner, "answered", since)
             show(codec, "seconds from ringing to idle", ready, "to answer", answered, "to SCO", after(phone, "sco", since), "to the first samples", link_was("carrying", since))
             hang_up()
-            until("the radio is off", lambda: not powered())
 
     with subtest("a tone crosses in each direction with each codec"):
         for codec, rate in (("MSBC", 16000), ("CVSD", 8000)):
@@ -512,10 +515,11 @@ let
         until("the radio is off", lambda: not powered())
         time.sleep(3)
         assert link()["state"] == "down"
-        hang_up_since = now()
+        hang_up()
+        since = now()
         call()
         hang_up()
-        assert first(phone, "sco", hang_up_since) is not None
+        assert first(phone, "sco", since) is not None
 
     ${policy}
     with subtest("the helper opens no bluetooth socket, and no other user its socket"):
@@ -540,13 +544,13 @@ let
             unit = " ".join(f"-p {p}" for p in properties)
             return json.loads(host.succeed(f"systemd-run --wait --pipe -q -p User=other {unit} bluetooth-socket"))
         assert opened("RestrictAddressFamilies=AF_UNIX") == {"socket": "Address family not supported by protocol", "io_uring": "opened"}
+        assert opened("PrivateNetwork=yes") == dict.fromkeys(("socket", "io_uring"), "Address family not supported by protocol")
         host.succeed("systemctl start sandboxed")
         tried = json.loads(host.succeed("journalctl -u sandboxed -o cat | grep '^{'"))
         assert tried == {"socket": "Address family not supported by protocol", "io_uring": "Operation not permitted"}, tried
 
     with subtest("a local user reaches the phone below BlueZ only while the link is up"):
-        owner("want", "down")
-        reaches("down")
+        down()
         until("the radio is off", lambda: not powered())
         nobody_dials()
         idle()
@@ -624,8 +628,8 @@ let
     with subtest("the owner restarts"):
         since = now()
         host.succeed("systemctl restart puppetroid")
-        reaches("down")
         host.succeed("systemctl restart tone")
+        show("an owner that starts again: seconds to idle", link_was("idle", since))
         call()
         hang_up()
 
@@ -646,7 +650,7 @@ let
         until("the radio is off", lambda: not powered(), 5)
         nobody_dials()
         host.succeed("systemctl start puppetroid")
-        reaches("down")
+        reaches("idle")
         host.succeed("systemctl restart tone")
 
     with subtest("the radio goes off with a helper that is killed"):
@@ -691,10 +695,9 @@ let
             show(codec, "seconds from an owner that hangs to the end of SCO", closed_after)
             assert closed_after is not None and closed_after < 10.5 and not on, (closed_after, on)
             host.fail("journalctl -u puppetroid-audio -o cat | grep Traceback")
-            reaches("down")
-            idle()
+            reaches("idle")
             host.succeed("systemctl restart puppetroid")
-            reaches("down")
+            reaches("idle")
             host.succeed("systemctl restart tone")
 
     PARTS = ("puppetroid-audio", "puppetroid-bluealsa", "bluetooth")
@@ -760,10 +763,9 @@ let
         phone("eager", True)
         for _ in range(3):
             since = now()
-            call()
+            call(cold=True)
             show("an eager phone: seconds from ringing to idle", link_was("idle", since))
             hang_up()
-            until("nobody connected", lambda: not phone("state")["connected"])
         phone("eager", False)
         idle()
 
@@ -824,7 +826,7 @@ let
         with subtest(f"systemctl {ends} takes the controller and no bond"):
             since = now()
             host.succeed(f"systemctl {ends}")
-            host.wait_until_succeeds("journalctl -u puppetroid-audio -o cat --since=-10s | grep -E 'controller went away|BlueZ went away'", timeout=10)
+            host.wait_until_succeeds("journalctl -u puppetroid-audio -o cat --since=-10s | grep -E 'controller (went away|was turned off)|BlueZ went away'", timeout=10)
             time.sleep(3)
             host.succeed(f"systemctl {returns}")
             host.wait_for_file("/run/phone/ask.sock")
@@ -834,8 +836,7 @@ let
             assert "unbonded" not in said and link()["bonded"], (said, link())
             call()
             hang_up()
-            owner("want", "down")
-            reaches("down")
+            down()
 
     def fresh_bond():
         owner("want", "down")
@@ -880,7 +881,7 @@ let
     with subtest("a call that rings while BlueZ is stuck is answered once BlueZ is back"):
         lose_the_phone_in_a_search(of_a_wish=True)
         bluez = unit("MainPID", "bluetooth")
-        call()
+        call(cold=True)
         assert bluez != unit("MainPID", "bluetooth")
         hang_up()
 
@@ -892,8 +893,7 @@ let
             seen = [e["what"] for e in phone("events")]
             up = len(seen) - seen[::-1].index("profile")
             assert "searched" in seen[:up] and "searched" not in seen[up:], seen
-            owner("want", "down")
-            reaches("down")
+            down()
             until("nobody connected", lambda: not phone("state")["connected"])
 
     with subtest("a BlueZ that got stuck in a link that was taken back is started again before an answer has waited too long"):
@@ -913,15 +913,13 @@ let
         assert restarted and took < 10, (took, restarted)
         call()
         hang_up()
-        idle()
         host.succeed("/run/booted-system/bin/switch-to-configuration test")
         reaches("idle")
 
-    with subtest("a phone out of reach restarts nothing"):
+    with subtest("a phone out of reach restarts nothing when persons call meanwhile"):
         host.succeed("systemctl stop phone")
         reaches("away")
         before = unit("MainPID", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth")
-        time.sleep(15)
         for _ in range(20):
             owner("want", "down")
             time.sleep(0.05)
@@ -934,8 +932,7 @@ let
         reaches("idle")
 
     with subtest("without a controller the helper waits, and BlueZ ends well"):
-        owner("want", "down")
-        reaches("down")
+        down()
         def leave():
             since = now()
             host.succeed("systemctl stop phone btvirt")
@@ -946,11 +943,10 @@ let
         def returns():
             host.succeed("systemctl start btvirt phone")
             host.wait_for_file("/run/phone/ask.sock")
-            until("a helper", lambda: link()["state"] == "down")
+            reaches("down")
             call()
             hang_up()
-            owner("want", "down")
-            reaches("down")
+            down()
         leave()
         before = unit("MainPID", "puppetroid-audio")
         time.sleep(10)
@@ -964,8 +960,7 @@ let
         returns()
 
     with subtest("the radio goes off with BlueZ when its controller is not the first one"):
-        owner("want", "down")
-        reaches("down")
+        down()
         host.succeed("systemctl stop puppetroid-audio phone btvirt")
         host.succeed("systemd-run --unit first ${btvirt}/bin/btvirt -l1")
         host.wait_until_succeeds("hciconfig hci0", timeout=10)
@@ -988,7 +983,7 @@ let
             host.succeed(f"systemctl kill -s ABRT {part}")
             host.wait_until_succeeds(f"coredumpctl --no-legend list {pid} | grep -w none", timeout=20)
             idle()
-            owner("hang_up")
+            hang_up()
 
     def no_setting_was_refused():
         host.fail("journalctl -b -u puppetroid-audio -o cat | grep 'refused Set'")

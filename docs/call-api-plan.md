@@ -36,7 +36,8 @@ and has not confirmed each one.
   alias to the number, so a client never needs to know it.
 - **Nix says whether a client may dial.** `dial` of a client has no default, as
   `send` of a chat client has none.
-- **No call without audio.** `call.dial` waits for the audio link as
+- **No call without audio.** The audio link is up between calls. When it is down,
+  `call.dial` waits for it as
   [`call.answer` does](audio-link.md#an-adapter-answers), and is refused when the
   link does not come up. The other party would hear silence, and the call would
   still cost money.

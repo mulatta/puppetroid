@@ -276,7 +276,12 @@ let
         description = ''
           Carry the audio of the phone's calls between the phone and this
           host over Bluetooth. An adapter that answered a call then gets its
-          audio, and the owner ends the call when the audio link drops. If the
+          audio, and the owner ends the call when the audio link drops. The
+          phone stays connected to this host between calls, so declare this
+          for a phone on which nobody takes or places calls by hand. The start
+          of such a call reaches the host. Other users of this host can try to
+          reach the phone over Bluetooth at any time, and `docs/boundary.md`
+          names the settings of the host that close it. If the
           bond is missing, the owner opens Bluetooth settings on the unlocked
           phone and pairs it with this host. Pairing replaces any old bond on
           the host. The module runs BlueZ as root, and BlueALSA and a helper
