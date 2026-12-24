@@ -246,8 +246,32 @@ that:
 - the values of each example have the listed kinds, a value of another kind
   is refused, and no op reads an argument that is not listed;
 - the record of each example keeps each argument by its rule;
+- each op has a `description` and a `result`, and each argument, each field
+  of a result and each refusal has a `description`;
+- the result of each example has no field that `result` does not list, has
+  every field that is `required`, and each value has the listed kind and is
+  one of the values of the field's `enum`, when it has one;
+- an argument that is `required` is in every example, and the op refuses its
+  example without it. An argument that is not `required` is left out of an
+  example that the op answers;
+- an op answers its example with an argument at its `minimum`, its `maximum`
+  or its `minLength`, and refuses the same request one beyond it. The
+  examples bring each value of an `enum` and no other, and a string outside
+  it is refused;
+- each example without an argument that has a `default` returns the same
+  result, and asks the same of the phone, as with the argument at that
+  default;
+- with the companion link down, an op that lists the refusal `not_connected`
+  answers an error with that `reason`, and no other op answers an error with
+  a `reason` that it does not list;
 - `spec/owner.qnt`, which tells the write turn model which ops take the
   turn, names the ops whose turn is `takes`.
+
+The test does not check a `description`, a refusal other than
+`not_connected`, or a field of a result that no example brings, such as the
+`reason` of a `failed` outcome. For a field of a result with an `enum` it
+checks only the values that the examples bring. A listed value that no example
+brings, such as `unknown`, may be one that the owner never returns.
 
 To change an op, change its handler and its entry. The test then says
 whether the two agree.

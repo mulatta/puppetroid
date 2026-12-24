@@ -24,6 +24,7 @@ from recorded import Recorded
 from puppetroid import adapter, cli, companion
 from puppetroid import socket as socket_module
 from puppetroid.adapter import frames
+from puppetroid.companion import Up
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.reconcile import Outcome
@@ -124,7 +125,10 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "notifications.act": [{"session": "s1", "key": key(MSG, 1), "action": 0}],
     "notifications.media": [{"session": "s1", "seq": 1, "media": "m1", "offset": 0}],
-    "sms.read": [{"after": {"sms": 0, "mms": 0}, "limit": 10}],
+    "sms.read": [
+        {"after": {"sms": 0, "mms": 0}, "limit": 10},
+        {"after": {"sms": 0, "mms": 0}},
+    ],
     "sms.media": [{"part": 11, "offset": 0}],
     "sms.subscribe": [{}],
     "sms.send": [{"address": NUMBER, "text": "곧 갈게"}],
@@ -145,9 +149,10 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"package": PACKAGE, "then": "read", "rest": 0},
         {"package": PACKAGE, "seen": 0},
     ],
-    "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}],
+    "screen.read": [{"within": {"desc": "첫째 줄", "index": 0}, "all": True}, {}],
     "screen.wait": [
         {"selector": ROW, "until": "present", "timeout": 0},
+        {"selector": ROW, "until": "absent", "timeout": 0},
         {"until": "idle", "timeout": 0},
     ],
     "screen.info": [{}],
@@ -156,6 +161,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"container": LIST, "target": ROW},
         {"container": LIST, "target": ROW, "then": "read", "rest": 0},
         {"container": LIST, "target": ROW, "direction": "horizontal"},
+        {"container": LIST, "target": ROW, "direction": "vertical"},
         {"container": LIST, "target": ROW, "seen": 0},
     ],
     "input.tap": [
@@ -176,6 +182,8 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "input.key": [
         {"key": "back"},
+        {"key": "home"},
+        {"key": "enter"},
         {"key": "back", "then": "read", "rest": 0},
         {"key": "back", "seen": 0},
     ],
@@ -189,12 +197,18 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
             "rest": 0,
         },
         {"selector": ROW, "direction": "left"},
+        {"selector": ROW, "direction": "right"},
+        {"selector": ROW, "direction": "up"},
+        {"selector": ROW, "direction": "down"},
         {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50, "seen": 0},
     ],
-    "device.observe": [{"device": "phone", "packages": [MSG]}],
-    "device.plan": [{"device": "phone"}],
-    "device.reconcile": [{"device": "phone"}],
-    "device.shell": [{"device": "phone", "argv": ["sh"], "stdin": "getprop\n"}],
+    "device.observe": [{"device": "phone", "packages": [MSG]}, {}],
+    "device.plan": [{"device": "phone"}, {}],
+    "device.reconcile": [{"device": "phone"}, {}],
+    "device.shell": [
+        {"device": "phone", "argv": ["sh"], "stdin": "getprop\n"},
+        {"argv": ["sh"]},
+    ],
     "audit.verify": [{}],
     "audit.find": [{"value": NUMBER}],
     "access.list": [{}],
@@ -214,7 +228,9 @@ KINDS: dict[type, set[str]] = {
     str: {"string"},
     list: {"array"},
     dict: {"object", "selector", "point"},
+    type(None): {"null"},
 }
+LIMITS = ("minimum", "maximum", "minLength", "enum")
 
 
 def setUpModule() -> None:
@@ -238,6 +254,33 @@ def permitted(op: str, example: dict[str, Any]) -> str:
     if "grant" in example:
         return "grants"
     return next(peer for peer in PEERS if allowed(op, peer))
+
+
+def has_kind(value: object, kind: Any) -> bool:
+    if isinstance(kind, dict):
+        return any(has_kind(value, one) for one in kind["one_of"])
+    return kind in KINDS[type(value)]
+
+
+def uncounted(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: uncounted(value) if name == "screen" else value
+        for name, value in result.items()
+        if name != "version"
+    }
+
+
+def with_argument(op: str, name: str) -> dict[str, Any]:
+    return next(example for example in EXAMPLES[op] if name in example)
+
+
+def arguments(word: str) -> list[tuple[str, str, Any]]:
+    return [
+        (op, name, listed[word])
+        for op, entry in OPS.items()
+        for name, listed in entry["args"].items()
+        if word in listed
+    ]
 
 
 def leases(op: str, peer: str, example: dict[str, Any]) -> bool:
@@ -303,6 +346,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         }
         self.recorded = Recorded()
         self.recorded.to_real_sinks(self)
+        self.asked: list[dict[str, Any]] = []
         self.writes: list[str] = []
         self.free = threading.Event()
         self.free.set()
@@ -331,7 +375,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.owner.on_devices, {})
         self.owner.on_devices({SERIAL: "device"})
         await self.owner.settle()
-        phone = await self.link.phone()
+        self.phone = phone = await self.link.phone()
         self.addCleanup(phone.close)
         phone.hello()
         await phone.receive()
@@ -357,6 +401,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     async def answer(self, phone: Phone) -> None:
         while line := await phone.reader.readline():
             asked = json.loads(line)
+            self.asked.append({k: v for k, v in asked.items() if k != "id"})
             match asked["type"]:
                 case "read":
                     phone.send(type="rows", id=asked["id"], rows=[])
@@ -388,6 +433,29 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         await connection.close()
         await self.owner.settle()
         return response
+
+    async def ring(self) -> str:
+        calls = self.owner.companions["phone"].calls
+        call = f"c{8 + len(calls)}"
+        self.phone.call(call, "ringing", NUMBER)
+        await self.until(lambda: call in calls)
+        return call
+
+    async def told(
+        self, op: str, example: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[Any], list[Any]]:
+        if "call" in example:
+            example = example | {"call": await self.ring()}
+        calls, asked = len(self.server.calls), len(self.asked)
+        response = await self.ask(op, permitted(op, example), example)
+        self.assertTrue(response["ok"], response)
+        result = uncounted(response["result"])
+        heard = [
+            {k: v for k, v in line.items() if k != "call"}
+            for line in self.asked[asked:]
+            if line != companion.PING
+        ]
+        return result, self.server.calls[calls:], heard
 
     async def hold_turn(self) -> None:
         self.free.clear()
@@ -643,6 +711,127 @@ class Contract(Owned):
                                 self.assertEqual(record["device"], value)
                             case _:
                                 self.fail(f"no rule {rule!r}")
+
+    def test_each_op_and_each_value_says_what_it_means(self):
+        for op, entry in OPS.items():
+            with self.subTest(op=op):
+                self.assertTrue(entry["description"])
+                self.assertIn("result", entry)
+            for where in ("args", "result"):
+                for name, listed in entry.get(where, {}).items():
+                    with self.subTest(op=op, where=where, name=name):
+                        self.assertTrue(listed.get("description"))
+            reasons = [r.get("reason") for r in entry.get("refusals", [])]
+            with self.subTest(op=op, where="refusals"):
+                self.assertEqual(len(reasons), len(set(reasons)))
+                for refusal in entry.get("refusals", []):
+                    self.assertTrue(refusal["description"])
+
+    async def test_a_result_has_the_fields_that_the_contract_lists(self):
+        for op, examples in EXAMPLES.items():
+            listed = OPS[op]["result"]
+            always = {name for name, field in listed.items() if field.get("required")}
+            for example in examples:
+                response = await self.ask(op, permitted(op, example), example)
+                with self.subTest(op=op, example=example):
+                    self.assertTrue(response["ok"], response)
+                    result = response["result"]
+                    self.assertLessEqual(set(result), set(listed))
+                    self.assertLessEqual(always, set(result))
+                    for name, value in result.items():
+                        field = listed[name]
+                        self.assertTrue(has_kind(value, field["kind"]), (name, value))
+                        if "enum" in field:
+                            self.assertIn(value, field["enum"], name)
+
+    async def test_an_op_is_refused_without_an_argument_that_it_requires(self):
+        for op, examples in EXAMPLES.items():
+            for name, listed in OPS[op]["args"].items():
+                with self.subTest(op=op, arg=name):
+                    without = [e for e in examples if name not in e]
+                    if not listed.get("required"):
+                        self.assertTrue(without, "no example leaves it out")
+                        continue
+                    self.assertEqual(without, [])
+                    example = examples[0]
+                    less = {k: v for k, v in example.items() if k != name}
+                    response = await self.ask(op, permitted(op, example), less)
+                    self.assertFalse(response["ok"], response)
+
+    async def test_an_argument_is_taken_at_its_limits_and_refused_beyond_them(self):
+        beyond = {"minimum": -1, "maximum": 1}
+        for word, step in beyond.items():
+            for op, name, limit in arguments(word):
+                example = with_argument(op, name)
+                peer = permitted(op, example)
+                with self.subTest(op=op, arg=name, limit=word):
+                    response = await self.ask(op, peer, example | {name: limit})
+                    self.assertTrue(response["ok"], response)
+                    response = await self.ask(op, peer, example | {name: limit + step})
+                    self.assertFalse(response["ok"], response)
+        for op, name, least in arguments("minLength"):
+            example = with_argument(op, name)
+            peer = permitted(op, example)
+            with self.subTest(op=op, arg=name, limit="minLength"):
+                response = await self.ask(op, peer, example | {name: "x" * least})
+                self.assertTrue(response["ok"], response)
+                short = example | {name: "x" * (least - 1)}
+                response = await self.ask(op, peer, short)
+                self.assertFalse(response["ok"], response)
+        for op, name, values in arguments("enum"):
+            example = with_argument(op, name)
+            given = {e[name] for e in EXAMPLES[op] if name in e}
+            with self.subTest(op=op, arg=name, limit="enum"):
+                self.assertEqual(given, set(values))
+                other = example | {name: "none of them"}
+                response = await self.ask(op, permitted(op, example), other)
+                self.assertFalse(response["ok"], response)
+
+    def test_a_limit_stands_on_an_argument_of_its_kind(self):
+        kinds = {"minimum": "integer", "maximum": "integer"} | dict.fromkeys(
+            ("minLength", "enum"), "string"
+        )
+        for word in LIMITS:
+            for op, name, _ in arguments(word):
+                with self.subTest(op=op, arg=name, limit=word):
+                    self.assertEqual(OPS[op]["args"][name]["kind"], kinds[word])
+        for op, name, default in arguments("default"):
+            with self.subTest(op=op, arg=name):
+                self.assertTrue(has_kind(default, OPS[op]["args"][name]["kind"]))
+                self.assertNotIn("required", OPS[op]["args"][name])
+
+    async def test_an_op_without_an_argument_acts_as_with_its_default(self):
+        defaults = arguments("default")
+        self.assertTrue(defaults)
+        for op, name, default in defaults:
+            for example in EXAMPLES[op]:
+                less = {k: v for k, v in example.items() if k != name}
+                with self.subTest(op=op, arg=name, example=less):
+                    self.assertEqual(
+                        await self.told(op, less),
+                        await self.told(op, less | {name: default}),
+                    )
+
+    async def test_an_op_names_the_reason_of_a_refusal_of_its_own(self):
+        self.phone.close()
+        companion = self.owner.companions["phone"]
+        await self.until(lambda: not isinstance(companion.link, Up))
+        named = 0
+        for op, examples in EXAMPLES.items():
+            listed = {r.get("reason") for r in OPS[op].get("refusals", [])}
+            example = examples[0]
+            with self.subTest(op=op):
+                response = await self.ask(op, permitted(op, example), example)
+                if "not_connected" in listed:
+                    named += 1
+                    self.assertEqual(
+                        (response["ok"], response.get("reason")),
+                        (False, "not_connected"),
+                        response,
+                    )
+                elif not response["ok"]:
+                    self.assertIn(response.get("reason"), listed | {None}, response)
+        self.assertTrue(named)
 
 
 class Version(Owned):
