@@ -25,6 +25,7 @@ from puppetroid.peer import AdapterUser, Peers
 from puppetroid.reconcile import CommandFailed, Outcome
 from puppetroid.tell import (
     Asked,
+    CarriedNothing,
     Confirm,
     Ends,
     FromHelper,
@@ -184,6 +185,13 @@ class Socket(Linked):
         again = await self.helper()
         again.send(Start(RATE))
         await again.exchange(tone(CHUNK))
+
+    async def test_the_helper_hears_of_a_call_that_its_link_carried_nothing_for(self):
+        with mock.patch.object(audio_module, "WAIT", 0.15):
+            _, phone, connected = await self.carrying()
+            await self.ended_once(phone)
+            await self.logged("the audio link carried nothing")
+            self.assertEqual(await connected.told(), CarriedNothing())
 
     async def test_an_intentional_stop_after_bond_loss_does_not_end_the_call(self):
         with mock.patch.object(audio_module, "WAIT", 0.15):

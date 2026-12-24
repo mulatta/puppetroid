@@ -98,6 +98,7 @@ class Phone:
         self.unheard: list[tuple[Gateway, bytes]] = []
         self.lag = 0.0
         self.eager = False
+        self.opens_sco = True
         self.waiting: list[Any] | None = None
         self.said: list[str] = []
         self.heard: list[tuple[float, bytes]] = []
@@ -312,6 +313,8 @@ class Phone:
         self.gateway.send_ring()
         self.gateway.update_ag_indicator(hfp.AgIndicator.CALL, 1)
         await self.choose(self.gateway, codec)
+        if not self.opens_sco:
+            return
         setting = (
             hfp.DefaultCodecParameters.ESCO_MSBC_T2
             if codec == MSBC
@@ -343,6 +346,9 @@ class Phone:
 
     async def turn_eager(self, eager: bool) -> None:
         self.eager = eager
+
+    async def open_sco(self, opens: bool) -> None:
+        self.opens_sco = opens
 
     async def answer_late(self, seconds: float) -> None:
         self.lag = seconds
@@ -413,6 +419,7 @@ async def main() -> None:
             "deaf": phone.turn_deaf,
             "eager": phone.turn_eager,
             "lag": phone.answer_late,
+            "sco": phone.open_sco,
             "state": phone.state,
             "bonds": phone.bonds,
             "said": phone.list_said,

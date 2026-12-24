@@ -10,6 +10,7 @@ from ..adapter.stderr import log
 from ..tell import (
     Asked,
     CancelPairing,
+    CarriedNothing,
     Confirm,
     Ends,
     LinkState,
@@ -167,6 +168,8 @@ class Link:
         self.near: set[str] = set()
         self.reaching = False
         self.attempt = 0
+        self.afresh = 0.0
+        self.unheard = False
         self.patience: asyncio.TimerHandle | None = None
         self.window: Window | None = None
         self.exposed = True
@@ -237,6 +240,8 @@ class Link:
                 self._end_window("the owner refused the passkey")
             case Confirm() | Refuse():
                 log("an answer came for a passkey that nobody asks about")
+            case CarriedNothing():
+                self._carried_nothing()
 
     def play(self, audio: Audio) -> None:
         if self.pump is not None:
@@ -375,22 +380,48 @@ class Link:
                 waits = True
             case Away(phone):
                 waits = self.reaching or phone.path in self.near
+            case Idle() | Carrying() if self.unheard:
+                waits = False
             case _:
                 waits = False
-                self.attempt = 0
+                self._settle()
         if waits and self.patience is None:
-            seconds = min(PATIENCE * 2**self.attempt, MAX_PATIENCE)
+            seconds = self._limit()
             loop = asyncio.get_running_loop()
-            self.patience = loop.call_later(seconds, self._start_afresh, seconds)
+            self.patience = loop.call_later(seconds, self._run_out, seconds)
         elif not waits and self.patience is not None:
             self.patience.cancel()
             self.patience = None
 
-    def _start_afresh(self, seconds: int) -> None:
+    def _limit(self) -> int:
+        return min(PATIENCE * 2**self.attempt, MAX_PATIENCE)
+
+    def _settle(self) -> None:
+        self.attempt = 0
+        self.unheard = False
+
+    def _run_out(self, seconds: int) -> None:
         self.patience = None
+        self._start_afresh(f"nothing answered for {seconds} s, so the radio goes off")
+
+    def _carried_nothing(self) -> None:
+        if not isinstance(self.state(), Idle | Carrying):
+            return
+        ago = asyncio.get_running_loop().time() - self.afresh
+        if self.attempt and ago < self._limit():
+            log(
+                "a call heard nothing again, and the radio stays on: "
+                f"it went off {round(ago)} s ago, and the limit is {self._limit()} s"
+            )
+            return
+        self.unheard = True
+        self._start_afresh("a call heard nothing over the link, so the radio goes off")
+
+    def _start_afresh(self, why: str) -> None:
         self.on = False
         self.attempt += 1
-        self._move(f"nothing answered for {seconds} s, so the radio goes off")
+        self.afresh = asyncio.get_running_loop().time()
+        self._move(why)
 
     async def expel(self) -> None:
         while True:
@@ -503,7 +534,7 @@ class Link:
             contextlib.closing(await self.radio.open(heard)) as source,
             contextlib.closing(await self.radio.open(spoken)) as sink,
         ):
-            pump = Pump(source, sink, rate, self.send)
+            pump = Pump(source, sink, rate, self._hear)
             self.send(Start(rate))
             self.pump = pump
             try:
@@ -513,6 +544,10 @@ class Link:
                 self.send(Stop())
                 if pump.dropped:
                     log(f"{pump.dropped} chunk(s) came faster than they left")
+
+    def _hear(self, audio: Frame) -> None:
+        self._settle()
+        self.send(audio)
 
 
 async def _stop(work: asyncio.Task[None]) -> None:

@@ -14,6 +14,7 @@ from puppetroid.audio_helper.link import Link, Phone, Side
 from puppetroid.tell import (
     Asked,
     CancelPairing,
+    CarriedNothing,
     Confirm,
     Ends,
     FromHelper,
@@ -339,6 +340,116 @@ class Wanted(Helper):
             self.said()[-2:],
             [Ends(HOST, None), Moved(LinkState.UNBONDED, "the bond is gone")],
         )
+
+
+class Silence(Helper):
+    AFRESH = "a call heard nothing over the link, so the radio goes off"
+
+    def moves(self) -> list[Moved]:
+        return [said for said in self.said() if isinstance(said, Moved)]
+
+    async def test_a_link_that_carried_nothing_in_a_call_starts_afresh(self):
+        radio = await self.start(wanted=Want.UP)
+        self.assertEqual(self.last(), Moved(IDLE))
+        await self.wait(600)
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), 1)
+        self.assertEqual(
+            self.moves()[-3:], [Moved(AWAY, self.AFRESH), Moved(HANDSHAKE), Moved(IDLE)]
+        )
+        self.assertTrue(radio.on)
+
+    async def test_a_link_that_has_audio_open_and_carried_nothing_starts_afresh(self):
+        radio = await self.start(wanted=Want.UP)
+        radio.pcms(running=True)
+        await self.wait()
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(self.frames(), [Start(16000), Stop()])
+        self.assertEqual(len(radio.times("off")), 1)
+        self.assertEqual(self.last(), Moved(IDLE))
+
+    async def test_a_link_that_is_not_ready_keeps_its_own_clock(self):
+        radio = await self.start()
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(self.states(), [DOWN])
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(5)
+        self.link.told(CarriedNothing())
+        await self.wait(24)
+        self.assertEqual(radio.times("off"), [])
+        await self.wait(2)
+        self.assertEqual(len(radio.times("off")), 1)
+        await self.wait(58)
+        self.assertEqual(len(radio.times("off")), 1)
+
+    async def test_a_phone_that_never_carries_audio_is_started_afresh_less_and_less_often(
+        self,
+    ):
+        radio = await self.start(wanted=Want.UP)
+        for _ in range(330):
+            self.link.told(CarriedNothing())
+            await self.wait(11)
+        gaps = [b - a for a, b in itertools.pairwise(radio.times("off"))]
+        limits = [60, 120, 240] + [300] * 10
+        self.assertEqual(len(gaps), len(limits), gaps)
+        for gap, limit in zip(gaps, limits, strict=True):
+            self.assertTrue(limit <= gap < limit + 11, gaps)
+        self.assertEqual(self.last(), Moved(IDLE))
+        self.assertFalse(self.running.done())
+
+    async def test_a_link_that_carried_samples_starts_afresh_at_once_again(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        radio.pcms(running=True)
+        await self.wait()
+        os.write(radio.far[Side.HEARD].samples, bytes(CHUNK))
+        await self.wait()
+        self.assertEqual(self.frames()[-1], Audio(bytes(CHUNK)))
+        radio.pcms(running=False)
+        await self.wait(5)
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), 2)
+
+    async def test_a_link_that_only_opened_audio_has_carried_nothing_yet(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        radio.pcms(running=True)
+        await self.wait(5)
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), 1)
+        self.assertEqual(self.last(), Moved(LinkState.CARRYING))
+
+    async def test_a_link_that_the_owner_did_not_want_starts_afresh_at_once_again(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        await self.want(Want.DOWN)
+        await self.want(Want.UP)
+        self.assertEqual(self.last(), Moved(IDLE))
+        before = len(radio.times("off"))
+        self.link.told(CarriedNothing())
+        await self.wait()
+        self.assertEqual(len(radio.times("off")), before + 1)
+
+    async def test_a_handshake_after_a_silent_call_waits_the_longer_limit(self):
+        radio = await self.start(wanted=Want.UP)
+        self.link.told(CarriedNothing())
+        await self.wait(5)
+        radio.deaf = True
+        self.link.answered = None
+        radio.leave()
+        await self.wait(59)
+        self.assertEqual(len(radio.times("off")), 1)
+        await self.wait(2)
+        self.assertEqual(len(radio.times("off")), 2)
 
 
 class Wish(Helper):

@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Literal, Protocol
 
 from .adapter.frames import SAMPLE, Audio, Clear, Frame, Mark, Start, Stop
+from .tell import CarriedNothing, tell
 
 WAIT = 10
 UNATTENDED = 10
@@ -277,6 +278,8 @@ class Line:
         elif self.turn is Turn.LEFT_ON_HOLD:
             self._lose("audio_link", f"it was left on hold for {WAIT} s")
         else:
+            if self.link is not None:
+                self.link.end.send(tell(CarriedNothing()))
             self._lose("audio_link", f"the audio link carried nothing for {WAIT} s")
 
     def finished(self, call: CallAudio) -> None:

@@ -759,6 +759,29 @@ let
         show("a phone that opens channels again: seconds from up to idle", link_was("idle", since))
         assert before == unit("MainPID", *PARTS)
 
+    with subtest("a link that carried nothing in a call starts afresh, and not again for the next such call"):
+        idle()
+        phone("sco", False)
+        before, since = unit("MainPID", *PARTS), now()
+        owner("ring", "MSBC")
+        ended = after(owner, "ended by the owner", since)
+        gone = after(phone, "disconnected", since)
+        away = link_was("away", since)
+        ready = round(away + link_was("idle", since + away), 2)
+        show("a link that carried nothing: seconds from ringing to the end of the call", ended, "to the end of the connection", gone, "to idle again", ready)
+        assert ended > 9.5, ended
+        host.succeed("journalctl -b -u puppetroid -o cat | grep 'audio link is away: a call heard nothing over the link, so the radio goes off'")
+        since = now()
+        owner("ring", "MSBC")
+        after(owner, "ended by the owner", since)
+        time.sleep(3)
+        assert first(phone, "disconnected", since) is None and link()["state"] == "idle", link()
+        host.succeed("journalctl -b -u puppetroid-audio -o cat | grep 'a call heard nothing again'")
+        phone("sco", True)
+        call()
+        hang_up()
+        assert before == unit("MainPID", *PARTS)
+
     with subtest("a call has its audio when the phone opens the profile before the host does"):
         phone("eager", True)
         for _ in range(3):

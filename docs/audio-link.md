@@ -282,7 +282,9 @@ finding within about five minutes, also when nobody calls. The owner keeps no
 memory of the fault. A run during a person's call wants no link and reports none.
 
 A link that is ready shows that the radio, the bond and the hands-free handshake
-work. It does not show that samples flow, because only the phone can open SCO.
+work. It does not show that samples flow, because only the phone can open SCO. A
+call shows that, and a link that [carried nothing](#a-link-that-carries-nothing) in
+one starts afresh.
 
 ### What a person's call costs
 
@@ -320,8 +322,8 @@ The helper holds one state, and tells the owner each change.
 | `down` | Bonded, and the controller is off. The owner wants no link | The owner wants it: `away`. The owner asks for a pairing: `pairing`. The bond is gone: `unbonded` |
 | `away` | The controller is on, and the profile is not connected | BlueALSA has a PCM: `handshake`. [Nothing answers for 30 seconds or longer](#a-phone-that-is-away-and-a-link-that-is-stuck): `away` again, with a radio that was off |
 | `handshake` | Connected, and the phone has not answered on the AT channel | The phone answers the first command, `AT+BRSF`. The helper reports `idle` or, if SCO already carries audio, `carrying`. The rest of the handshake is then under way. The same time is over: `away`, with a radio that was off |
-| `idle` | Ready for a call | SCO starts: `carrying` |
-| `carrying` | Samples go both ways | SCO stops: `idle`. The phone leaves: `away` |
+| `idle` | Ready for a call | SCO starts: `carrying`. A call [heard nothing](#a-link-that-carries-nothing): `away`, with a radio that was off |
+| `carrying` | SCO is open, and samples go both ways when the phone sends some | SCO stops: `idle`. The phone leaves: `away`. A call heard nothing: `away`, with a radio that was off |
 
 The owner's wish for `down`, or its expiry, ends each of the last four, whatever
 is under way.
@@ -409,6 +411,32 @@ emulator took 0.7 seconds.
 The clock does not follow the 10 seconds of an answer. An answer that waits for a
 stuck link fails, and the next one may find a link that works.
 
+### A link that carries nothing
+
+A link that is ready can still carry nothing. Only the phone opens SCO, and it may
+open none for a call, or send no samples over it. The helper cannot tell such a link
+from one between calls. The owner can, because a call that it gave to an adapter has
+no audio.
+
+- The owner ends the call after 10 seconds without a chunk and tells the helper
+  `{"carried": "nothing"}`.
+- The helper turns the controller off and on and connects again, as for a link that
+  is stuck, and tells the owner `away` with the reason. BlueZ and BlueALSA keep
+  running. It does so only for a link that is `idle` or `carrying`. In `away` and
+  `handshake` the clock of a stuck link runs already.
+- The first time is at once. It counts as one time in the row of the stuck link, so
+  the limit doubles in the same way. A further call that heard nothing turns the
+  radio off again only when the last time is at least the limit ago, which is 60
+  seconds after the first time, then 120, 240, and 300. Sooner than that the radio
+  stays on, and the helper writes a line.
+- The row ends when the phone sends samples, and when the owner does not want the
+  link. A link that is ready again does not end it, because a ready link is what
+  carried nothing.
+
+So a phone that never carries audio costs at most one restart of the radio every 5
+minutes, however many calls come. Before the link stayed up, the radio went off after
+each call, and each call got a new link.
+
 ### Samples
 
 `org.bluealsa.PCM1.Open` returns the end of a pipe and a control socket for each
@@ -442,6 +470,7 @@ key or a value of the wrong type ends the connection.
 | Owner to helper | `{"pair": 120}` | Remove the old bond and open a window of that many seconds |
 | Owner to helper | `{"pair": "cancel"}` | Close the pairing window and refuse any pending question |
 | Owner to helper | `{"confirm": "123456"}` or `{"refuse": "123456"}` | The answer to the question about this passkey. It changes nothing when BlueZ asks about another one or about none |
+| Owner to helper | `{"carried": "nothing"}` | The owner ended a call because the link brought no audio for 10 seconds. The helper [starts the link afresh](#a-link-that-carries-nothing), or leaves it when it did so less than the limit ago. It changes nothing while the link is not `idle` or `carrying` |
 
 The owner takes one helper. A second connection of the same user is closed, as
 today.
@@ -603,7 +632,7 @@ is there for the next answer.
 | What happens | Who notices | What follows |
 | --- | --- | --- |
 | The phone leaves, or its Bluetooth goes off | BlueALSA removes the PCMs, and the helper sends `stop` | `away`, and the owner ends the call. The helper tries every second until the phone is back |
-| The phone stops sending samples and SCO stays open | The owner, after 10 seconds without a chunk | The owner ends the call. The link stays up, and the next call may find it working |
+| The phone opens no SCO for a call, or stops sending samples while SCO stays open | The owner, after 10 seconds without a chunk | The owner ends the call and tells the helper. The controller goes off and on, [at most once within the limit](#a-link-that-carries-nothing), and the helper connects again |
 | The phone stops answering in the handshake | The helper, after [30 seconds or longer](#a-phone-that-is-away-and-a-link-that-is-stuck). BlueALSA waits on | The controller goes off and on, and the helper connects again |
 | Both sides open the connection for RFCOMM at the same moment, and the host's kernel does not answer the phone's | The helper, after the same time. `ConnectProfile` waits on in `away`. Seen in 1 of 246 links for which the phone was told to connect too, below BlueZ, and not explained. The check `audio-link-faults` makes the same wait with a phone that connects and opens no channel | As above |
 | The phone forgets the bond | The next run, which reads the phone's list | The owner pairs again |
@@ -618,9 +647,10 @@ is there for the next answer.
 | BlueZ dies or restarts | The helper, by `NameOwnerChanged` | The helper exits. The bond is on disk |
 | The owner restarts | The helper, by the closed socket | The helper exits and connects again |
 
-Apart from a [link that is stuck on its way up](#a-phone-that-is-away-and-a-link-that-is-stuck),
-the helper repairs nothing in place. It exits, and the next one starts from what
-BlueZ and the owner say.
+Apart from a [link that is stuck on its way up](#a-phone-that-is-away-and-a-link-that-is-stuck)
+and one that [carried nothing](#a-link-that-carries-nothing), the helper repairs
+nothing in place. It exits, and the next one starts from what BlueZ and the owner
+say.
 
 After each of these the link comes back by itself. In the check `audio-link-faults` it
 was there again 0.5 to 1.4 seconds after the phone left or a part was killed, and 6.4
@@ -990,6 +1020,7 @@ Each has a default, and nothing waits for an answer.
 | --- | --- | --- |
 | The link between calls | Up. An answer waits for nothing, and a fault shows within a run of reconcile. [Why the link stays up](#why-the-link-stays-up) has the reason and the price | Down, and the radio off. A person's call that begins while no adapter has one never reaches the host, not even one that the companion cannot see, and other users of the host reach the phone only around a call. Each answer then waits while the phone rings, for 1.7 seconds on the emulator, and each of the radio, the connection and the handshake can fail in those 10 seconds. A fault shows only in a test of the link |
 | A link that is stuck on its way up | The radio goes off and on after 30 seconds without any answer, and after up to 300 when that did not help | No limit. A phone that stays silent has no link until a person calls or a part restarts |
+| A link that is ready and carried nothing in a call | The radio goes off and on after that call, and after a further one only when the same limit of up to 300 seconds has passed | Left up. Each call then ends after 10 seconds until a person calls or a part restarts |
 | The link when USB is lost in a held call | Down at once, or after the 6 seconds that a silent USB link takes. The other party hears the room for up to 30 seconds, until the companion ends the call | Up for those 30 seconds. The adapter goes on, and so does the audio of a call that a person takes meanwhile |
 | The held call when a person takes another one | It waits on hold and goes on | The owner ends it. Its other party does not wait |
 | A held call after the call of an app | The companion takes it off hold after 2 seconds, and one that stays on hold ends after 10 | It always ends after 10 seconds. The companion then never touches a hold |
