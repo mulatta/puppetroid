@@ -24,7 +24,7 @@ clients that were built before it.
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
-| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
+| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the adapter |
 
 A public file owes its clients two things. One is a version. The other is a
 rule that says which changes raise the version and which changes an older
@@ -380,6 +380,32 @@ reads the instructions and the descriptions to choose a tool, so they are
 part of the file. The adapter's test asks a running MCP adapter for each
 and compares it with the file, so a version, a tool, an argument, or a
 text that changes on one side alone fails it.
+
+`answers` holds, for each tool, the `text` of the result of a call that
+worked. A name in braces in a text stands for a part of it, as `{app}` does
+in the instructions of `chat-mcp.json`. `parts` names each part with [the
+words that say what a value means](#how-a-contract-says-what-a-value-means).
+The kind of a part is `string`, a text within one line, `integer`, a whole
+number in digits, or `lines`, one or more lines of text. A part with `text`
+in place of `kind` is itself a text of other parts, and a part whose kind is
+`{"one_of": [...]}` is one of the parts that it names. An agent reads these
+texts as it reads the descriptions, so they are part of the file too. A call
+that failed sets `isError`, and its text says why. The file does not list
+those texts.
+
+The adapter's test also calls each tool on a fake phone, and checks that:
+
+- each tool has an answer, and each part has a `description`;
+- the text of each answer is the `text` of its tool, with a part of the
+  listed kind in place of each name;
+- the calls bring each part, each value of an `enum`, and each part that a
+  `one_of` names, so the file lists no text that the adapter never gives;
+- the parts hold what the phone shows: the size of the window and the app in
+  front, the lines of the screen, and the name of the screen that a write
+  named.
+
+The test does not check a `description`, and it takes digits for a part of
+the kind `string`.
 
 ## Internal contracts
 

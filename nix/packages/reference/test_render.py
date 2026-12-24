@@ -126,8 +126,25 @@ MCP: dict[str, Any] = {
     "versions": {"modern": ["2026-07-28"], "handshake": ["2024-11-05", "2025-03-26"]},
     "instructions": "Drive one Android phone.",
     "tools": [
-        {"name": "info", "description": "Say the size.", "inputSchema": NO_ARGUMENTS}
+        {"name": "info", "description": "Say the size.", "inputSchema": NO_ARGUMENTS},
+        {"name": "press", "description": "Press a key.", "inputSchema": NO_ARGUMENTS},
     ],
+    "answers": {
+        "info": {"text": "{width} wide, {state}"},
+        "press": {"text": "done. {after}", "description": "The key went down."},
+    },
+    "parts": {
+        "width": {"kind": "integer", "description": "The width in pixels."},
+        "state": {"kind": "string", "enum": ["at rest", "still changing"]},
+        "after": {
+            "kind": {"one_of": ["same", "shown"]},
+            "description": "The screen after the write.",
+        },
+        "same": {"text": "Screen {name} is the same.", "description": "No change."},
+        "shown": {"text": "Screen {name}:\n{rows}"},
+        "name": {"kind": "string"},
+        "rows": {"kind": "lines"},
+    },
 }
 OWNER: dict[str, Any] = {
     "version": 1,
@@ -492,6 +509,78 @@ class Mcp(unittest.TestCase):
         self.assertIn(
             "> Drive one Android phone.", section(self.page, "## Instructions")
         )
+
+    def test_a_tool_shows_the_text_of_its_answer(self):
+        self.assertIn(
+            lines(
+                "A call that worked answers this text, with the"
+                " [parts](#answers) in braces:",
+                "",
+                "```text",
+                "{width} wide, {state}",
+                "```",
+            ),
+            section(self.page, "### `info`"),
+        )
+        self.assertIn(
+            lines("```text", "done. {after}", "```", "", "The key went down."),
+            section(self.page, "### `press`"),
+        )
+
+    def test_a_part_of_an_answer_says_what_it_is_and_which_values_it_takes(self):
+        self.assertIn(
+            lines(
+                "| Part | Kind | Limits | Description |",
+                "| --- | --- | --- | --- |",
+                "| `width` | `integer` |  | The width in pixels. |",
+                "| `state` | `string` | one of `at rest`, `still changing` |  |",
+                "| `after` | [`same`](#part-same) or [`shown`](#part-shown) |"
+                "  | The screen after the write. |",
+                "| `name` | `string` |  |  |",
+                "| `rows` | `lines` |  |  |",
+            ),
+            section(self.page, "## Answers"),
+        )
+
+    def test_a_part_that_is_a_text_of_other_parts_shows_that_text(self):
+        self.assertEqual(
+            section(self.page, "### Part `same`").strip(),
+            lines("```text", "Screen {name} is the same.", "```", "", "No change."),
+        )
+        self.assertEqual(
+            section(self.page, "### Part `shown`").strip(),
+            lines("```text", "Screen {name}:", "{rows}", "```"),
+        )
+
+    def test_each_kind_of_part_is_explained(self):
+        answers = section(self.page, "## Answers")
+        for kind in ("string", "integer", "lines"):
+            with self.subTest(kind=kind):
+                self.assertRegex(answers, rf"\| `{kind}` \| \w")
+
+    def test_a_tool_without_an_answer_fails(self):
+        with self.assertRaisesRegex(ValueError, "no answer of press"):
+            render.mcp(MCP | {"answers": {"info": MCP["answers"]["info"]}})
+
+    def test_a_text_that_names_a_part_the_contract_does_not_hold_fails(self):
+        for where in ("answers", "parts"):
+            broken = MCP | {where: MCP[where] | {"info": {"text": "{depth} deep"}}}
+            with self.subTest(where=where), self.assertRaisesRegex(ValueError, "depth"):
+                render.mcp(broken)
+
+    def test_a_part_that_is_one_of_parts_without_a_text_fails(self):
+        after = {"kind": {"one_of": ["same", "width"]}}
+        with self.assertRaisesRegex(ValueError, "width"):
+            render.mcp(MCP | {"parts": MCP["parts"] | {"after": after}})
+
+    def test_a_kind_or_a_word_of_a_part_that_the_generator_does_not_know_fails(self):
+        for part, said in (
+            ({"kind": "number"}, "number"),
+            ({"kind": "string", "pattern": "a"}, "pattern"),
+            ({"text": "x", "enum": ["x"]}, "enum"),
+        ):
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, said):
+                render.mcp(MCP | {"parts": MCP["parts"] | {"name": part}})
 
 
 class Owner(unittest.TestCase):

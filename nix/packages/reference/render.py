@@ -104,6 +104,14 @@ FIELD_WORDS = {
 LIMITS = ("minimum", "maximum", "minLength", "enum", "default")
 REFUSAL_WORDS = {"reason", "description"}
 ANSWER_WORDS = {"kind", "description"}
+PART_KINDS = {
+    "string": "a text within one line",
+    "integer": "a whole number in digits",
+    "lines": "one or more lines of text",
+}
+PART_WORDS = {"kind", "description", "enum"}
+TEXT_WORDS = {"text", "description"}
+PLACE = re.compile(r"\{(\w+)\}")
 AUDITS = {
     "plain": "the value as given",
     "private": "a keyed hash of the value",
@@ -605,7 +613,61 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
     return page(blocks())
 
 
+def text_blocks(given: Contract, where: str, parts: dict[str, Any]) -> Iterator[str]:
+    said = rendered(given, TEXT_WORDS, where)
+    unknown = set(PLACE.findall(said["text"])) - parts.keys()
+    if unknown:
+        raise ValueError(f"{where} names {sorted(unknown)}, which are no parts")
+    yield f"```text\n{said['text']}\n```"
+    if "description" in said:
+        yield said["description"]
+
+
+def part_kind(kind: Kind, parts: dict[str, Any]) -> str:
+    match kind:
+        case str():
+            return known(kind, PART_KINDS, "kind of part")
+        case {"one_of": names} if len(kind) == 1:
+            other = [name for name in names if "text" not in parts.get(name, {})]
+            if other:
+                raise ValueError(f"{other} are no parts that are a text")
+            return " or ".join(
+                f"[{code(name)}](#{slug(f'Part {name}')})" for name in names
+            )
+    raise ValueError(f"{kind!r} is no kind of part")
+
+
+def part_blocks(parts: dict[str, Any]) -> Iterator[str]:
+    yield "## Answers"
+    yield (
+        "The result of a call that worked holds one text. A name in braces in"
+        " that text stands for a part of it. A call that failed sets `isError`,"
+        " and its text says why."
+    )
+    yield table(
+        ["Part", "Kind", "Limits", "Description"],
+        (
+            [
+                code(name),
+                part_kind(part["kind"], parts),
+                limits(part),
+                part.get("description", ""),
+            ]
+            for name, given in parts.items()
+            if "text" not in given
+            for part in [rendered(given, PART_WORDS, f"the part {name}")]
+        ),
+    )
+    yield legend(("Kind", "A part that is"), PART_KINDS)
+    for name, given in parts.items():
+        if "text" in given:
+            yield f"### Part {code(name)}"
+            yield from text_blocks(given, f"the part {name}", parts)
+
+
 def mcp(contract: Contract) -> str:
+    parts = contract["parts"]
+
     def blocks() -> Iterator[str]:
         yield "# The tools of the MCP adapter"
         yield notice("mcp.json")
@@ -628,6 +690,18 @@ def mcp(contract: Contract) -> str:
         yield "`tools/list` answers these tools."
         for tool in contract["tools"]:
             yield from tool_blocks(tool)
+            if tool["name"] not in contract["answers"]:
+                raise ValueError(f"the contract lists no answer of {tool['name']}")
+            yield (
+                "A call that worked answers this text, with the [parts](#answers)"
+                " in braces:"
+            )
+            yield from text_blocks(
+                contract["answers"][tool["name"]],
+                f"the answer of {tool['name']}",
+                parts,
+            )
+        yield from part_blocks(parts)
 
     return page(blocks())
 
