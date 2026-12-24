@@ -65,4 +65,6 @@ stdenvNoCC.mkDerivation {
     cp aligned.apk $out
     runHook postInstall
   '';
+
+  meta.license = lib.licenses.agpl3Plus;
 }

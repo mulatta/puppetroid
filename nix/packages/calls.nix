@@ -11,11 +11,12 @@ let
       name = "puppetroid-calls";
       inherit version;
       requires-python = ">=3.12";
+      license = "AGPL-3.0-or-later";
       dependencies = [ "aiohttp" ];
       scripts.puppetroid-calls = "puppetroid.adapter.call_service.cli:main";
     };
     build-system = {
-      requires = [ "setuptools" ];
+      requires = [ "setuptools>=77" ];
       build-backend = "setuptools.build_meta";
     };
   };
@@ -28,6 +29,7 @@ python3Packages.buildPythonApplication {
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
+      ../../LICENSE
       ../../src/puppetroid/__init__.py
       (lib.fileset.difference ../../src/puppetroid/adapter (
         lib.fileset.unions [
@@ -47,5 +49,8 @@ python3Packages.buildPythonApplication {
 
   doCheck = false;
 
-  meta.mainProgram = "puppetroid-calls";
+  meta = {
+    mainProgram = "puppetroid-calls";
+    license = lib.licenses.agpl3Plus;
+  };
 }

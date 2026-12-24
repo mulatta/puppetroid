@@ -1,4 +1,5 @@
 {
+  lib,
   python3,
   makeWrapper,
   runCommand,
@@ -7,7 +8,10 @@
 runCommand "puppetroid-sms-${puppetroid-adapter.version}"
   {
     nativeBuildInputs = [ makeWrapper ];
-    meta.mainProgram = "puppetroid-sms";
+    meta = {
+      mainProgram = "puppetroid-sms";
+      license = lib.licenses.agpl3Plus;
+    };
   }
   ''
     makeWrapper ${

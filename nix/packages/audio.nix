@@ -11,6 +11,7 @@ let
       name = "puppetroid-audio";
       inherit version;
       requires-python = ">=3.12";
+      license = "AGPL-3.0-or-later";
       dependencies = [ "dbus-fast" ];
       scripts = {
         puppetroid-audio = "puppetroid.audio_helper.main:main";
@@ -18,12 +19,13 @@ let
       };
     };
     build-system = {
-      requires = [ "setuptools" ];
+      requires = [ "setuptools>=77" ];
       build-backend = "setuptools.build_meta";
     };
   };
 
   runtime = lib.fileset.unions [
+    ../../LICENSE
     ../../src/puppetroid/__init__.py
     (lib.fileset.difference ../../src/puppetroid/adapter (
       lib.fileset.unions [
@@ -67,5 +69,8 @@ python3Packages.buildPythonApplication {
 
   pythonImportsCheck = [ "puppetroid.audio_helper.main" ];
 
-  meta.mainProgram = "puppetroid-audio";
+  meta = {
+    mainProgram = "puppetroid-audio";
+    license = lib.licenses.agpl3Plus;
+  };
 }

@@ -13,6 +13,7 @@ let
   runtime =
     lib.fileset.difference
       (lib.fileset.unions [
+        ../../LICENSE
         ../../contract/public/owner.json
         ../../pyproject.toml
         ../../src
@@ -77,7 +78,10 @@ python3Packages.buildPythonApplication {
     scrcpy.version
   ];
 
-  meta.mainProgram = "puppetroid";
+  meta = {
+    mainProgram = "puppetroid";
+    license = lib.licenses.agpl3Plus;
+  };
 
   # The tests serve MCP on the loopback address.
   __darwinAllowLocalNetworking = true;

@@ -82,4 +82,5 @@ writeShellApplication {
       fi
     done
   '';
+  meta.license = lib.licenses.agpl3Plus;
 }

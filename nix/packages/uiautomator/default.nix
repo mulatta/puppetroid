@@ -77,6 +77,7 @@ stdenv.mkDerivation (finalAttrs: {
     homepage = "https://github.com/openatx/uiautomator2";
     changelog = "https://github.com/openatx/uiautomator2/blob/u2-${finalAttrs.version}/server/CHANGELOG.md";
     license = with lib.licenses; [
+      agpl3Plus
       asl20
       mit
     ];

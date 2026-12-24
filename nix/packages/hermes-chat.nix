@@ -55,4 +55,6 @@ stdenvNoCC.mkDerivation {
     install -Dm444 ${manifest} $out/plugin.yaml
     runHook postInstall
   '';
+
+  meta.license = lib.licenses.agpl3Plus;
 }

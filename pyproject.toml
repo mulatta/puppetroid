@@ -2,12 +2,13 @@
 name = "puppetroid"
 version = "0.1.0"
 requires-python = ">=3.12"
+license = "AGPL-3.0-or-later"
 
 [project.scripts]
 puppetroid = "puppetroid.cli:main"
 
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.package-data]

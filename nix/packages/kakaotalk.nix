@@ -1,4 +1,5 @@
 {
+  lib,
   python3,
   makeWrapper,
   runCommand,
@@ -7,7 +8,10 @@
 runCommand "puppetroid-kakaotalk-${puppetroid-adapter.version}"
   {
     nativeBuildInputs = [ makeWrapper ];
-    meta.mainProgram = "puppetroid-kakaotalk";
+    meta = {
+      mainProgram = "puppetroid-kakaotalk";
+      license = lib.licenses.agpl3Plus;
+    };
   }
   ''
     makeWrapper ${

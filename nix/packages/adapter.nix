@@ -11,15 +11,17 @@ let
       name = "puppetroid-adapter";
       inherit version;
       requires-python = ">=3.12";
+      license = "AGPL-3.0-or-later";
     };
     build-system = {
-      requires = [ "setuptools" ];
+      requires = [ "setuptools>=77" ];
       build-backend = "setuptools.build_meta";
     };
     tool.setuptools.package-data.puppetroid = [ "owner.json" ];
   };
 
   runtime = lib.fileset.unions [
+    ../../LICENSE
     ../../contract/public/owner.json
     ../../src/puppetroid/__init__.py
     (lib.fileset.difference ../../src/puppetroid/adapter (
@@ -74,4 +76,6 @@ python3Packages.buildPythonPackage {
 
   # The tests serve the API on the loopback address.
   __darwinAllowLocalNetworking = true;
+
+  meta.license = lib.licenses.agpl3Plus;
 }
