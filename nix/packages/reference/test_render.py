@@ -1,0 +1,648 @@
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+import render
+
+ITEM = {"id": 5, "reason": None}
+API: dict[str, Any] = {
+    "errors": {"not_found": 404},
+    "shapes": {
+        "item": {"id": "integer", "reason": {"one_of": ["string", "null"]}},
+        "health": {
+            "owner": {"connected": "boolean"},
+            "failed": {"map": "integer"},
+            "files": {"array": {"one_of": ["item", "null"]}},
+            "items": {"array": "item"},
+        },
+    },
+    "routes": [
+        {
+            "method": "GET",
+            "path": "/healthz",
+            "token": False,
+            "response": {"status": 200, "body": {}, "example": {}},
+        },
+        {
+            "method": "POST",
+            "path": "/v1/outbox",
+            "description": "Queues a reply.",
+            "token": True,
+            "body": {"chat_id": "chat_or_alias"},
+            "response": {"status": 202, "body": "item", "example": ITEM},
+        },
+        {
+            "method": "GET",
+            "path": "/v1/outbox/{id}",
+            "token": True,
+            "params": {"id": "integer"},
+            "query": {"limit": "integer"},
+            "headers": {"Last-Event-ID": "integer"},
+            "response": {
+                "status": 200,
+                "headers": ["Feed-Position", "Store-Generation"],
+                "body": {
+                    "items": {"array": "item"},
+                    "next": {"one_of": ["string", "null"]},
+                },
+            },
+        },
+        {
+            "method": "GET",
+            "path": "/v1/events",
+            "token": True,
+            "response": {
+                "status": 200,
+                "content_type": "text/event-stream",
+                "events": {"item": "item"},
+                "examples": {"item": ITEM},
+            },
+        },
+        {
+            "method": "GET",
+            "path": "/v1/files/{id}",
+            "token": True,
+            "params": {"id": "integer"},
+            "response": {"status": 200, "content_type": "file", "body": "bytes"},
+        },
+    ],
+}
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "chat": {"type": "string", "description": "a chat's chat_id"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+        "after": {"type": "integer", "minimum": 0},
+        "text": {"type": "string", "minLength": 1},
+        "key": {"type": "string", "enum": ["home", "back"]},
+        "full": {"type": "boolean", "default": False},
+    },
+    "additionalProperties": False,
+    "required": ["chat"],
+}
+NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
+CHAT_MCP: dict[str, Any] = {
+    "instructions": {"read": "Read the {app} chats.", "send": " To answer, call send."},
+    "needs_send": ["send"],
+    "shapes": {"not_sent": {"state": "string", "messages": {"array": "item"}}},
+    "answers": {"chats": ["not_sent"], "send": ["item", "not_sent"]},
+    "examples": {"item": ITEM, "not_sent": {"state": "not_sent", "messages": []}},
+    "tools": [
+        {
+            "name": "chats",
+            "description": "List the chats.",
+            "inputSchema": NO_ARGUMENTS,
+        },
+        {"name": "send", "description": "Send a text.", "inputSchema": SCHEMA},
+    ],
+}
+MCP: dict[str, Any] = {
+    "versions": {"modern": ["2026-07-28"], "handshake": ["2024-11-05", "2025-03-26"]},
+    "instructions": "Drive one Android phone.",
+    "tools": [
+        {"name": "info", "description": "Say the size.", "inputSchema": NO_ARGUMENTS}
+    ],
+}
+OWNER: dict[str, Any] = {
+    "version": 1,
+    "frames": {"start": 1, "audio": 2},
+    "ops": {
+        "sms.send": {
+            "description": "Sends an SMS.",
+            "peers": ["sms"],
+            "claim": "sms",
+            "turn": "none",
+            "args": {"address": {"kind": "string", "audit": "private"}},
+        },
+        "lease.close": {"peers": ["screen", "cli"], "turn": "lease", "args": {}},
+    },
+}
+
+
+def lines(*each: str) -> str:
+    return "\n".join(each)
+
+
+def section(page: str, heading: str) -> str:
+    _, found, rest = page.partition(f"\n{heading}\n")
+    if not found:
+        raise AssertionError(f"the page has no heading {heading!r}")
+    level = heading.split(" ", 1)[0]
+    ends = [
+        at
+        for at in (rest.find(f"\n{'#' * n} ") for n in range(1, len(level) + 1))
+        if at >= 0
+    ]
+    return rest[: min(ends)] if ends else rest
+
+
+class ChatApi(unittest.TestCase):
+    def setUp(self):
+        self.page = render.chat_api(API)
+
+    def test_the_page_names_its_contract_and_the_command_that_writes_it(self):
+        self.assertIn(
+            "[`contract/public/chat-api.json`](../../contract/public/chat-api.json)",
+            self.page,
+        )
+        self.assertIn("`nix run .#reference`", self.page)
+
+    def test_the_routes_are_listed_with_their_token_and_their_status(self):
+        self.assertIn(
+            lines(
+                "| Route | Needs a token | Answers |",
+                "| --- | --- | --- |",
+                "| [`GET /healthz`](#get-healthz) | no | 200 |",
+                "| [`POST /v1/outbox`](#post-v1outbox) | yes | 202 |",
+                "| [`GET /v1/outbox/{id}`](#get-v1outboxid) | yes | 200 |",
+            ),
+            self.page,
+        )
+
+    def test_a_route_heading_keeps_a_path_that_ends_in_braces_in_code_font(self):
+        self.assertIn("\n### `GET /v1/outbox/{id}`\n", self.page)
+
+    def test_a_route_says_what_it_does_and_whether_it_needs_a_token(self):
+        open_route = section(self.page, "### `GET /healthz`")
+        self.assertIn("The request needs no token.", open_route)
+        closed = section(self.page, "### `POST /v1/outbox`")
+        self.assertIn("Queues a reply.", closed)
+        self.assertIn("The request needs `Authorization: Bearer <token>`.", closed)
+
+    def test_a_route_lists_each_field_of_its_request_and_where_it_goes(self):
+        self.assertIn(
+            lines(
+                "| Field | In | Kind |",
+                "| --- | --- | --- |",
+                "| `id` | path | `integer` |",
+                "| `limit` | query | `integer` |",
+                "| `Last-Event-ID` | header | `integer` |",
+            ),
+            section(self.page, "### `GET /v1/outbox/{id}`"),
+        )
+        self.assertNotIn("| Field |", section(self.page, "### `GET /healthz`"))
+
+    def test_a_route_with_a_body_says_that_each_of_its_fields_is_required(self):
+        required = "Every field of the body is required."
+        self.assertIn(
+            lines("| `chat_id` | body | `chat_or_alias` |", "", required),
+            section(self.page, "### `POST /v1/outbox`"),
+        )
+        self.assertNotIn(required, section(self.page, "### `GET /v1/outbox/{id}`"))
+
+    def test_an_answer_of_a_named_shape_links_to_it_and_shows_its_example(self):
+        self.assertIn(
+            lines(
+                "Answers 202 with [`item`](#shape-item).",
+                "",
+                "For example:",
+                "",
+                "```json",
+                "{",
+                '  "id": 5,',
+                '  "reason": null',
+                "}",
+                "```",
+            ),
+            section(self.page, "### `POST /v1/outbox`"),
+        )
+
+    def test_an_answer_of_unnamed_fields_lists_them_and_its_headers(self):
+        route = section(self.page, "### `GET /v1/outbox/{id}`")
+        self.assertIn(
+            lines(
+                "Answers 200 with a JSON object of these fields:",
+                "",
+                "| Field | Kind |",
+                "| --- | --- |",
+                "| `items` | list of [`item`](#shape-item) |",
+                "| `next` | `string` or `null` |",
+                "",
+                "The answer carries the headers `Feed-Position` and `Store-Generation`.",
+            ),
+            route,
+        )
+        self.assertIn(
+            "Answers 200 with a JSON object that has no fields.",
+            section(self.page, "### `GET /healthz`"),
+        )
+
+    def test_a_stream_lists_its_events_with_the_data_of_each(self):
+        route = section(self.page, "### `GET /v1/events`")
+        self.assertIn(
+            lines(
+                "Answers 200 with server-sent events, as `text/event-stream`:",
+                "",
+                "| Event | `data` |",
+                "| --- | --- |",
+                "| `item` | [`item`](#shape-item) |",
+                "",
+                "The `data` of the event `item`, for example:",
+                "",
+                "```json",
+            ),
+            route,
+        )
+
+    def test_a_file_route_answers_bytes(self):
+        self.assertIn(
+            "Answers 200 with the bytes of a file, under the file's own content type.",
+            section(self.page, "### `GET /v1/files/{id}`"),
+        )
+
+    def test_a_shape_lists_its_fields_and_those_of_the_objects_inside_it(self):
+        self.assertEqual(
+            section(self.page, "### Shape `health`").strip(),
+            lines(
+                "| Field | Kind |",
+                "| --- | --- |",
+                "| `owner` | object |",
+                "| `owner.connected` | `boolean` |",
+                "| `failed` | object with any names, whose values are each `integer` |",
+                "| `files` | list whose entries are each [`item`](#shape-item) or `null` |",
+                "| `items` | list of [`item`](#shape-item) |",
+            ),
+        )
+
+    def test_each_error_is_listed_with_its_status(self):
+        self.assertIn(
+            lines("| Error | Status |", "| --- | --- |", "| `not_found` | 404 |"),
+            section(self.page, "## Errors"),
+        )
+
+    def test_a_kind_that_is_no_shape_fails(self):
+        broken = API | {"shapes": {"item": {"id": "number"}}}
+        with self.assertRaisesRegex(ValueError, "number"):
+            render.chat_api(broken)
+
+    def test_an_object_inside_a_list_fails_for_want_of_a_name(self):
+        broken = API | {"shapes": {"item": {"rows": {"array": {"id": "integer"}}}}}
+        with self.assertRaisesRegex(ValueError, "rows"):
+            render.chat_api(broken)
+
+    def test_a_content_type_the_generator_does_not_know_fails(self):
+        route = {
+            "method": "GET",
+            "path": "/v1/page",
+            "token": True,
+            "response": {"status": 200, "content_type": "text/html"},
+        }
+        with self.assertRaisesRegex(ValueError, "text/html"):
+            render.chat_api(API | {"routes": [route]})
+
+
+class Tools(unittest.TestCase):
+    def test_a_tool_lists_each_argument_with_its_type_and_its_limits(self):
+        self.assertIn(
+            lines(
+                "Send a text.",
+                "",
+                "| Argument | Type | Required | Limits | Description |",
+                "| --- | --- | --- | --- | --- |",
+                "| `chat` | string | yes |  | a chat's chat_id |",
+                "| `limit` | integer | no | from 1 to 200, 50 by default |  |",
+                "| `after` | integer | no | at least 0 |  |",
+                "| `text` | string | no | at least 1 character |  |",
+                "| `key` | string | no | one of `home`, `back` |  |",
+                "| `full` | boolean | no | false by default |  |",
+            ),
+            section(render.chat_mcp(CHAT_MCP, API), "### `send`"),
+        )
+
+    def test_a_tool_without_arguments_says_so(self):
+        self.assertIn(
+            lines("Say the size.", "", "It takes no arguments."),
+            section(render.mcp(MCP), "### `info`"),
+        )
+
+    def test_a_schema_keyword_the_generator_does_not_render_fails(self):
+        schema = SCHEMA | {"properties": {"chat": {"type": "string", "pattern": "x"}}}
+        tool = {"name": "send", "description": "Send.", "inputSchema": schema}
+        with self.assertRaisesRegex(ValueError, "pattern"):
+            render.mcp(MCP | {"tools": [tool]})
+
+    def test_a_schema_that_takes_unlisted_arguments_fails(self):
+        tool = {
+            "name": "send",
+            "description": "Send.",
+            "inputSchema": {"type": "object"},
+        }
+        with self.assertRaisesRegex(ValueError, "send"):
+            render.mcp(MCP | {"tools": [tool]})
+
+
+class ChatMcp(unittest.TestCase):
+    def setUp(self):
+        self.page = render.chat_mcp(CHAT_MCP, API)
+
+    def test_the_instructions_of_both_kinds_of_client_are_quoted(self):
+        instructions = section(self.page, "## Instructions")
+        self.assertIn("> Read the {app} chats.", instructions)
+        self.assertIn("> To answer, call send.", instructions)
+
+    def test_a_tool_that_needs_the_right_to_send_says_so(self):
+        offered = "Only a client that may send is offered this tool."
+        self.assertIn(offered, section(self.page, "### `send`"))
+        self.assertNotIn(offered, section(self.page, "### `chats`"))
+
+    def test_a_tool_links_each_shape_of_its_answer_and_shows_an_example(self):
+        tool = section(self.page, "### `send`")
+        self.assertIn(
+            "Answers [`item`](chat-api.md#shape-item) or [`not_sent`](#shape-not_sent).",
+            tool,
+        )
+        self.assertIn(
+            lines("An answer of the shape `item`:", "", "```json", "{", '  "id": 5,'),
+            tool,
+        )
+        self.assertIn("An answer of the shape `not_sent`:", tool)
+
+    def test_a_shape_of_this_contract_is_listed_with_links_to_the_api(self):
+        self.assertEqual(
+            section(self.page, "### Shape `not_sent`").strip(),
+            lines(
+                "| Field | Kind |",
+                "| --- | --- |",
+                "| `state` | `string` |",
+                "| `messages` | list of [`item`](chat-api.md#shape-item) |",
+            ),
+        )
+
+    def test_a_shape_that_neither_contract_holds_fails(self):
+        broken = CHAT_MCP | {"answers": {"chats": ["unheard"]}}
+        with self.assertRaisesRegex(ValueError, "unheard"):
+            render.chat_mcp(broken, API)
+
+
+class Mcp(unittest.TestCase):
+    def setUp(self):
+        self.page = render.mcp(MCP)
+
+    def test_the_versions_are_listed_by_how_a_client_opens(self):
+        versions = section(self.page, "## Protocol versions")
+        self.assertIn("| `modern` | `2026-07-28` |", versions)
+        self.assertIn("| `handshake` | `2024-11-05`, `2025-03-26` |", versions)
+
+    def test_a_kind_of_version_without_an_explanation_fails(self):
+        with self.assertRaisesRegex(ValueError, "streamed"):
+            render.mcp(MCP | {"versions": {"streamed": ["2030-01-01"]}})
+
+    def test_the_instructions_are_quoted(self):
+        self.assertIn(
+            "> Drive one Android phone.", section(self.page, "## Instructions")
+        )
+
+
+class Owner(unittest.TestCase):
+    def setUp(self):
+        self.page = render.owner(OWNER)
+
+    def test_the_page_names_the_protocol_version(self):
+        self.assertIn("The protocol version is 1.", self.page)
+
+    def test_the_ops_are_listed_with_peers_claim_and_turn(self):
+        self.assertIn(
+            lines(
+                "| Op | Peers | Claim | Turn |",
+                "| --- | --- | --- | --- |",
+                "| [`sms.send`](#smssend) | `sms` | `sms` | `none` |",
+                "| [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |",
+            ),
+            section(self.page, "## Ops"),
+        )
+
+    def test_an_op_says_what_it_does_and_lists_its_arguments(self):
+        self.assertEqual(
+            section(self.page, "### `sms.send`").strip(),
+            lines(
+                "Sends an SMS.",
+                "",
+                "- Peers: `sms`",
+                "- Claim: `sms`",
+                "- Turn: `none`",
+                "",
+                "| Argument | Kind | Audit |",
+                "| --- | --- | --- |",
+                "| `address` | `string` | `private` |",
+            ),
+        )
+
+    def test_an_op_without_a_description_a_claim_or_arguments_says_so(self):
+        self.assertEqual(
+            section(self.page, "### `lease.close`").strip(),
+            lines(
+                "- Peers: `screen`, `cli`",
+                "- Claim: none",
+                "- Turn: `lease`",
+                "",
+                "It takes no arguments.",
+            ),
+        )
+
+    def test_each_word_of_the_contract_is_explained(self):
+        self.assertIn("| `cli` |", section(self.page, "## Peers"))
+        self.assertIn("| `sms` |", section(self.page, "## Claims"))
+        self.assertIn("| `lease or seen` |", section(self.page, "## The write turn"))
+        self.assertIn("| `selector` |", section(self.page, "## Kinds of argument"))
+        self.assertIn("| `private` |", section(self.page, "## Audit rules"))
+
+    def test_a_word_without_an_explanation_fails(self):
+        op = OWNER["ops"]["sms.send"]
+        for change, word in (
+            ({"peers": ["guest"]}, "guest"),
+            ({"claim": "screen"}, "screen"),
+            ({"turn": "borrows"}, "borrows"),
+            ({"args": {"address": {"kind": "number", "audit": "plain"}}}, "number"),
+            ({"args": {"address": {"kind": "string", "audit": "secret"}}}, "secret"),
+        ):
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, word):
+                render.owner(OWNER | {"ops": {"sms.send": op | change}})
+
+    def test_the_frames_are_listed_with_their_bytes(self):
+        self.assertIn(
+            lines(
+                "| Frame | Byte |",
+                "| --- | --- |",
+                "| `start` | 1 |",
+                "| `audio` | 2 |",
+            ),
+            section(self.page, "## Frames"),
+        )
+
+
+class OpenApi(unittest.TestCase):
+    def setUp(self):
+        self.document = render.openapi(API)
+        self.paths = self.document["paths"]
+
+    def test_a_route_is_an_operation_that_says_whether_it_needs_a_token(self):
+        closed = self.paths["/v1/outbox"]["post"]
+        self.assertEqual(closed["description"], "Queues a reply.")
+        self.assertEqual(closed["security"], [{"token": []}])
+        self.assertEqual(self.paths["/healthz"]["get"]["security"], [])
+        self.assertEqual(
+            self.document["components"]["securitySchemes"]["token"],
+            {"type": "http", "scheme": "bearer"},
+        )
+
+    def test_a_field_of_a_request_is_a_parameter_or_a_property_of_the_body(self):
+        self.assertEqual(
+            self.paths["/v1/outbox/{id}"]["get"]["parameters"],
+            [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "integer"},
+                },
+                {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                {
+                    "name": "Last-Event-ID",
+                    "in": "header",
+                    "schema": {"type": "integer"},
+                },
+            ],
+        )
+        self.assertEqual(
+            self.paths["/v1/outbox"]["post"]["requestBody"],
+            {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {"chat_id": {"type": "string"}},
+                            "required": ["chat_id"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+        )
+
+    def test_an_answer_refers_to_its_shape_and_carries_its_example_and_headers(self):
+        self.assertEqual(
+            self.paths["/v1/outbox"]["post"]["responses"]["202"]["content"],
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/item"},
+                    "example": ITEM,
+                }
+            },
+        )
+        self.assertEqual(
+            self.paths["/v1/outbox/{id}"]["get"]["responses"]["200"]["headers"],
+            {
+                "Feed-Position": {"schema": {"type": "string"}},
+                "Store-Generation": {"schema": {"type": "string"}},
+            },
+        )
+
+    def test_a_shape_is_a_schema_that_takes_no_other_field(self):
+        schemas = self.document["components"]["schemas"]
+        self.assertEqual(
+            schemas["item"],
+            {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                },
+                "required": ["id", "reason"],
+                "additionalProperties": False,
+            },
+        )
+        health = schemas["health"]["properties"]
+        self.assertEqual(
+            health["failed"],
+            {"type": "object", "additionalProperties": {"type": "integer"}},
+        )
+        self.assertEqual(
+            health["items"],
+            {"type": "array", "items": {"$ref": "#/components/schemas/item"}},
+        )
+        self.assertEqual(
+            health["owner"]["properties"], {"connected": {"type": "boolean"}}
+        )
+
+    def test_a_stream_names_the_data_of_each_event_and_a_file_is_any_type(self):
+        stream = self.paths["/v1/events"]["get"]["responses"]["200"]["content"]
+        self.assertEqual(
+            stream["text/event-stream"]["x-events"],
+            {"item": {"$ref": "#/components/schemas/item"}},
+        )
+        self.assertEqual(
+            self.paths["/v1/files/{id}"]["get"]["responses"]["200"]["content"],
+            {"*/*": {}},
+        )
+
+    def test_every_route_may_answer_one_of_the_errors(self):
+        for methods in self.paths.values():
+            for operation in methods.values():
+                self.assertEqual(
+                    operation["responses"]["default"],
+                    {"$ref": "#/components/responses/error"},
+                )
+        error = self.document["components"]["responses"]["error"]
+        self.assertIn("`not_found` (404)", error["description"])
+        self.assertEqual(
+            error["content"]["application/json"]["schema"]["properties"]["error"],
+            {"type": "string", "enum": ["not_found"]},
+        )
+
+    def test_a_kind_that_is_no_shape_fails(self):
+        with self.assertRaisesRegex(ValueError, "number"):
+            render.openapi(API | {"shapes": {"item": {"id": "number"}}})
+
+    def test_the_command_prints_the_document_of_a_repository(self):
+        with tempfile.TemporaryDirectory() as root:
+            contracts = Path(root, "contract", "public")
+            contracts.mkdir(parents=True)
+            (contracts / "chat-api.json").write_text(json.dumps(API))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                render.main(["openapi", root])
+        self.assertEqual(json.loads(printed.getvalue()), self.document)
+
+
+class Pages(unittest.TestCase):
+    def test_an_anchor_is_the_one_that_github_gives_the_heading(self):
+        self.assertEqual(render.slug("`GET /v1/outbox/{id}`"), "get-v1outboxid")
+        self.assertEqual(render.slug("Shape `health`"), "shape-health")
+
+    def test_two_headings_with_one_anchor_fail(self):
+        twice = MCP | {"tools": MCP["tools"] * 2}
+        with self.assertRaisesRegex(ValueError, "info"):
+            render.mcp(twice)
+
+    def test_the_pages_come_from_the_public_contracts_of_a_repository(self):
+        with tempfile.TemporaryDirectory() as root:
+            contracts = Path(root, "contract", "public")
+            contracts.mkdir(parents=True)
+            for name, contract in (
+                ("chat-api", API),
+                ("chat-mcp", CHAT_MCP),
+                ("mcp", MCP),
+                ("owner", OWNER),
+            ):
+                (contracts / f"{name}.json").write_text(json.dumps(contract))
+            out = Path(root, "out")
+            render.main(["pages", root, str(out)])
+            written = {page.name: page.read_text() for page in out.iterdir()}
+        self.assertEqual(
+            written,
+            {
+                "chat-api.md": render.chat_api(API),
+                "chat-mcp.md": render.chat_mcp(CHAT_MCP, API),
+                "mcp.md": render.mcp(MCP),
+                "owner.md": render.owner(OWNER),
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

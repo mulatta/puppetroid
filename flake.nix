@@ -57,6 +57,10 @@
           };
           puppetroid-audio = pkgsFor.${system}.callPackage ./nix/packages/audio.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
+          reference = pkgsFor.${system}.callPackage ./nix/packages/reference {
+            inherit (lib) nixosSystem;
+            module = self.nixosModules.default;
+          };
         }
         // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
           bluealsa = pkgsFor.${system}.callPackage ./nix/packages/bluealsa.nix { };
@@ -152,6 +156,10 @@
           spec = pkgsFor.${system}.callPackage ./nix/checks/spec.nix {
             inherit (packages.${system}) quint;
           };
+          reference = pkgsFor.${system}.callPackage ./nix/checks/reference.nix {
+            inherit (packages.${system}.reference) pages;
+          };
+          reference-unit = pkgsFor.${system}.callPackage ./nix/checks/reference-unit.nix { };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           audio-bond = (androidPkgsFor system).callPackage ./nix/checks/vm/audio-bond.nix {
