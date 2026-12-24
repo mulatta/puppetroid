@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -470,6 +472,141 @@ class Owner(unittest.TestCase):
             ),
             section(self.page, "## Frames"),
         )
+
+
+class OpenApi(unittest.TestCase):
+    def setUp(self):
+        self.document = render.openapi(API)
+        self.paths = self.document["paths"]
+
+    def test_a_route_is_an_operation_that_says_whether_it_needs_a_token(self):
+        closed = self.paths["/v1/outbox"]["post"]
+        self.assertEqual(closed["description"], "Queues a reply.")
+        self.assertEqual(closed["security"], [{"token": []}])
+        self.assertEqual(self.paths["/healthz"]["get"]["security"], [])
+        self.assertEqual(
+            self.document["components"]["securitySchemes"]["token"],
+            {"type": "http", "scheme": "bearer"},
+        )
+
+    def test_a_field_of_a_request_is_a_parameter_or_a_property_of_the_body(self):
+        self.assertEqual(
+            self.paths["/v1/outbox/{id}"]["get"]["parameters"],
+            [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "integer"},
+                },
+                {"name": "limit", "in": "query", "schema": {"type": "integer"}},
+                {
+                    "name": "Last-Event-ID",
+                    "in": "header",
+                    "schema": {"type": "integer"},
+                },
+            ],
+        )
+        self.assertEqual(
+            self.paths["/v1/outbox"]["post"]["requestBody"],
+            {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {"chat_id": {"type": "string"}},
+                            "required": ["chat_id"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+        )
+
+    def test_an_answer_refers_to_its_shape_and_carries_its_example_and_headers(self):
+        self.assertEqual(
+            self.paths["/v1/outbox"]["post"]["responses"]["202"]["content"],
+            {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/item"},
+                    "example": ITEM,
+                }
+            },
+        )
+        self.assertEqual(
+            self.paths["/v1/outbox/{id}"]["get"]["responses"]["200"]["headers"],
+            {
+                "Feed-Position": {"schema": {"type": "string"}},
+                "Store-Generation": {"schema": {"type": "string"}},
+            },
+        )
+
+    def test_a_shape_is_a_schema_that_takes_no_other_field(self):
+        schemas = self.document["components"]["schemas"]
+        self.assertEqual(
+            schemas["item"],
+            {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                },
+                "required": ["id", "reason"],
+                "additionalProperties": False,
+            },
+        )
+        health = schemas["health"]["properties"]
+        self.assertEqual(
+            health["failed"],
+            {"type": "object", "additionalProperties": {"type": "integer"}},
+        )
+        self.assertEqual(
+            health["items"],
+            {"type": "array", "items": {"$ref": "#/components/schemas/item"}},
+        )
+        self.assertEqual(
+            health["owner"]["properties"], {"connected": {"type": "boolean"}}
+        )
+
+    def test_a_stream_names_the_data_of_each_event_and_a_file_is_any_type(self):
+        stream = self.paths["/v1/events"]["get"]["responses"]["200"]["content"]
+        self.assertEqual(
+            stream["text/event-stream"]["x-events"],
+            {"item": {"$ref": "#/components/schemas/item"}},
+        )
+        self.assertEqual(
+            self.paths["/v1/files/{id}"]["get"]["responses"]["200"]["content"],
+            {"*/*": {}},
+        )
+
+    def test_every_route_may_answer_one_of_the_errors(self):
+        for methods in self.paths.values():
+            for operation in methods.values():
+                self.assertEqual(
+                    operation["responses"]["default"],
+                    {"$ref": "#/components/responses/error"},
+                )
+        error = self.document["components"]["responses"]["error"]
+        self.assertIn("`not_found` (404)", error["description"])
+        self.assertEqual(
+            error["content"]["application/json"]["schema"]["properties"]["error"],
+            {"type": "string", "enum": ["not_found"]},
+        )
+
+    def test_a_kind_that_is_no_shape_fails(self):
+        with self.assertRaisesRegex(ValueError, "number"):
+            render.openapi(API | {"shapes": {"item": {"id": "number"}}})
+
+    def test_the_command_prints_the_document_of_a_repository(self):
+        with tempfile.TemporaryDirectory() as root:
+            contracts = Path(root, "contract", "public")
+            contracts.mkdir(parents=True)
+            (contracts / "chat-api.json").write_text(json.dumps(API))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                render.main(["openapi", root])
+        self.assertEqual(json.loads(printed.getvalue()), self.document)
 
 
 class Pages(unittest.TestCase):

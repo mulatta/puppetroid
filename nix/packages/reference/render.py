@@ -22,12 +22,8 @@ KINDS = {
     "null": "the JSON null",
     "chat_or_alias": "a string that names a chat by its chat ID or its alias",
 }
-REQUEST_PARTS = (
-    ("params", "path"),
-    ("query", "query"),
-    ("headers", "header"),
-    ("body", "body"),
-)
+PARAMETERS = (("params", "path"), ("query", "query"), ("headers", "header"))
+REQUEST_PARTS = (*PARAMETERS, ("body", "body"))
 SCHEMA_KEYWORDS = {
     "type",
     "description",
@@ -325,24 +321,139 @@ def chat_api(contract: Contract) -> str:
     return page(blocks())
 
 
-def limits(schema: Contract) -> str:
+def schema(kind: Kind, shapes: dict[str, Any]) -> dict[str, Any]:
+    match kind:
+        case "chat_or_alias":
+            return {"type": "string"}
+        case str() if kind in KINDS:
+            return {"type": kind}
+        case str() if kind in shapes:
+            return {"$ref": f"#/components/schemas/{kind}"}
+        case {"one_of": kinds}:
+            return {"anyOf": [schema(one, shapes) for one in kinds]}
+        case {"array": each}:
+            return {"type": "array", "items": schema(each, shapes)}
+        case {"map": each}:
+            return {"type": "object", "additionalProperties": schema(each, shapes)}
+        case dict():
+            return {
+                "type": "object",
+                "properties": {
+                    name: schema(each, shapes) for name, each in kind.items()
+                },
+                "required": list(kind),
+                "additionalProperties": False,
+            }
+    raise ValueError(f"{kind!r} is no kind and no shape")
+
+
+def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
+    response = route["response"]
+    match response:
+        case {"content_type": "text/event-stream", "events": events}:
+            content: dict[str, Any] = {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "x-events": {
+                        event: schema(kind, shapes) for event, kind in events.items()
+                    },
+                }
+            }
+        case {"content_type": "file"}:
+            content = {"*/*": {}}
+        case {"content_type": other}:
+            raise ValueError(f"the generator renders no answer of {other!r}")
+        case _:
+            content = {"application/json": {"schema": schema(response["body"], shapes)}}
+            if "example" in response:
+                content["application/json"]["example"] = response["example"]
+    answer = {"description": "The answer to a request that worked.", "content": content}
+    if "headers" in response:
+        answer["headers"] = {
+            name: {"schema": {"type": "string"}} for name in response["headers"]
+        }
+    built: dict[str, Any] = {
+        "security": [{"token": []}] if route["token"] else [],
+        "parameters": [
+            {"name": name, "in": where}
+            | ({"required": True} if where == "path" else {})
+            | {"schema": schema(kind, shapes)}
+            for part, where in PARAMETERS
+            for name, kind in route.get(part, {}).items()
+        ],
+        "responses": {
+            str(response["status"]): answer,
+            "default": {"$ref": "#/components/responses/error"},
+        },
+    }
+    if "description" in route:
+        built["description"] = route["description"]
+    if "body" in route:
+        built["requestBody"] = {
+            "required": True,
+            "content": {"application/json": {"schema": schema(route["body"], shapes)}},
+        }
+    return built
+
+
+def openapi(contract: Contract) -> dict[str, Any]:
+    shapes = contract["shapes"]
+    errors = contract["errors"]
+    paths: dict[str, Any] = {}
+    for route in contract["routes"]:
+        paths.setdefault(route["path"], {})[route["method"].lower()] = operation(
+            route, shapes
+        )
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": "The HTTP API of a chat adapter", "version": "1"},
+        "paths": paths,
+        "components": {
+            "securitySchemes": {"token": {"type": "http", "scheme": "bearer"}},
+            "schemas": {name: schema(shape, shapes) for name, shape in shapes.items()},
+            "responses": {
+                "error": {
+                    "description": "A request that failed: "
+                    + ", ".join(
+                        f"{code(name)} ({status})" for name, status in errors.items()
+                    )
+                    + ".",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "error": {"type": "string", "enum": list(errors)}
+                                },
+                                "required": ["error"],
+                                "additionalProperties": False,
+                            }
+                        }
+                    },
+                }
+            },
+        },
+    }
+
+
+def limits(argument: Contract) -> str:
     said = []
-    match schema:
+    match argument:
         case {"minimum": least, "maximum": most}:
             said.append(f"from {least} to {most}")
         case {"minimum": least}:
             said.append(f"at least {least}")
         case {"maximum": most}:
             said.append(f"at most {most}")
-    match schema:
+    match argument:
         case {"minLength": 1}:
             said.append("at least 1 character")
         case {"minLength": least}:
             said.append(f"at least {least} characters")
-    if "enum" in schema:
-        said.append(f"one of {codes(schema['enum'])}")
-    if "default" in schema:
-        said.append(f"{json.dumps(schema['default'])} by default")
+    if "enum" in argument:
+        said.append(f"one of {codes(argument['enum'])}")
+    if "default" in argument:
+        said.append(f"{json.dumps(argument['default'])} by default")
     return ", ".join(said)
 
 
@@ -540,28 +651,36 @@ def owner(contract: Contract) -> str:
     return page(blocks())
 
 
-def pages(root: Path) -> dict[str, str]:
-    def read(name: str) -> Contract:
-        return json.loads((root / CONTRACTS / name).read_text())
+def read(root: Path, name: str) -> Contract:
+    return json.loads((root / CONTRACTS / name).read_text())
 
-    api = read("chat-api.json")
+
+def pages(root: Path) -> dict[str, str]:
+    api = read(root, "chat-api.json")
     return {
         "chat-api.md": chat_api(api),
-        "chat-mcp.md": chat_mcp(read("chat-mcp.json"), api),
-        "mcp.md": mcp(read("mcp.json")),
-        "owner.md": owner(read("owner.json")),
+        "chat-mcp.md": chat_mcp(read(root, "chat-mcp.json"), api),
+        "mcp.md": mcp(read(root, "mcp.json")),
+        "owner.md": owner(read(root, "owner.json")),
     }
 
 
 def main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(
-        description=f"Render the reference pages from {CONTRACTS}."
+        description=f"Render the reference from {CONTRACTS}."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     write = commands.add_parser("pages", help="write the Markdown pages")
     write.add_argument("root", type=Path, help="the root of the repository")
     write.add_argument("out", type=Path, help=f"where to write, such as {REFERENCE}")
+    document = commands.add_parser(
+        "openapi", help="print the HTTP API of a chat adapter as OpenAPI 3.1"
+    )
+    document.add_argument("root", type=Path, help="the root of the repository")
     args = parser.parse_args(argv)
+    if args.command == "openapi":
+        print(json.dumps(openapi(read(args.root, "chat-api.json")), indent=2))
+        return
     args.out.mkdir(parents=True, exist_ok=True)
     for name, text in pages(args.root).items():
         (args.out / name).write_text(text)

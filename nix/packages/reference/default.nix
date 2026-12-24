@@ -60,11 +60,15 @@ let
       cat ${optionsDoc.optionsCommonMark}
     } > $out/options.md
   '';
+
+  openapi = runCommand "chat-api.openapi.json" { nativeBuildInputs = [ python3 ]; } ''
+    ${render} openapi ${src} > $out
+  '';
 in
 writeShellApplication {
   name = "puppetroid-reference";
   runtimeInputs = [ coreutils ];
-  passthru = { inherit pages; };
+  passthru = { inherit pages openapi; };
   text = ''
     if [ ! -f flake.nix ] || [ ! -d contract ]; then
       echo "run this at the root of the repository" >&2
