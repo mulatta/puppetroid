@@ -15,6 +15,15 @@ CONTRACT = json.loads(
     (Path(__file__).resolve().parents[3] / "contract/public/chat-mcp.json").read_text()
 )
 SHAPES = API_SHAPES | CONTRACT["shapes"]
+ANSWERS = {
+    tool: [answer["kind"] for answer in answers]
+    for tool, answers in CONTRACT["answers"].items()
+}
+ARGUMENTS = [
+    (tool["name"], name, argument)
+    for tool in CONTRACT["tools"]
+    for name, argument in tool["inputSchema"]["properties"].items()
+]
 
 
 class Contract(McpCase):
@@ -67,16 +76,84 @@ class Contract(McpCase):
                 self.assertEqual(result["isError"], shape == "not_sent")
                 reached.setdefault(tool, set()).add(shape)
         self.assertEqual(
-            reached,
-            {tool: set(shapes) for tool, shapes in CONTRACT["answers"].items()},
+            reached, {tool: set(shapes) for tool, shapes in ANSWERS.items()}
         )
 
+    def test_each_answer_says_what_it_means(self):
+        for tool, answers in CONTRACT["answers"].items():
+            for answer in answers:
+                with self.subTest(tool=tool, shape=answer["kind"]):
+                    self.assertTrue(answer.get("description"))
+
     def test_each_example_has_the_shape_the_contract_lists(self):
-        shapes = {shape for named in CONTRACT["answers"].values() for shape in named}
+        shapes = {shape for named in ANSWERS.values() for shape in named}
         self.assertEqual(CONTRACT["examples"].keys(), shapes)
         for shape, example in CONTRACT["examples"].items():
             with self.subTest(shape=shape):
                 self.assertTrue(fits(example, shape, SHAPES))
+
+
+class Limits(McpCase):
+    def setUp(self):
+        super().setUp()
+        self.store.declare([CLIENT], [OTHER])
+        picture = Kept(hashlib.sha256(JPEG).hexdigest(), "image/jpeg", len(JPEG))
+        self.files.write(picture.sha256, JPEG)
+        stored = self.notify(files=[picture], text=PICTURE)[0]
+        sent = {"chat": "2002", "text": "invented answer", "after": stored.seq}
+        self.given = {
+            "messages": {},
+            "file": {"id": stored.files[0].id},
+            "send": sent,
+            "sent": {"id": self.use("send", **sent)["id"]},
+        }
+
+    def answered(self, tool, **arguments):
+        said = self.call(tool, **self.given[tool] | arguments)["content"][0]["text"]
+        try:
+            body = json.loads(said)
+        except ValueError:
+            return False
+        return any(fits(body, shape, SHAPES) for shape in ANSWERS[tool])
+
+    def test_an_argument_at_its_limit_is_taken_and_one_beyond_it_is_refused(self):
+        limited = [
+            (tool, name, argument[word], step)
+            for tool, name, argument in ARGUMENTS
+            for word, step in (("minimum", -1), ("maximum", 1))
+            if word in argument
+        ]
+        self.assertTrue(limited)
+        for tool, name, limit, step in limited:
+            with self.subTest(tool=tool, argument=name, limit=limit):
+                self.assertTrue(self.answered(tool, **{name: limit}))
+                self.assertFalse(self.answered(tool, **{name: limit + step}))
+
+    def test_a_string_of_its_least_length_is_taken_and_a_shorter_one_is_refused(self):
+        limited = [found for found in ARGUMENTS if "minLength" in found[2]]
+        self.assertTrue(limited)
+        for tool, name, argument in limited:
+            least = argument["minLength"]
+            with self.subTest(tool=tool, argument=name, least=least):
+                self.assertTrue(self.answered(tool, **{name: "a" * least}))
+                self.assertFalse(self.answered(tool, **{name: "a" * (least - 1)}))
+
+    def test_a_call_without_an_argument_answers_as_with_its_default(self):
+        defaulted = [found for found in ARGUMENTS if "default" in found[2]]
+        self.assertTrue(defaulted)
+        for tool, name, argument in defaulted:
+            default = argument["default"]
+            for _ in range(default + 1):
+                self.notify(text="invented text")
+            with self.subTest(tool=tool, argument=name):
+                without = self.use(tool, **self.given[tool])
+                given = {
+                    value: self.use(tool, **self.given[tool] | {name: value})
+                    for value in (default - 1, default, default + 1)
+                }
+                self.assertEqual(given[default], without)
+                self.assertNotEqual(given[default - 1], without)
+                self.assertNotEqual(given[default + 1], without)
 
 
 if __name__ == "__main__":

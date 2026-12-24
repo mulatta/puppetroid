@@ -105,7 +105,13 @@ CHAT_MCP: dict[str, Any] = {
     "instructions": {"read": "Read the {app} chats.", "send": " To answer, call send."},
     "needs_send": ["send"],
     "shapes": {"not_sent": {"state": "string", "messages": {"array": "item"}}},
-    "answers": {"chats": ["not_sent"], "send": ["item", "not_sent"]},
+    "answers": {
+        "chats": [{"kind": "not_sent"}],
+        "send": [
+            {"kind": "item", "description": "The item of the text."},
+            {"kind": "not_sent", "description": "Nothing was sent."},
+        ],
+    },
     "examples": {"item": ITEM, "not_sent": {"state": "not_sent", "messages": []}},
     "tools": [
         {
@@ -415,12 +421,31 @@ class ChatMcp(unittest.TestCase):
         self.assertIn(offered, section(self.page, "### `send`"))
         self.assertNotIn(offered, section(self.page, "### `chats`"))
 
-    def test_a_tool_links_each_shape_of_its_answer_and_shows_an_example(self):
-        tool = section(self.page, "### `send`")
+    def test_a_tool_links_each_shape_of_its_answer_and_says_what_it_means(self):
         self.assertIn(
-            "Answers [`item`](chat-api.md#shape-item) or [`not_sent`](#shape-not_sent).",
-            tool,
+            lines(
+                "An answer has one of these shapes:",
+                "",
+                "| Shape | The answer |",
+                "| --- | --- |",
+                "| [`item`](chat-api.md#shape-item) | The item of the text. |",
+                "| [`not_sent`](#shape-not_sent) | Nothing was sent. |",
+            ),
+            section(self.page, "### `send`"),
         )
+        self.assertIn(
+            lines(
+                "An answer has this shape:",
+                "",
+                "| Shape | The answer |",
+                "| --- | --- |",
+                "| [`not_sent`](#shape-not_sent) |  |",
+            ),
+            section(self.page, "### `chats`"),
+        )
+
+    def test_a_tool_shows_an_example_of_each_shape_of_its_answer(self):
+        tool = section(self.page, "### `send`")
         self.assertIn(
             lines("An answer of the shape `item`:", "", "```json", "{", '  "id": 5,'),
             tool,
@@ -439,8 +464,14 @@ class ChatMcp(unittest.TestCase):
         )
 
     def test_a_shape_that_neither_contract_holds_fails(self):
-        broken = CHAT_MCP | {"answers": {"chats": ["unheard"]}}
+        broken = CHAT_MCP | {"answers": {"chats": [{"kind": "unheard"}]}}
         with self.assertRaisesRegex(ValueError, "unheard"):
+            render.chat_mcp(broken, API)
+
+    def test_a_word_of_an_answer_that_the_generator_does_not_render_fails(self):
+        answer = {"kind": "item", "when": "always"}
+        broken = CHAT_MCP | {"answers": {"chats": [answer]}}
+        with self.assertRaisesRegex(ValueError, "when.*an answer of chats"):
             render.chat_mcp(broken, API)
 
 

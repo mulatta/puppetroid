@@ -103,6 +103,7 @@ FIELD_WORDS = {
 }
 LIMITS = ("minimum", "maximum", "minLength", "enum", "default")
 REFUSAL_WORDS = {"reason", "description"}
+ANSWER_WORDS = {"kind", "description"}
 AUDITS = {
     "plain": "the value as given",
     "private": "a keyed hash of the value",
@@ -565,7 +566,8 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
         yield "## Tools"
         yield (
             "An answer is one JSON object in the first text of the result. Each"
-            " tool names the shapes that its answer can have."
+            " tool names the shapes that its answer can have, and says what an"
+            " answer of each shape means."
         )
         for tool in contract["tools"]:
             name, *rest = tool_blocks(tool)
@@ -573,11 +575,25 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
             if tool["name"] in contract["needs_send"]:
                 yield "Only a client that may send is offered this tool."
             yield from rest
-            shapes = contract["answers"][tool["name"]]
-            yield f"Answers {' or '.join(map(link, shapes))}."
-            for shape in shapes:
-                yield f"An answer of the shape {code(shape)}:"
-                yield fenced(contract["examples"][shape])
+            answers = [
+                rendered(answer, ANSWER_WORDS, f"an answer of {tool['name']}")
+                for answer in contract["answers"][tool["name"]]
+            ]
+            yield (
+                "An answer has this shape:"
+                if len(answers) == 1
+                else "An answer has one of these shapes:"
+            )
+            yield table(
+                ["Shape", "The answer"],
+                (
+                    [link(answer["kind"]), answer.get("description", "")]
+                    for answer in answers
+                ),
+            )
+            for answer in answers:
+                yield f"An answer of the shape {code(answer['kind'])}:"
+                yield fenced(contract["examples"][answer["kind"]])
         yield "## Kinds"
         yield legend(("Kind", "A value that is"), KINDS)
         yield (

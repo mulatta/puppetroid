@@ -23,7 +23,7 @@ clients that were built before it.
 | --- | --- | --- |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
-| `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
+| `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
 A public file owes its clients two things. One is a version. The other is a
@@ -347,14 +347,23 @@ lists what an agent reads and sends.
 way, `instructions` holds the text `read` for every client, with the app's name
 in place of `{app}`, and `send`, which follows it for a client that may send.
 
-`answers` names the shapes of each tool's answer. An answer is a JSON object in
+`answers` lists the answers that each tool can give. Each is an object with
+the shape of the answer as `kind`, and a `description` that says what an
+answer of that shape means. An answer is a JSON object in
 the first text of the result, and a picture follows it as an image. The kinds are
 those of `chat-api.json`, and a name that `shapes` here does not hold is a shape
 of that file. `examples` holds one answer of each shape. `isError` is set on
 `not_sent`, and on a refusal, whose text is a sentence and no JSON.
 
 The adapter's test compares the tools and the instructions of both kinds of
-client with the file, and checks the shape of each answer and of each example.
+client with the file, and checks the shape of each answer and of each example,
+and that each answer has a `description`. It calls each tool with an argument
+at the `minimum`, the `maximum` or the `minLength` of its input schema, which
+gets an answer of a listed shape, and with one beyond it, which is refused
+with a sentence. A call without an argument that has a `default` gets the
+same answer as with the argument at that default, and another answer with
+the argument one above or one below it. The test does not check a
+`description`.
 
 ### mcp.json
 

@@ -14,7 +14,7 @@ A client that may send gets this text after it:
 
 ## Tools
 
-An answer is one JSON object in the first text of the result. Each tool names the shapes that its answer can have.
+An answer is one JSON object in the first text of the result. Each tool names the shapes that its answer can have, and says what an answer of each shape means.
 
 ### `chats`
 
@@ -22,7 +22,11 @@ List the chats that you can read. can_reply says whether you can send to the cha
 
 It takes no arguments.
 
-Answers [`chats`](#shape-chats).
+An answer has this shape:
+
+| Shape | The answer |
+| --- | --- |
+| [`chats`](#shape-chats) | The chats that the client reads, as [`GET /v1/chats`](chat-api.md#get-v1chats) does. |
 
 An answer of the shape `chats`:
 
@@ -55,7 +59,11 @@ Read messages, the oldest first. Without after, you get the newest messages that
 | `after` | integer | no | at least 0 | a position that messages or send gave. It goes with chat and limit only |
 | `limit` | integer | no | from 1 to 200, 50 by default |  |
 
-Answers [`messages`](#shape-messages).
+An answer has this shape:
+
+| Shape | The answer |
+| --- | --- |
+| [`messages`](#shape-messages) | `messages`, the oldest first, `position`, and `more`. |
 
 An answer of the shape `messages`:
 
@@ -107,7 +115,12 @@ Get a file of a message by the id in the message's files: a picture as an image,
 | --- | --- | --- | --- | --- |
 | `id` | integer | yes | at least 1 |  |
 
-Answers [`file`](#shape-file) or [`text_file`](#shape-text_file).
+An answer has one of these shapes:
+
+| Shape | The answer |
+| --- | --- |
+| [`file`](#shape-file) | A picture as an image, with its `name`, `mime` and `size`. The service keeps no other kind of file. |
+| [`text_file`](#shape-text_file) | A file whose type starts with `text/`, with its content in `text`. No channel brings one, because the service keeps pictures only. |
 
 An answer of the shape `file`:
 
@@ -144,7 +157,12 @@ Send a text to a chat. It reaches a real person. When a message arrived in the c
 | `text` | string | yes | at least 1 character |  |
 | `after` | integer | yes | at least 0 | the position of the last messages that you read of this chat |
 
-Answers [`item`](chat-api.md#shape-item) or [`not_sent`](#shape-not_sent).
+An answer has one of these shapes:
+
+| Shape | The answer |
+| --- | --- |
+| [`item`](chat-api.md#shape-item) | The [outbox item](../design/chat.md#the-outbox) of the text. |
+| [`not_sent`](#shape-not_sent) | Nothing was sent, because a message came to the chat after `after`. `messages` holds the first 50 of the newer messages, and `position` is the `after` of the next call. The result has `isError`. |
 
 An answer of the shape `item`:
 
@@ -212,7 +230,11 @@ Get the state of a message that you sent, by the id that send gave. queued: it h
 | --- | --- | --- | --- | --- |
 | `id` | integer | yes | at least 1 |  |
 
-Answers [`item`](chat-api.md#shape-item).
+An answer has this shape:
+
+| Shape | The answer |
+| --- | --- |
+| [`item`](chat-api.md#shape-item) | The outbox item as it is now. |
 
 An answer of the shape `item`:
 
