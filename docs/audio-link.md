@@ -391,9 +391,16 @@ over `away` and `handshake`:
   ready or no longer wanted. The 5 seconds of a failed attempt never run it out.
 - After 30 seconds the helper turns the controller off and on and connects again. It
   tells the owner `away` with the reason. BlueZ and BlueALSA keep running.
-- Each further time in a row takes twice as long, up to 300 seconds. A link that was
-  ready, or that the owner did not want, starts with 30 seconds again. So a phone that
+- Each further time in a row takes twice as long, up to 300 seconds. So a phone that
   connects and stays silent for good costs one restart of the radio every 5 minutes.
+- The row ends, and the next time takes 30 seconds again, when the link is ready, when
+  the owner does not want it, and when the phone is away. The phone is away when an
+  attempt fails with an answer within 30 seconds while BlueZ does not have the phone
+  connected. A phone that was stuck and then out of reach for an hour therefore does
+  not wait 300 seconds when it is stuck once more.
+- Two answers do not end the row. That BlueZ is busy says nothing of the phone. A
+  failure that comes after 30 seconds or more shows that the short limit would have run
+  out on that attempt, as with the controller in the last row of the table.
 
 30 seconds are far more than a phone needs. The longest of 239 handshakes with the
 emulator took 0.7 seconds.
@@ -429,9 +436,9 @@ no audio.
   radio off again only when the last time is at least the limit ago, which is 60
   seconds after the first time, then 120, 240, and 300. Sooner than that the radio
   stays on, and the helper writes a line.
-- The row ends when the phone sends samples, and when the owner does not want the
-  link. A link that is ready again does not end it, because a ready link is what
-  carried nothing.
+- The row ends when the phone sends samples, when the owner does not want the link,
+  and when the phone is away. A link that is ready again does not end it, because a
+  ready link is what carried nothing.
 
 So a phone that never carries audio costs at most one restart of the radio every 5
 minutes, however many calls come. Before the link stayed up, the radio went off after

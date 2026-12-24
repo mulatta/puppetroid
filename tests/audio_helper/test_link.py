@@ -308,6 +308,69 @@ class Wanted(Helper):
         await self.wait(35)
         self.assertEqual(len(radio.times("on")), before + 1)
 
+    async def test_a_phone_that_was_stuck_and_went_out_of_reach_starts_with_the_short_limit_again(
+        self,
+    ):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.reachable = False
+        radio.leave()
+        await self.wait(100)
+        self.assertEqual(len(radio.times("off")), 2)
+        radio.reachable = True
+        await self.wait(29)
+        self.assertEqual(len(radio.times("off")), 2)
+        await self.wait(3)
+        self.assertEqual(len(radio.times("off")), 3)
+
+    async def test_a_bluez_that_is_busy_says_nothing_of_the_phone(self):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        radio.busy = 2
+        radio.leave()
+        await self.wait(35)
+        self.assertEqual(len(radio.times("off")), 2)
+
+    async def test_a_try_that_fails_after_the_short_limit_keeps_the_longer_one(self):
+        radio = await self.start(reachable=False)
+        radio.late = 40
+        await self.want(Want.UP)
+        await self.wait(600)
+        self.assertEqual([round(at) for at in radio.times("off")], [30])
+        self.assertEqual(len(radio.times("connect")), 15)
+
+    async def test_a_phone_that_stays_connected_and_refuses_is_tried_less_and_less_often(
+        self,
+    ):
+        radio = await self.start(reachable=False)
+        radio.connects = True
+        await self.want(Want.UP)
+        await self.wait(3600)
+        self.assertEqual(
+            [round(b - a) for a, b in itertools.pairwise(radio.times("on"))],
+            [30, 60, 120, 240] + [300] * 10,
+        )
+
+    async def test_a_link_that_the_owner_did_not_want_starts_with_the_short_limit_again(
+        self,
+    ):
+        radio = await self.start()
+        radio.deaf = True
+        await self.want(Want.UP)
+        await self.wait(100)
+        await self.want(Want.DOWN)
+        await self.want(Want.UP)
+        before = len(radio.times("on"))
+        await self.wait(29)
+        self.assertEqual(len(radio.times("on")), before)
+        await self.wait(2)
+        self.assertEqual(len(radio.times("on")), before + 1)
+
     async def test_a_phone_that_connects_by_itself_is_taken(self):
         radio = await self.start(wanted=Want.UP, reachable=False)
         radio.pcms()

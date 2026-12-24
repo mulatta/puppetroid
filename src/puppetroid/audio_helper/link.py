@@ -497,9 +497,11 @@ class Link:
         self._end_window("nobody paired in time")
 
     async def _reach(self, phone: Phone) -> None:
+        loop = asyncio.get_running_loop()
         reason, busy = "", 0
         while True:
             self._reaches(True)
+            began = loop.time()
             try:
                 await self.radio.connect(phone)
                 busy = 0
@@ -510,6 +512,9 @@ class Link:
                     log(f"the phone was not reached: {reason}")
                 if busy == BUSY:
                     raise Stuck("BlueZ is stuck, and systemd starts it again") from None
+                away = not busy and phone.path not in self.near
+                if away and loop.time() - began < PATIENCE:
+                    self._settle()
             finally:
                 self._reaches(False)
             await asyncio.sleep(RETRY)
