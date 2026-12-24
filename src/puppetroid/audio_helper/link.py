@@ -254,10 +254,6 @@ class Link:
         if question is not None and question.device == device:
             self._end_window("the phone ended the pairing")
 
-    def admits(self, device: str) -> bool:
-        phone = self._phone()
-        return phone is not None and device == phone.path and self.wanted is Want.UP
-
     def _want(self, wanted: Want) -> None:
         self.wanted = wanted
         if self.expiry is not None:

@@ -61,9 +61,9 @@ class Agent(ServiceInterface):
 
     @dbus_method()
     def AuthorizeService(self, device: DBusObjectPath, uuid: DBusStr) -> None:
-        if not self.link.admits(device):
-            log("a connection was refused: the owner wants no link")
-            raise DBusError(f"{BLUEZ}.Error.Rejected", "refused")
+        # BlueALSA serves one channel of a phone, and Android leaves its own one when the host opens another.
+        log("a connection was refused: only the host opens one")
+        raise DBusError(f"{BLUEZ}.Error.Rejected", "refused")
 
     @dbus_method()
     def RequestAuthorization(self, device: DBusObjectPath) -> None:
