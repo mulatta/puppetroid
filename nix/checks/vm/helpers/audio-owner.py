@@ -18,7 +18,7 @@ PHONE = "/run/phone/ask.sock"
 NUMBER = "+15550100123"
 events: list[dict[str, Any]] = []
 owners: list[owner.Owner] = []
-seen: Bonds | None = None
+listed: Bonds | None = None
 
 
 def note(what: str, **more: Any) -> None:
@@ -37,12 +37,12 @@ async def phone(*op: object) -> dict[str, Any]:
 
 
 def observe(*_: object) -> Outcome:
-    global seen
+    global listed
     if Path(PHONE).exists():
         address, devices = asyncio.run(phone("bonds"))["ok"]
         policies = MappingProxyType(dict.fromkeys(devices, Policy.FORBIDDEN))
-        seen = Bonds(address, frozenset(devices), policies)
-    return Outcome([], bonds=seen)
+        listed = Bonds(address, frozenset(devices), policies)
+    return Outcome([], bonds=listed)
 
 
 class NoUi(owner.Uiautomator):
