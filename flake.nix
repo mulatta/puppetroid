@@ -152,6 +152,7 @@
           spec = pkgsFor.${system}.callPackage ./nix/checks/spec.nix {
             inherit (packages.${system}) quint;
           };
+          reference-unit = pkgsFor.${system}.callPackage ./nix/checks/reference-unit.nix { };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           audio-bond = (androidPkgsFor system).callPackage ./nix/checks/vm/audio-bond.nix {

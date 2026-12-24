@@ -1,0 +1,571 @@
+import argparse
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+CONTRACTS = "contract/public"
+REFERENCE = "docs/reference"
+REGENERATE = "nix run .#reference"
+
+type Contract = dict[str, Any]
+type Kind = Any
+type Link = Callable[[str], str]
+
+KINDS = {
+    "string": "a JSON string",
+    "integer": "a JSON integer",
+    "boolean": "a JSON boolean",
+    "null": "the JSON null",
+    "chat_or_alias": "a string that names a chat by its chat ID or its alias",
+}
+REQUEST_PARTS = (
+    ("params", "path"),
+    ("query", "query"),
+    ("headers", "header"),
+    ("body", "body"),
+)
+SCHEMA_KEYWORDS = {
+    "type",
+    "description",
+    "minimum",
+    "maximum",
+    "minLength",
+    "default",
+    "enum",
+}
+VERSIONS = {
+    "modern": (
+        "sends the version and its capabilities in the `_meta` of each request,"
+        " with no `initialize` and no session"
+    ),
+    "handshake": "opens with `initialize`, which answers the version it asked for",
+}
+PEERS = {
+    "hello": "a connection from an adapter's user before its `hello`",
+    "adapter": "an adapter after its `hello`",
+    "notifications": "an adapter whose `requires` names an app with `notifications`",
+    "sms": "an adapter whose `requires` sets `sms`",
+    "calls": "an adapter whose `requires` sets `calls`",
+    "screen": "an adapter whose `requires` sets `screen`, or one with `grants`",
+    "cli": (
+        "a connection from root, the owner's user, or an operator,"
+        " which says no `hello`"
+    ),
+}
+CLAIMS = {
+    "sms": "`sms`",
+    "calls": "`calls`",
+    "notifications": (
+        "`notifications/<package>`, where the package is that of the notification"
+        " that `session` and `key` name, as the companion posted it"
+    ),
+}
+TURNS = {
+    "lease": "needs a lease of its connection, and runs inside that lease's turn",
+    "lease or alone": (
+        "runs inside a lease of its connection. An adapter with `screen` and no"
+        " lease may run it alone, and it then waits for the turn and holds it for"
+        " this op"
+    ),
+    "lease or seen": (
+        "runs inside a lease of its connection. An adapter with `screen` and no"
+        " lease may run it alone with `seen`, and the owner refuses it with `stale`"
+        " when another write ran since that version"
+    ),
+    "takes": (
+        "waits for the turn and holds it. `lease.open` holds it until the lease"
+        " ends, `device.reconcile` for one run, `device.shell` for one command,"
+        " and `notifications.act` for one action. When the adapter that calls"
+        " `notifications.act` holds the lease, the action is an op of that lease"
+    ),
+    "none": "neither waits for the turn nor holds it",
+}
+ARGUMENT_KINDS = {
+    "string": "a JSON string",
+    "integer": "a JSON integer",
+    "boolean": "a JSON boolean",
+    "array": "a JSON array",
+    "object": "a JSON object",
+    "point": 'an object `{"x", "y"}`',
+    "selector": "an object that names a node on the screen",
+}
+AUDITS = {
+    "plain": "the value as given",
+    "private": "a keyed hash of the value",
+    "text": "a keyed hash of the value, and its length in `<name>_len`",
+    "selector": (
+        "`res_id`, `class`, `package` and `index` as given, and a keyed hash of"
+        " `text` and `desc`"
+    ),
+    "count": "the number of entries of the list",
+    "device": "nothing in `args`, because the record's `device` holds it",
+}
+
+
+def code(name: object) -> str:
+    return f"`{name}`"
+
+
+def codes(names: Iterable[object]) -> str:
+    return ", ".join(code(name) for name in names)
+
+
+def known(word: str, words: dict[str, str], what: str) -> str:
+    if word not in words:
+        raise ValueError(f"the generator explains no {what} {word!r}")
+    return code(word)
+
+
+def table(head: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+    def row(cells: Sequence[object]) -> str:
+        escaped = (str(cell).replace("|", "\\|").replace("\n", " ") for cell in cells)
+        return f"| {' | '.join(escaped)} |"
+
+    return "\n".join([row(head), row(["---"] * len(head)), *map(row, rows)])
+
+
+def legend(head: tuple[str, str], words: dict[str, str]) -> str:
+    return table(head, ((code(word), says) for word, says in words.items()))
+
+
+def fenced(value: object) -> str:
+    return f"```json\n{json.dumps(value, indent=2, ensure_ascii=False)}\n```"
+
+
+def quoted(text: str) -> str:
+    return f"> {text.strip()}"
+
+
+def slug(heading: str) -> str:
+    return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+
+
+def notice(contract: str) -> str:
+    source = f"{CONTRACTS}/{contract}"
+    return (
+        f"This page is generated from [`{source}`]"
+        f"({os.path.relpath(source, REFERENCE)}). Tests check the code against"
+        " that file, so do not edit the page. Change the file, then run"
+        f" `{REGENERATE}` to write the page again."
+    )
+
+
+def page(blocks: Iterable[str]) -> str:
+    text = "\n\n".join(blocks) + "\n"
+    seen = set()
+    for heading in re.findall(r"^#+ (.+)$", text, re.MULTILINE):
+        if slug(heading) in seen:
+            raise ValueError(f"two headings share the anchor of {heading!r}")
+        seen.add(slug(heading))
+    return text
+
+
+def kind_text(kind: Kind, link: Link) -> str:
+    match kind:
+        case str() if kind in KINDS:
+            return code(kind)
+        case str():
+            return link(kind)
+        case {"one_of": kinds}:
+            return " or ".join(kind_text(one, link) for one in kinds)
+        case {"array": {"one_of": _} as each}:
+            return f"list whose entries are each {kind_text(each, link)}"
+        case {"array": each}:
+            return f"list of {kind_text(each, link)}"
+        case {"map": each}:
+            return (
+                f"object with any names, whose values are each {kind_text(each, link)}"
+            )
+        case dict():
+            return "object"
+    raise ValueError(f"{kind!r} is no kind")
+
+
+def holds_fields(kind: Kind) -> bool:
+    return isinstance(kind, dict) and not kind.keys() & {"one_of", "array", "map"}
+
+
+def nested(kind: Kind) -> Iterator[Kind]:
+    match kind:
+        case {"one_of": kinds}:
+            yield from kinds
+        case {"array": each} | {"map": each}:
+            yield each
+
+
+def fields(shape: dict[str, Any], link: Link, prefix: str = "") -> Iterator[list[str]]:
+    for name, kind in shape.items():
+        path = prefix + name
+        yield [code(path), kind_text(kind, link)]
+        if holds_fields(kind):
+            yield from fields(kind, link, f"{path}.")
+        elif any(map(holds_fields, nested(kind))):
+            raise ValueError(f"the object inside {path} needs a name in shapes")
+
+
+def shape_blocks(shapes: dict[str, Any], link: Link) -> Iterator[str]:
+    yield "## Shapes"
+    yield (
+        "A shape is a JSON object with exactly the fields listed. A name with a"
+        " dot is a field of the object that the part before the dot names."
+    )
+    for name, shape in shapes.items():
+        yield f"### Shape {code(name)}"
+        yield table(["Field", "Kind"], fields(shape, link))
+
+
+def local(shapes: dict[str, Any]) -> Link:
+    def link(name: str) -> str:
+        if name not in shapes:
+            raise ValueError(f"{name!r} is no kind and no shape")
+        return f"[{code(name)}](#{slug(f'Shape {name}')})"
+
+    return link
+
+
+def request_rows(route: Contract, link: Link) -> Iterator[list[str]]:
+    for part, where in REQUEST_PARTS:
+        for name, kind in route.get(part, {}).items():
+            yield [code(name), where, kind_text(kind, link)]
+
+
+def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
+    answers = f"Answers {response['status']} with"
+    match response:
+        case {"content_type": "text/event-stream", "events": events}:
+            yield f"{answers} server-sent events, as `text/event-stream`:"
+            yield table(
+                ["Event", "`data`"],
+                (
+                    [code(event), kind_text(kind, link)]
+                    for event, kind in events.items()
+                ),
+            )
+        case {"content_type": "file"}:
+            yield f"{answers} the bytes of a file, under the file's own content type."
+        case {"content_type": other}:
+            raise ValueError(f"the generator renders no answer of {other!r}")
+        case {"body": {**named}} if not named:
+            yield f"{answers} a JSON object that has no fields."
+        case {"body": {**named}}:
+            yield f"{answers} a JSON object of these fields:"
+            yield table(["Field", "Kind"], fields(named, link))
+        case {"body": shape}:
+            yield f"{answers} {kind_text(shape, link)}."
+    match response.get("headers", []):
+        case [one]:
+            yield f"The answer carries the header {code(one)}."
+        case [*some, last] if some:
+            yield f"The answer carries the headers {codes(some)} and {code(last)}."
+    if response.get("example"):
+        yield "For example:"
+        yield fenced(response["example"])
+    for event, data in response.get("examples", {}).items():
+        yield f"The `data` of the event {code(event)}, for example:"
+        yield fenced(data)
+
+
+def route_blocks(route: Contract, link: Link) -> Iterator[str]:
+    yield f"### `{route['method']} {route['path']}`"
+    if "description" in route:
+        yield route["description"]
+    yield (
+        "The request needs `Authorization: Bearer <token>`."
+        if route["token"]
+        else "The request needs no token."
+    )
+    rows = list(request_rows(route, link))
+    if rows:
+        yield table(["Field", "In", "Kind"], rows)
+    if "body" in route:
+        yield "Every field of the body is required."
+    yield from answer_blocks(route["response"], link)
+
+
+def chat_api(contract: Contract) -> str:
+    link = local(contract["shapes"])
+    routes = contract["routes"]
+
+    def blocks() -> Iterator[str]:
+        yield "# The HTTP API of a chat adapter"
+        yield notice("chat-api.json")
+        yield "## Routes"
+        yield table(
+            ["Route", "Needs a token", "Answers"],
+            (
+                [
+                    f"[{code(name)}](#{slug(name)})",
+                    "yes" if route["token"] else "no",
+                    route["response"]["status"],
+                ]
+                for route in routes
+                for name in [f"{route['method']} {route['path']}"]
+            ),
+        )
+        for route in routes:
+            yield from route_blocks(route, link)
+        yield "## Kinds"
+        yield legend(("Kind", "A value that is"), KINDS)
+        yield "A linked name is a [shape](#shapes)."
+        yield from shape_blocks(contract["shapes"], link)
+        yield "## Errors"
+        yield (
+            "A request that fails answers one of these statuses with the body"
+            ' `{"error": "<name>"}`.'
+        )
+        yield table(
+            ["Error", "Status"],
+            ([code(name), status] for name, status in contract["errors"].items()),
+        )
+
+    return page(blocks())
+
+
+def limits(schema: Contract) -> str:
+    said = []
+    match schema:
+        case {"minimum": least, "maximum": most}:
+            said.append(f"from {least} to {most}")
+        case {"minimum": least}:
+            said.append(f"at least {least}")
+        case {"maximum": most}:
+            said.append(f"at most {most}")
+    match schema:
+        case {"minLength": 1}:
+            said.append("at least 1 character")
+        case {"minLength": least}:
+            said.append(f"at least {least} characters")
+    if "enum" in schema:
+        said.append(f"one of {codes(schema['enum'])}")
+    if "default" in schema:
+        said.append(f"{json.dumps(schema['default'])} by default")
+    return ", ".join(said)
+
+
+def argument_block(tool: Contract) -> str:
+    schema = tool["inputSchema"]
+    if (
+        schema.get("type") != "object"
+        or schema.get("additionalProperties") is not False
+        or schema.keys() - {"type", "properties", "required", "additionalProperties"}
+    ):
+        raise ValueError(
+            f"the input schema of {tool['name']} is no closed object of properties"
+        )
+    rows = []
+    for name, argument in schema.get("properties", {}).items():
+        unknown = argument.keys() - SCHEMA_KEYWORDS
+        if unknown:
+            raise ValueError(
+                f"the generator renders no {sorted(unknown)} of {tool['name']}.{name}"
+            )
+        rows.append(
+            [
+                code(name),
+                argument["type"],
+                "yes" if name in schema.get("required", []) else "no",
+                limits(argument),
+                argument.get("description", ""),
+            ]
+        )
+    if not rows:
+        return "It takes no arguments."
+    return table(["Argument", "Type", "Required", "Limits", "Description"], rows)
+
+
+def tool_blocks(tool: Contract) -> Iterator[str]:
+    yield f"### {code(tool['name'])}"
+    yield tool["description"]
+    yield argument_block(tool)
+
+
+def chat_mcp(contract: Contract, api: Contract) -> str:
+    here = local(contract["shapes"])
+
+    def link(name: str) -> str:
+        if name in contract["shapes"]:
+            return here(name)
+        if name in api["shapes"]:
+            return f"[{code(name)}](chat-api.md#{slug(f'Shape {name}')})"
+        raise ValueError(f"{name!r} is a shape of neither contract")
+
+    def blocks() -> Iterator[str]:
+        yield "# The MCP tools of a chat adapter"
+        yield notice("chat-mcp.json")
+        yield "## Instructions"
+        yield "Every client gets this text, with the app's name in place of `{app}`:"
+        yield quoted(contract["instructions"]["read"])
+        yield "A client that may send gets this text after it:"
+        yield quoted(contract["instructions"]["send"])
+        yield "## Tools"
+        yield (
+            "An answer is one JSON object in the first text of the result. Each"
+            " tool names the shapes that its answer can have."
+        )
+        for tool in contract["tools"]:
+            name, *rest = tool_blocks(tool)
+            yield name
+            if tool["name"] in contract["needs_send"]:
+                yield "Only a client that may send is offered this tool."
+            yield from rest
+            shapes = contract["answers"][tool["name"]]
+            yield f"Answers {' or '.join(map(link, shapes))}."
+            for shape in shapes:
+                yield f"An answer of the shape {code(shape)}:"
+                yield fenced(contract["examples"][shape])
+        yield "## Kinds"
+        yield legend(("Kind", "A value that is"), KINDS)
+        yield (
+            "A linked name is a [shape](#shapes) of this page or of"
+            " [the HTTP API](chat-api.md#shapes)."
+        )
+        yield from shape_blocks(contract["shapes"], link)
+
+    return page(blocks())
+
+
+def mcp(contract: Contract) -> str:
+    def blocks() -> Iterator[str]:
+        yield "# The tools of the MCP adapter"
+        yield notice("mcp.json")
+        yield "## Protocol versions"
+        yield table(
+            ["Kind", "Versions", "A client of such a version"],
+            (
+                [
+                    known(kind, VERSIONS, "kind of version"),
+                    codes(versions),
+                    VERSIONS[kind],
+                ]
+                for kind, versions in contract["versions"].items()
+            ),
+        )
+        yield "## Instructions"
+        yield "`server/discover` and `initialize` both carry this text for the agent:"
+        yield quoted(contract["instructions"])
+        yield "## Tools"
+        yield "`tools/list` answers these tools."
+        for tool in contract["tools"]:
+            yield from tool_blocks(tool)
+
+    return page(blocks())
+
+
+def op_blocks(name: str, op: Contract) -> Iterator[str]:
+    yield f"### {code(name)}"
+    if "description" in op:
+        yield op["description"]
+    yield "\n".join(
+        [
+            f"- Peers: {codes(op['peers'])}",
+            f"- Claim: {code(op['claim']) if 'claim' in op else 'none'}",
+            f"- Turn: {code(op['turn'])}",
+        ]
+    )
+    if not op["args"]:
+        yield "It takes no arguments."
+        return
+    yield table(
+        ["Argument", "Kind", "Audit"],
+        (
+            [
+                code(argument),
+                known(rules["kind"], ARGUMENT_KINDS, "kind of argument"),
+                known(rules["audit"], AUDITS, "audit rule"),
+            ]
+            for argument, rules in op["args"].items()
+        ),
+    )
+
+
+def owner(contract: Contract) -> str:
+    ops = contract["ops"]
+
+    def index() -> Iterator[list[str]]:
+        for name, op in ops.items():
+            yield [
+                f"[{code(name)}](#{slug(code(name))})",
+                ", ".join(known(peer, PEERS, "peer") for peer in op["peers"]),
+                known(op["claim"], CLAIMS, "claim") if "claim" in op else "",
+                known(op["turn"], TURNS, "turn"),
+            ]
+
+    def blocks() -> Iterator[str]:
+        yield "# The ops of the owner's socket"
+        yield notice("owner.json")
+        yield (
+            f"The protocol version is {contract['version']}. An adapter names it in"
+            " `hello`, and the CLI sends it as `protocol` with each request."
+        )
+        yield "## Peers"
+        yield (
+            "The peers of an op are the callers that the owner answers. An adapter"
+            " with `notifications`, `sms`, `calls` or `screen` is an `adapter` too."
+        )
+        yield legend(("Peer", "Who"), PEERS)
+        yield "## Claims"
+        yield (
+            "An op with a claim acts on a channel. The owner refuses it to an"
+            " adapter whose `claims` in the owner's config lack the key. The owner"
+            " does not check a `cli` peer against claims."
+        )
+        yield legend(("Claim", "The key"), CLAIMS)
+        yield "## The write turn"
+        yield "The turn of an op says how it meets the write turn of its device."
+        yield legend(("Turn", "The op"), TURNS)
+        yield "## Kinds of argument"
+        yield legend(("Kind", "A value that is"), ARGUMENT_KINDS)
+        yield "## Audit rules"
+        yield "The audit rule of an argument says what the op's record keeps of it."
+        yield legend(("Rule", "The record keeps"), AUDITS)
+        yield "## Ops"
+        yield table(["Op", "Peers", "Claim", "Turn"], index())
+        for name, op in ops.items():
+            yield from op_blocks(name, op)
+        yield "## Frames"
+        yield (
+            "After `call.audio` the connection carries frames. A frame is the byte"
+            " of its kind, two bytes of the payload's length in network order, and"
+            " the payload."
+        )
+        yield table(
+            ["Frame", "Byte"],
+            ([code(name), byte] for name, byte in contract["frames"].items()),
+        )
+
+    return page(blocks())
+
+
+def pages(root: Path) -> dict[str, str]:
+    def read(name: str) -> Contract:
+        return json.loads((root / CONTRACTS / name).read_text())
+
+    api = read("chat-api.json")
+    return {
+        "chat-api.md": chat_api(api),
+        "chat-mcp.md": chat_mcp(read("chat-mcp.json"), api),
+        "mcp.md": mcp(read("mcp.json")),
+        "owner.md": owner(read("owner.json")),
+    }
+
+
+def main(argv: Sequence[str]) -> None:
+    parser = argparse.ArgumentParser(
+        description=f"Render the reference pages from {CONTRACTS}."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    write = commands.add_parser("pages", help="write the Markdown pages")
+    write.add_argument("root", type=Path, help="the root of the repository")
+    write.add_argument("out", type=Path, help=f"where to write, such as {REFERENCE}")
+    args = parser.parse_args(argv)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, text in pages(args.root).items():
+        (args.out / name).write_text(text)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
