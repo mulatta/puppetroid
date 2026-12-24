@@ -4,7 +4,7 @@ from pathlib import Path
 from test_mcp import Served, envelope
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[1] / "contract" / "mcp.json").read_text()
+    (Path(__file__).resolve().parents[1] / "contract/public/mcp.json").read_text()
 )
 
 

@@ -14,7 +14,9 @@ from puppetroid.phone import Key, Point, Step
 from puppetroid.uiautomator import Uiautomator
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[1] / "contract" / "uiautomator.json").read_text()
+    (
+        Path(__file__).resolve().parents[1] / "contract/internal/uiautomator.json"
+    ).read_text()
 )
 APP = "puppetroid.testapp"
 SCREEN = f"""<hierarchy rotation="0">

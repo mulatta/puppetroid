@@ -22,7 +22,7 @@ from client import (
 )
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-CONTRACT = json.loads((REPOSITORY / "contract" / "chat-api.json").read_text())
+CONTRACT = json.loads((REPOSITORY / "contract/public/chat-api.json").read_text())
 SHAPES = CONTRACT["shapes"]
 TOKEN = "invented-token"
 GENERATION = "invented-generation"

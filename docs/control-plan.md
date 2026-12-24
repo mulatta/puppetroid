@@ -4,7 +4,7 @@ An operator drives a phone from a script, and an agent drives it through MCP.
 Both go through the owner's ops as an adapter does: each call is one op and one
 audit record. The design describes what is built: [Run](design.md#run),
 [the MCP adapter](design.md#the-mcp-adapter),
-[Phone ops](design.md#phone-ops), and the contract in `contract/owner.json`.
+[Phone ops](design.md#phone-ops), and the contract in `contract/public/owner.json`.
 This plan holds the decisions behind it, the ops that scripts still miss, and
 the tasks that are left. See [the roadmap](roadmap.md) for its place among the
 others.

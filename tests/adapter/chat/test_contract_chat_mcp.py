@@ -12,7 +12,7 @@ from test_contract_chat_api import fits
 from puppetroid.adapter.chat.model import Kept, Missing, NotKept
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[3] / "contract" / "chat-mcp.json").read_text()
+    (Path(__file__).resolve().parents[3] / "contract/public/chat-mcp.json").read_text()
 )
 SHAPES = API_SHAPES | CONTRACT["shapes"]
 

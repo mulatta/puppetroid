@@ -1,117 +1,44 @@
 # What the two sides of a link agree on
 
-The owner (Python) and the apps it runs on the phone (Java) are built
-separately and talk over a link. The chat adapter's HTTP API and the tools of
-the chat adapter and of the MCP adapter have clients that run elsewhere: the
-[Hermes plugin](../hermes/README.md), and agents. The files here write down what each side
-sends and expects of the other. Both sides test against them, so a change on
-one side fails a test until the other side and the file agree again.
+Each file here writes down what the two sides of one link send and expect of
+each other. Both sides test against the file, so a change on one side fails a
+test until the other side and the file agree again.
+
+The files lie in two directories, by who depends on them.
+
+| Directory | Who depends on it | What it promises |
+| --- | --- | --- |
+| [`public/`](public) | clients that are built apart from puppetroid: an adapter in another repository, the [Hermes plugin](../hermes/README.md), an agent | a version, and a rule for the changes that an older client still reads |
+| [`internal/`](internal) | the owner and the two apps that this repository builds for it | nothing to a client outside. Both sides and the file change in one commit |
+
+## Public contracts
+
+These files have clients that do not ship with the owner. An adapter may live
+in another repository and be written in another language. The Hermes plugin
+runs inside Hermes and imports nothing of puppetroid. An agent reaches the
+chat adapter and the MCP adapter over MCP. A change here therefore meets
+clients that were built before it.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
-| `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, and the kind and the audit rule of each argument | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, its query and body fields, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and the shape of each tool's answer with an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema | `tests/test_contract_mcp.py` for the adapter |
 
-## companion.json
+A public file owes its clients two things. One is a version. The other is a
+rule that says which changes raise the version and which changes an older
+client reads over. `owner.json` has both. The other three have a version at
+most, and no rule:
 
-`start` is how the owner starts the companion: `commands` holds the component
-of each `am` command, and `extras` the string extras that both take. The token
-and the name in the address are placeholders. The owner makes both anew for
-each link, and the address is always `localabstract`.
+| File | Its version | When the version rises |
+| --- | --- | --- |
+| `owner.json` | `version`, the protocol of the socket | when a peer of the last version would be refused or misread. [owner.json](#ownerjson) lists the changes that raise it and the ones that keep it |
+| `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
+| `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
+| `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
 
-`max_line` is the longest line in bytes, without its newline, that either side
-reads. A longer line closes the link.
-
-`heartbeat` holds two numbers of seconds. The owner sends `ping` every
-`period`, and either side closes a link that brought no line for `silence`.
-
-`call_grace` is a number of seconds. The companion ends a call that an
-adapter answered once its link to the owner has been down that long.
-
-A `call` line and an entry of `calls` describe a call with the same fields:
-
-- `state` is `ringing`, `dialing`, `active` or `held`, and `ended` on a `call`
-  line only. The companion sends a line each time it changes.
-- `dialed` is true for a call that a person dials on the phone, and `app` for the
-  call of an app, such as a messenger. The owner tells an adapter of neither. An
-  app's call has a `number` only when the app gives Android a `tel` address.
-- `explained` is there when the call is on hold. It is false when no call of a
-  person explains the hold any more. The companion sends the `held` line again each
-  time it changes.
-- `answered` is there in an entry of `calls`. It is true when the companion took an
-  `answer` for the call.
-
-`dialing`, `held`, `dialed`, `app` and `explained` came with link version 10 and
-versionCode 15 of the companion. An owner of version 9 closes the link at a state
-that it does not know, so the version rose. An owner and a companion of different
-versions get no link. The owner of version 10 installs its companion at the next
-reconcile run. One of version 9 beside this companion stays without a link until it
-is new again, because Android refuses a lower versionCode.
-
-`decline` in an `end` is there, and true, when the owner wants to decline a call
-that rings and that no adapter answered. The companion then refuses the `end` of any
-other call with the reason `not ringing`. It refuses the `answer` and the `end` of an
-app's call with `call of an app`.
-
-The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
-`answer` or an `end` in their order, and ahead of every other line that waits. So
-they may come between two `piece` lines, and before a `posted` line that is older.
-
-`owner` and `companion` hold example lines, one for each variant of each type
-that side sends: a `result` that failed has a `reason` and one that ran has
-none, the last `piece` of a stream has `last` and `sha256`. The `version` of
-the `hello` example is the link version.
-
-A side passes when the lines it sends have the same shapes as its examples,
-no more and no fewer. A shape is the type of the line, the path to an object
-inside it, and the names of that object's fields. Lists count each element.
-Fields named in `free_form`, such as the extras of a notification, carry any
-names and only their own name is checked. Values are not checked.
-
-A side also takes every example the other side sends:
-
-- The owner's test sends the companion's examples to the owner and checks
-  that the link stays up and that the owner keeps the file of the ready
-  medium.
-- The companion's check sends the owner's examples to the companion on the
-  emulator and checks that the companion still answers afterwards.
-
-To change a line, change the side that sends it and its example here. The
-test of the side that reads it then says whether it still does.
-
-## uiautomator.json
-
-The owner starts `main` with `app_process` and one argument, a name. The
-server listens on the socket of that name in the `socket` namespace, prints
-`ready` on a line of its own, and answers JSON-RPC 2.0 at `path`.
-
-`methods` lists each method of `service` that the owner calls, the kind of
-each param, and the kind of the result the owner reads. A `selector` param is
-an object with the fields in `selector`, each set through its setter on that
-class. An `object` result lists in `fields` the fields the owner reads and the
-kind of each, which the server writes from a getter of the result's class.
-A `string` param may be null, which Java takes for any object. The owner
-sends null as the package of `waitForWindowUpdate`, so that it hears every
-window.
-
-The owner's test runs the owner's calls against a fake server and compares
-the methods, the kinds of their params, and the fields of each selector with
-the file, in both directions. The server answers each method with a result of
-the listed kind, an `object` with its `fields`, and the test checks that the
-owner reads it.
-
-The server's check reads the APK the flake builds with `dexdump`. Each listed
-method needs an overload in `service` whose params and result have the listed
-kinds, each selector field needs its setter, each field of a result needs a
-getter `get<Field>` of the listed kind on the class the method returns, `main`
-needs a `main(String...)` that uses `ready` and `path`, and a class beside it
-must open the socket.
-
-## owner.json
+### owner.json
 
 Adapters and the CLI send ops to the owner over `owner.sock`. The design's
 [socket section](../docs/design.md#the-socket) says what each op does and
@@ -120,6 +47,8 @@ package carries it as `puppetroid/owner.json`, and the owner reads its
 version, the peers, the claim and the turn of each op, and the audit rules of
 its arguments from there. The adapter package carries it too, for [the fake
 owner](../docs/design.md#testing-an-adapter) of the adapters' tests.
+`src/puppetroid/owner.json` is a symbolic link to this file, so the source
+tree holds its text once and both packages are built from it.
 
 `version` is the protocol of the socket. An adapter names it in `hello`,
 and the CLI sends it as `protocol` with each request. A CLI request without
@@ -257,7 +186,7 @@ that:
 To change an op, change its handler and its entry. The test then says
 whether the two agree.
 
-## chat-api.json
+### chat-api.json
 
 [The chat core's API](../docs/chat.md#api) says what each route does. This
 file lists what a client such as the Hermes plugin reads and sends.
@@ -302,7 +231,7 @@ The adapter's test checks that:
 A new field in an answer, a field that goes away, or a kind that changes
 fails the test. Change the file with the API, and tell the clients.
 
-## chat-mcp.json
+### chat-mcp.json
 
 [The chat core's MCP](../docs/chat.md#mcp) says what each tool does. This file
 lists what an agent reads and sends.
@@ -321,7 +250,7 @@ of that file. `examples` holds one answer of each shape. `isError` is set on
 The adapter's test compares the tools and the instructions of both kinds of
 client with the file, and checks the shape of each answer and of each example.
 
-## mcp.json
+### mcp.json
 
 `versions` lists the protocol versions the adapter speaks. A client of a
 `modern` version sends the version and its capabilities in the `_meta` of
@@ -336,3 +265,117 @@ reads the instructions and the descriptions to choose a tool, so they are
 part of the file. The adapter's test asks a running MCP adapter for each
 and compares it with the file, so a version, a tool, an argument, or a
 text that changes on one side alone fails it.
+
+## Internal contracts
+
+The owner (Python) and the apps it runs on the phone (Java) are built
+separately and talk over a link. Both sides of each link are built from this
+repository and ship together. The flake builds the companion and the
+uiautomator server as APKs, the NixOS module passes them to the owner, and
+the owner puts them on the phone. No client outside this repository reads
+these files, and neither side keeps anything for an older peer. A change is
+one commit that holds the side that sends, the side that reads, and the file.
+
+| File | What it lists | Checked by |
+| --- | --- | --- |
+| `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
+| `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
+
+The companion link has a version in `hello` all the same. An owner and a
+companion of different versions get no link, so neither side has to read the
+lines of another version.
+
+### companion.json
+
+`start` is how the owner starts the companion: `commands` holds the component
+of each `am` command, and `extras` the string extras that both take. The token
+and the name in the address are placeholders. The owner makes both anew for
+each link, and the address is always `localabstract`.
+
+`max_line` is the longest line in bytes, without its newline, that either side
+reads. A longer line closes the link.
+
+`heartbeat` holds two numbers of seconds. The owner sends `ping` every
+`period`, and either side closes a link that brought no line for `silence`.
+
+`call_grace` is a number of seconds. The companion ends a call that an
+adapter answered once its link to the owner has been down that long.
+
+A `call` line and an entry of `calls` describe a call with the same fields:
+
+- `state` is `ringing`, `dialing`, `active` or `held`, and `ended` on a `call`
+  line only. The companion sends a line each time it changes.
+- `dialed` is true for a call that a person dials on the phone, and `app` for the
+  call of an app, such as a messenger. The owner tells an adapter of neither. An
+  app's call has a `number` only when the app gives Android a `tel` address.
+- `explained` is there when the call is on hold. It is false when no call of a
+  person explains the hold any more. The companion sends the `held` line again each
+  time it changes.
+- `answered` is there in an entry of `calls`. It is true when the companion took an
+  `answer` for the call.
+
+`dialing`, `held`, `dialed`, `app` and `explained` came with link version 10 and
+versionCode 15 of the companion. An owner of version 9 closes the link at a state
+that it does not know, so the version rose. An owner and a companion of different
+versions get no link. The owner of version 10 installs its companion at the next
+reconcile run. One of version 9 beside this companion stays without a link until it
+is new again, because Android refuses a lower versionCode.
+
+`decline` in an `end` is there, and true, when the owner wants to decline a call
+that rings and that no adapter answered. The companion then refuses the `end` of any
+other call with the reason `not ringing`. It refuses the `answer` and the `end` of an
+app's call with `call of an app`.
+
+The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
+`answer` or an `end` in their order, and ahead of every other line that waits. So
+they may come between two `piece` lines, and before a `posted` line that is older.
+
+`owner` and `companion` hold example lines, one for each variant of each type
+that side sends: a `result` that failed has a `reason` and one that ran has
+none, the last `piece` of a stream has `last` and `sha256`. The `version` of
+the `hello` example is the link version.
+
+A side passes when the lines it sends have the same shapes as its examples,
+no more and no fewer. A shape is the type of the line, the path to an object
+inside it, and the names of that object's fields. Lists count each element.
+Fields named in `free_form`, such as the extras of a notification, carry any
+names and only their own name is checked. Values are not checked.
+
+A side also takes every example the other side sends:
+
+- The owner's test sends the companion's examples to the owner and checks
+  that the link stays up and that the owner keeps the file of the ready
+  medium.
+- The companion's check sends the owner's examples to the companion on the
+  emulator and checks that the companion still answers afterwards.
+
+To change a line, change the side that sends it and its example here. The
+test of the side that reads it then says whether it still does.
+
+### uiautomator.json
+
+The owner starts `main` with `app_process` and one argument, a name. The
+server listens on the socket of that name in the `socket` namespace, prints
+`ready` on a line of its own, and answers JSON-RPC 2.0 at `path`.
+
+`methods` lists each method of `service` that the owner calls, the kind of
+each param, and the kind of the result the owner reads. A `selector` param is
+an object with the fields in `selector`, each set through its setter on that
+class. An `object` result lists in `fields` the fields the owner reads and the
+kind of each, which the server writes from a getter of the result's class.
+A `string` param may be null, which Java takes for any object. The owner
+sends null as the package of `waitForWindowUpdate`, so that it hears every
+window.
+
+The owner's test runs the owner's calls against a fake server and compares
+the methods, the kinds of their params, and the fields of each selector with
+the file, in both directions. The server answers each method with a result of
+the listed kind, an `object` with its `fields`, and the test checks that the
+owner reads it.
+
+The server's check reads the APK the flake builds with `dexdump`. Each listed
+method needs an overload in `service` whose params and result have the listed
+kinds, each selector field needs its setter, each field of a result needs a
+getter `get<Field>` of the listed kind on the class the method returns, `main`
+needs a `main(String...)` that uses `ready` and `path`, and a class beside it
+must open the socket.

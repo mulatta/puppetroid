@@ -27,9 +27,9 @@ python3Packages.buildPythonPackage {
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
-      ../../contract/chat-api.json
-      ../../contract/chat-mcp.json
-      ../../contract/owner.json
+      ../../contract/public/chat-api.json
+      ../../contract/public/chat-mcp.json
+      ../../contract/public/owner.json
       ../../src/puppetroid/__init__.py
       (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/call_service)
       ../../src/puppetroid/contract.py

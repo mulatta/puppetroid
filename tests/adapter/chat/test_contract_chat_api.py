@@ -13,7 +13,7 @@ from puppetroid.adapter.chat.model import Kept, Missing, NotKept
 from puppetroid.adapter.chat.status import Down, Status, Up
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[3] / "contract" / "chat-api.json").read_text()
+    (Path(__file__).resolve().parents[3] / "contract/public/chat-api.json").read_text()
 )
 SHAPES = CONTRACT["shapes"]
 PARAM = re.compile(r"\{(\w+)\}")

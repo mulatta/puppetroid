@@ -527,9 +527,9 @@ token.
 The API has no path that names a client, lists the senders of a chat, or changes
 what is allowed. The `chats` command on the host does that.
 
-[`contract/chat-api.json`](../contract/chat-api.json) lists each route with
-the fields of its request and the shape of its answer, and a test checks the
-API against it.
+[`contract/public/chat-api.json`](../contract/public/chat-api.json) lists each
+route with the fields of its request and the shape of its answer, and a test
+checks the API against it.
 
 ### Lookups
 
@@ -795,8 +795,9 @@ it answer.
 The protocol is [the one of the MCP adapter](design.md#the-mcp-adapter): one JSON
 answer for each POST, no session, and the versions 2024-11-05 to 2026-07-28. A
 request without a known token gets 401, and one with an `Origin` header gets 403.
-[`contract/chat-mcp.json`](../contract/chat-mcp.json) lists the instructions, the
-tools and the shapes of their answers, and a test checks the service against it.
+[`contract/public/chat-mcp.json`](../contract/public/chat-mcp.json) lists the
+instructions, the tools and the shapes of their answers, and a test checks the
+service against it.
 
 | Tool | Arguments | Answers |
 | --- | --- | --- |
