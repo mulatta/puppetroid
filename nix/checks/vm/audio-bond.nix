@@ -218,6 +218,22 @@ testers.runNixOSTest {
         route("Speaker")
         hang_up()
 
+    with subtest("an adapter answers within the time that the phone rings"):
+        steps = [["expect", "ringing"], ["answer"], ["expect", "active"], ["end"], ["expect", "ended"]] * 5
+        machine.succeed(
+            "systemd-run --unit=answers -p User=calls-adapter -p StandardOutput=file:/run/answers"
+            f" calls-adapter {shlex.quote(json.dumps(steps))}"
+        )
+        machine.wait_until_succeeds("grep -q call.subscribe /run/answers", timeout=30)
+        for count in range(1, 6):
+            machine.succeed(ring)
+            machine.wait_until_succeeds(f"[ $(grep -c '\"event\": \"ended\"' /run/answers) = {count} ]", timeout=60)
+            machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
+            machine.sleep(5)
+        answers = [json.loads(line) for line in machine.succeed("grep call.answer /run/answers").splitlines()]
+        assert [one["outcome"] for one in answers] == ["executed"] * 5, answers
+        print("measured: seconds from call.answer to executed", [round(one["time"] - one["sent"], 2) for one in answers])
+
     with subtest("the adapter answers through the bonded host"):
         machine.succeed(f"{adb} install ${companion-test}")
         steps = [["expect", "ringing"], ["answer"], ["expect", "active"], ["listen"], ["expect", "ended"]]
