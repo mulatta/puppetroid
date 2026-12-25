@@ -10,7 +10,18 @@ let
       ../../contract
       ../../docs/guide/calls-client.py
       ../../src
-      ../../tests
+      ../../tests/adapter/call_service
+      ../../tests/audio_helper/clock.py
+      ../../tests/credentials.py
+      ../../tests/fakecompanion.py
+      ../../tests/fakelink.py
+      ../../tests/fakephone.py
+      ../../tests/fakescreen.py
+      ../../tests/fakeserver.py
+      ../../tests/recorded.py
+      ../../tests/test_bond.py
+      ../../tests/test_call_audio.py
+      ../../tests/test_call_ops.py
     ];
   };
 in
