@@ -932,16 +932,22 @@ let
     def spent():
         return {part: int(host.succeed(f"systemctl show -p CPUUsageNSec --value {part}")) / 1e9 for part in PARTS}
 
+    def sleep_until(moment):
+        while (left := moment - now()) > 0:
+            time.sleep(left)
+
     with subtest("a phone that answers late in the handshake is kept"):
         down()
         phone("deaf", True)
         since = now()
         owner("want", "up")
-        reaches("handshake")
-        time.sleep(20)
+        began = link_was("handshake", since)
+        sleep_until(since + began + 20)
         phone("deaf", False)
         reaches("idle", 5)
-        assert first(phone, "disconnected", since) is None
+        silent = round(link_was("idle", since) - began, 2)
+        show("a phone that answers late: seconds from the handshake to idle", silent)
+        assert silent >= 20 and first(phone, "disconnected", since) is None, silent
 
     with subtest("a phone that does not answer in the handshake is let go and taken again while the owner wants the link"):
         down()
@@ -960,10 +966,18 @@ let
         phone("deaf", True)
         before, since = unit("MainPID", *PARTS), now()
         owner("want", "up")
-        time.sleep(100)
-        tries = len([e for e in phone("events") if e["what"] == "profile" and e["t"] > since])
-        show("a phone that is deaf for 100 seconds:", tries, "tries and", len(lines(since)), "lines")
-        assert tries == 3 and len(lines(since)) < 40, (tries, lines(since))
+
+        def tried():
+            return [round(e["t"] - since, 2) for e in phone("events") if e["what"] == "profile" and e["t"] > since]
+
+        sleep_until(since + 100)
+        third = until("a third try", lambda: tried()[2:], 20)[0]
+        sleep_until(since + third + 10)
+        tries, said = tried(), lines(since)
+        gaps = [round(b - a, 2) for a, b in itertools.pairwise(tries)]
+        show("a phone that is deaf for 100 seconds: tries after", tries, "seconds and", len(said), "lines")
+        assert len(tries) == 3 and len(said) < 40, (tries, said)
+        assert tries[0] < 10 and 25 <= gaps[0] < 40 and 55 <= gaps[1] < 70, tries
         assert before == unit("MainPID", *PARTS)
         phone("deaf", False)
         idle()
@@ -974,10 +988,12 @@ let
         phone("lag", 1000)
         before, since = unit("MainPID", *PARTS), now()
         owner("want", "up")
-        time.sleep(20)
-        assert link()["state"] == "away" and phone("state")["connected"]
+        sleep_until(since + 20)
         phone("lag", 0)
-        show("a phone without a channel: seconds from up to the end of the connection", after(phone, "disconnected", since))
+        joined, gone = first(phone, "connected", since), after(phone, "disconnected", since)
+        state = [e["state"] for e in owner("events") if e["what"] == "link" and e["t"] <= since + 20][-1]
+        show("a phone without a channel: seconds from up to the end of the connection", gone)
+        assert joined is not None and joined < 20 < gone and state == "away", (joined, gone, state)
         reaches("idle", 10)
         show("a phone that opens channels again: seconds from up to idle", link_was("idle", since))
         assert before == unit("MainPID", *PARTS)
@@ -1024,13 +1040,18 @@ let
         time.sleep(5)
         since, used = now(), spent()
         host.succeed("systemd-run --unit=monitor -p StandardOutput=file:/run/monitor btmon")
-        time.sleep(120)
+        sleep_until(now() + 120)
         host.succeed("systemctl stop monitor")
         said = lines(since)
-        tries, turns = (int(host.succeed(f"grep -c '{what}' /run/monitor || true")) for what in ("HCI Command: Create Connection (", "MGMT Command: Set Powered"))
-        show("a phone that is away for 120 seconds:", tries, "tries,", turns, "changes of the radio,", len(said), "lines, cpu seconds", {part: round(after - used[part], 2) for part, after in spent().items()})
+        trace = [line for line in host.succeed("cat /run/monitor").splitlines() if line[:2] in ("< ", "> ", "@ ", "= ")]
+        opened = float(trace[0].split()[-1])
+        reached = [round(float(line.split()[-1]) - opened, 2) for line in trace if "HCI Command: Create Connection (" in line]
+        count = len([at for at in reached if at <= 120])
+        turns = len([line for line in trace if "MGMT Command: Set Powered" in line])
+        show("a phone that is away for 120 seconds:", count, "tries,", turns, "changes of the radio,", len(said), "lines, cpu seconds", {part: round(after - used[part], 2) for part, after in spent().items()})
+        show("the tries began after", reached)
         print("\n".join(said[:20]))
-        assert 15 <= tries <= 21 and turns == 0, (tries, turns)
+        assert 15 <= count <= 21 and turns == 0, (count, turns)
         assert len(said) < 10, said
         assert link()["state"] == "away" and before == unit("MainPID", *PARTS)
         since = now()
