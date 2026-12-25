@@ -253,6 +253,27 @@ module replayed {
       .then(happens(EndWorks))
       .then(happens(EndIsTold))
 
+  run pickedUpCallBesideAWebsocketWithoutAudioIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(does(Connect, "first"))
+      .then(happens(PickedUp))
+      .then(happens(NobodyCame))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run answeredCallBesideAWebsocketWithoutAudioIsEndedTest =
+    began
+      .then(does(Answer, "first"))
+      .then(does(Connect, "first"))
+      .then(happens(PhoneDecides))
+      .then(happens(ResultArrives))
+      .then(happens(NobodyCame))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
   run dialedCallOutlivesTheOwnerConnectionAndIsEndedTest =
     beganFree
       .then(does(Dials, "first"))

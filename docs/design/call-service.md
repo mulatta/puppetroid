@@ -121,14 +121,15 @@ start again, and the operator denies the number during the call. The model begin
 with a call that rings, or with a free line on which a client with the right dials.
 The phone dials or refuses, the answer of a dial arrives, never comes, or is lost with
 the owner connection or the service, and the call of a dial may show after the service
-gave it up. TLC checks in 33568 states, in 2 seconds, that:
+gave it up. TLC checks in 30340 states, in 2 seconds, that:
 
 - one client holds the call, and no other client ends it, also not with an `end`
   that it sent before it lost the call;
 - no other client hears the call, but for the moment in which the WebSocket of a
   client that lost the call closes;
 - only a client with the right takes a call, and only from a client that holds it;
-- a take without audio does not stop the timer of a call without a WebSocket;
+- a take without audio does not stop the timer of a call without a WebSocket, and
+  a WebSocket whose audio is not open yet does not keep that timer from starting;
 - no `end` keeps a call from being taken for good;
 - the service ends no call that a person answered;
 - a held call without a WebSocket has the timer that ends it;

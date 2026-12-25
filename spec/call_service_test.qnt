@@ -647,6 +647,29 @@ module as_coded {
       .then(endWorks)
       .expect(s.phase == Ended)
 
+  run pickedUpCallBesideAWebsocketWithoutAudioWaitsTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(connect("first"))
+      .then(pickedUp)
+      .expect(s.vacant)
+      .then(nobodyCame)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run answeredCallBesideAWebsocketWithoutAudioWaitsTest =
+    init
+      .then(answer("first"))
+      .then(connect("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .expect(s.vacant)
+      .then(nobodyCame)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
   run callThatEndsBeforeTheResultIsStillPlacedTest =
     free
       .then(dial("first"))
@@ -762,6 +785,37 @@ module dialing_waits {
       .then(nobodyCame)
       .then(endWorks)
       .expect(s.phase == Ended)
+}
+
+module websocket_spares_the_wait {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("only_audio_spares_the_wait"),
+  ).* from "./call_service"
+
+  run websocketWithoutAudioSparesAPickedUpCallTheWaitTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(connect("first"))
+      .then(pickedUp)
+      .expect(not(onlyAudioStopsTheWait))
+      .then(nobodyCame)
+      .fail()
+
+  run websocketWithoutAudioSparesAnAnsweredCallTheWaitTest =
+    init
+      .then(answer("first"))
+      .then(connect("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .expect(not(onlyAudioStopsTheWait))
+      .then(nobodyCame)
+      .fail()
 }
 
 module dialed_call_is_nobodys {

@@ -116,6 +116,7 @@ class Seat:
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
     left: asyncio.Event = field(default_factory=asyncio.Event)
     taken: bool = False
+    open: bool = False
 
 
 @dataclass(eq=False)
@@ -295,7 +296,7 @@ class Desk:
                 call.state = "active"
                 call.answered = asyncio.get_running_loop().time()
                 self._limit(call, self._longest_s)
-                if call.seat is None:
+                if call.seat is None or not call.seat.open:
                     self._vacate(call)
                 self._publish(call)
             case calls.DialedEnded(why=why):
@@ -470,7 +471,7 @@ class Desk:
             raise Declined("ended")
         call.answered = asyncio.get_running_loop().time()
         self._limit(call, self._longest_s)
-        if call.seat is None:
+        if call.seat is None or not call.seat.open:
             self._vacate(call)
         self._publish(call)
         if error is not None:
@@ -708,6 +709,7 @@ class Desk:
                     call.sound.opened = self._clock()
                 if seat.taken:
                     self._check(client, call)
+                seat.open = True
                 if call.vacant is not None:
                     call.vacant.cancel()
                     call.vacant = None

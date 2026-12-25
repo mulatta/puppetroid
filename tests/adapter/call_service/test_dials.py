@@ -560,6 +560,29 @@ class Talking(Dialing):
         self.assertEqual(await self.call(self.second), ("active", "you"))
         self.assertEqual(await self.call(), ("active", "another"))
 
+    async def test_an_audio_that_fails_to_open_after_the_pickup_adds_no_time(self):
+        await self.sounding()
+        phone, events, asked, _ = await self.dialing()
+        await self.opened(await self.agent(), "c9")
+        url = f"{self.url}/v1/calls/c9/audio"
+        opening = asyncio.create_task(self.first.session.get(url, headers=UPGRADE))
+        await asyncio.sleep(0.1)
+        self.shows(phone, asked, "active")
+        await events.until("active")
+        picked_up = asyncio.get_running_loop().time()
+        async with await opening as response:
+            self.assertEqual(
+                (response.status, await response.json()), (409, {"error": "busy"})
+            )
+        async with asyncio.timeout(4 * desk.REOPEN_S):
+            while True:
+                with contextlib.suppress(TimeoutError):
+                    await self.hung_up(phone, asked)
+                    break
+        silent = asyncio.get_running_loop().time() - picked_up
+        self.assertAlmostEqual(silent, desk.REOPEN_S, delta=0.05)
+        self.assertEqual((await events.until("ended"))["why"], "unattended")
+
     async def test_the_service_ends_a_dialed_call_at_its_longest(self):
         link = await self.sounding()
         phone, events, asked = await self.picked_up()

@@ -62,8 +62,19 @@ module call_service {
     }
   }
 
+  pure def isAttended(w: World): bool =
+    if (rule("only_audio_spares_the_wait")) w.audio != NOBODY else w.seat != NOBODY
+
+  pure def isSpared(w: World): bool = w.audio == NOBODY and w.isAttended()
+
   pure def counted(w: World): World =
-    { ...w, request: "none", timed: true, vacant: w.seat == NOBODY }
+    {
+      ...w,
+      request: "none",
+      timed: true,
+      vacant: not(w.isAttended()),
+      spared: w.spared or w.isSpared(),
+    }
 
   pure def over(w: World): World =
     {
@@ -485,7 +496,7 @@ module call_service {
       seen: "on",
       holder: if (rule("a_dialed_call_is_its_dialers")) w.dialer else NOBODY,
       timed: heard,
-      vacant: (heard or waits) and w.seat == NOBODY,
+      vacant: (heard or waits) and not(w.isAttended()),
     }
   }
 
@@ -504,8 +515,13 @@ module call_service {
   action pickedUp: bool = all {
     s.phase == Dialing,
     val held = s.seen == "on" and s.holder != NOBODY
-    s' = if (held) { ...s, phase: Active, timed: true, vacant: s.vacant or s.seat == NOBODY }
-      else { ...s, phase: Active },
+    s' = if (held) {
+      ...s,
+      phase: Active,
+      timed: true,
+      vacant: s.vacant or not(s.isAttended()),
+      spared: s.spared or s.isSpared(),
+    } else { ...s, phase: Active },
   }
 
   action deny: bool = all {
