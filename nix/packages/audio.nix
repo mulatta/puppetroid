@@ -25,7 +25,12 @@ let
 
   runtime = lib.fileset.unions [
     ../../src/puppetroid/__init__.py
-    (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
+    (lib.fileset.difference ../../src/puppetroid/adapter (
+      lib.fileset.unions [
+        ../../src/puppetroid/adapter/call_service
+        ../../src/puppetroid/adapter/chat
+      ]
+    ))
     ../../src/puppetroid/audio_helper
     ../../src/puppetroid/tell.py
   ];
