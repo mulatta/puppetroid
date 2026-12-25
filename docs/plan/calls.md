@@ -27,7 +27,8 @@ Bluetooth socket. The owner sends no operation over the audio link.
 
 The audit holds, for each call, its start and end, its duration, the other
 party's number as a keyed hash, the adapter that took it, and how many bytes
-of audio went each way. It never holds the audio.
+of audio went each way. A request that the call service sends for a client names
+that client as `client:<name>`. The audit never holds the audio.
 
 K0, K1 and K4a are built, and K2 is built and deployed with three live checks
 left. K3 is closed. Its first call carried the audio both ways over Bluetooth, see
@@ -102,12 +103,15 @@ U7 is on the real phone, with approval.
 - [ ] U7, measure: what a forwarded call shows as its number, and whether anything
       marks it as forwarded. The operator sets the carrier's forwarding.
 
-## K5 and K7 to K10: the API, dialing and the clients
+## K5 and K7 to K13: the API, dialing and the clients
 
 These tasks are in [the plan for the call API](call-api.md). The adapter that holds
 the claim `calls` serves an API to clients on the network, and the agent is one
 of these clients. What the agent says, asks, notes and announces is a matter of its own
-settings, and not of this repository.
+settings, and not of this repository. Two plugins for Hermes use the API:
+`puppetroid-call` for an agent, and later `puppetroid-asterisk` for a person at a
+softphone. The call service records calls, as
+[K12](call-api.md#k12-recordings-of-calls) says.
 
 Agents that are built with several SDKs will use this API. They share one contract,
 which is written: [`calls-api.json`](../../contract/public/calls-api.json). Every

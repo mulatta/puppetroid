@@ -14,13 +14,17 @@ Agents that are built with several SDKs will use this API. They share one contra
 [contract/README.md](../../contract/README.md#calls-apijson) says how the API may
 grow. A task below that adds a route, a field or a close code adds it there.
 
-The plan ends at the API and a small command that uses it. What an agent says, asks,
-notes and announces is a matter of the agent's own settings, and not of this
-repository. A client that joins a softphone to the API comes after this plan and is not
-planned here.
+The plan ends before a voice model is attached. Two plugins for
+[Hermes](https://github.com/NousResearch/hermes-agent) use the API. With
+`puppetroid-call`, an agent answers a call and places one, and the API is judged stable
+with this plugin. With `puppetroid-asterisk`, which comes later, a person takes a call
+over on a softphone. The first plugin needs nothing of the second. Neither is designed
+yet. [`hermes/`](../../hermes/README.md) shows where the chat plugins live. What an
+agent says, asks, notes and announces is a matter of the agent's own settings, and not
+of this repository.
 
 [The plan for calls](calls.md) brings the audio of a call to the host, and its first
-call on the phone carried the audio both ways. K5 and K7 to K10 are here, and the
+call on the phone carried the audio both ways. K5 and K7 to K13 are here, and the
 other tasks are there.
 
 ## Decisions
@@ -48,6 +52,10 @@ confirmed each one.
   sends no command, as [the decisions about calls](../design/calls.md#decisions) say.
 - **Incoming calls do not wait for dialing.** A client can answer a call and take one
   over before K7 is built, and also if K7 is never built.
+- **The call service records calls, and no API hands a recording out.** The operator
+  decided it. [K12](#k12-recordings-of-calls) has the options.
+- **Plugins for Hermes use the API.** The operator decided that two plugins take the
+  place of a small command, which an earlier form of this plan had.
 
 ### Who checks what
 
@@ -193,15 +201,18 @@ are the same.
 | K6 | [Taking a call over](calls.md#k6-taking-a-call-over) | The three kinds of numbers of K5 | Reviews before the merge |
 | K7 | The trial on the phone | | Approves each test call |
 | K7 | `call.dial` in the owner and the companion | The trial | Reviews before the merge. Approves each test call |
-| K7 | `/v1/dials` in the service | `call.dial`, and K6 | Reviews before the merge |
+| K11 | The runs of the model against the service | K6 | |
+| K7 | `/v1/dials` in the service | `call.dial`, K6, and K11 | Reviews before the merge |
+| K12 | Recordings of calls | `/v1/dials` | Chooses the format after the prototype. Reviews before the merge |
 | K9 | The module `Line` for clients | | |
-| K9 | The command `puppetroid-call` | `Line`, and `/v1/dials` | Reviews how it is used. Approves the test calls |
-| K9 | The check that the API is stable | The command, and a deployment | Judges the result |
-| K8 | Recordings that the service plays. Put off | K7 | Approves the test calls |
+| K9 | The plugin `puppetroid-call` | `Line`, and K12 | Reviews it. Approves the test calls |
+| K9 | The check that the API is stable | The plugin, and a deployment | Judges the result |
+| K13 | The plugin `puppetroid-asterisk`. Not designed | The check that the API is stable | |
+| K8 | Announcements that the service plays. Put off | K7 | Approves the test calls |
 | K10 | Numbers for each client. Put off | K5, and a second agent | Says which agent gets which number |
 
-When the trial of K7 fails, `call.dial`, `/v1/dials` and the command that dials are not
-built. The operator then places the calls of the last check of K9 to the phone.
+When the trial of K7 fails, `call.dial` and `/v1/dials` are not built. The operator then
+places the calls of the last check of K9 to the phone.
 
 ## K5: the calls on the phone
 
@@ -266,6 +277,8 @@ listed and one that the operator does not want.
       are on the disk before the owner is asked.
 - [ ] Builds, in the service: a start after a crash. A dial that was `sent` becomes
       `unknown`, and the service ends a dialed call that is still on or appears late.
+- [ ] Builds, in the service: a log line for each call that says when its audio opened
+      and closed, and how long it was not silent. The log holds no number and no audio.
 - [ ] Builds: a client can take a dialed call over once it is `active`, as K6 says.
 - [ ] Unit, in the owner: a second call during a call, a dial without an audio link, and
       a number with `*` or `#`. None of them reaches the phone.
@@ -276,13 +289,67 @@ listed and one that the operator does not want.
       the limit of the day, and a crash in each state.
 - [ ] Live, in the VM: a dialed number shows on the emulator's console, and the same
       request sent twice shows there once. USB is lost while the call rings.
-- [ ] Live, on the phone with approval for each call: the operator's own second
-      phone rings, and both sides hear each other.
+- [ ] Live, on the phone with approval for each call: a test client dials the
+      operator's own second phone and plays a tone. The phone rings, and each side hears
+      the other.
+
+## K11: the runs of the model against the service
+
+Today a person compares [`spec/call_service.qnt`](../../spec/call_service.qnt) with the
+code. K11 replays runs of the model against the real service, so that a difference
+between the two fails a check. It comes before `/v1/dials`, which changes the same model.
+
+- [ ] Depends on: K6, which changes the same model.
+- [ ] Builds: a test that takes runs that Quint makes from a seed, and replays each
+      against the real service, its API and a fake phone. After each step it compares
+      what a client can observe with what the model says.
+- [ ] Builds: an observation for each main action of the model, and a count of the runs
+      that reach it.
+- [ ] Proves: the replay fails for the code with one rule taken out, for each rule. It
+      also fails for the model with one rule taken out.
+- [ ] Keeps: the code of the service. When the replay shows that the code is wrong, K11
+      stops and says so.
+- [ ] Reports: the number of runs, the actions that they held, and each order of steps
+      that the test cannot replay.
+
+## K12: recordings of calls
+
+The chat adapters keep each text that a client sent, and the `ref` of the audit's
+record names it. A call has no such store. The audit names the client of each request,
+and nothing on the host holds what that client sent into the call. K12 makes the call
+service record it.
+
+| Setting | Default | Other values |
+| --- | --- | --- |
+| `record` of a client | The audio that this client sent | Both sides, or none |
+| How long a recording is kept | 30 days | The host sets another time |
+
+- [ ] Depends on: `/v1/dials` of K7, which changes the same code.
+- [ ] First, a prototype that compares FLAC and Opus on speech with silence in between.
+      It measures the size of a minute, the processor time on the host, the delay that
+      it adds to the audio of the call, what is left of a file when the service dies
+      while it writes, and whether the decoded file gives the samples that went in. The
+      operator then chooses the format.
+- [ ] Builds: `record` of a client in Nix. It holds for the time in which that client
+      holds the call.
+- [ ] Builds: the time that a recording is kept. The service deletes an older one.
+- [ ] Builds: a recording in the state directory of the service, which only the user of
+      the service reads. The audit and the log hold no audio. The operator finds the
+      recording of a call from the audit's records of that call.
+- [ ] Builds: a recording as long as the time that it covers, also where the client
+      sent nothing. After a call was taken over, the recording says which client held
+      each part.
+- [ ] Builds: a command of the operator that hands a recording out. No route of the API
+      does.
+- [ ] Designs: what the service does when the disk is full, and what is left of a
+      recording when the service dies while it records.
+- [ ] Measure: the delay of the audio of a call with a recording and without one. A
+      slow disk does not delay the audio.
 
 ## K8: announcements
 
 K8 is put off. It is for a client that places a call with one request and cannot hold a
-WebSocket. The command of K9 plays a file as well, but it holds the WebSocket itself.
+WebSocket.
 
 - [ ] Builds: `POST /v1/audio`, with a limit on size and length, and the
       conversion to the rate of the call.
@@ -296,9 +363,8 @@ WebSocket. The command of K9 plays a file as well, but it holds the WebSocket it
 
 ## K9: the client's side
 
-K9 proves that a program can use the whole API over the network. It holds no
-conversation. The command plays the file that it is given and does not know what is in
-it.
+K9 proves that a program can use the whole API over the network. The program is the
+plugin `puppetroid-call` for Hermes.
 
 ### `Line`
 
@@ -313,24 +379,23 @@ it.
 - [ ] Live, against a fake phone: two programs with one token want the same call. The one
       that gets 4001 does not open the WebSocket again.
 
-### The command
+### The plugin `puppetroid-call`
 
-- [ ] Builds: `puppetroid-call dial <number> --play <file> --record <file>`. It dials,
-      plays the file once the other party speaks, records the answer for a set time, and
-      hangs up. It prints the result as one line of JSON, and each way to end has an exit
-      status of its own. It reads the token from a file.
-- [ ] Builds, in the service: a log line for each call that says when its audio opened
-      and closed, and how long it was not silent. The log holds no number and no audio.
-- [ ] Unit: nobody picks up, the call is refused, the line is busy, the call ends while
-      the file plays, the command dies, and it runs again with the same `client_key`. It
-      does not dial again after `unknown`.
-- [ ] Live, against a fake phone: the frequency of the tone that it played and of the one
-      that it recorded are right.
-- [ ] Live, on the phone with approval: the operator's own phone rings, the operator hears
-      the file, and the answer is recorded.
+With this plugin, an agent in Hermes answers a call and places one. The plugin is not
+designed yet. Its design starts once `/v1/dials` is built.
+
+- It lies beside `hermes/puppetroid-sms` and `hermes/puppetroid-kakaotalk`, see
+  [the Hermes plugin](../../hermes/README.md).
+- It uses only the routes under `/v1`, through `Line`.
+- It does not let a person take a call over, and it needs nothing of
+  [`puppetroid-asterisk`](#k13-a-call-on-a-softphone).
+- The voice model and what the agent says are settings of the agent. This plan does not
+  set them.
 
 ### The API is stable
 
+- [ ] Depends on: the plugin, and a deployment.
+- [ ] Live: an agent in Hermes answers calls and places them through `puppetroid-call`.
 - [ ] Builds: a script that counts from the logs and the audit: the calls, the calls left
       without a client, the numbers dialed twice, each `unknown` with its cause, and the
       calls without sound. It prints no number.
@@ -340,6 +405,16 @@ it.
       party stays on the line.
 - [ ] Decides: the operator sets the measure, reads the counts, and says whether the API
       is stable. It gets no new feature until then.
+
+## K13: a call on a softphone
+
+`puppetroid-asterisk` is the second plugin for Hermes. With it, a person takes over on a
+softphone a call that an agent holds. It is not designed, and its design does not start
+before the API is stable.
+
+- The API gets no new route for it. The events show a call that another client holds,
+  and `take=true` of K6 takes it over.
+- The API is the same with `puppetroid-call` and without it.
 
 ## K10: numbers for each client
 
@@ -358,3 +433,9 @@ because a client already sees only the calls that it is served.
 
 - **Recorded menus.** Pressing a key during a call needs one more op. It is not
   planned until a call needs it.
+- **The format of a recording.** The operator chooses it after the prototype of
+  [K12](#k12-recordings-of-calls). How the service stores a recording and its index is
+  open as well.
+- **Where the softphone's side of K13 runs.** When a call that a person took over has
+  to last through a restart of Hermes, the program that joins the softphone to the API
+  has to run outside Hermes. Not decided.
