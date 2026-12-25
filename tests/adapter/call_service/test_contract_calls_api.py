@@ -347,10 +347,10 @@ class Values(Contracted):
 
         phone.call("denied", "ringing", NUMBER)
         await until("denied", "ringing")
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         phone.call("denied", "active", NUMBER)
         await until("denied", "withdrawn")
-        self.allowed.allow(NUMBER)
+        self.numbers.allow(NUMBER)
 
         phone.call("lost", "ringing", NUMBER)
         await until("lost", "ringing")
@@ -479,11 +479,11 @@ class Exceptions(Contracted):
 
     async def test_a_withdrawn_call_comes_back_with_its_number(self):
         phone, events = await self.ringing()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         phone.call("c7", "active", NUMBER)
         self.assertEqual((await events.next())["state"], "withdrawn")
         self.assertEqual((await self.first.get("/v1/calls/c7"))[0], 404)
-        self.allowed.allow(NUMBER)
+        self.numbers.allow(NUMBER)
         self.assertEqual(await self.call(), ("active", None))
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
         self.assertEqual((await events.next())["state"], "ended")

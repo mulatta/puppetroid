@@ -1,5 +1,6 @@
 import re
 import sqlite3
+from enum import Enum
 from pathlib import Path
 
 COUNTRY = re.compile(r"\+[1-9][0-9]{0,3}")
@@ -44,24 +45,63 @@ def shown(number: str | None, country: str | None) -> str | None:
     return None
 
 
-class Allowed:
+class Standing(Enum):
+    LISTED = "listed"
+    BLOCKED = "blocked"
+
+
+class Numbers:
     def __init__(self, path: Path) -> None:
         self._db = sqlite3.connect(path, autocommit=True)
-        self._db.execute("CREATE TABLE IF NOT EXISTS allowed (number TEXT PRIMARY KEY)")
+        self._db.execute("BEGIN IMMEDIATE")
+        tables = self._db.execute("SELECT name FROM sqlite_master").fetchall()
+        if ("numbers",) not in tables:
+            self._db.execute(
+                "CREATE TABLE numbers (number TEXT PRIMARY KEY, standing TEXT NOT NULL)"
+            )
+        if ("allowed",) in tables:
+            self._db.execute(
+                "INSERT OR IGNORE INTO numbers SELECT number, ? FROM allowed",
+                (Standing.LISTED.value,),
+            )
+            self._db.execute("DROP TABLE allowed")
+        self._db.execute("COMMIT")
 
     def allow(self, number: str) -> None:
-        self._db.execute("INSERT OR IGNORE INTO allowed VALUES (?)", (number,))
+        self._put(number, Standing.LISTED)
 
     def deny(self, number: str) -> bool:
-        gone = self._db.execute("DELETE FROM allowed WHERE number = ?", (number,))
+        return self._take(number, Standing.LISTED)
+
+    def block(self, number: str) -> None:
+        self._put(number, Standing.BLOCKED)
+
+    def unblock(self, number: str) -> bool:
+        return self._take(number, Standing.BLOCKED)
+
+    def _put(self, number: str, standing: Standing) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO numbers VALUES (?, ?)", (number, standing.value)
+        )
+
+    def _take(self, number: str, standing: Standing) -> bool:
+        gone = self._db.execute(
+            "DELETE FROM numbers WHERE number = ? AND standing = ?",
+            (number, standing.value),
+        )
         return gone.rowcount > 0
 
-    def __contains__(self, number: object) -> bool:
-        found = self._db.execute("SELECT 1 FROM allowed WHERE number = ?", (number,))
-        return found.fetchone() is not None
+    def standing(self, number: str | None) -> Standing | None:
+        row = self._db.execute(
+            "SELECT standing FROM numbers WHERE number = ?", (number,)
+        ).fetchone()
+        return None if row is None else Standing(row[0])
 
-    def numbers(self) -> list[str]:
-        rows = self._db.execute("SELECT number FROM allowed ORDER BY number")
+    def numbers(self, standing: Standing) -> list[str]:
+        rows = self._db.execute(
+            "SELECT number FROM numbers WHERE standing = ? ORDER BY number",
+            (standing.value,),
+        )
         return [number for (number,) in rows]
 
     def close(self) -> None:

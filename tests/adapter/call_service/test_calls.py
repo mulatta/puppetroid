@@ -9,7 +9,7 @@ from bench import NUMBER, STRANGER, TOKENS, WAIT, Events, Phone, Service
 
 from puppetroid import audio, companion
 from puppetroid.adapter.call_service import api, desk
-from puppetroid.adapter.call_service.numbers import Allowed
+from puppetroid.adapter.call_service.numbers import Numbers, Standing
 
 NOT_FOUND = (404, {"error": "not_found"})
 
@@ -60,7 +60,7 @@ class Access(Service):
             for path in ("/v1/calls", "/v1/numbers", "/v1/allowed"):
                 status, _ = await self.first.ask(method, path)
                 self.assertIn(status, (404, 405))
-        self.assertEqual(self.allowed.numbers(), [NUMBER])
+        self.assertEqual(self.numbers.numbers(Standing.LISTED), [NUMBER])
 
 
 class Strangers(Service):
@@ -171,19 +171,19 @@ class Rings(Service):
 
     async def test_a_number_that_is_denied_while_it_rings_is_served_no_more(self):
         phone, _ = await self.ringing()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         self.assertEqual(await self.first.calls(), [])
         self.assertEqual(await self.first.post("/v1/calls/c7/answer"), NOT_FOUND)
         await self.quiet(phone)
 
     async def test_a_number_that_was_denied_goes_out_no_more(self):
         phone, events = await self.ringing()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         late = await self.follow(self.second)
         phone.call("c7", "active", NUMBER)
         self.assertEqual(await events.next(), WITHDRAWN)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=5)
-        self.allowed.allow(STRANGER)
+        self.numbers.allow(STRANGER)
         phone.call("c8", "ringing", STRANGER)
         for told in (events, late):
             self.assertEqual((await told.next())["id"], "c8")
@@ -193,7 +193,7 @@ class Rings(Service):
         phone, events = await self.ringing()
         ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
         request = await self.asked(phone, "end", "c7")
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         phone.send(type="result", id=request["id"], outcome="executed")
         self.assertEqual(await ending, (200, WITHDRAWN))
         phone.call("c7", "ended", NUMBER, cause="host", ms=None)
@@ -201,7 +201,7 @@ class Rings(Service):
 
     async def test_a_held_call_goes_on_when_its_number_is_denied(self):
         phone, events = await self.held()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         self.assertEqual(await self.first.calls(), [call("active", "you")])
         phone.call("c7", "ended", NUMBER, cause="remote", ms=5)
         self.assertEqual(await events.next(), call("ended", "you", "remote"))
@@ -487,7 +487,7 @@ class Owner(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         await self.stop()
-        self.desk = desk.Desk(self.allowed, "+1", adapter="agent", socket=self.socket)
+        self.desk = desk.Desk(self.numbers, "+1", adapter="agent", socket=self.socket)
         self.serve()
         await self.said("the owner tells of calls", 2)
         await self.said("call c7 rings", 2)
@@ -685,7 +685,7 @@ class Others(Service):
 
     async def test_a_number_that_is_denied_while_it_rings_rings_on(self):
         phone, _ = await self.ringing()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         self.assertEqual(await self.first.calls(), [])
         await self.quiet(phone)
 
@@ -693,14 +693,14 @@ class Others(Service):
         phone, _ = await self.started()
         phone.call("c8", "ringing", STRANGER)
         request = await self.declining(phone)
-        self.allowed.allow(STRANGER)
+        self.numbers.allow(STRANGER)
         phone.send(type="result", id=request, outcome="failed")
         await self.quiet(phone)
         self.assertEqual(await self.first.calls(), [])
 
     async def test_without_a_readable_list_nothing_is_declined(self):
         phone, _ = await self.started()
-        broken = mock.patch.object(Allowed, "__contains__", side_effect=sqlite3.Error)
+        broken = mock.patch.object(Numbers, "standing", side_effect=sqlite3.Error)
         with broken, self.assertRaises(sqlite3.Error):
             phone.call("c8", "ringing", STRANGER)
             await asyncio.wait_for(self.following, WAIT)

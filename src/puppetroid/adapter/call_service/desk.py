@@ -10,7 +10,7 @@ from typing import Any, Literal
 from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, calls, connect
 from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
 
-from .numbers import Allowed, shown
+from .numbers import Numbers, Standing, shown
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class Seat:
 @dataclass(eq=False)
 class Call:
     id: str
-    number: str
+    number: str | None
     state: State = "ringing"
     holder: str | None = None
     why: Why | None = None
@@ -112,14 +112,14 @@ class Watcher:
 class Desk:
     def __init__(
         self,
-        allowed: Allowed,
+        numbers: Numbers,
         country: str | None = None,
         longest_s: float = LONGEST_S,
         adapter: str = "calls",
         socket: Path = SOCKET,
         decline_others: bool = False,
     ) -> None:
-        self._allowed = allowed
+        self._numbers = numbers
         self._country = country
         self._longest_s = longest_s
         self._adapter = adapter
@@ -185,7 +185,7 @@ class Desk:
         match event:
             case calls.Ringing(number=given):
                 number = shown(given, self._country)
-                if number is None or number not in self._allowed:
+                if self._numbers.standing(number) is not Standing.LISTED:
                     log.info("a call rings that no client is served")
                     if self._decline_others:
                         over = self._declining[id] = asyncio.Event()
@@ -194,7 +194,10 @@ class Desk:
                                 id,
                                 over,
                                 _turn_away,
-                                lambda: number not in self._allowed,
+                                lambda: (
+                                    self._numbers.standing(number)
+                                    is not Standing.LISTED
+                                ),
                             )
                         )
                     return
@@ -268,7 +271,10 @@ class Desk:
         ]
 
     def _served(self, call: Call) -> bool:
-        return call.holder is not None or call.number in self._allowed
+        return (
+            call.holder is not None
+            or self._numbers.standing(call.number) is Standing.LISTED
+        )
 
     def _seen(self, call: Call) -> Seen:
         return call.seen() if self._served(call) else Seen(call.id, None, "withdrawn")

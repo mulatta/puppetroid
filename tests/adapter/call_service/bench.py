@@ -17,7 +17,7 @@ from puppetroid.adapter.call_service import api
 from puppetroid.adapter.call_service import desk as desk_module
 from puppetroid.adapter.call_service.api import Api, listening
 from puppetroid.adapter.call_service.desk import Desk
-from puppetroid.adapter.call_service.numbers import Allowed
+from puppetroid.adapter.call_service.numbers import Numbers
 
 STRANGER = "+15550100199"
 TOKENS = {"first": "token-of-first", "second": "token-of-second"}
@@ -80,11 +80,11 @@ class Service(Linked):
         self.enterContext(mock.patch.object(desk_module, "REOPEN_S", self.reopen_s))
         self.logs = self.enterContext(self.assertLogs(level=logging.INFO)).output
         state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.allowed = Allowed(state / "state.db")
-        self.addCleanup(self.allowed.close)
-        self.allowed.allow(NUMBER)
+        self.numbers = Numbers(state / "state.db")
+        self.addCleanup(self.numbers.close)
+        self.numbers.allow(NUMBER)
         self.desk = Desk(
-            self.allowed,
+            self.numbers,
             "+1",
             self.longest_s,
             "agent",

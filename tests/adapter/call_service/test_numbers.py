@@ -1,8 +1,13 @@
+import contextlib
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from puppetroid.adapter.call_service.numbers import Allowed, shown, written
+from puppetroid.adapter.call_service.numbers import Numbers, Standing, shown, written
+
+NUMBER = "+821000000001"
+LISTED, BLOCKED = Standing.LISTED, Standing.BLOCKED
 
 
 class Forms(unittest.TestCase):
@@ -46,21 +51,67 @@ class Forms(unittest.TestCase):
                 self.assertEqual(shown(given, country), number)
 
 
-class List(unittest.TestCase):
+class Standings(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.db"
+
+    def opened(self) -> Numbers:
+        numbers = Numbers(self.path)
+        self.addCleanup(numbers.close)
+        return numbers
+
     def test_the_service_sees_what_the_command_changes(self):
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.db"
-        service, command = Allowed(path), Allowed(path)
-        self.addCleanup(service.close)
-        self.addCleanup(command.close)
-        self.assertNotIn("+821000000001", service)
-        command.allow("+821000000001")
-        command.allow("+821000000001")
-        self.assertIn("+821000000001", service)
-        self.assertNotIn("+82100000000", service)
-        self.assertEqual(command.numbers(), ["+821000000001"])
-        self.assertTrue(command.deny("+821000000001"))
-        self.assertFalse(command.deny("+821000000001"))
-        self.assertNotIn("+821000000001", service)
+        service, command = self.opened(), self.opened()
+        self.assertIsNone(service.standing(NUMBER))
+        command.allow(NUMBER)
+        command.allow(NUMBER)
+        self.assertEqual(service.standing(NUMBER), LISTED)
+        self.assertIsNone(service.standing(NUMBER[:-1]))
+        self.assertIsNone(service.standing(None))
+        self.assertEqual(command.numbers(LISTED), [NUMBER])
+        self.assertTrue(command.deny(NUMBER))
+        self.assertFalse(command.deny(NUMBER))
+        self.assertIsNone(service.standing(NUMBER))
+        command.block(NUMBER)
+        self.assertEqual(service.standing(NUMBER), BLOCKED)
+        self.assertTrue(command.unblock(NUMBER))
+        self.assertFalse(command.unblock(NUMBER))
+        self.assertIsNone(service.standing(NUMBER))
+
+    def test_a_number_has_one_standing(self):
+        numbers = self.opened()
+        for put, standing, other in (
+            (numbers.allow, LISTED, BLOCKED),
+            (numbers.block, BLOCKED, LISTED),
+            (numbers.allow, LISTED, BLOCKED),
+        ):
+            put(NUMBER)
+            self.assertEqual(numbers.standing(NUMBER), standing)
+            self.assertEqual(numbers.numbers(standing), [NUMBER])
+            self.assertEqual(numbers.numbers(other), [])
+
+    def test_deny_and_unblock_change_no_other_standing(self):
+        numbers = self.opened()
+        numbers.block(NUMBER)
+        self.assertFalse(numbers.deny(NUMBER))
+        self.assertEqual(numbers.standing(NUMBER), BLOCKED)
+        numbers.allow(NUMBER)
+        self.assertFalse(numbers.unblock(NUMBER))
+        self.assertEqual(numbers.standing(NUMBER), LISTED)
+
+    def test_the_list_of_an_older_version_is_kept_and_read_once(self):
+        with contextlib.closing(sqlite3.connect(self.path, autocommit=True)) as old:
+            old.execute("CREATE TABLE allowed (number TEXT PRIMARY KEY)")
+            old.executemany(
+                "INSERT INTO allowed VALUES (?)", [(NUMBER,), ("15880000",)]
+            )
+        numbers = self.opened()
+        self.assertEqual(numbers.numbers(LISTED), [NUMBER, "15880000"])
+        numbers.deny(NUMBER)
+        numbers.block("15880000")
+        numbers = self.opened()
+        self.assertEqual(numbers.numbers(LISTED), [])
+        self.assertEqual(numbers.numbers(BLOCKED), ["15880000"])
 
 
 if __name__ == "__main__":

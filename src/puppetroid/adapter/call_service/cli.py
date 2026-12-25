@@ -15,7 +15,7 @@ from puppetroid.adapter.stderr import STDERR
 
 from .api import Api, listening
 from .desk import LONGEST_S, Desk
-from .numbers import COUNTRY, Allowed, written
+from .numbers import COUNTRY, Numbers, Standing, written
 
 NAME = "calls"
 
@@ -102,7 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error("--client names one client twice")
         if len(set(hashes)) < len(hashes):
             root.error("--client gives two clients the same token")
-    with contextlib.closing(Allowed(args.state_dir / "state.db")) as allowed:
+    with contextlib.closing(Numbers(args.state_dir / "state.db")) as numbers:
         match args.command:
             case "serve":
                 logging.basicConfig(
@@ -111,26 +111,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                     stream=STDERR,
                 )
                 with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-                    asyncio.run(_serve(args, allowed))
+                    asyncio.run(_serve(args, numbers))
                 log.info("stopped")
             case "allow":
-                allowed.allow(args.number)
+                numbers.allow(args.number)
             case "deny":
-                if not allowed.deny(args.number):
+                if not numbers.deny(args.number):
                     print("this number was not allowed", file=sys.stderr)
                     return 1
             case "list":
-                for number in allowed.numbers():
+                for number in numbers.numbers(Standing.LISTED):
                     print(number)
     return 0
 
 
-async def _serve(args: argparse.Namespace, allowed: Allowed) -> None:
+async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
     desk = Desk(
-        allowed,
+        numbers,
         args.country,
         args.longest_call,
         args.adapter,
