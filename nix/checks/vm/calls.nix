@@ -14,7 +14,9 @@
 let
   controller = "00:11:22:33:44:55";
   caller = "5550111";
+  stranger = "5550222";
   dialed = "5550333";
+  blocked = "5550444";
   testPackage = "puppetroid.testapp";
   rounds = 5;
   token = "a test token";
@@ -117,6 +119,14 @@ testers.runNixOSTest {
         };
       };
 
+      specialisation.serving.configuration = {
+        imports = [ service ];
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          others = "serve";
+        };
+      };
+
       specialisation.off.configuration.puppetroid.adapters = lib.mkForce { };
 
       users.users.calls-adapter = {
@@ -183,11 +193,11 @@ testers.runNixOSTest {
     def now():
         return float(machine.succeed("date +%s.%N"))
 
-    def ring():
-        return float(machine.succeed(f"date +%s.%N; {owned} emu gsm call ${caller} >&2"))
+    def ring(number="${caller}"):
+        return float(machine.succeed(f"date +%s.%N; {owned} emu gsm call {number} >&2"))
 
-    def give_up():
-        machine.succeed(f"{owned} emu gsm cancel ${caller}")
+    def give_up(number="${caller}"):
+        machine.succeed(f"{owned} emu gsm cancel {number}")
 
     def start(name, *steps, adapter="agent"):
         started[name] = adapter
@@ -633,18 +643,33 @@ testers.runNixOSTest {
         give_up()
         wait_for_call_state(idle)
 
+    def declines():
+        return int(machine.succeed("journalctl -u puppetroid-calls -o cat | grep -c 'was declined' || true"))
+
+    def is_declined(number):
+        before = declines()
+        placed = ring(number)
+        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid-calls -o cat | grep -c 'was declined') -gt {before} ]", timeout=30)
+        print(f"the call was over {now() - placed:.1f} s after the console placed it")
+        wait_for_call_state(idle)
+        ended = last_call()
+        found = machine.succeed(f"printf %s {number} | puppetroid audit find").splitlines()
+        assert json.loads(found[-1]) == ended, (found[-1], ended)
+        assert "peer" not in ended and ended["why"] == "adapter", ended
+        ends = [r for r in records() if r.get("op") == "call.end"]
+        assert (ends[-1]["ref"], ends[-1]["args"]["call"]) == ("not_allowed", ended["call"]), ends[-1]
+
+    with subtest("a call of a blocked number is declined where other calls ring on"):
+        machine.succeed("puppetroid-calls block ${blocked}")
+        assert machine.succeed("puppetroid calls list --blocked").strip() == "${blocked}"
+        is_declined("${blocked}")
+        assert machine.succeed("cat /run/denied.txt") == ""
+
     with subtest("with others = decline, the phone declines such a call and still rings for an allowed number"):
         machine.succeed("/run/booted-system/specialisation/declining/bin/switch-to-configuration test")
         machine.wait_for_open_port(7443)
         client("declining")
-        placed = ring()
-        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'was declined'", timeout=30)
-        print(f"the call was over {now() - placed:.1f} s after the console placed it")
-        wait_for_call_state(idle)
-        ended = last_call()
-        assert "peer" not in ended and ended["why"] == "adapter", ended
-        ends = [r for r in records() if r.get("op") == "call.end"]
-        assert (ends[-1]["ref"], ends[-1]["args"]["call"]) == ("not_allowed", ended["call"]), ends[-1]
+        is_declined("${caller}")
         assert machine.succeed("cat /run/declining.txt") == ""
         machine.succeed("puppetroid-calls allow ${caller}")
         ring()
@@ -652,9 +677,27 @@ testers.runNixOSTest {
         assert call_state() == off_hook
         give_up()
         wait_for_call_state(idle)
-        for unit in ("puppetroid", "puppetroid-calls"):
-            assert "${caller}" not in machine.succeed(f"journalctl -u {unit} -o cat")
-        assert "${caller}" not in "".join(ledger(machine))
+
+    with subtest("with others = serve, a client gets the calls of an allowed number and of a stranger, and none of a blocked one"):
+        machine.succeed("/run/booted-system/specialisation/serving/bin/switch-to-configuration test")
+        machine.wait_for_open_port(7443)
+        client("serving")
+        for count, (number, who) in enumerate((("${caller}", "listed"), ("${stranger}", "stranger")), 1):
+            ring(number)
+            machine.wait_until_succeeds(f"[ $(grep -c \"'type': 'start'\" /run/serving.txt) -ge {count} ]", timeout=60)
+            shown = f"'number': '{number}', 'caller': '{who}', 'state': 'ringing', 'held_by': None"
+            assert shown in machine.succeed("cat /run/serving.txt"), shown
+            assert call_state() == off_hook
+            give_up(number)
+            wait_for_call_state(idle)
+        is_declined("${blocked}")
+        printed = machine.succeed("cat /run/serving.txt")
+        print(printed)
+        assert "${blocked}" not in printed, printed
+        for number in ("${caller}", "${stranger}", "${blocked}"):
+            for unit in ("puppetroid", "puppetroid-calls"):
+                assert number not in machine.succeed(f"journalctl -u {unit} -o cat"), (number, unit)
+            assert number not in "".join(ledger(machine)), number
 
     with subtest("without calls the owner takes the dialer role away, and Android takes the SMS permissions"):
         machine.succeed("/run/booted-system/specialisation/off/bin/switch-to-configuration test")
