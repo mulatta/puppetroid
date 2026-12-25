@@ -236,6 +236,8 @@ class Call:
         self._told = first
         self._news = asyncio.Event()
         self._ws: ClientWebSocketResponse | None = None
+        self._rest = 0.0
+        self._free_since = 0.0
 
     @property
     def standing(self) -> Standing:
@@ -273,6 +275,11 @@ class Call:
         while self._standing in (Stage.DECLINED, Stage.HANGING_UP):
             await self._pause(await self._hang_up())
             await self._read_again()
+
+    def _hear(self, fact: Told) -> None:
+        if fact.free:
+            self._free_since = asyncio.get_running_loop().time()
+        self._learn(fact)
 
     def _learn(self, fact: Fact) -> None:
         if isinstance(fact, Told):
@@ -328,6 +335,10 @@ class Call:
             if self._standing is Stage.ASKED:
                 await self._read()
             return
+        rest = self._free_since + self._rest - asyncio.get_running_loop().time()
+        if rest > 0:
+            await self._pause(rest)
+            return
         asking = self._line._spawn(self._post("answer"))
         while self._standing is Stage.ASKED and not asking.done():
             await self._reply(asking)
@@ -340,8 +351,11 @@ class Call:
         status, error = asking.result()
         if error == "unknown":
             self._learn(replace(self._told, held_by="you"))
+        elif error == "held_by_another":
+            self._learn(replace(self._told, held_by="another"))
         elif error is None or error in PAUSES or status >= 500:
-            await self._pause(PAUSES.get(error or "", PAUSE_S))
+            self._rest = PAUSES.get(error or "", PAUSE_S)
+            await self._pause(self._rest)
             await self._read_again()
         else:
             self._learn(Lost(error))
@@ -500,7 +514,7 @@ class Line:
     def _hear(self, fact: Told) -> None:
         known = self._calls.get(fact.id)
         if known is not None:
-            known._learn(fact)
+            known._hear(fact)
         if fact.free and (known is None or known.over):
             self._calls[fact.id] = Call(self, fact)
             self._offers._put(self._calls[fact.id])

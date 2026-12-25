@@ -106,6 +106,8 @@ class Scene(Service):
         await super().asyncSetUp()
         self.enterContext(mock.patch.object(desk, "RETRY_S", 1.0))
         self.asked_for: list[str] = []
+        self.answers: list[float] = []
+        self.refusals: list[float] = []
         self.played = bytearray()
         self.answer_after = 0
         self.outcome = "executed"
@@ -134,6 +136,7 @@ class Scene(Service):
                 return
             self.asked_for.append(asked["type"])
             if asked["type"] == "answer":
+                self.answers.append(asyncio.get_running_loop().time())
                 self.keep(self.picked_up(phone, asked))
             else:
                 phone.send(type="result", id=asked["id"], outcome="executed")
@@ -144,7 +147,9 @@ class Scene(Service):
             phone.call("c7", "active", NUMBER)
         await asyncio.sleep(self.answer_after)
         phone.send(type="result", id=asked["id"], outcome=self.outcome)
-        if self.outcome == "executed" and not self.active_first:
+        if self.outcome != "executed":
+            self.refusals.append(asyncio.get_running_loop().time())
+        elif not self.active_first:
             phone.call("c7", "active", NUMBER)
 
     async def beat(self, phone: Phone) -> None:
@@ -171,8 +176,8 @@ class Scene(Service):
         self.keep(self.beat(self.phone))
         return self.phone
 
-    async def program(self, hello: bytes = HELLO) -> Program:
-        program = Program(self.url, hello=hello)
+    async def program(self, hello: bytes = HELLO, name: str = "first") -> Program:
+        program = Program(self.url, name, hello)
         self.keep(program.run())
         await asyncio.sleep(0.1)
         return program
@@ -376,6 +381,24 @@ class Two(Scene):
         await self.goes_on(winner, 7)
         await self.hangs_up(winner)
         self.assertEqual(self.asked_for, ["answer", "end"])
+
+    async def test_two_clients_wait_after_the_phone_refused_either_of_them(self):
+        self.outcome, self.answer_after = "failed", 0.3
+        await self.begin()
+        await self.program()
+        await self.program(name="second")
+        self.phone.call("c7", "ringing", NUMBER)
+        await asyncio.sleep(20)
+        asked = [
+            op["ref"] for op in self.recorded.records("op") if op["op"] == "call.answer"
+        ]
+        turns = sum(one != next for one, next in itertools.pairwise(asked))
+        self.assertGreater(turns, 3)
+        refused_before: set[str] = set()
+        for who, at, refused in zip(asked, self.answers, [0, *self.refusals]):
+            if who in refused_before:
+                self.assertGreater(at - refused, 0.499, who)
+            refused_before.add(who)
 
     async def test_a_newer_program_takes_the_place(self):
         program = await self.greeted()

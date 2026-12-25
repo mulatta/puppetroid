@@ -264,6 +264,18 @@ class Answering(Scripted):
                 self.assertGreaterEqual(gap, wait)
                 self.assertLess(gap, wait + 0.2)
 
+    async def test_an_event_of_the_free_call_starts_the_wait_of_the_error_again(self):
+        self.service.answers.append(error(409, "busy"))
+        call = await self.ringing()
+        answering = asyncio.create_task(self.enterAsyncContext(call.answer()))
+        await self.until("answer")
+        await asyncio.sleep(1.5)
+        await self.service.tell("ringing")
+        await asyncio.wait_for(answering, 5)
+        first, second = self.service.times("answer")
+        self.assertGreaterEqual(second - first, 3.5)
+        self.assertLess(second - first, 3.7)
+
     async def test_an_error_that_is_new_ends_the_try(self):
         self.service.answers.append(error(409, "invented"))
         call = await self.ringing()
