@@ -2,6 +2,7 @@ module last_answer_wins {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("first_answer_holds"),
   ).* from "./call_service"
@@ -17,6 +18,7 @@ module anyone_ends {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("end_needs_the_hold"),
   ).* from "./call_service"
@@ -48,6 +50,7 @@ module end_overtakes_the_answer {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("end_waits_for_the_answer"),
   ).* from "./call_service"
@@ -65,6 +68,7 @@ module one_end_ever {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("asks_until_it_ends"),
   ).* from "./call_service"
@@ -89,6 +93,7 @@ module lost_owner_keeps_the_audio {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("lost_owner_closes_the_audio"),
   ).* from "./call_service"
@@ -111,6 +116,7 @@ module late_decline {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("decline_spares_an_answered_call"),
   ).* from "./call_service"
@@ -127,6 +133,7 @@ module owner_ends_any_call {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("owner_spares_a_persons_call"),
   ).* from "./call_service"
@@ -147,6 +154,7 @@ module anyone_takes {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("take_needs_the_right"),
   ).* from "./call_service"
@@ -165,6 +173,7 @@ module take_from_nobody {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("take_needs_a_holder"),
   ).* from "./call_service"
@@ -180,6 +189,7 @@ module take_beside_an_end {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("take_spares_an_ending_call"),
   ).* from "./call_service"
@@ -200,6 +210,7 @@ module old_websocket_stays {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("take_closes_the_old_websocket"),
   ).* from "./call_service"
@@ -222,6 +233,7 @@ module take_starts_the_wait_anew {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("take_keeps_the_wait"),
   ).* from "./call_service"
@@ -242,6 +254,7 @@ module each_take_adds_time {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("no_later_take_adds_time"),
   ).* from "./call_service"
@@ -264,6 +277,7 @@ module sent_end_stays {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set("an_end_without_effect_is_over"),
   ).* from "./call_service"
@@ -283,6 +297,7 @@ module as_coded {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set(),
   ).* from "./call_service"
@@ -310,7 +325,7 @@ module as_coded {
       .then(endByRequest("first"))
       .then(becomesActive)
       .then(requestHasNoEffect)
-      .expect(and { s.phase == "active", s.asked == "nothing" })
+      .expect(and { s.phase == Active, s.asked == "nothing" })
       .then(endByRequest("first"))
       .fail()
 
@@ -323,7 +338,7 @@ module as_coded {
       .then(phoneSaysWhoAnswered)
       .then(nobodyCame)
       .then(ownerRefusesTheEnd)
-      .expect(and { s.phase == "active", s.holder == NOBODY, not(s.timed) })
+      .expect(and { s.phase == Active, s.holder == NOBODY, not(s.timed) })
 
   run secondWebsocketTakesThePlaceTest =
     init
@@ -348,7 +363,7 @@ module as_coded {
       .then(nobodyCame)
       .then(endHasNoEffect)
       .then(endWorks)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
 
   run callEndsAtItsTimeTest =
     init
@@ -362,7 +377,7 @@ module as_coded {
       .then(timeIsUp)
       .then(endHasNoEffect)
       .then(endWorks)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
 
   run deniedNumberKeepsItsCallTest =
     init
@@ -407,7 +422,7 @@ module as_coded {
       .expect(s.audio == NOBODY)
       .then(ownerIsBack)
       .then(endWorks)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
 
   run ownerEndsTheCallOfAServiceThatDiedTest =
     init
@@ -419,7 +434,7 @@ module as_coded {
       .then(audioOpens)
       .then(serviceDies)
       .then(ownerEnds)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
 
   run lostAnswerBringsBackACallThatRingsTest =
     init
@@ -532,7 +547,7 @@ module as_coded {
       .then(take("second"))
       .then(nobodyCame)
       .then(endWorks)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
 
   run laterTakeAddsNoTimeTest =
     init
@@ -547,5 +562,249 @@ module as_coded {
       .then(take("third"))
       .then(timeIsUp)
       .then(endWorks)
-      .expect(s.phase == "ended")
+      .expect(s.phase == Ended)
+
+  run clientWithoutTheRightDialsNothingTest =
+    free
+      .then(dial("second"))
+      .fail()
+
+  run noDialBesideACallTest =
+    init
+      .then(dial("first"))
+      .fail()
+
+  run sameKeyDialsOnceTest =
+    free
+      .then(dial("first"))
+      .then(phoneRefusesTheDial)
+      .then(dialResultArrives)
+      .expect(and { s.dial == Failed, s.phase == Absent })
+      .then(dial("first"))
+      .fail()
+
+  run restartedServiceDialsNothingAgainAndEndsTheCallTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(serviceDies)
+      .then(serviceStarts)
+      .expect(and { s.dial == Unknown, s.sends == 1 })
+      .then(ownerIsBack)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run dialWithoutAnAnswerIsUnknownAndItsLateCallIsEndedTest =
+    free
+      .then(dial("first"))
+      .then(dialResultNeverComes)
+      .expect(s.dial == Unknown)
+      .then(phoneDials)
+      .expect(s.holder == NOBODY)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run dialingCallDoesNotWaitTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .expect(and { s.dial == Placed, s.holder == "first", not(s.vacant) })
+      .then(nobodyCame)
+      .fail()
+
+  run dialingCallIsNotTakenTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(take("second"))
+      .fail()
+
+  run dialedCallIsTakenOnceItIsPickedUpTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(pickedUp)
+      .expect(and { s.timed, not(s.vacant) })
+      .then(take("second"))
+      .expect(s.holder == "second")
+      .then(replacedCloses)
+      .then(audioOpens)
+      .expect(s.audio == "second")
+
+  run pickedUpCallWithoutAudioWaitsTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(pickedUp)
+      .expect(s.vacant)
+      .then(nobodyCame)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run callThatEndsBeforeTheResultIsStillPlacedTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(otherPartyEnds)
+      .then(dialResultArrives)
+      .expect(and { s.dial == Placed, s.seen == "on" })
+      .then(endIsTold)
+      .expect(s.seen == "over")
+
+  run dialerCancelsBeforeThePickupTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .then(endByRequest("first"))
+      .then(requestEndsTheCall)
+      .expect(s.phase == Ended)
+
+  run lostOwnerMakesASentDialUnknownTest =
+    free
+      .then(dial("first"))
+      .then(ownerIsLost)
+      .expect(s.dial == Unknown)
+      .then(ownerIsBack)
+      .then(dial("first"))
+      .fail()
+}
+
+module anyone_dials {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("dial_needs_the_right"),
+  ).* from "./call_service"
+
+  run clientWithoutTheRightDialsTest =
+    free
+      .then(dial("second"))
+      .expect(not(onlyWhoMayDials))
+}
+
+module same_key_dials_again {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("one_dial_for_one_key"),
+  ).* from "./call_service"
+
+  run sameKeyDialsTwiceTest =
+    free
+      .then(dial("first"))
+      .then(phoneRefusesTheDial)
+      .then(dialResultArrives)
+      .then(dial("first"))
+      .expect(not(oneSendForOneDial))
+}
+
+module restart_dials_again {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("a_restart_sends_nothing_again"),
+  ).* from "./call_service"
+
+  run restartedServiceDialsTwiceTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(serviceDies)
+      .then(serviceStarts)
+      .expect(not(oneSendForOneDial))
+}
+
+module silence_is_a_failure {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("an_unanswered_dial_is_unknown"),
+  ).* from "./call_service"
+
+  run failedDialRingsTest =
+    free
+      .then(dial("first"))
+      .then(dialResultNeverComes)
+      .then(phoneDials)
+      .expect(not(aFailedDialPlacedNoCall))
+}
+
+module dialing_waits {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("dialing_does_not_wait"),
+  ).* from "./call_service"
+
+  run waitEndsACallThatNobodyPickedUpTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .expect(not(onlyAnAnsweredCallWaits))
+      .then(nobodyCame)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+}
+
+module dialed_call_is_nobodys {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("a_dialed_call_is_its_dialers"),
+  ).* from "./call_service"
+
+  run dialedCallHasNoHolderTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(dialResultArrives)
+      .expect(not(aDialedCallIsItsDialersFromTheStart))
+}
+
+module stray_call_stays {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("a_stray_call_is_ended"),
+  ).* from "./call_service"
+
+  run lateCallIsLeftToRingTest =
+    free
+      .then(dial("first"))
+      .then(dialResultNeverComes)
+      .then(phoneDials)
+      .then(endWorks)
+      .fail()
+
+  run callOfADeadServiceIsLeftToRingTest =
+    free
+      .then(dial("first"))
+      .then(phoneDials)
+      .then(serviceDies)
+      .then(serviceStarts)
+      .then(ownerIsBack)
+      .then(endWorks)
+      .fail()
 }

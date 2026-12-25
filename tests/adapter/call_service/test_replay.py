@@ -8,7 +8,7 @@ from replay import Replay
 from puppetroid.adapter.call_service import desk
 
 BEGAN: dict[str, Any] = {
-    "phase": "ringing",
+    "phase": "Ringing",
     "taken": False,
     "allowed": True,
     "running": True,

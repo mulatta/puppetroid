@@ -468,7 +468,7 @@ class Replay(Linked):
 
     def calm(self, world: World) -> bool:
         idle = world["ending"] == "no" and not world["orphan"]
-        return idle and world["asked"] == "nothing" and world["phase"] != "ended"
+        return idle and world["asked"] == "nothing" and world["phase"] != "Ended"
 
     def follow(self, before: World, after: World, action: str) -> None:
         if after["timed"] and not before["timed"]:
@@ -544,7 +544,7 @@ class Replay(Linked):
             return [("ended", None)] + [("404", None)] * (not world["allowed"])
         if world["holder"] == NOBODY and not world["allowed"]:
             return [("404", None)]
-        state = world["phase"] if world["phase"] != "ended" else self.shown
+        state = world["phase"].lower() if world["phase"] != "Ended" else self.shown
         return [(state, self.held_by(world, name))]
 
     def held_by(self, world: World, name: str) -> str | None:
@@ -562,7 +562,7 @@ class Replay(Linked):
         self.assertLessEqual(heard, {audio}, f"{where}: who hears the other party")
         sure = (
             world["seen"] == "on"
-            and world["phase"] == "active"
+            and world["phase"] == "Active"
             and world["taken"]
             and world["request"] == "none"
             and not world["unsure"]

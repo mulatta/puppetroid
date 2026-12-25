@@ -2,6 +2,7 @@ module call_service_replayed {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
     LEFT_OUT = Set(),
   ).* from "./call_service"
