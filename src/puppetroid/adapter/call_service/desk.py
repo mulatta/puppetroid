@@ -105,8 +105,9 @@ type News = asyncio.Queue[Seen | None]
 
 @dataclass(eq=False)
 class Watcher:
+    client: str
     news: News = field(default_factory=asyncio.Queue)
-    shown: set[str] = field(default_factory=set)
+    shown: dict[str, Seen] = field(default_factory=dict)
 
 
 class Desk:
@@ -242,15 +243,18 @@ class Desk:
         for id in ended[:-KEPT]:
             del self._calls[id]
 
-    def _publish(self, call: Call) -> None:
+    def _publish(self, call: Call, refused: str | None = None) -> None:
         seen = self._seen(call)
         for watcher in list(self._watchers):
-            if seen.state == "withdrawn" and call.id not in watcher.shown:
+            last = watcher.shown.get(call.id)
+            if seen.state == "withdrawn" and last is None:
+                continue
+            if watcher.client == refused and last == seen:
                 continue
             if seen.state not in ("ended", "withdrawn"):
-                watcher.shown.add(call.id)
+                watcher.shown[call.id] = seen
             else:
-                watcher.shown.discard(call.id)
+                watcher.shown.pop(call.id, None)
             if watcher.news.qsize() >= MAX_NEWS:
                 self._watchers.discard(watcher)
                 watcher.news.put_nowait(None)
@@ -258,10 +262,10 @@ class Desk:
                 watcher.news.put_nowait(seen)
 
     @contextmanager
-    def watch(self) -> Generator[News]:
-        watcher = Watcher()
+    def watch(self, client: str) -> Generator[News]:
+        watcher = Watcher(client)
         for seen in self.now():
-            watcher.shown.add(seen.id)
+            watcher.shown[seen.id] = seen
             watcher.news.put_nowait(seen)
         self._watchers.add(watcher)
         try:
@@ -342,9 +346,9 @@ class Desk:
         except Declined as e:
             error = e.error
         if error not in (None, "unknown"):
-            call.holder = None
-            if call.state == "active":
-                self._publish(call)
+            refused, call.holder = call.holder, None
+            if call.state != "ended":
+                self._publish(call, refused)
             raise Declined(error)
         if call.state == "ended":
             raise Declined("ended")

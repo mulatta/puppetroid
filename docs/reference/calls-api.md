@@ -35,7 +35,7 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 
 ### `GET /v1/events`
 
-Streams the calls as server-sent events and stays open. Read the name of an event before its data. A `call` event carries the whole call, and comes when something in the call changed. It can repeat what you know, so act on a change, and keep one WebSocket for a call. A new stream begins with a `call` event for every call that you may see and that is not over. It does not repeat what you missed, and it reads no `Last-Event-ID`, so read each call that you still follow with `GET /v1/calls/{id}`. In a new stream, a ringing call that nobody holds counts as a change, even when it looks as it did before.
+Streams the calls as server-sent events and stays open. Read the name of an event before its data. A `call` event carries the whole call, and comes when something in the call changed. It can repeat what you know, so act on a change, and keep one WebSocket for a call. A new stream begins with a `call` event for every call that you may see and that is not over. It does not repeat what you missed, and it reads no `Last-Event-ID`, so read each call that you still follow with `GET /v1/calls/{id}`. In a new stream, a ringing call that nobody holds counts as a change, even when it looks as it did before. So does the event of a ringing call that comes because the phone refused the `answer` of another client. When your own `answer` for the call failed before, wait after that event as you do after the error. Two clients would otherwise answer in turn without a pause.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -226,7 +226,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | Value | Meaning |
 | --- | --- |
 | `you` | The client of this token holds the call. It alone can hear and end the call. While you wait for `answer`, and after its error `unknown`, `you` can turn into null again, also when the call is `active`. You then do not hold the call. |
-| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. `held_by` is then null again, and no event has to say so. If you want the call, read it with `GET /v1/calls/{id}` every second while it rings. |
+| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. An event then shows `held_by` null, and you may answer the call. An older service sends no such event. |
 
 ### Values of `why`
 
@@ -375,7 +375,7 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `not_held` | 409 | No client holds the call, so there is nothing that you may end or hear. You did not answer it, the phone refused your answer, or a person at the phone was faster. `held_by` can still show `you` for some seconds. |
 | `not_ringing` | 409 | The call does not ring, so it cannot be answered. A person at the phone may have answered it. |
 | `ended` | 409 | The call is over. `GET /v1/calls/{id}` says why. |
-| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings. For the audio, an earlier connection for the call has not closed yet. |
+| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings, and no sooner when an event shows it. For the audio, an earlier connection for the call has not closed yet. |
 | `upgrade_required` | 426 | The request for the audio is no WebSocket handshake that the service can take. |
 | `rejected` | 502 | The phone, or the program that owns it, did not act on the request. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. After `end`, you may try again. |
 | `no_audio_link` | 503 | The audio of the phone does not reach the host. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. |

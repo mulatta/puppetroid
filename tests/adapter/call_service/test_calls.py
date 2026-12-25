@@ -141,7 +141,7 @@ class Rings(Service):
         phone, events = await self.started()
         with (
             mock.patch.object(desk, "MAX_NEWS", 3),
-            self.desk.watch() as unread,
+            self.desk.watch("first") as unread,
         ):
             for n in range(5):
                 phone.call(f"c{n}", "ringing", NUMBER)
@@ -280,6 +280,41 @@ class Answers(Service):
         answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
+
+    async def test_the_others_learn_that_the_phone_refused_an_answer(self):
+        phone, events = await self.ringing()
+        others = await self.follow(self.second)
+        self.assertEqual(await others.next(), call("ringing"))
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        self.assertEqual(
+            await self.first.post("/v1/calls/c7/answer"),
+            (409, {"error": "held_by_another"}),
+        )
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        self.assertEqual(await events.next(), call("ringing"))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        self.assertEqual(await others.next(), call("ended", why="remote"))
+
+    async def test_a_stream_that_showed_you_learns_that_the_phone_refused(self):
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        late = await self.follow(self.first)
+        self.assertEqual(await late.next(), call("ringing", "you"))
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        self.assertEqual(await late.next(), call("ringing"))
+
+    async def test_a_refused_answer_to_a_number_blocked_meanwhile_withdraws_it(self):
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        self.numbers.block(NUMBER)
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        self.assertEqual(await events.next(), WITHDRAWN)
 
     async def test_clients_learn_that_a_person_was_faster(self):
         phone, events = await self.ringing()

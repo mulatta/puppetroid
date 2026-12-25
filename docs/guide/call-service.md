@@ -188,10 +188,12 @@ data: {"id": "c7", "number": "+821000000001", "caller": "listed", "state": "ring
 
 An event carries the whole call each time something in it changed. The stream
 begins with the calls that ring or are on, so a client that connects again learns
-what is on now. It does not repeat what the client missed. A client that lost
-its stream during a call reads how the call ended from `GET /v1/calls/<id>`. A
-comment line comes every 15 seconds when nothing else does. The service ends a
-stream whose client left 100 events unread, and the client connects again.
+what is on now. It does not repeat what the client missed. A client that lost its
+stream during a call reads how the call ended from `GET /v1/calls/<id>`. A comment
+line comes every 15 seconds when nothing else does. When the phone refuses the
+answer of a client, the streams of the other clients get an event, so that one of
+them may take the call. The service ends a stream whose client left 100 events
+unread, and the client connects again.
 
 A call whose number was blocked while nobody held it is gone for the clients. So is
 one whose number was denied, unless `others` is `serve`. The

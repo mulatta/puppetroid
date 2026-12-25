@@ -10,6 +10,7 @@ URL = os.environ["CALLS_URL"]
 TOKEN = os.environ["CALLS_TOKEN"]
 SECONDS = 10
 LOUD = 8000
+PAUSE_S = 2
 
 
 def tone(rate: int) -> bytes:
@@ -55,6 +56,8 @@ async def main() -> None:
                 pass
             if answered.ok:
                 await talk(session, call["id"])
+            else:
+                await asyncio.sleep(PAUSE_S)
 
 
 asyncio.run(main())

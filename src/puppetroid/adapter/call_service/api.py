@@ -125,7 +125,7 @@ class Api:
         response = web.StreamResponse(
             headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
         )
-        with self.desk.watch() as news:
+        with self.desk.watch(request[CLIENT]) as news:
             await response.prepare(request)
             try:
                 while (seen := await _next(news)) is not None:

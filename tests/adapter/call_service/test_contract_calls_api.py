@@ -473,7 +473,7 @@ class Exceptions(Contracted):
         await self.executes(phone, "answer", "c7")
         await answering
 
-    async def test_no_event_says_that_the_phone_refused_another_client(self):
+    async def test_an_event_says_that_the_phone_refused_another_client(self):
         phone, _ = await self.ringing()
         answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
         request = await self.asked(phone, "answer", "c7")
@@ -481,9 +481,10 @@ class Exceptions(Contracted):
         self.assertEqual((await events.next())["held_by"], "another")
         phone.send(type="result", id=request["id"], outcome="failed")
         self.assertEqual((await answering)[0], 502)
-        self.assertEqual(await self.call(), ("ringing", None))
-        phone.call("c7", "active", NUMBER)
-        self.assertEqual((await events.next())["state"], "active")
+        self.assertEqual(await events.next(), RINGS)
+        answering = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/answer"))
+        await self.executes(phone, "answer", "c7")
+        await answering
 
     async def test_a_withdrawn_call_comes_back_with_its_number(self):
         phone, events = await self.ringing()
@@ -546,7 +547,7 @@ class Exceptions(Contracted):
         for id in ("c1", "c2", "c3"):
             phone.call(id, "ringing", NUMBER)
             await self.rung(id)
-        with mock.patch.object(desk, "MAX_NEWS", 1), self.desk.watch() as news:
+        with mock.patch.object(desk, "MAX_NEWS", 1), self.desk.watch("first") as news:
             told = [news.get_nowait() for _ in range(news.qsize())]
         self.assertEqual([one and one.id for one in told], ["c1", "c2", "c3"])
 
