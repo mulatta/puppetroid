@@ -7,8 +7,15 @@ this plan among the others.
 
 K5 is built and waits for its calls on the phone. [Run the call service](../guide/call-service.md) describes
 what a client gets, and nothing else in this plan is built.
+
+Agents that are built with several SDKs will use this API. One of them is a Hermes
+plugin for calls, which is not written yet. The contract that they share is written:
+[`calls-api.json`](../../contract/public/calls-api.json) holds the built part, and
+[contract/README.md](../../contract/README.md#calls-apijson) says how the API may
+grow. A task below that adds a route or a message adds it there.
+
 [The plan for calls](calls.md) brings the audio of a call to the host, and its first
-call on the phone carried the audio both ways. K5 and K7 to K9 are here, and the
+call on the phone carried the audio both ways. K5 and K7 to K10 are here, and the
 other tasks are there.
 
 ## Two uses
@@ -202,6 +209,7 @@ until the other party stops speaking before it plays, for a limited time.
 | K7 | puppetroid | `call.dial`, the list of numbers, and `POST /v1/calls` | K5, and K9 for incoming calls | Reviews before the merge. Approves each test call |
 | K8 | puppetroid | Recordings, and `mode: "play"` | K7 | Approves the test calls |
 | K9 | not decided | The agent that holds a conversation | K5 for incoming calls, K7 for outgoing ones | Answers [the open questions](#open) |
+| K10 | puppetroid | Numbers for each client | K5, and a second agent | Says which agent gets which number |
 
 K6 of [the plan for calls](calls.md#k6-handing-a-call-back) hands a call back to
 the operator and follows K9.
@@ -244,6 +252,9 @@ the operator and follows K9.
 
 ## K8: announcements
 
+K8 is for an agent that places a call with one tool request and cannot hold a
+WebSocket.
+
 - [ ] Builds: `POST /v1/audio`, with a limit on size and length, and the
       conversion to the rate of the call.
 - [ ] Builds: `mode: "play"`: wait for the other party, wait for silence, play
@@ -280,6 +291,19 @@ fit to talk to a stranger, which the operator judges.
       voice goes to the model's vendor.
 - [ ] Measure: the time from the end of the other party's sentence to the agent's
       answer, and whether the other party can interrupt.
+
+## K10: numbers for each client
+
+Today the service shows a call of an allowed number to every client, and the first
+one to answer gets it. With two agents, the operator cannot say which of them answers
+a number. K10 is built when a second agent comes. It changes no message of the API,
+because a client already sees only the calls that it is served.
+
+- [ ] Builds: `calls allow --client <name> <number>`. Only that client then sees and
+      answers the calls of the number. Without `--client`, a number stays open to all
+      clients.
+- [ ] Unit: a client gets no event for a call of another client's number, and every
+      request for that call gets `not_found`.
 
 ## Open
 

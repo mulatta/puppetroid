@@ -101,11 +101,17 @@ U7 is on the real phone, with approval.
 - [ ] U7, measure: what a forwarded call shows as its number, and whether anything
       marks it as forwarded. The operator sets the carrier's forwarding.
 
-## K5 and K7 to K9: the API, dialing and the agent
+## K5 and K7 to K10: the API, dialing and the agents
 
 These tasks are in [the plan for the call API](call-api.md). The adapter that holds
 the claim `calls` serves an API to clients on the network, and the agent is one
 of these clients. The voice model therefore runs outside the adapter.
+
+Agents that are built with several SDKs will use this API. They share one contract,
+which is written: [`calls-api.json`](../../contract/public/calls-api.json). Every
+client sees the calls of every allowed number, and the first to answer gets the call.
+[K10](call-api.md#k10-numbers-for-each-client) lets the operator give a number to one
+client, and is built when a second agent comes.
 
 ## K6: handing a call back
 
