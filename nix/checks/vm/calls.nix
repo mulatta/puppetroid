@@ -24,6 +24,7 @@ let
   token = "a test token";
   secondToken = "another test token";
   takes = 10;
+  called = "+15550666";
 
   emulator = callPackage ./emulator.nix { };
 
@@ -84,6 +85,12 @@ let
 
   client = writers.writeBash "calls-client" ''
     exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/guide/calls-client.py}
+  '';
+
+  dialers = writers.writeBash "dial-clients" ''
+    exec ${
+      python3.withPackages (ps: [ ps.aiohttp ])
+    }/bin/python3 ${./helpers/dial-clients.py} ${toString rounds}
   '';
 
   takers = writers.writeBash "take-clients" ''
@@ -157,6 +164,15 @@ testers.runNixOSTest {
         puppetroid.adapters.calls.calls = {
           country = "+1";
           others = "serve";
+        };
+      };
+
+      specialisation.dialers.configuration = {
+        imports = [ service ];
+        puppetroid.devices.phone.dial.enable = true;
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          clients.first.dial = "any";
         };
       };
 
@@ -868,6 +884,74 @@ testers.runNixOSTest {
             for unit in ("puppetroid", "puppetroid-calls"):
                 assert number not in machine.succeed(f"journalctl -u {unit} -o cat"), (number, unit)
             assert number not in "".join(ledger(machine)), number
+
+    with subtest("a client places a call: the same request sent again dials once, and a second client takes the call where the emulator keeps it"):
+        machine.execute("systemctl stop serving")
+        machine.succeed("/run/booted-system/specialisation/dialers/bin/switch-to-configuration test")
+        machine.wait_for_open_port(7443)
+        helper(100000, "voices")
+        machine.wait_until_succeeds("puppetroid apply phone", timeout=90)
+        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | tac | grep -m1 'owner' | grep -q 'the owner tells of calls'", timeout=60)
+        def stays_up(number):
+            machine.succeed(f"{owned} shell am start -a android.intent.action.CALL -d tel:{number}")
+            machine.sleep(1)
+            states = telecom_calls()
+            if call_state() != idle:
+                hang_up_by_hand()
+                wait_for_call_state(idle)
+            machine.sleep(3)
+            return states
+
+        by_hand = {number: stays_up(number) for number in ("5550777", "+15550777")}
+        print(f"what Telecom has 1 s after a person dials: {by_hand}")
+        kept = bool({"DIALING", "ACTIVE"} & set(by_hand["+15550777"]))
+        asked = len([r for r in records() if r.get("op") == "call.dial"])
+        spoken = len(machine.succeed("journalctl -u helper -o cat | grep '^voice ' || true").splitlines())
+        machine.succeed(
+            "systemd-run --collect --unit=dialers -p DynamicUser=yes -p StandardOutput=file:/run/dialers.txt"
+            " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' -E 'NUMBER=${called}' ${dialers}"
+        )
+        machine.wait_until_succeeds("grep -q became /run/dialers.txt || ! systemctl is-active dialers", timeout=120)
+        if kept:
+            machine.wait_until_succeeds("grep -q closed /run/dialers.txt || ! systemctl is-active dialers", timeout=120)
+            assert telecom_calls() == ["ACTIVE"] and call_state() == off_hook, telecom_calls()
+        machine.succeed("touch /run/dialers-end")
+        machine.wait_until_succeeds("grep -q to_dialing /run/dialers.txt || ! systemctl is-active dialers", timeout=240)
+        wait_for_call_state(idle)
+        printed = machine.succeed("cat /run/dialers.txt")
+        print(printed)
+        first, became, *taken, timed = [json.loads(line) for line in printed.splitlines() if line.startswith("{\"")]
+        dials = [dial for _, dial in first["dials"]]
+        assert [status for status, _ in first["dials"]] == [200] * 3 and dials[0] == dials[1] == dials[2], first
+        assert (dials[0]["state"], dials[0]["call"], dials[0]["number"]) == ("placed", first["dialing"]["id"], "${called}"), first
+        assert (first["dialing"]["state"], first["dialing"]["held_by"], first["others"]) == ("dialing", "you", "another"), first
+        sent = [r for r in records() if r.get("op") == "call.dial"][asked:]
+        assert [(r["ref"], r["result"]) for r in sent] == [("client:first", "executed")] * (1 + ${toString rounds}), sent
+        call = recorded(first["dialing"]["id"])
+        assert (call[0]["event"], call[-1]["event"]) == ("dialed", "ended"), call
+        print(f"the dialed call became {became['became']['state']} after {became['after']} s, why {became['became']['why']}")
+        assert (became["became"]["state"] == "active") == kept, (became, by_hand)
+        if kept:
+            hand_over, over = taken
+            assert (hand_over["closed"], hand_over["end"]) == ([4005, "taken"], [409, "held_by_another"]), hand_over
+            assert over["ended"]["why"] == "client", over
+            assert [r["event"] for r in call] == ["dialed", "answered", "ended"], call
+            voices = [line.split()[1] for line in machine.succeed("journalctl -u helper -o cat | grep '^voice '").splitlines()][spoken:]
+            assert voices == ["1111", "2222"], voices
+            lines = machine.succeed(f"journalctl -u puppetroid-calls -o cat | grep 'call {first['dialing']['id']} audio: opened'")
+            print(lines)
+            assert float(lines.split("the client sent ")[1].split()[0]) > 0, lines
+        else:
+            print("the emulator ends a call to a number with a + before it is picked up, also when a person dials it, so no client took the dialed call")
+        for unit in ("puppetroid", "puppetroid-calls"):
+            assert "5550666" not in machine.succeed(f"journalctl -u {unit} -o cat"), unit
+        api, owner = timed["to_dialing"], to_dialing
+        for name, took in (("POST /v1/dials to the dialing event of the API", api), ("call.dial to dialing at the owner, earlier in this run", owner)):
+            shown = ", ".join(f"{t:.3f}" for t in took)
+            print(f"{name}: median {statistics.median(took):.3f} s of {len(took)} ({shown})")
+        print(f"the API adds {statistics.median(api) - statistics.median(owner):.3f} s between the two medians")
+        assert max(api) <= 2, api
+        helper(100000)
 
     with subtest("without calls the owner takes the dialer role away, and Android takes the SMS permissions"):
         machine.succeed("/run/booted-system/specialisation/off/bin/switch-to-configuration test")
