@@ -1,27 +1,13 @@
 {
   testers,
-  runCommand,
-  android-tools,
-  androidenv,
+  callPackage,
   writers,
   module,
   companion-test,
   puppetroid-adapter,
 }:
 let
-  sdk =
-    (androidenv.composeAndroidPackages {
-      platformVersions = [ "34" ];
-      includeEmulator = true;
-      includeSystemImages = true;
-      systemImageTypes = [ "default" ];
-      abiVersions = [ "x86_64" ];
-    }).androidsdk;
-
-  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
-    mkdir $out
-    HOME=$TMPDIR adb keygen $out/adbkey
-  '';
+  emulator = callPackage ./emulator.nix { };
 
   callsAdapter = writers.writePython3Bin "calls-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/calls-adapter.py
@@ -37,33 +23,23 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, pkgs, ... }:
     {
-      imports = [ module ];
-
-      virtualisation = {
-        memorySize = 6144;
-        cores = 4;
-        diskSize = 8192;
-        # BlueZ and BlueALSA answer nobody while they sync their files, and a busy builder can hold a sync for seconds.
-        fileSystems = lib.genAttrs [ "/var/lib/bluetooth" "/var/lib/bluealsa" ] (_: {
-          fsType = "tmpfs";
-          options = [ "mode=700" ];
-        });
-      };
-      boot.kernelModules = [
-        "kvm-amd"
-        "kvm-intel"
-        "hci_vhci"
+      imports = [
+        emulator.phone
+        emulator.owner
+        emulator.signing.node
+        module
       ];
 
+      # BlueZ and BlueALSA answer nobody while they sync their files, and a busy builder can hold a sync for seconds.
+      virtualisation.fileSystems = lib.genAttrs [ "/var/lib/bluetooth" "/var/lib/bluealsa" ] (_: {
+        fsType = "tmpfs";
+        options = [ "mode=700" ];
+      });
+      boot.kernelModules = [ "hci_vhci" ];
+
       puppetroid = {
-        enable = true;
         interval = 15;
-        adbKeyFile = "/etc/puppetroid-test/adbkey";
         audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
-        companion = {
-          keystoreFile = "/run/companion.keystore";
-          keystorePasswordFile = "/run/companion.password";
-        };
         adapters.agent = {
           device = "phone";
           user = "calls-adapter";
@@ -82,18 +58,13 @@ testers.runNixOSTest {
       };
       users.groups.calls-adapter = { };
 
-      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-audio.wantedBy = lib.mkForce [ ];
       systemd.services.radio = {
         environment.XDG_RUNTIME_DIR = "/run/emulator";
         serviceConfig.ExecStart = lib.getExe radio;
       };
 
-      environment.etc = {
-        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
-        "puppetroid-test/serial-phone".text = "emulator-5554";
-        "puppetroid-test/audit-key".text = "a test hash key";
-      };
+      environment.etc."puppetroid-test/audit-key".text = "a test hash key";
 
       environment.systemPackages = [
         pkgs.android-tools
@@ -104,34 +75,11 @@ testers.runNixOSTest {
 
       systemd.services.emulator = {
         environment = {
-          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
-          ANDROID_USER_HOME = "/var/lib/emulator";
-          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
           XDG_RUNTIME_DIR = "/run/emulator";
           HOME = "/var/lib/emulator";
         };
         serviceConfig.RuntimeDirectory = "emulator";
-        serviceConfig.StateDirectory = "emulator";
-        script = ''
-          : > $HOME/.emulator_console_auth_token
-          mkdir -p $ANDROID_AVD_HOME/phone.avd
-          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
-          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
-          avd.ini.encoding=UTF-8
-          path=$ANDROID_AVD_HOME/phone.avd
-          target=android-34
-          EOF
-          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
-          abi.type=x86_64
-          hw.cpu.arch=x86_64
-          hw.ramSize=2048
-          disk.dataPartition.size=2G
-          image.sysdir.1=system-images/android-34/default/x86_64/
-          target=android-34
-          EOF
-          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
-            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-        '';
+        script = lib.mkBefore ": > $HOME/.emulator_console_auth_token";
       };
     };
 
@@ -180,13 +128,11 @@ testers.runNixOSTest {
         assert "Pairable: no" in controller and "Discoverable: no" in controller, controller
 
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("systemctl start emulator.service")
-    machine.wait_for_console_text("Boot completed", timeout=900)
+    ${emulator.boot}
     machine.succeed("systemctl start radio.service")
     machine.wait_until_succeeds("bluetoothctl show | grep '^Controller '", timeout=30)
     host = machine.succeed("bluetoothctl show").split()[1]
-    machine.succeed("install -m 0400 ${../../../android/companion/test.keystore} /run/companion.keystore")
-    machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
+    ${emulator.signing.script}
     machine.succeed("systemctl start puppetroid puppetroid-audio")
     machine.wait_until_succeeds(f"{adb} shell svc power stayon true")
     machine.succeed(f"{adb} shell wm dismiss-keyguard")

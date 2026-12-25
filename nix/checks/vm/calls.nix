@@ -3,9 +3,7 @@
   testers,
   callPackage,
   writeShellApplication,
-  runCommand,
   android-tools,
-  androidenv,
   writers,
   python3,
   module,
@@ -21,19 +19,7 @@ let
   rounds = 5;
   token = "a test token";
 
-  sdk =
-    (androidenv.composeAndroidPackages {
-      platformVersions = [ "34" ];
-      includeEmulator = true;
-      includeSystemImages = true;
-      systemImageTypes = [ "default" ];
-      abiVersions = [ "x86_64" ];
-    }).androidsdk;
-
-  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
-    mkdir $out
-    HOME=$TMPDIR adb keygen $out/adbkey
-  '';
+  emulator = callPackage ./emulator.nix { };
 
   callsAdapter = writers.writePython3Bin "calls-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/calls-adapter.py
@@ -85,26 +71,15 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, pkgs, ... }:
     {
-      imports = [ module ];
-
-      virtualisation = {
-        memorySize = 6144;
-        cores = 4;
-        diskSize = 8192;
-      };
-      boot.kernelModules = [
-        "kvm-amd"
-        "kvm-intel"
+      imports = [
+        emulator.phone
+        emulator.owner
+        emulator.signing.node
+        module
       ];
 
       puppetroid = {
-        enable = true;
-        adbKeyFile = "/etc/puppetroid-test/adbkey";
         audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
-        companion = {
-          keystoreFile = "/run/companion.keystore";
-          keystorePasswordFile = "/run/companion.password";
-        };
         devices.phone = {
           serialFile = "/etc/puppetroid-test/serial-phone";
           dnd = "none";
@@ -160,14 +135,7 @@ testers.runNixOSTest {
       };
       users.groups.test-adapter = { };
 
-      # adb scans emulator ports only when its server starts.
-      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
-
-      environment.etc = {
-        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
-        "puppetroid-test/serial-phone".text = "emulator-5554";
-        "puppetroid-test/audit-key".text = "a test hash key";
-      };
+      environment.etc."puppetroid-test/audit-key".text = "a test hash key";
 
       environment.systemPackages = [
         pkgs.android-tools
@@ -178,34 +146,10 @@ testers.runNixOSTest {
       ];
 
       systemd.services.emulator = {
-        environment = {
-          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
-          ANDROID_USER_HOME = "/var/lib/emulator";
-          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
-          HOME = "/var/lib/emulator";
-        };
-        serviceConfig.StateDirectory = "emulator";
-        script = ''
+        environment.HOME = "/var/lib/emulator";
+        script = lib.mkBefore ''
           # An empty token lets adb emu use the console without authentication.
-          : > $HOME/.emulator_console_auth_token
-          mkdir -p $ANDROID_AVD_HOME/phone.avd
-          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
-          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
-          avd.ini.encoding=UTF-8
-          path=$ANDROID_AVD_HOME/phone.avd
-          target=android-34
-          EOF
-          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
-          abi.type=x86_64
-          hw.cpu.arch=x86_64
-          hw.ramSize=2048
-          disk.dataPartition.size=2G
-          image.sysdir.1=system-images/android-34/default/x86_64/
-          target=android-34
-          EOF
-          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
-            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-        '';
+          : > $HOME/.emulator_console_auth_token'';
       };
     };
 
@@ -328,10 +272,8 @@ testers.runNixOSTest {
         return sorted(line.split("state=")[1] for line in dumped.split() if "state=" in line)
 
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("systemctl start emulator.service")
-    machine.wait_for_console_text("Boot completed", timeout=900)
-    machine.succeed("install -m 0400 ${../../../android/companion/test.keystore} /run/companion.keystore")
-    machine.succeed("printf android | install -m 0400 /dev/stdin /run/companion.password")
+    ${emulator.boot}
+    ${emulator.signing.script}
     machine.succeed("systemctl start puppetroid.service")
 
     with subtest("the owner installs the companion and gives it the dialer role"):

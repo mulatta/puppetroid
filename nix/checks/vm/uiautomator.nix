@@ -1,8 +1,6 @@
 {
   testers,
-  runCommand,
-  android-tools,
-  androidenv,
+  callPackage,
   companion-test,
   uiautomator,
 }:
@@ -13,19 +11,7 @@ let
   name = "puppetroid-test-5f1c";
   adbServer = "localfilesystem:/run/adb.sock";
 
-  sdk =
-    (androidenv.composeAndroidPackages {
-      platformVersions = [ "34" ];
-      includeEmulator = true;
-      includeSystemImages = true;
-      systemImageTypes = [ "default" ];
-      abiVersions = [ "x86_64" ];
-    }).androidsdk;
-
-  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
-    mkdir $out
-    HOME=$TMPDIR adb keygen $out/adbkey
-  '';
+  emulator = callPackage ./emulator.nix { };
 in
 testers.runNixOSTest {
   name = "puppetroid-uiautomator";
@@ -33,15 +19,7 @@ testers.runNixOSTest {
   nodes.machine =
     { pkgs, ... }:
     {
-      virtualisation = {
-        memorySize = 6144;
-        cores = 4;
-        diskSize = 8192;
-      };
-      boot.kernelModules = [
-        "kvm-amd"
-        "kvm-intel"
-      ];
+      imports = [ emulator.phone ];
 
       environment.systemPackages = [
         pkgs.android-tools
@@ -49,7 +27,7 @@ testers.runNixOSTest {
         pkgs.netcat
       ];
       environment.variables = {
-        ADB_VENDOR_KEYS = "${adbkey}/adbkey";
+        ADB_VENDOR_KEYS = "${emulator.adbkey}/adbkey";
         ANDROID_SERIAL = "emulator-5554";
         ADB_SERVER_SOCKET = adbServer;
       };
@@ -57,7 +35,7 @@ testers.runNixOSTest {
       systemd.services.server = {
         path = [ pkgs.android-tools ];
         environment = {
-          ADB_VENDOR_KEYS = "${adbkey}/adbkey";
+          ADB_VENDOR_KEYS = "${emulator.adbkey}/adbkey";
           ANDROID_SERIAL = "emulator-5554";
           ADB_SERVER_SOCKET = adbServer;
           HOME = "/root";
@@ -67,34 +45,7 @@ testers.runNixOSTest {
         '';
       };
 
-      systemd.services.emulator = {
-        environment = {
-          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
-          ANDROID_USER_HOME = "/var/lib/emulator";
-          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
-          ADB_SERVER_SOCKET = adbServer;
-        };
-        serviceConfig.StateDirectory = "emulator";
-        script = ''
-          mkdir -p $ANDROID_AVD_HOME/phone.avd
-          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
-          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
-          avd.ini.encoding=UTF-8
-          path=$ANDROID_AVD_HOME/phone.avd
-          target=android-34
-          EOF
-          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
-          abi.type=x86_64
-          hw.cpu.arch=x86_64
-          hw.ramSize=2048
-          disk.dataPartition.size=2G
-          image.sysdir.1=system-images/android-34/default/x86_64/
-          target=android-34
-          EOF
-          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
-            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-        '';
-      };
+      systemd.services.emulator.environment.ADB_SERVER_SOCKET = adbServer;
     };
 
   testScript = ''
@@ -132,8 +83,7 @@ testers.runNixOSTest {
         return {"mask": mask, "childOrSibling": [], "childOrSiblingSelector": [], **fields}
 
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("systemctl start emulator.service")
-    machine.wait_for_console_text("Boot completed", timeout=900)
+    ${emulator.boot}
     machine.wait_until_succeeds(shell("getprop sys.boot_completed | grep -x 1"), timeout=300)
     machine.succeed("adb install ${companion-test}")
     machine.succeed("adb push ${uiautomator} ${apk}")
