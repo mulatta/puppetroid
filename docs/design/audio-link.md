@@ -536,7 +536,8 @@ phone. Each run of a device with an audio link reads:
 
 - `settings get global bluetooth_on`.
 - The lines after `Bonded devices:` in `dumpsys bluetooth_manager`. A name may
-  carry U+200E marks, so the owner compares addresses.
+  carry U+200E marks, so the owner compares addresses. One UI puts `(Connected)`
+  before the address of a device that is connected, and the emulator does not.
 - The controller's address and the bonded phone, from the helper.
 - `settings get secure bluetooth_address`, the phone's own address. It worked on
   the emulator and was not tried on the phone.

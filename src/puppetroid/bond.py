@@ -41,7 +41,7 @@ def parse_bonds(address: str, text: str) -> Bonds:
     for row in lines:
         if not row:
             break
-        device = row.split(maxsplit=1)[0].upper()
+        device = row.removeprefix("(Connected) ").split(maxsplit=1)[0].upper()
         if not ADDRESS.fullmatch(device):
             raise ValueError("unreadable bond")
         devices.add(device)

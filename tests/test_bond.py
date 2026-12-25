@@ -71,6 +71,20 @@ class Bond(unittest.TestCase):
         self.assertEqual(reconcile(self.phone, Desired()), [])
         self.assertTrue(self.phone.answers.keys().isdisjoint(self.phone.reads))
 
+    def test_a_connected_device_counts_as_bonded(self):
+        self.phone.answers[DUMP] = (
+            f"Bonded devices:\n    (Connected) {HOST} [ DUAL ] Desk\n\n{OFF}"
+        )
+        self.assertEqual(self.findings(), [])
+        self.phone.answers[DUMP] = (
+            f"Bonded devices:\n    {HOST} [ DUAL ] Desk\n"
+            f"    (Connected) {OTHER} [ DUAL ] Audio\n\n{OFF}"
+        )
+        self.assertEqual(
+            self.findings(),
+            [Finding("audioLink.others", Reason.OTHER_BOND, "1", "0")],
+        )
+
     def test_a_run_turns_bluetooth_on_and_the_next_one_reads_the_bonds(self):
         self.phone.answers[ON] = "0"
         self.assertEqual(
