@@ -218,6 +218,17 @@ for the next chunk of the link takes the time, up to 20 milliseconds, because
 silence in the ear of the other party also has what the helper, the Bluetooth link
 and the phone hold, and that is not measured yet.
 
+A dial over the API takes about 10 milliseconds longer than `call.dial` at the owner,
+from the request to the word that the phone dials. On the same machine, with a fake
+phone that answers at once, the owner alone took 4.9 milliseconds in the median of
+200 dials, and `POST /v1/dials` to the event of the `dialing` call took 15.0 to 16.7
+in three runs of 200, with 17.9 at the 95th percentile. The service writes the dial
+to its disk before it sends it and again when the call is placed, and those two
+writes are the time: with the state on a disk in memory, the API adds 1.5
+milliseconds. `tests/adapter/call_service/dial_performance.py` measures it and fails
+above 50 milliseconds. The phone's host has a slower disk, and that is not measured
+yet.
+
 ### The gap of a take
 
 `tests/adapter/call_service/take_performance.py` compares every sample at both ends
