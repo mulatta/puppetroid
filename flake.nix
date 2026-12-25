@@ -182,6 +182,11 @@
             inherit (packages.${system}) puppetroid puppetroid-adapter;
             part = "faults";
           };
+          audio-link-waits = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
+            module = self.nixosModules.default;
+            inherit (packages.${system}) puppetroid puppetroid-adapter;
+            part = "waits";
+          };
           serve = (androidPkgsFor system).callPackage ./nix/checks/vm/serve.nix {
             module = self.nixosModules.default;
           };
