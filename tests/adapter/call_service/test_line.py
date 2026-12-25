@@ -9,7 +9,16 @@ from typing import Any
 from aiohttp import WSMsgType, web
 from audio_helper.clock import Clock
 
-from puppetroid.call_client.line import Audio, Call, Ended, Line, Lost, NotHeld, Refused
+from puppetroid.call_client.line import (
+    Audio,
+    Call,
+    Elsewhere,
+    Ended,
+    Line,
+    Lost,
+    NotHeld,
+    Refused,
+)
 
 TOKEN = "token-of-first"
 RATE = 8000
@@ -129,8 +138,13 @@ class Service:
 
     async def audio(self, request: web.Request) -> web.StreamResponse:
         await self.note("audio")
+        take = request.query.get("take") == "true"
+        if take:
+            await self.note("take")
         if self.handshakes:
             return await self.handshakes.pop(0)(request)
+        if take:
+            await self.tell("active", "you")
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self.sockets.append(ws)
@@ -550,6 +564,167 @@ class Ending(Scripted):
         self.assertEqual(self.service.got, [])
         self.assertEqual(len(self.service.times("audio")), 1)
         self.assertEqual(self.service.times("end"), [])
+
+
+class Taking(Scripted):
+    async def elsewhere(self) -> Elsewhere:
+        self.service.call = told("active", "another")
+        self.line_ = await self.line()
+        return await self.next_elsewhere()
+
+    async def next_elsewhere(self) -> Elsewhere:
+        async with asyncio.timeout(5):
+            return await anext(self.line_.elsewhere())
+
+    async def refused(self, elsewhere: Elsewhere) -> Ended | Lost:
+        with self.assertRaises(NotHeld) as failed:
+            await self.enterAsyncContext(elsewhere.take())
+        await asyncio.sleep(6)
+        standing = failed.exception.standing
+        assert isinstance(standing, Ended | Lost)
+        return standing
+
+    async def test_a_call_that_another_client_holds_is_offered_apart(self):
+        elsewhere = await self.elsewhere()
+        self.assertEqual(
+            (elsewhere.id, elsewhere.number, elsewhere.caller),
+            ("c7", "+821000000001", "listed"),
+        )
+        with self.assertRaises(TimeoutError):
+            await self.next()
+        with self.assertRaises(TimeoutError):
+            await self.next_elsewhere()
+        self.assertEqual(self.service.times("audio"), [])
+
+    async def test_a_refused_stream_ends_the_offers_to_take_too(self):
+        self.service.token = "another"
+        self.line_ = await self.line()
+        with self.assertRaises(Refused) as refused:
+            await self.next_elsewhere()
+        self.assertEqual(refused.exception.status, 401)
+
+    async def test_a_ringing_call_is_not_offered_as_one_to_take(self):
+        self.service.call = told("ringing", "another")
+        self.line_ = await self.line()
+        with self.assertRaises(TimeoutError):
+            await self.next_elsewhere()
+        await self.service.tell("active", "another")
+        await self.next_elsewhere()
+
+    async def test_a_call_that_another_client_answered_can_be_taken(self):
+        call = await self.ringing()
+        await self.service.tell("active", "another")
+        elsewhere = await self.next_elsewhere()
+        self.assertEqual(call.standing, Lost("another"))
+        async with elsewhere.take() as taken:
+            await anext(taken.audio)
+
+    async def test_the_take_goes_with_the_first_websocket_only(self):
+        elsewhere = await self.elsewhere()
+        async with elsewhere.take() as call:
+            audio = await anext(call.audio)
+            self.assertEqual(audio.rate, RATE)
+            closed = self.now()
+            await self.service.sockets[0].close(code=4003)
+            await anext(call.audio)
+            opened = self.service.times("audio")
+            self.assertEqual(len(opened), 2)
+            self.assertGreaterEqual(opened[1] - closed, 0.5)
+            self.assertEqual(self.service.times("take"), opened[:1])
+            await asyncio.wait_for(call.end(), 1)
+        self.assertEqual(call.standing, Ended("client"))
+
+    async def test_a_take_holds_the_call_when_no_event_says_so(self):
+        elsewhere = await self.elsewhere()
+        self.service.silent = True
+        async with asyncio.timeout(1), elsewhere.take() as call:
+            await anext(call.audio)
+
+    async def test_a_take_before_the_answer_is_confirmed_waits_for_an_event(self):
+        self.service.handshakes.append(error(409, "not_active"))
+        elsewhere = await self.elsewhere()
+        taking = asyncio.create_task(self.enterAsyncContext(elsewhere.take()))
+        await asyncio.sleep(20)
+        self.assertEqual(len(self.service.times("take")), 1)
+        await self.service.tell("active", "another")
+        await asyncio.wait_for(taking, 1)
+        self.assertEqual(len(self.service.times("take")), 2)
+
+    async def test_a_take_of_a_call_that_is_ending_waits_as_long_as_the_end_holds(self):
+        self.service.handshakes.append(error(409, "ending"))
+        elsewhere = await self.elsewhere()
+        await self.enterAsyncContext(elsewhere.take())
+        first, second = self.service.times("take")
+        self.assertGreaterEqual(second - first, 5)
+        self.assertLess(second - first, 5.2)
+
+    async def test_a_take_of_a_call_that_ends_takes_nothing(self):
+        self.service.handshakes.append(error(409, "ending"))
+        elsewhere = await self.elsewhere()
+        taking = asyncio.create_task(self.refused(elsewhere))
+        await self.until("take")
+        await self.service.tell("ended", "another", why="client")
+        self.assertEqual(await taking, Ended("client"))
+        self.assertEqual(len(self.service.times("audio")), 1)
+
+    async def test_a_take_that_the_service_does_not_allow_stops(self):
+        self.service.handshakes.append(error(409, "held_by_another"))
+        elsewhere = await self.elsewhere()
+        self.assertEqual(await self.refused(elsewhere), Lost("held_by_another"))
+        self.assertEqual(len(self.service.times("audio")), 1)
+
+    async def test_a_refused_take_that_took_the_call_opens_without_take(self):
+        async def took(request: web.Request) -> web.StreamResponse:
+            self.service.silent = True
+            await self.service.tell("active", "you")
+            return await error(503, "no_audio_link")(request)
+
+        self.service.handshakes.append(took)
+        elsewhere = await self.elsewhere()
+        async with elsewhere.take() as call:
+            await anext(call.audio)
+        refused, opened = self.service.times("audio")
+        self.assertGreaterEqual(opened - refused, 0.5)
+        self.assertEqual(self.service.times("take"), [refused])
+
+    async def test_a_take_without_a_reply_that_took_nothing_is_not_sent_again(self):
+        for wrong in (never, error(503, "not_connected")):
+            with self.subTest(wrong):
+                self.service.__init__()
+                self.service.handshakes.append(wrong)
+                elsewhere = await self.elsewhere()
+                self.assertEqual(await self.refused(elsewhere), Lost("another"))
+                self.assertEqual(len(self.service.times("audio")), 1)
+
+    async def test_a_call_that_is_no_longer_with_another_client_is_not_taken(self):
+        for state, held_by, why, standing in (
+            ("ended", "another", "remote", Ended("remote")),
+            ("active", None, None, Lost("not_held")),
+            ("active", "you", None, Lost("another")),
+            ("ringing", None, None, Lost("not_held")),
+        ):
+            with self.subTest(state, held_by=held_by):
+                self.service.__init__()
+                elsewhere = await self.elsewhere()
+                await self.service.tell(state, held_by, why=why)
+                await asyncio.sleep(0.1)
+                self.assertEqual(await self.refused(elsewhere), standing)
+                self.assertEqual(self.service.times("audio"), [])
+
+    async def test_a_taken_call_that_is_taken_back_is_offered_and_left_alone(self):
+        elsewhere = await self.elsewhere()
+        async with elsewhere.take() as call:
+            await anext(call.audio)
+            await self.service.tell("active", "another")
+            await self.service.sockets[0].close(code=4005)
+            async with asyncio.timeout(5):
+                self.assertEqual([audio async for audio in call.audio], [])
+            self.assertEqual(call.standing, Lost("taken"))
+            again = await self.next_elsewhere()
+            await asyncio.sleep(6)
+            self.assertEqual(len(self.service.times("audio")), 1)
+        async with again.take():
+            self.assertEqual(len(self.service.times("take")), 2)
 
 
 class Following(Scripted):

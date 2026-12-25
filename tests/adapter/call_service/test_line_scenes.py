@@ -2,7 +2,8 @@ import asyncio
 import itertools
 import json
 import unittest
-from collections.abc import Coroutine
+from collections.abc import AsyncGenerator, Coroutine
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 from unittest import mock
 
@@ -11,9 +12,18 @@ from bench import NUMBER, RATE, STRANGER, TOKENS, FakeLink, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import desk
-from puppetroid.call_client.line import Audio, Call, Ended, Line, Lost, NotHeld
+from puppetroid.call_client.line import (
+    Audio,
+    Call,
+    Elsewhere,
+    Ended,
+    Line,
+    Lost,
+    NotHeld,
+)
 
 HELLO = b"\x01\x00" * RATE
+TAKEN = b"\x02\x00" * RATE
 FRAME = b"\x05\x00" * (RATE // 50)
 
 
@@ -24,14 +34,17 @@ class Door:
         self.open.set()
         self.sockets: list[asyncio.StreamWriter] = []
         self.handshakes: list[float] = []
+        self.takes: list[bool] = []
         self.pipes: set[asyncio.Task[None]] = set()
 
     async def enter(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
-        if head.partition(b"\r\n")[0].endswith(b"/audio HTTP/1.1"):
+        path, _, asked = head.split(b" ", 2)[1].partition(b"?")
+        if path.endswith(b"/audio"):
             self.handshakes.append(asyncio.get_running_loop().time())
+            self.takes.append(asked == b"take=true")
             self.sockets.append(writer)
         there, out = await asyncio.open_connection("127.0.0.1", self.port)
         out.write(head)
@@ -77,11 +90,11 @@ class Program:
         async with self.line, asyncio.TaskGroup() as talks:
             async for call in self.line:
                 self.calls.append(call)
-                talks.create_task(self.talk(call))
+                talks.create_task(self.talk(call.answer()))
 
-    async def talk(self, call: Call) -> None:
+    async def talk(self, holding: AbstractAsyncContextManager[Call]) -> None:
         try:
-            async with call.answer():
+            async with holding as call:
                 async for audio in call.audio:
                     self.starts.append(audio)
                     if not self.greeted.is_set() and await audio.send(self.hello):
@@ -95,6 +108,19 @@ class Program:
     async def greet(self, audio: Audio) -> None:
         if await audio.mark():
             self.greeted.set()
+
+
+class Taker(Program):
+    async def run(self) -> None:
+        async with self.line, asyncio.TaskGroup() as talks:
+            async for elsewhere in self.line.elsewhere():
+                talks.create_task(self.talk(self.taking(elsewhere)))
+
+    @asynccontextmanager
+    async def taking(self, elsewhere: Elsewhere) -> AsyncGenerator[Call]:
+        async with elsewhere.take() as call:
+            self.calls.append(call)
+            yield call
 
 
 class Scene(Service):
@@ -112,8 +138,8 @@ class Scene(Service):
         self.answer_after = 0
         self.outcome = "executed"
         self.active_first = False
-        self.door = Door(int(self.url.rpartition(":")[2]))
-        server = await asyncio.start_server(self.door.enter, "127.0.0.1", 0)
+        self.front = Door(int(self.url.rpartition(":")[2]))
+        server = await asyncio.start_server(self.front.enter, "127.0.0.1", 0)
         self.addCleanup(server.close)
         self.url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
 
@@ -182,6 +208,12 @@ class Scene(Service):
         await asyncio.sleep(0.1)
         return program
 
+    async def taker(self, name: str = "second") -> Taker:
+        taker = Taker(self.url, name, TAKEN)
+        self.keep(taker.run())
+        await asyncio.sleep(0.1)
+        return taker
+
     async def rings(self, sound: bool = True) -> Program:
         await self.begin(sound)
         program = await self.program()
@@ -210,7 +242,7 @@ class Scene(Service):
         self.assertEqual(program.calls[-1].standing, standing)
 
     def paused(self) -> None:
-        tries = self.door.handshakes
+        tries = self.front.handshakes
         gaps = [b - a for a, b in itertools.pairwise(tries)]
         self.assertGreater(min(gaps), 0.499)
 
@@ -234,7 +266,7 @@ class Whole(Scene):
 
     async def test_an_end_while_no_websocket_is_open(self):
         program = await self.greeted()
-        self.door.cut()
+        self.front.cut()
         await asyncio.sleep(0.1)
         await self.hangs_up(program)
         self.assertEqual(self.asked_for, ["answer", "end"])
@@ -254,7 +286,7 @@ class Strangers(Scene):
 class Broken(Scene):
     async def test_a_websocket_that_breaks_is_opened_again(self):
         program = await self.greeted()
-        self.door.cut()
+        self.front.cut()
         await self.goes_on(program, 6)
         self.assertEqual(len(program.starts), 2)
         self.paused()
@@ -264,16 +296,16 @@ class Broken(Scene):
         self.answer_after, self.active_first = 6, True
         program = await self.rings()
         await asyncio.sleep(0.5)
-        self.door.cut()
+        self.front.cut()
         await asyncio.wait_for(program.greeted.wait(), 15)
         await self.goes_on(program, 6)
         await self.hangs_up(program)
 
     async def test_a_network_that_is_out_for_eight_seconds(self):
         program = await self.greeted()
-        self.door.open.clear()
+        self.front.open.clear()
         await asyncio.sleep(8)
-        self.door.open.set()
+        self.front.open.set()
         await asyncio.sleep(2)
         self.assertEqual(len(program.starts), 2)
         await self.goes_on(program, 6)
@@ -282,7 +314,7 @@ class Broken(Scene):
 
     async def test_connections_that_die_without_a_sign(self):
         program = await self.greeted()
-        self.door.strand()
+        self.front.strand()
         await asyncio.sleep(12)
         self.assertEqual(len(program.starts), 2)
         await self.goes_on(program, 6)
@@ -353,9 +385,9 @@ class Answers(Scene):
         self.answer_after, self.active_first = 7, True
         began = asyncio.get_running_loop().time()
         program = await self.greeted()
-        self.assertLess(self.door.handshakes[0] - began, 1)
+        self.assertLess(self.front.handshakes[0] - began, 1)
         await self.goes_on(program, 8)
-        self.assertEqual(len(self.door.handshakes), 1)
+        self.assertEqual(len(self.front.handshakes), 1)
         await self.hangs_up(program)
 
     async def test_a_person_was_faster(self):
@@ -377,7 +409,7 @@ class Two(Scene):
         winner, loser = (two, one) if one.done.is_set() else (one, two)
         self.assertFalse(winner.done.is_set())
         self.assertEqual(loser.calls[0].standing, Lost("replaced"))
-        self.assertEqual(len(self.door.handshakes), 2)
+        self.assertEqual(len(self.front.handshakes), 2)
         await self.goes_on(winner, 7)
         await self.hangs_up(winner)
         self.assertEqual(self.asked_for, ["answer", "end"])
@@ -410,18 +442,55 @@ class Two(Scene):
             await program.calls[0].end()
             for _ in range(300):
                 await asyncio.wait_for(newer.receive(), 1)
-        self.assertEqual(len(self.door.handshakes), 2)
+        self.assertEqual(len(self.front.handshakes), 2)
         self.assertEqual(self.asked_for, ["answer"])
 
     async def test_the_service_starts_again_and_forgets_the_call(self):
         program = await self.greeted()
         self.desk._calls.clear()
-        self.door.cut()
+        self.front.cut()
         await self.over(program, Lost("not_found"))
 
 
 class Taken(Scene):
     takers = frozenset({"second"})
+
+    async def test_a_line_takes_the_call_of_another_line(self):
+        holder = await self.greeted()
+        taker = await self.taker()
+        await asyncio.wait_for(taker.greeted.wait(), 15)
+        await self.over(holder, Lost("taken"))
+        self.assertEqual(self.played.count(b"\x02\x00"), RATE)
+        self.front.cut()
+        await asyncio.sleep(7)
+        self.assertEqual(self.front.takes, [False, True, False])
+        self.assertEqual((await self.second.calls())[0]["held_by"], "you")
+        self.assertEqual(self.asked_for, ["answer"])
+        await asyncio.wait_for(taker.calls[0].end(), 5)
+        self.assertEqual(taker.calls[0].standing, Ended("client"))
+        self.assertEqual(self.asked_for, ["answer", "end"])
+
+    async def test_a_take_waits_until_the_phone_confirmed_the_answer(self):
+        self.answer_after, self.active_first = 3, True
+        taker = await self.taker()
+        await self.rings()
+        await asyncio.wait_for(taker.greeted.wait(), 15)
+        first, second = (
+            at
+            for at, take in zip(self.front.handshakes, self.front.takes, strict=True)
+            if take
+        )
+        self.assertGreater(second - first, 2.5)
+
+    async def test_a_client_that_may_not_take_calls_leaves_the_call_alone(self):
+        taker = await self.taker("third")
+        holder = await self.greeted()
+        await self.goes_on(holder, 6)
+        self.assertEqual(
+            [failed.standing for failed in taker.failed], [Lost("held_by_another")]
+        )
+        self.assertEqual(self.front.takes.count(True), 1)
+        await self.hangs_up(holder)
 
     async def test_another_client_takes_the_call(self):
         program = await self.greeted()
@@ -432,7 +501,7 @@ class Taken(Scene):
         for _ in range(300):
             await asyncio.wait_for(taken.receive(), 1)
         self.assertEqual((await self.second.calls())[0]["held_by"], "you")
-        self.assertEqual(len(self.door.handshakes), 1)
+        self.assertEqual(self.front.takes, [False, True])
         self.assertEqual(self.asked_for, ["answer"])
 
 

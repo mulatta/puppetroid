@@ -1,19 +1,19 @@
 import asyncio
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
-from contextlib import asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import Any, Self
 
 from aiohttp import (
     ClientError,
+    ClientResponse,
     ClientSession,
     ClientTimeout,
     ClientWebSocketResponse,
     TCPConnector,
     WSMsgType,
-    WSServerHandshakeError,
 )
 
 PAUSE_S = 0.5
@@ -23,6 +23,7 @@ REPLY_S = 2
 POST_S = 60
 POLL_S = 1
 SETTLE_S = 3
+ENDING_S = 5
 PING_S = 5
 SILENT_STREAM_S = 45
 PIECE = 65536
@@ -65,6 +66,10 @@ class Told:
     def free(self) -> bool:
         return self.state == "ringing" and self.held_by is None
 
+    @property
+    def elsewhere(self) -> bool:
+        return self.state == "active" and self.held_by == "another"
+
 
 class Stage(Enum):
     OFFERED = auto()
@@ -72,6 +77,8 @@ class Stage(Enum):
     HELD = auto()
     DECLINED = auto()
     HANGING_UP = auto()
+    ELSEWHERE = auto()
+    TAKING = auto()
 
 
 @dataclass(frozen=True)
@@ -87,6 +94,7 @@ class Lost:
 class Wish(Enum):
     ANSWER = auto()
     END = auto()
+    TAKE = auto()
 
 
 type Standing = Stage | Ended | Lost
@@ -101,6 +109,8 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return fact
         case Stage.OFFERED, Wish.ANSWER:
             return Stage.ASKED
+        case Stage.ELSEWHERE, Wish.TAKE:
+            return Stage.TAKING
         case Stage.OFFERED, Wish.END:
             return Stage.DECLINED
         case ((Stage.ASKED | Stage.HELD), Wish.END):
@@ -111,8 +121,12 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return Ended(fact.why or "other")
         case _, Told(state="withdrawn"):
             return Lost("withdrawn")
-        case Stage.ASKED, Told(held_by="you"):
+        case ((Stage.ASKED | Stage.TAKING), Told(held_by="you")):
             return Stage.HELD
+        case ((Stage.ELSEWHERE | Stage.TAKING), Told(elsewhere=True)):
+            return standing
+        case ((Stage.ELSEWHERE | Stage.TAKING), Told(held_by=None)):
+            return Lost("not_held")
         case ((Stage.HELD | Stage.HANGING_UP), Told(held_by="you")):
             return standing
         case Stage.HELD, Told(free=True):
@@ -138,9 +152,23 @@ class NotHeld(Exception):
 
 
 class Refused(Exception):
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, error: str | None = None) -> None:
         super().__init__(status)
         self.status = status
+        self.error = error
+
+
+async def refuse(reply: ClientResponse) -> None:
+    if reply.status < 400 or "Upgrade" not in reply.request_info.headers:
+        return
+    try:
+        body = json.loads(await reply.read())
+    except ValueError:
+        body = None
+    match body:
+        case {"error": str(error)}:
+            raise Refused(reply.status, error)
+    raise Refused(reply.status)
 
 
 def told(call: dict[str, Any]) -> Told:
@@ -229,14 +257,15 @@ class Audio(Feed[bytes]):
 
 
 class Call:
-    def __init__(self, line: "Line", first: Told) -> None:
+    def __init__(self, line: "Line", first: Told, stage: Stage = Stage.OFFERED) -> None:
         self.id = first.id
         self.number = first.number
         self.audio: Feed[Audio] = Feed()
-        self._standing: Standing = Stage.OFFERED
+        self._standing: Standing = stage
         self._line = line
         self._told = first
         self._news = asyncio.Event()
+        self._heard = asyncio.Event()
         self._ws: ClientWebSocketResponse | None = None
         self._rest = 0.0
         self._free_since = 0.0
@@ -253,14 +282,18 @@ class Call:
     def over(self) -> bool:
         return isinstance(self._standing, Ended | Lost)
 
+    def answer(self) -> AbstractAsyncContextManager[Self]:
+        return self._hold(Wish.ANSWER)
+
     @asynccontextmanager
-    async def answer(self) -> AsyncGenerator[Self]:
-        if self._standing is not Stage.OFFERED:
-            raise NotHeld(self._standing)
-        self._learn(Wish.ANSWER)
+    async def _hold(self, wish: Wish) -> AsyncGenerator[Self]:
+        before = self._standing
+        self._learn(wish)
+        if self._standing is before:
+            raise NotHeld(before)
         attending = asyncio.create_task(self._attend())
         try:
-            while self._standing in (Stage.ASKED, Stage.HANGING_UP):
+            while self._standing in (Stage.ASKED, Stage.TAKING, Stage.HANGING_UP):
                 await self._news.wait()
             if self._standing is not Stage.HELD:
                 raise NotHeld(self._standing)
@@ -282,6 +315,8 @@ class Call:
         if fact.free:
             self._free_since = asyncio.get_running_loop().time()
         self._learn(fact)
+        self._heard.set()
+        self._heard = asyncio.Event()
 
     def _learn(self, fact: Fact) -> None:
         if isinstance(fact, Told):
@@ -323,6 +358,8 @@ class Call:
                 match self._standing:
                     case Stage.ASKED:
                         await self._ask()
+                    case Stage.TAKING:
+                        await self._take()
                     case Stage.HELD:
                         await self._talk()
                     case _:
@@ -369,26 +406,44 @@ class Call:
         )
         news.cancel()
 
+    async def _take(self) -> None:
+        heard = self._heard
+        match await self._listen(take=True):
+            case "not_active":
+                await heard.wait()
+            case "ending":
+                await self._pause(ENDING_S)
+                await self._read_again()
+            case "held_by_another":
+                self._learn(Lost("held_by_another"))
+            case _:
+                await self._read_again()
+                if self._standing is Stage.TAKING:
+                    self._learn(Lost("another"))
+                await self._pause(PAUSE_S)
+
     async def _talk(self) -> None:
         loop = asyncio.get_running_loop()
         since = loop.time()
         while self._standing is Stage.HELD:
-            if await self._listen():
+            if await self._listen() is None:
                 since = loop.time()
             await self._read_again()
             late = loop.time() - since > REOPEN_S
             await self._pause(LONG_PAUSE_S if late else PAUSE_S)
 
-    async def _listen(self) -> bool:
+    async def _listen(self, take: bool = False) -> str | None:
         try:
             async with asyncio.timeout(REPLY_S):
-                ws = await self._line._audio(self.id)
-        except WSServerHandshakeError as refused:
+                ws = await self._line._audio(self.id, take)
+        except Refused as refused:
             if refused.status in NO_AUDIO:
                 self._learn(Lost(NO_AUDIO[refused.status]))
-            return False
+            return refused.error or "refused"
         except GONE:
-            return False
+            return "gone"
+        if take:
+            self._learn(replace(self._told, held_by="you"))
         self._ws = ws
         audio: Audio | None = None
         try:
@@ -413,7 +468,7 @@ class Call:
             await ws.close()
         if ws.close_code in STOPS:
             self._learn(Lost(STOPS[ws.close_code]))
-        return True
+        return None
 
     async def _hang_up(self) -> float:
         if self._ws is not None and self._standing is Stage.HANGING_UP:
@@ -424,17 +479,35 @@ class Call:
         return SETTLE_S if status == 200 else PAUSES.get(error or "", PAUSE_S)
 
 
+class Elsewhere:
+    def __init__(self, call: Call) -> None:
+        self.id = call.id
+        self.number = call.number
+        self._call = call
+
+    @property
+    def caller(self) -> str | None:
+        return self._call.caller
+
+    def take(self) -> AbstractAsyncContextManager[Call]:
+        return self._call._hold(Wish.TAKE)
+
+
 class Line:
     def __init__(self, url: str, token: str) -> None:
         self._url = url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"}
         self._offers: Feed[Call] = Feed()
         self._calls: dict[str, Call] = {}
+        self._elsewhere: dict[str, Call] = {}
+        self._more = asyncio.Event()
         self._tasks: set[asyncio.Task[Any]] = set()
 
     async def __aenter__(self) -> Self:
         self._http = ClientSession(
-            headers=self._headers, connector=TCPConnector(force_close=True)
+            headers=self._headers,
+            connector=TCPConnector(force_close=True),
+            raise_for_status=refuse,
         )
         self._following = self._spawn(self._follow())
         return self
@@ -451,6 +524,15 @@ class Line:
             if call.standing is Stage.OFFERED:
                 yield call
         await asyncio.wait({self._following})
+        if not self._following.cancelled():
+            self._following.result()
+
+    async def elsewhere(self) -> AsyncIterator[Elsewhere]:
+        while not self._following.done():
+            await self._more.wait()
+            self._more.clear()
+            while self._elsewhere:
+                yield Elsewhere(self._elsewhere.popitem()[1])
         if not self._following.cancelled():
             self._following.result()
 
@@ -476,9 +558,10 @@ class Line:
         except ValueError:
             return response.status, {}
 
-    async def _audio(self, id: str) -> ClientWebSocketResponse:
+    async def _audio(self, id: str, take: bool) -> ClientWebSocketResponse:
         url = f"{self._url}/v1/calls/{id}/audio"
-        return await self._http.ws_connect(url, heartbeat=PING_S)
+        asked = {"take": "true"} if take else None
+        return await self._http.ws_connect(url, params=asked, heartbeat=PING_S)
 
     async def _follow(self) -> None:
         try:
@@ -488,6 +571,7 @@ class Line:
                 await asyncio.sleep(PAUSE_S)
         finally:
             self._offers._close()
+            self._more.set()
 
     async def _stream(self) -> None:
         limit = ClientTimeout(total=None, sock_read=SILENT_STREAM_S)
@@ -520,4 +604,13 @@ class Line:
         if fact.free and (known is None or known.over):
             self._calls[fact.id] = Call(self, fact)
             self._offers._put(self._calls[fact.id])
+        if fact.elsewhere and (known is None or known.over):
+            call = Call(self, fact, Stage.ELSEWHERE)
+            self._calls[fact.id] = self._elsewhere[fact.id] = call
+            self._more.set()
         self._calls = {id: call for id, call in self._calls.items() if not call.over}
+        self._elsewhere = {
+            id: call
+            for id, call in self._elsewhere.items()
+            if call.standing is Stage.ELSEWHERE
+        }
