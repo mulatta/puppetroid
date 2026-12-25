@@ -139,4 +139,29 @@ module replayed {
       .then(does(Connect, "first"))
       .then(happens(WebsocketCloses))
       .then(happens(AudioOpens))
+
+  run answerOfAServiceThatDiedHoldsTheCallUntilThePhoneSaysTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(AnswerIsRefused, "second"))
+      .then(happens(PhoneSaysWhoAnswered))
+      .then(does(Answer, "second"))
+      .then(happens(PhoneDecides))
+      .then(happens(ResultArrives))
+
+  run callThatADeadServiceAnsweredIsNotAnsweredAgainTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(PhoneDecides))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(AnswerIsRefused, "second"))
+      .then(happens(PhoneSaysWhoAnswered))
+      .then(does(AnswerIsRefused, "second"))
+      .then(happens(BecomesActive))
+      .then(happens(OwnerEnds))
 }

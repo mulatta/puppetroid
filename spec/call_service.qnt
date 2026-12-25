@@ -126,7 +126,10 @@ module call_service {
     s.seen == "on",
     s.phase == "ringing",
     s.allowed,
-    s.holder == NOBODY or (s.request == "sent" and s.holder != c and not(rule("first_answer_holds"))),
+    or {
+      s.holder == NOBODY and s.nobodyAnswered(),
+      s.request == "sent" and s.holder != c and not(rule("first_answer_holds")),
+    },
   }
 
   action answer(c: Client): bool = all {
@@ -376,6 +379,7 @@ module call_service {
       seat: NOBODY,
       next: NOBODY,
       audio: NOBODY,
+      unsure: s.unsure or s.request != "none",
     },
   }
 

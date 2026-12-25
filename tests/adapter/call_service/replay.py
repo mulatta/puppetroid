@@ -244,7 +244,7 @@ class Replay(Linked):
         self.port = 0
         self.answered_at = self.vacant_at = self.lone_at = self.left_at = 0.0
         self.asked_at = self.counted_at = 0.0
-        self.owner_holds = self.counts = False
+        self.counts = False
         self.tasks: list[asyncio.Task[Any]] = []
         self.requested: Passage | None = None
         self.ender = NOBODY
@@ -417,7 +417,7 @@ class Replay(Linked):
 
     async def over(self, cause: str) -> None:
         self.shown, self.rang = self.rang, "ended"
-        self.owner_holds = self.counts = False
+        self.counts = False
         self.phone.call(CALL, "ended", NUMBER, cause=cause, ms=900)
         await self.still()
         for passage in self.wanted("end"):
@@ -594,13 +594,8 @@ def play(did: str) -> Callable[[Play], Play]:
 
 @play("Answer")
 async def answer(self: Replay, before: World, after: World, client: str) -> None:
-    if self.owner_holds:
-        raise Differs(
-            "difference 1: the owner still holds the call for an answer"
-            " that the service forgot"
-        )
     await self.arrives(None)
-    self.owner_holds, self.asked_at = True, self.now()
+    self.asked_at = self.now()
     self.posts[client] = self.start(self.ask(client, "POST", "/answer"))
     await self.still()
     if self.posts[client].done():
@@ -636,7 +631,6 @@ async def resultArrives(self: Replay, before: World, after: World, client: str) 
         self.replies(answer_asked(self), "executed")
     else:
         self.replies(answer_asked(self), "failed", "not ringing")
-        self.owner_holds = False
     status, call = await self.done(self.posts[before["holder"]], "the answer")
     if self.took:
         self.assertEqual((status, call["held_by"]), (200, "you"))
@@ -923,7 +917,7 @@ async def phoneSaysWhoAnswered(
         self.phone.calls()
     else:
         self.phone.calls(described(CALL, self.rang, NUMBER, answered=self.took))
-    self.owner_holds = self.counts = self.took
+    self.counts = self.took
     await self.still()
 
 
