@@ -37,7 +37,7 @@ class FakeBluez:
         self.objects = {FIRST: controller()} if objects is None else objects
         self.there = True
         self.started = False
-        self.hangs = False
+        self.hangs: set[str] = set()
         self.busy = 0
         self.unreached = ""
         self.did: list[tuple[str, object]] = []
@@ -75,7 +75,7 @@ class FakeBluez:
         if message.destination == BLUEZ and not self.there:
             self.started = MessageFlag.NO_AUTOSTART not in message.flags
             return self.refusal("org.freedesktop.DBus.Error.ServiceUnknown")
-        if message.destination == BLUEZ and self.hangs:
+        if message.destination == BLUEZ and message.member in self.hangs:
             await asyncio.Event().wait()
         match message.member:
             case "NameHasOwner":

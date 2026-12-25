@@ -129,9 +129,11 @@ class TheEnd(unittest.IsolatedAsyncioTestCase):
         bluez.there = False
         self.assertLess(await self.took(bluez), 0.1)
         self.assertLess(await self.took(FakeBluez({})), 0.1)
-        bluez = FakeBluez()
-        bluez.hangs = True
-        self.assertLess(await self.took(bluez), 5)
+        for member in ("GetManagedObjects", "Set"):
+            with self.subTest(member=member):
+                bluez = FakeBluez()
+                bluez.hangs = {member}
+                self.assertLess(await self.took(bluez), 5)
 
 
 class Status(unittest.TestCase):

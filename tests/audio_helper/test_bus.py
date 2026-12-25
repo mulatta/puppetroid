@@ -255,7 +255,7 @@ class Bluez(unittest.IsolatedAsyncioTestCase):
     async def test_a_call_without_an_answer_is_named_without_the_phone(self):
         bluez = FakeBluez()
         bus = await self.met(bluez)
-        bluez.hangs = True
+        bluez.hangs = {"GetAll", "Set", "RemoveDevice"}
         for asking, call in (
             (bus.watch(), "GetAll of org.bluez.AgentManager1"),
             (bus.close_window(), "Set of Pairable"),
