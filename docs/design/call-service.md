@@ -191,6 +191,8 @@ same gap, also before the service could take calls. The chunk of the link sets t
 number: with chunks of 7.5 milliseconds the longest silence was 22.5, and with 40 it was
 80. The numbers leave out Bluetooth and the network. The new holder sends its first
 audio after `start`, so the phone is silent for one more round trip to the client.
+In the VM check `calls`, where each part is a process of its own beside an emulator, ten
+takes left 2 to 5 chunks of silence.
 
 `test_continuity.py` checks the same in the unit tests, where the time of the computer
 does not count, with a limit of 100 milliseconds.
