@@ -1,0 +1,182 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from invented import SCHEMA
+from test_store import CLIENT, OLD_LAYOUT, OTHER, arrived, kept, targets
+
+from puppetroid.adapter.chat.model import (
+    Access,
+    Chat,
+    ChatClients,
+    Item,
+    Missing,
+    NotKept,
+    State,
+    StoredFile,
+)
+from puppetroid.adapter.chat.notification import Cursor, cursor
+from puppetroid.adapter.chat.outbox import enqueue, item
+from puppetroid.adapter.chat.store import Store
+
+ROWS = """
+INSERT INTO store VALUES (1, '00112233445566778899aabbccddeeff');
+INSERT INTO account (id, account_id) VALUES (1, '1001');
+INSERT INTO chats VALUES
+    ('2002', 'Invented Chat', 0, 's1', 'invented-key-a', 1, 'invented-alias'),
+    ('2003', 'Invented Group', 1, 's1', 'invented-key-b', 0, NULL),
+    ('2004', 'Invented Other', 0, NULL, NULL, NULL, NULL),
+    ('2005', 'Invented Denied', 0, 's1', 'invented-key-c', 1, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+VALUES
+    ('2002', '3001', 'Invented A', 'key-a', 'invented one', 1),
+    ('2002', '3002', 'Invented A', 'key-a', 'invented two', 2),
+    ('2003', '3003', 'Invented B', 'key-b', 'invented three', 3),
+    ('2003', '3004', 'Invented C', 'key-c', 'invented four', 4),
+    ('2004', '3005', 'Invented D', NULL, 'invented five', 5),
+    ('2005', '3006', 'Invented E', 'key-e', 'invented six', 6);
+INSERT INTO files (seq, sha256, reason, mime, size) VALUES
+    (1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', NULL,
+        'image/jpeg', 10),
+    (3, NULL, 'lost', 'image/', NULL);
+INSERT INTO allowlist VALUES ('2002', 0), ('2004', 0);
+INSERT INTO allowed_senders VALUES ('2003', 'key-b', 0);
+INSERT INTO clients VALUES ('first'), ('second');
+INSERT INTO chat_clients VALUES
+    ('2002', 'first', 0), ('2003', 'first', 0), ('2004', 'second', 0);
+INSERT INTO outbox
+    (client, client_key, chat_id, text, state, reason, sending_at_ms, expires_at_ms)
+VALUES
+    ('first', 'key-1', '2002', 'invented sent', 'executed', NULL, 1, 9000),
+    ('first', 'key-2', '2002', 'invented waiting', 'queued', NULL, NULL, 9000),
+    ('second', 'key-1', '2004', 'invented lost', 'unknown', NULL, 2, 9000),
+    ('first', 'key-3', '2003', 'invented refused', 'failed', 'refused', 3, 9000);
+INSERT INTO cursor VALUES (1, 's1', 7);
+"""
+
+TABLES = (
+    "chats",
+    "messages",
+    "files",
+    "allowlist",
+    "allowed_senders",
+    "clients",
+    "chat_clients",
+    "outbox",
+)
+
+
+def counts(db):
+    return {
+        table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        for table in TABLES
+    }
+
+
+class NinthVersion(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(OLD_LAYOUT + ROWS)
+        self.before = counts(before)
+        before.close()
+        self.store = self.open()
+
+    def open(self):
+        store = Store(self.path, SCHEMA)
+        self.addCleanup(store.close)
+        return store
+
+    def test_every_row_the_account_and_the_position_survive(self):
+        self.assertEqual(counts(self.store.db), self.before)
+        self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
+        self.assertEqual(self.store.account_id(), "1001")
+        self.assertEqual(cursor(self.store), Cursor("s1", 7))
+
+    def test_reopening_changes_nothing(self):
+        self.store.close()
+        self.store = self.open()
+        self.assertEqual(counts(self.store.db), self.before)
+
+    def test_access_aliases_and_the_clients_of_each_chat_survive(self):
+        self.assertEqual(
+            self.store.chats(),
+            [
+                Chat("2002", "Invented Chat", False, Access.ALLOWED, "invented-alias"),
+                Chat("2003", "Invented Group", True, Access.RESTRICTED),
+                Chat("2004", "Invented Other", False, Access.ALLOWED),
+                Chat("2005", "Invented Denied", False, Access.DENIED),
+            ],
+        )
+        self.assertEqual(self.store.resolve("invented-alias"), "2002")
+        self.assertEqual(self.store.declared(), {CLIENT: True, OTHER: True})
+        self.assertEqual(
+            self.store.assigned(),
+            {
+                "2002": ChatClients(CLIENT),
+                "2003": ChatClients(CLIENT),
+                "2004": ChatClients(OTHER),
+            },
+        )
+
+    def test_reply_targets_survive_also_of_a_denied_chat(self):
+        self.assertEqual(
+            {
+                client: [
+                    (chat.chat_id, chat.can_reply)
+                    for chat in self.store.allowed_chats(client)
+                ]
+                for client in (CLIENT, OTHER)
+            },
+            {CLIENT: [("2002", True), ("2003", True)], OTHER: [("2004", False)]},
+        )
+        self.assertEqual(
+            targets(self.store),
+            [
+                ("2002", "s1", "invented-key-a", 1),
+                ("2003", "s1", "invented-key-b", 0),
+                ("2005", "s1", "invented-key-c", 1),
+            ],
+        )
+
+    def test_client_is_served_the_messages_and_files_of_its_chats(self):
+        self.assertEqual(
+            [
+                (s.seq, s.message.message_id, s.files)
+                for s in arrived(self.store, CLIENT)
+            ],
+            [
+                (1, "3001", (StoredFile(1, kept("a")),)),
+                (2, "3002", ()),
+                (3, "3003", (StoredFile(3, NotKept(Missing.LOST, "image/")),)),
+            ],
+        )
+
+    def test_outbox_items_keep_their_state_and_ids_go_on(self):
+        self.assertEqual(
+            [
+                item(self.store, client, item_id, 1000)
+                for client, item_id in (
+                    (CLIENT, 1),
+                    (CLIENT, 2),
+                    (OTHER, 3),
+                    (CLIENT, 4),
+                )
+            ],
+            [
+                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 0),
+                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None, 0),
+                Item(3, "2004", "invented lost", "key-1", State.UNKNOWN, None, 0),
+                Item(
+                    4, "2003", "invented refused", "key-3", State.FAILED, "refused", 0
+                ),
+            ],
+        )
+        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 1000, 1)
+        assert isinstance(queued, Item)
+        self.assertEqual(queued.id, 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
