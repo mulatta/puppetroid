@@ -45,6 +45,7 @@ INVENTED = NotificationApp(
 SMS = SmsApp(None)
 MANIFESTS = {
     "puppetroid-invented": CODE / "tests" / "puppetroid-invented" / "plugin.yaml",
+    "puppetroid-kakaotalk": CODE.parent / "puppetroid-kakaotalk" / "plugin.yaml",
     "puppetroid-sms": CODE.parent / "puppetroid-sms" / "plugin.yaml",
 }
 if packaged := os.environ.get("PUPPETROID_PLUGIN"):

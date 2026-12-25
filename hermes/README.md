@@ -12,6 +12,7 @@ package `puppetroid-adapter`, to serve the API that they talk to.
 
 | Platform | Label | Variables | Package | Adapter |
 | --- | --- | --- | --- | --- |
+| `puppetroid-kakaotalk` | KakaoTalk | `PUPPETROID_KAKAOTALK_*` | `puppetroid-kakaotalk-hermes` | [`puppetroid-kakaotalk`](../src/puppetroid/adapter/kakaotalk/README.md) |
 | `puppetroid-sms` | SMS | `PUPPETROID_SMS_*` | `puppetroid-sms-hermes` | `puppetroid-sms` |
 
 Hermes loads the package when a link to it lies in `plugins/<platform>` under a

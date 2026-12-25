@@ -16,6 +16,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.unions [
       ../../contract/public/chat-api.json
       ../../hermes/chat
+      ../../hermes/puppetroid-kakaotalk
       ../../hermes/puppetroid-sms
     ];
   };

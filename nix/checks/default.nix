@@ -16,6 +16,7 @@
     puppetroid-kakaotalk
     puppetroid-calls
     puppetroid-sms-hermes
+    puppetroid-kakaotalk-hermes
     puppetroid-audio
     ;
   devshell-default = devshell;

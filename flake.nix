@@ -58,6 +58,11 @@
             channel = "puppetroid-sms";
             manifest = ./hermes/puppetroid-sms/plugin.yaml;
           };
+          puppetroid-kakaotalk-hermes = pkgsFor.${system}.callPackage ./nix/packages/hermes-chat.nix {
+            inherit puppetroid-adapter;
+            channel = "puppetroid-kakaotalk";
+            manifest = ./hermes/puppetroid-kakaotalk/plugin.yaml;
+          };
           puppetroid-audio = pkgsFor.${system}.callPackage ./nix/packages/audio.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
           reference = pkgsFor.${system}.callPackage ./nix/packages/reference {

@@ -8,7 +8,8 @@ chat on the phone.
 Programs reach it through [the chat API](../../../../docs/reference/chat-api.md),
 and agents through [the chat tools over MCP](../../../../docs/reference/chat-mcp.md).
 Both come from [the chat core](../../../../docs/design/chat.md), which this
-adapter shares with the SMS adapter.
+adapter shares with the SMS adapter. [The Hermes plugin](../../../../hermes/README.md)
+is one such program.
 
 ## This adapter is unofficial
 

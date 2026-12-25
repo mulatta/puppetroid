@@ -1,0 +1,37 @@
+name: puppetroid-kakaotalk
+label: KakaoTalk
+kind: platform
+version: 0.1.0
+description: >
+  Answers in the KakaoTalk chats that the owner of a phone allowed, through
+  the HTTP API of puppetroid's KakaoTalk adapter.
+requires_env:
+  - name: PUPPETROID_KAKAOTALK_URL
+    description: "The address of the adapter's API, such as http://10.0.0.1:7441"
+    prompt: "Adapter URL"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_TOKEN
+    description: "The bearer token whose SHA-256 hash the adapter holds"
+    prompt: "Adapter token"
+    password: true
+optional_env:
+  - name: PUPPETROID_KAKAOTALK_ALLOW_ALL_USERS
+    description: "Answer every sender in the chats that the adapter allows (true/false)"
+    prompt: "Answer every sender? (true/false)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_ALLOWED_USERS
+    description: "Comma-separated sender keys that Hermes answers"
+    prompt: "Allowed sender keys (comma-separated)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_REQUIRE_MENTION
+    description: "Answer a group message only when a mention pattern matches it (true/false, default true)"
+    prompt: "Require a mention pattern in groups? (true/false)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_MENTION_PATTERNS
+    description: "Regular expressions that call the bot in a group, as a JSON list or one on each line"
+    prompt: "Mention patterns (JSON list)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_FREE_RESPONSE_CHATS
+    description: "Comma-separated group chats where every message is answered, each named by its alias or, without one, by its ID"
+    prompt: "Group chats answered without a pattern (comma-separated)"
+    password: false
