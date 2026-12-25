@@ -265,6 +265,18 @@ class Numbers(Dialing):
         self.assertFalse(at_home("15880000", "+82"))
 
 
+class Long(Dialing):
+    country = "+82"
+
+    async def test_a_number_that_is_too_long_with_its_country_is_refused(self):
+        phone, _ = await self.started()
+        self.assertEqual(
+            await self.third.dial("0" + "1" * 14), (422, {"error": "invalid_number"})
+        )
+        await self.quiet(phone)
+        self.assertEqual(self.count(), 0)
+
+
 class Limit(Dialing):
     dials_per_day = 2
 

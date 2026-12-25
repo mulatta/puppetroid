@@ -72,7 +72,7 @@ brings the number of a call to that form and compares it as a whole:
 | `010-0000-0001`, with `country = "+82"` | `+821000000001` |
 | `010-0000-0001`, without `country` | Nothing. The caller counts as a stranger |
 | `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
-| `00821000000001`, a word, or no number | Nothing. The caller counts as a stranger |
+| `00821000000001`, a number of more than 15 digits with its country code, a word, or no number | Nothing. The caller counts as a stranger |
 
 - The commands refuse a number with a leading `0`, because it does not say
   its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse

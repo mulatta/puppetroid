@@ -365,7 +365,7 @@
           "kind": "string",
           "required": true,
           "minLength": 1,
-          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count."
+          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits."
         },
         "client_key": {
           "kind": "string",

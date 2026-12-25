@@ -40,10 +40,10 @@ def shown(number: str | None, country: str | None) -> str | None:
     if number is None:
         return None
     plain = number.translate(SEPARATORS)
+    if country is not None and NATIONAL.fullmatch(plain):
+        plain = country + plain[1:]
     if INTERNATIONAL.fullmatch(plain) or LOCAL.fullmatch(plain):
         return plain
-    if country is not None and NATIONAL.fullmatch(plain):
-        return country + plain[1:]
     return None
 
 

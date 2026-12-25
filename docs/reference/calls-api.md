@@ -183,7 +183,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
-| `number` | body | `string` | yes | at least 1 character | The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. |
+| `number` | body | `string` | yes | at least 1 character | The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. |
 | `client_key` | body | `string` | yes | at least 1 character | The key that your client gives this one call, of at most `client_key_characters`. A repeated `client_key` with the same number, however it is written, returns the dial that exists and dials nothing. The same `client_key` with another number is refused with `idempotency_conflict`. Another client may use the same key. |
 
 Answers 200 with [`dial`](#shape-dial).
