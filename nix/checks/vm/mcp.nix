@@ -1,8 +1,6 @@
 {
   testers,
-  runCommand,
-  android-tools,
-  androidenv,
+  callPackage,
   writers,
   module,
   companion-test,
@@ -12,19 +10,7 @@ let
   testPackage = "puppetroid.testapp";
   token = "a-bearer-token-made-for-this-test";
 
-  sdk =
-    (androidenv.composeAndroidPackages {
-      platformVersions = [ "34" ];
-      includeEmulator = true;
-      includeSystemImages = true;
-      systemImageTypes = [ "default" ];
-      abiVersions = [ "x86_64" ];
-    }).androidsdk;
-
-  adbkey = runCommand "test-adbkey" { nativeBuildInputs = [ android-tools ]; } ''
-    mkdir $out
-    HOME=$TMPDIR adb keygen $out/adbkey
-  '';
+  emulator = callPackage ./emulator.nix { };
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/lease-adapter.py
@@ -41,22 +27,14 @@ testers.runNixOSTest {
   nodes.machine =
     { lib, pkgs, ... }:
     {
-      imports = [ module ];
-
-      virtualisation = {
-        memorySize = 6144;
-        cores = 4;
-        diskSize = 8192;
-      };
-      boot.kernelModules = [
-        "kvm-amd"
-        "kvm-intel"
+      imports = [
+        emulator.phone
+        emulator.owner
+        module
       ];
 
       puppetroid = {
-        enable = true;
         interval = 3600;
-        adbKeyFile = "/etc/puppetroid-test/adbkey";
         devices.phone.serialFile = "/etc/puppetroid-test/serial-phone";
         adapters.agent = {
           device = "phone";
@@ -82,48 +60,13 @@ testers.runNixOSTest {
       };
       users.groups.test-adapter = { };
 
-      # adb scans emulator ports only when its server starts.
-      systemd.services.puppetroid.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
-
-      environment.etc = {
-        "puppetroid-test/adbkey".source = "${adbkey}/adbkey";
-        "puppetroid-test/serial-phone".text = "emulator-5554";
-      };
 
       environment.systemPackages = [
         pkgs.android-tools
         leaseAdapter
         mcpClient
       ];
-
-      systemd.services.emulator = {
-        environment = {
-          ANDROID_SDK_ROOT = "${sdk}/libexec/android-sdk";
-          ANDROID_USER_HOME = "/var/lib/emulator";
-          ANDROID_AVD_HOME = "/var/lib/emulator/avd";
-        };
-        serviceConfig.StateDirectory = "emulator";
-        script = ''
-          mkdir -p $ANDROID_AVD_HOME/phone.avd
-          cp ${adbkey}/adbkey.pub $ANDROID_USER_HOME/adbkey.pub
-          cat > $ANDROID_AVD_HOME/phone.ini <<EOF
-          avd.ini.encoding=UTF-8
-          path=$ANDROID_AVD_HOME/phone.avd
-          target=android-34
-          EOF
-          cat > $ANDROID_AVD_HOME/phone.avd/config.ini <<EOF
-          abi.type=x86_64
-          hw.cpu.arch=x86_64
-          hw.ramSize=2048
-          disk.dataPartition.size=2G
-          image.sysdir.1=system-images/android-34/default/x86_64/
-          target=android-34
-          EOF
-          exec $ANDROID_SDK_ROOT/emulator/emulator -avd phone -no-window -no-audio \
-            -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-        '';
-      };
     };
 
   testScript = ''
@@ -183,8 +126,7 @@ testers.runNixOSTest {
         return [r for r in records() if r["kind"] in ("op", "maintenance") and r["peer"] == peer and r["op"] != "hello"]
 
     machine.wait_for_unit("multi-user.target")
-    machine.succeed("systemctl start emulator.service")
-    machine.wait_for_console_text("Boot completed", timeout=900)
+    ${emulator.boot}
     machine.succeed("systemctl start puppetroid.service")
     adapter("test-adapter", "test", ["device.wait_ready", {}])
     machine.succeed("systemctl start puppetroid-agent.service")
