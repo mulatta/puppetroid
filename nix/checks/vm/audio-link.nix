@@ -1043,11 +1043,11 @@ let
         sleep_until(now() + 120)
         host.succeed("systemctl stop monitor")
         said = lines(since)
-        trace = [line for line in host.succeed("cat /run/monitor").splitlines() if line[:2] in ("< ", "> ", "@ ", "= ")]
-        opened = float(trace[0].split()[-1])
+        trace = host.succeed("cat /run/monitor").splitlines()
+        opened = float(next(line for line in trace if "= Note: " in line).split()[-1])
         reached = [round(float(line.split()[-1]) - opened, 2) for line in trace if "HCI Command: Create Connection (" in line]
         count = len([at for at in reached if at <= 120])
-        turns = len([line for line in trace if "MGMT Command: Set Powered" in line])
+        turns = len([line for line in trace if "Powered: " in line])
         show("a phone that is away for 120 seconds:", count, "tries,", turns, "changes of the radio,", len(said), "lines, cpu seconds", {part: round(after - used[part], 2) for part, after in spent().items()})
         show("the tries began after", reached)
         print("\n".join(said[:20]))
