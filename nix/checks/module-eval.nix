@@ -137,9 +137,13 @@ let
   answering = calls {
     listen = "10.0.0.1:7443";
     longestCall = 60;
+    longestTaken = 1200;
     country = "+82";
     others = "decline";
-    clients.second.tokenHash = hash "1";
+    clients.second = {
+      tokenHash = hash "1";
+      take = true;
+    };
   };
 
   answerer = answering.systemd.services.puppetroid-calls;
@@ -930,6 +934,8 @@ assert expect "the call service's unit"
       "10.0.0.1:7443"
       "--longest-call"
       "60"
+      "--longest-taken"
+      "1200"
       "--country"
       "+82"
       "--others"
@@ -938,6 +944,8 @@ assert expect "the call service's unit"
       "first=${hash "0"}"
       "--client"
       "second=${hash "1"}"
+      "--take"
+      "second"
     ];
     User = "puppetroid-calls";
     StateDirectory = "puppetroid-calls";
@@ -945,10 +953,21 @@ assert expect "the call service's unit"
     ProtectSystem = "strict";
     CapabilityBoundingSet = "";
   };
-assert expect "the longest call, the country and the calls of others, unless the host sets them"
-  { inherit ((calls { }).puppetroid.adapters.calls.calls) longestCall country others; }
+assert expect
+  "the longest calls, the country, the calls of others and the right to take, unless the host sets them"
   {
+    inherit ((calls { }).puppetroid.adapters.calls.calls)
+      longestCall
+      longestTaken
+      country
+      others
+      ;
+    inherit ((calls { }).puppetroid.adapters.calls.calls.clients.first) take;
+  }
+  {
+    take = false;
     longestCall = 180;
+    longestTaken = 3600;
     country = null;
     others = "ring";
   };

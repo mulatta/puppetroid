@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,8 @@ log = logging.getLogger(__name__)
 RETRY_S = 1.0
 REOPEN_S = 5.0
 LONGEST_S = 180
+LONGEST_TAKEN_S = 3600
+ENDING_S = 5.0
 BUSY_S = 0.05
 BUSY_TRIES = 20
 KEPT = 100
@@ -33,6 +36,8 @@ type Error = Literal[
     "held_by_another",
     "not_held",
     "not_ringing",
+    "not_active",
+    "ending",
     "ended",
     "busy",
     "no_audio_link",
@@ -82,6 +87,7 @@ class Seen:
 class Seat:
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
     left: asyncio.Event = field(default_factory=asyncio.Event)
+    taken: bool = False
 
 
 @dataclass(eq=False)
@@ -93,7 +99,9 @@ class Call:
     why: Why | None = None
     cause: Cause | None = None
     answering: asyncio.Task[None] | None = None
+    answered: float = 0.0
     ending: bool = False
+    ends: int = 0
     seat: Seat | None = None
     vacant: asyncio.TimerHandle | None = None
     longest: asyncio.TimerHandle | None = None
@@ -119,6 +127,8 @@ class Desk:
         adapter: str = "calls",
         socket: Path = SOCKET,
         others: Others = "ring",
+        takers: AbstractSet[str] = frozenset(),
+        longest_taken_s: float = LONGEST_TAKEN_S,
     ) -> None:
         self._numbers = numbers
         self._country = country
@@ -126,6 +136,8 @@ class Desk:
         self._adapter = adapter
         self._socket = socket
         self._others: Others = others
+        self._takers = takers
+        self._longest_taken_s = max(longest_s, longest_taken_s)
         self._owner: Connection | None = None
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
@@ -352,14 +364,20 @@ class Desk:
             raise Declined(error)
         if call.state == "ended":
             raise Declined("ended")
-        call.longest = asyncio.get_running_loop().call_later(
-            self._longest_s, self._hang_up, call, "time_limit"
-        )
+        call.answered = asyncio.get_running_loop().time()
+        self._limit(call, self._longest_s)
         if call.seat is None:
             self._vacate(call)
         self._publish(call)
         if error is not None:
             raise Declined(error)
+
+    def _limit(self, call: Call, longest_s: float) -> None:
+        if call.longest is not None:
+            call.longest.cancel()
+        call.longest = asyncio.get_running_loop().call_at(
+            call.answered + longest_s, self._hang_up, call, "time_limit"
+        )
 
     def _vacate(self, call: Call) -> None:
         call.vacant = asyncio.get_running_loop().call_later(
@@ -378,10 +396,23 @@ class Desk:
         if not call.ending:
             call.cause = "client"
         op = _hang_up if call.holder == client else calls.end
-        error = _error(await self._ask(op, id))
+        error: Error | None = "rejected"
+        call.ends += 1
+        try:
+            error = _error(await self._ask(op, id))
+        finally:
+            if error in (None, "unknown"):
+                asyncio.get_running_loop().call_later(
+                    ENDING_S, self._end_is_spent, call
+                )
+            else:
+                self._end_is_spent(call)
         if error is not None:
             raise Declined(error)
         return self._seen(call)
+
+    def _end_is_spent(self, call: Call) -> None:
+        call.ends -= 1
 
     def seconds_left(self, call: Call) -> int:
         if call.ending or call.over.is_set():
@@ -438,11 +469,26 @@ class Desk:
                 await asyncio.wait_for(over.wait(), RETRY_S)
         return None
 
+    def _take(self, client: str, call: Call) -> None:
+        if call.state != "active" or call.longest is None:
+            raise Declined("not_active")
+        if call.ending or call.ends:
+            raise Declined("ending")
+        call.holder = client
+        if call.seat is not None:
+            call.seat.taken = True
+        self._limit(call, self._longest_taken_s)
+        log.info("client %s took call %s", client, call.id)
+        self._publish(call)
+
     @asynccontextmanager
     async def attend(
-        self, client: str, id: str
+        self, client: str, id: str, take: bool = False
     ) -> AsyncGenerator[tuple[Call, Seat, CallAudio]]:
         call = self._find(id)
+        others = call.state != "ended" and call.holder not in (None, client)
+        if take and others and client in self._takers:
+            self._take(client, call)
         self._check(client, call)
         while call.seat is not None:
             call.seat.replaced.set()
@@ -451,10 +497,12 @@ class Desk:
         seat = call.seat = Seat()
         try:
             audio = await self._open(call)
-            if call.vacant is not None:
-                call.vacant.cancel()
-                call.vacant = None
             try:
+                if seat.taken:
+                    self._check(client, call)
+                if call.vacant is not None:
+                    call.vacant.cancel()
+                    call.vacant = None
                 yield call, seat, audio
             finally:
                 await audio.close()

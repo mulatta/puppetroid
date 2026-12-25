@@ -85,6 +85,16 @@ class Numbers(unittest.TestCase):
             flags = [f"--client={client}" for client in clients]
             self.assertEqual(self.run_cli(*listen, *flags)[0], 2)
 
+    def test_serve_refuses_a_right_for_an_unknown_client(self):
+        status, _, error = self.run_cli(
+            "serve",
+            "--listen=127.0.0.1:0",
+            f"--client=a=sha256:{'1' * 64}",
+            "--take=b",
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("--take", error)
+
     def test_serve_takes_no_strangers_without_the_country(self):
         status, _, error = self.run_cli(
             "serve",
@@ -97,7 +107,7 @@ class Numbers(unittest.TestCase):
 
 
 class Process(Service):
-    async def serving(self) -> asyncio.subprocess.Process:
+    async def serving(self, *flags: str) -> asyncio.subprocess.Process:
         self.users.connect_as("agent")
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
@@ -112,12 +122,13 @@ class Process(Service):
             "serve",
             f"--listen=127.0.0.1:{port}",
             f"--client=first=sha256:{CLIENTS['first'].hex()}",
+            *flags,
             "--adapter=agent",
             f"--socket={self.socket}",
             stderr=asyncio.subprocess.PIPE,
         )
         self.addAsyncCleanup(self.killed, process)
-        self.first.url = self.url = f"http://127.0.0.1:{port}"
+        self.first.url = self.second.url = self.url = f"http://127.0.0.1:{port}"
         assert process.stderr is not None
         async with asyncio.timeout(WAIT * 5):
             while b"tells of calls" not in await process.stderr.readline():
@@ -149,6 +160,26 @@ class Process(Service):
             while self.calls()[-1]["event"] != "ended":
                 await asyncio.sleep(0.005)
         self.assertEqual(self.calls()[-1]["why"], "unattended")
+
+    async def test_a_client_with_the_right_takes_a_call_and_gets_its_time(self):
+        link = await self.sounding()
+        phone = await self.up()
+        await self.serving(
+            f"--client=second=sha256:{CLIENTS['second'].hex()}",
+            "--take=second",
+            "--longest-taken=300",
+        )
+        phone.call("c7", "ringing", NUMBER)
+        await self.rung()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        phone.call("c7", "active", NUMBER)
+        old = await self.first.talk()
+        self.assertLessEqual(await self.starts(link, old), 180)
+        new = await self.second.take()
+        self.assertEqual(await self.closing(old), (4005, "taken"))
+        self.assertGreater(await self.starts(link, new), 180)
 
     async def rung(self) -> None:
         async with asyncio.timeout(WAIT):

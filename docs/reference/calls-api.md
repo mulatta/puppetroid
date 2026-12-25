@@ -160,13 +160,14 @@ For example:
 
 ### `GET /v1/calls/{id}/audio`
 
-Opens the WebSocket that carries the audio of a call that you hold.
+Opens the WebSocket that carries the audio of a call that you hold, or of one that you take from another client with `take=true`.
 
 The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
 | `id` | path | `string` | yes |  | The `id` of the call. |
+| `take` | query | `boolean` | no |  | `true` takes the call when another client holds it and the call is `active`. You then hold the call as if you had answered it, and the other party stays connected. The operator gives this right to each client by itself. When you hold the call already, or when nobody does, `take` changes nothing. Any value but `true` counts as no `take`. Take a call only when a person or your program decides to, and once. |
 
 Answers 101 with [the WebSocket](#the-websocket).
 
@@ -225,8 +226,8 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 
 | Value | Meaning |
 | --- | --- |
-| `you` | The client of this token holds the call. It alone can hear and end the call. While you wait for `answer`, and after its error `unknown`, `you` can turn into null again, also when the call is `active`. You then do not hold the call. |
-| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. An event then shows `held_by` null, and you may answer the call. An older service sends no such event. |
+| `you` | The client of this token holds the call. It alone can hear and end the call. A client that the operator lets take calls can take it from you while it is `active`. `held_by` then turns into `another`. While you wait for `answer`, and after its error `unknown`, `you` can turn into null again, also when the call is `active`. You then do not hold the call. |
+| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. An event then shows `held_by` null, and you may answer the call. An older service sends no such event. While the call is `active`, a client that the operator lets take calls can open the audio with `take=true`. |
 
 ### Values of `why`
 
@@ -246,12 +247,14 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 - The service speaks no subprotocol and no compression.
 - The service refuses the handshake with an HTTP status and [an error](#errors) in place of 101.
 - You have one WebSocket for a call. When you open a second one, the service closes the first with 4001. After a change of your network you need not wait for the old connection to die.
+- With `take=true`, you hold the call from the moment the service takes it. The service closes the WebSocket of the client that held it with 4005, drops the audio of that client that has not left, and then opens yours. The handshake can still be refused after that, such as with `no_audio_link`. `held_by` then shows `you`, and [the rule for opening it again](#when-to-open-it-again) holds.
 
 ### When to open it again
 
-- After a handshake that was refused with 401, 404 or 426, after `ended`, and after the close code 4001, stop. When you closed the WebSocket yourself, the call goes on. Open the next one in the way that follows, unless you have it already.
-- After any other refusal or close code, also one that you do not know, after a handshake without a reply, and after a connection that broke without a code, read the call with `GET /v1/calls/{id}`. When no reply comes or the connection is refused, send that request again after a short pause, such as half a second. Wait at most two seconds for each reply, also for that of the handshake, because `reopen_seconds` run on. While `held_by` is `you` and `state` is not `ended`, open the WebSocket again after the same pause. In any other case, stop. Do not count `reopen_seconds` yourself, because the service may not have begun to. When you have tried for longer than that, the phone may be out of reach. Go on with a pause of one second, for as long as the call shows `you`. To give the call up, stop. The service then asks the phone to end it.
+- After a handshake that was refused with 401, 404 or 426, after `ended`, and after the close codes 4001 and 4005, stop. When you closed the WebSocket yourself, the call goes on. Open the next one in the way that follows, unless you have it already.
+- After any other refusal or close code, also one that you do not know, after a handshake without a reply, and after a connection that broke without a code, read the call with `GET /v1/calls/{id}`. When no reply comes or the connection is refused, send that request again after a short pause, such as half a second. Wait at most two seconds for each reply, also for that of the handshake, because `reopen_seconds` run on. While `held_by` is `you` and `state` is not `ended`, open the WebSocket again after the same pause, without `take`. With it, you would take the call back from a client that took it from you meanwhile. In any other case, stop. Do not count `reopen_seconds` yourself, because the service may not have begun to. When you have tried for longer than that, the phone may be out of reach. Go on with a pause of one second, for as long as the call shows `you`. To give the call up, stop. The service then asks the phone to end it.
 - A WebSocket that you open again begins anew. Wait for its `start`, take its `rate`, and send again what the other party still has to hear. What the other party said while you had no WebSocket is lost.
+- A handshake with `take=true` that was refused with `not_active` or `ending` took nothing. [The errors](#errors) say when to try it again.
 - To notice a connection that died without a sign, send WebSocket pings of your own, which the service answers. Missing audio is no proof, because a call of a person at the phone stops it too.
 
 ### Audio
@@ -273,7 +276,7 @@ The call carries audio from now on. It comes on each WebSocket, unless the call 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `rate` | `integer` | yes |  | The samples a second, in both directions, such as 8000 or 16000. The call decides it, so read it from each `start`. |
-| `seconds_left` | `integer` | yes | at least 0 | The whole seconds, rounded down, that were left to you as the holder of the call when this `start` was sent. 0 says that less than a second is left or that the service is hanging up. The time runs on while you have no WebSocket, and the newest `start` counts. The call can end sooner for another reason. |
+| `seconds_left` | `integer` | yes | at least 0 | The whole seconds, rounded down, that were left to you as the holder of the call when this `start` was sent. Whoever holds the call, they count from its answer. The first take of a call can add time, and no later one does. 0 says that less than a second is left or that the service is hanging up. The time runs on while you have no WebSocket, and the newest `start` counts. The call can end sooner for another reason. |
 
 ```json
 {
@@ -361,6 +364,7 @@ Hangs up. It does not wait for audio that has not left. The service sends `ended
 | 4002 | `too_much_audio` | More of your audio than `unsent_audio_seconds` has not left. Send less ahead. |
 | 4003 | `audio_lost` | The audio of the call broke off, and the service knows of no end of the call. You may have sent more marks than `waiting_marks`, the rate of the call may have changed, the phone may be out of reach, or it may have refused your answer. |
 | 4004 | `too_slow` | You did not take a message for `slow_reader_seconds`. The code may not reach you, because the connection is full. Read without a pause. |
+| 4005 | `taken` | Another client took the call, and you no longer hold it. The other party stays connected to that client. Your audio that had not left is dropped, and its marks do not come back. Do not take the call back without a person or a new reason, because two programs would take it from each other without end. |
 
 ## Errors
 
@@ -371,9 +375,11 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `unauthorized` | 401 | The request has no token, or one that the service does not know. The answer has the header `WWW-Authenticate: Bearer`, and the connection closes. Do not repeat the request with the same token. |
 | `not_found` | 404 | There is no such route, or no call of this `id` that you may see. The service forgets old calls. After a restart it does not know a call that was `active` before, and it knows a call that still rings only from the moment an event shows it. You may answer that call then. |
 | `method_not_allowed` | 405 | The path has no such method. |
-| `held_by_another` | 409 | Another client holds the call or is taking it. [`another`](#values-of-held_by) says what you can do. |
+| `held_by_another` | 409 | Another client holds the call or is taking it. [`another`](#values-of-held_by) says what you can do. With `take=true`, the operator did not let your client take calls, the service is older than `take`, or one more client took the call while yours opened. Do not repeat that request. |
 | `not_held` | 409 | No client holds the call, so there is nothing that you may end or hear. You did not answer it, the phone refused your answer, or a person at the phone was faster. `held_by` can still show `you` for some seconds. |
 | `not_ringing` | 409 | The call does not ring, so it cannot be answered. A person at the phone may have answered it. |
+| `not_active` | 409 | You cannot take the call yet. It rings, or the phone has not confirmed the answer of the client that holds it. An event comes when that changes. Try again then. |
+| `ending` | 409 | You cannot take the call, because the client that holds it or the service is ending it. An event says when it is over. When the call is still `active` after `ending_seconds`, you may try again. |
 | `ended` | 409 | The call is over. `GET /v1/calls/{id}` says why. |
 | `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings, and no sooner when an event shows it. For the audio, an earlier connection for the call has not closed yet. |
 | `upgrade_required` | 426 | The request for the audio is no WebSocket handshake that the service can take. |
@@ -388,7 +394,8 @@ The name of a limit ends with its unit, or says what the limit counts.
 
 | Limit | Value | Meaning |
 | --- | --- | --- |
-| `reopen_seconds` | 5 | The time to open the WebSocket. It runs from the moment the phone took your answer, which can be before the reply reaches you, or from the end of your last WebSocket. Only an open WebSocket stops it, not a repeated `answer` and not a refused handshake. When it is over, the service asks the phone to end the call, with `unattended`. While the phone is out of reach, the service repeats that and the call stays as it is. |
+| `reopen_seconds` | 5 | The time to open the WebSocket. It runs from the moment the phone took your answer, which can be before the reply reaches you, or from the end of the last WebSocket of the call. After a take, that is the WebSocket of the client that held the call, so you have only what is left when it had closed before. Only an open WebSocket stops the time, not a repeated `answer`, not a take, and not a refused handshake. When it is over, the service asks the phone to end the call, with `unattended`. While the phone is out of reach, the service repeats that and the call stays as it is. |
+| `ending_seconds` | 5 | The time after an `end` that brought a 200 or `unknown` in which nobody can take the call. When the call goes on after it, the `end` had no effect. After any other error of an `end`, the call can be taken at once. |
 | `mark_name_bytes` | 64 | The most bytes of UTF-8 in the name of a mark. |
 | `waiting_marks` | 1000 | The most marks that may wait for their audio to leave. |
 | `message_bytes` | 1048576 | A message to the service has fewer bytes than this. |

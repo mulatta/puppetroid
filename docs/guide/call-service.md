@@ -176,8 +176,8 @@ The `number` of [a call](../reference/calls-api.md#shape-call) is the one that
 
 Each client sees every call of an allowed number, and with `others = "serve"` those
 of strangers too. One client holds a call: the one
-that answered it first. Another client gets `held_by_another` for `answer`,
-`end` and `audio`.
+that answered it first, or the one that [took it](#taking-a-call-over) since. Another
+client gets `held_by_another` for `answer`, `end` and `audio`.
 
 ### The events
 
@@ -209,6 +209,39 @@ It says nothing of the call itself, which may still ring, be on, or be over. Any
 other stream gets no event for the call. When the operator allows the number again
 before the call is over, the clients see the call again.
 
+### Taking a call over
+
+A client with `take = true` can take a call from the client that holds it, for example
+to let a person go on with a call that a program answered. The other party stays
+connected and hears silence for a moment.
+
+```nix
+puppetroid.adapters.calls.calls.clients = {
+  first.tokenHash = "sha256:<hex>";
+  second = {
+    tokenHash = "sha256:<hex>";
+    take = true;
+  };
+};
+```
+
+The client opens the WebSocket with `?take=true`. The service closes the WebSocket of
+the client that had the call with 4005, and that client can no longer hear or end the
+call. `take` is off by default, and it changes nothing for the clients without it.
+
+- A client with the right can take each call that a client holds, also from a client
+  that has the right too. Nobody is asked first, and only the events say that it
+  happened.
+- A call that still rings, that a person at the phone answered, or that somebody is
+  ending is not taken. After an `end` that had no effect, the call can be taken again
+  5 seconds later.
+- A client that takes a call and opens no audio ends it, as a client that answers one
+  and opens no audio does. When the last WebSocket had closed before the take, the 5
+  seconds are not counted anew.
+- A call that was taken ends `longestTaken` after its answer, by default an hour,
+  when that is later than `longestCall`. Each further take leaves that time as it is.
+- The client that lost the call can take it back only when it has the right itself.
+
 ### The WebSocket
 
 [The reference](../reference/calls-api.md#the-websocket) lists each message with its
@@ -220,7 +253,8 @@ fields. These rules say how a client uses them:
 - The client may open the WebSocket as soon as `answer` returned. `start` comes
   once the call carries audio. Before it, a client may send `end` and nothing
   else.
-- `longestCall` counts from the answer. A WebSocket that is opened again gets in
+- `longestCall` counts from the answer, and so does
+  [`longestTaken`](#taking-a-call-over). A WebSocket that is opened again gets in
   `seconds_left` what is left then, or 0 once the service hangs up. An agent uses it
   to say goodbye before the service ends the call.
 - A client may send audio faster than it is spoken, up to 50 seconds ahead. The
@@ -284,8 +318,8 @@ that call, in three cases:
   voice as another kind of sound. The companion does not see such a call.
 
 When something is wrong, the service closes the WebSocket with one of
-[the close codes](../reference/calls-api.md#close-codes). The call stays the client's
-for 5 seconds.
+[the close codes](../reference/calls-api.md#close-codes). After any of
+them but 4001 and 4005, the call stays the client's for 5 seconds.
 
 ## An example client
 

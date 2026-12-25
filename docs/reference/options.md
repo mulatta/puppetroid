@@ -459,7 +459,8 @@ true
 The clients of the API, by name\. Each one sees the calls of the
 allowed numbers, and with ` calls.others ` set to ` serve `
 those of strangers, and may answer them\. The one that answers a call
-has it alone\. At least one client is declared, and a name
+has it alone, until a client with
+` calls.clients.<name>.take ` takes it\. At least one client is declared, and a name
 matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
 
@@ -473,6 +474,34 @@ attribute set of (submodule)
 
 ```nix
 { }
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.calls\.clients\.\<name>\.take
+
+
+
+Whether this client may take a call from the client that
+holds it, while the other party stays connected\. It may
+take each call that a client answered, also from a client
+that has the same right\. See
+[Taking a call over](\.\./guide/call-service\.md\#taking-a-call-over)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
 ```
 
 *Declared by:*
@@ -583,6 +612,8 @@ string matching the pattern \.+:\[0-9]+
 
 
 The seconds after its answer at which the service ends a call\.
+For a call that a client took, ` calls.longestTaken ` is
+the limit when it is longer\.
 
 
 
@@ -595,6 +626,35 @@ positive integer, meaning >0
 
 ```nix
 180
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.calls\.longestTaken
+
+
+
+The seconds after its answer at which the service ends a call
+that a client took from another one\. It counts from the answer
+and not from the take, so a later take adds nothing\. A value
+below ` calls.longestCall ` has no effect, because a take
+shortens no call\. It matters only when a client has
+` calls.clients.<name>.take `\.
+
+
+
+*Type:*
+positive integer, meaning >0
+
+
+
+*Default:*
+
+```nix
+3600
 ```
 
 *Declared by:*
@@ -3057,8 +3117,6 @@ positive integer, meaning >0
 
 ## puppetroid\.operators
 
-
-
 Users who work on the phones without root\. The module adds them to
 the group ` puppetroid-operators `, writes them to ` config.json `, and
 puts ` puppetroid ` on the PATH\. The group may open the owner’s socket
@@ -3106,6 +3164,8 @@ list of string
 
 
 ## puppetroid\.uiautomator\.apk
+
+
 
 The APK of
 [the uiautomator server](\.\./design/screen\.md\#the-uiautomator-server),

@@ -12,7 +12,8 @@ No call goes on without someone who attends it:
 | --- | --- | --- |
 | The client never opens the WebSocket, or it closes | The service | 5 seconds |
 | The client's network vanishes | The service | At most 7.5 seconds until the missed ping, then 5 seconds |
-| The client talks on | The service | `longestCall`, counted from the answer |
+| The client talks on | The service | `longestCall`, counted from the answer. After a take it is `longestTaken`, also counted from the answer, if that is longer |
+| A client takes the call and opens no audio | The service | 5 seconds after the last WebSocket closed |
 | The service dies | The owner, `unattended` in its audit | 10 seconds without an audio connection |
 | The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin |
 | The owner dies | The companion on the phone | 30 seconds |
@@ -28,6 +29,17 @@ know who answered it, and the owner ends the call.
 An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer, for example because a person picked up first. The
 client then holds nothing and gets `not_held`. The call goes on or rings on.
+
+A client with the right [takes a call](../guide/call-service.md#taking-a-call-over)
+only while nobody is ending it. An `end` that travels to the phone would otherwise end
+the call of the new holder. The service cannot call it back, so it refuses the take:
+
+| The `end` | A take is refused |
+| --- | --- |
+| Is on its way | Until it has an answer |
+| Failed, and the phone did nothing | No longer |
+| Brought a 200 or `unknown`, and the call goes on | For 5 more seconds, the time that the owner waits after a 200 before it sends the phone another `end` |
+| Came over the WebSocket, or from the service itself | Until the call is over, because the service asks again until then. When the owner says that a person has the call, no client holds it |
 
 These rules leave four cases open:
 
@@ -63,6 +75,11 @@ The code is in `puppetroid.adapter.call_service`:
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
 WebSocket or a timer that ends it.
+
+A take changes the holder at once and in one step, and then closes the WebSocket of
+the client that had the call. The owner gives a call one audio connection, so the new
+one opens after the old one closed. The take looks at the state of the call and not at
+the `answer` that began it, because a call can have a holder without one.
 
 ### Android versions
 
@@ -183,6 +200,12 @@ the owner connection to a thread and back. The token check is shared, in
   service declines it, as [the host chose](../guide/call-service.md#calls-of-others). The
   service never answers it. What the service does with a forwarded call is
   decided once U7 has shown what number such a call has.
+- **The host says who may take a call, and no client is asked.** The client that has
+  the call may be a program that hangs, and the person who takes over cannot wait for
+  it. The right belongs to a client and not to a call, as every right of an adapter
+  does.
+- **A take that is refused for want of the right says `held_by_another`.** A service
+  that is older than `take` says the same, so a client needs one rule for both.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.
