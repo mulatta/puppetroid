@@ -1026,7 +1026,8 @@ let
         for _ in range(3):
             since = now()
             call(cold=True)
-            show("an eager phone: seconds from ringing to idle", link_was("idle", since))
+            ready = [e["t"] - since for e in owner("events") if e["what"] == "link" and e["state"] in ("idle", "carrying") and e["t"] > since]
+            show("an eager phone: seconds from ringing to idle", round(ready[0], 2))
             hang_up()
         phone("eager", False)
         idle()
