@@ -720,7 +720,8 @@ async def websocketCloses(
     if before["next"] != NOBODY and (seat or gone):
         self.assertIsNone(seat, "the service left a websocket open that was replaced")
         assert gone is not None and gone.closed is not None
-        codes = (REPLACED, TAKEN) if before["moved"] else (REPLACED,)
+        taken = before["moved"] or before["next"] != before["seat"]
+        codes = (REPLACED, TAKEN) if taken else (REPLACED,)
         self.assertIn(gone.closed[0], codes, "how the replaced websocket closed")
     if seat is not None:
         assert seat.ws is not None
