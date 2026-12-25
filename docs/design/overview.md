@@ -107,7 +107,7 @@ The flake packages the contract:
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](../guide/host-and-phone.md#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
-| `packages.puppetroid-kakaotalk` | [The KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md) |
+| `packages.puppetroid-kakaotalk`, `nixosModules.kakaotalk` | [The KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md) and a module that registers it as the adapter `kakaotalk` with the claim of KakaoTalk's notifications |
 | `packages.puppetroid-calls`, `nixosModules.calls` | [The call service](../guide/call-service.md), which depends on `aiohttp`, and a module that registers it as the adapter `calls` with the claim `calls` |
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |

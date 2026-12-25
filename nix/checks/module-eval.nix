@@ -3,13 +3,16 @@
   nixosSystem,
   runCommand,
   module,
+  kakaotalkModule,
 }:
 let
-  machine =
-    settings:
+  machine = machineOn "x86_64-linux" [ ];
+
+  machineOn =
+    system: modules: settings:
     (nixosSystem {
-      system = "x86_64-linux";
-      modules = [
+      inherit system;
+      modules = modules ++ [
         module
         {
           boot.loader.grub.enable = false;
@@ -274,6 +277,19 @@ let
     };
 
   passes = config: !(fails config) && failed config == [ ];
+
+  kakaotalk = machineOn "aarch64-linux" [ kakaotalkModule ] {
+    adapters.kakaotalk = {
+      device = "phone1";
+      chat = {
+        enable = true;
+        clients.first = {
+          tokenHash = hash "0";
+          send = true;
+        };
+      };
+    };
+  };
 
   claimed = machine {
     devices.phone2 = { };
@@ -1086,6 +1102,36 @@ assert expect "two adapters that claim one channel of a device"
   [
     "puppetroid.adapters: first and second claim ${messenger} on device phone1, and only one adapter of a device may claim a channel."
   ];
+assert expect "the KakaoTalk adapter's app, claim and package on an aarch64 host"
+  {
+    app = {
+      inherit (kakaotalk.puppetroid.devices.phone1.apps."com.kakao.talk")
+        state
+        permissions
+        notifications
+        ;
+    };
+    inherit ((json kakaotalk).adapters.kakaotalk) claims;
+    package = {
+      inherit (kakaotalk.puppetroid.adapters.kakaotalk.package) name system;
+    };
+    failed = failed kakaotalk;
+    evaluates = lib.isString kakaotalk.system.build.toplevel.drvPath;
+  }
+  {
+    app = {
+      state = "installed";
+      permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+      notifications = true;
+    };
+    claims = [ "notifications/com.kakao.talk" ];
+    package = {
+      name = "puppetroid-kakaotalk-0.1.0";
+      system = "aarch64-linux";
+    };
+    failed = [ ];
+    evaluates = true;
+  };
 assert lib.assertMsg (passes claimed) "one claim on two devices fails evaluation";
 assert lib.assertMsg (passes (machine {
   adapters.first = {

@@ -57,6 +57,7 @@
   module-eval = pkgs.callPackage ./module-eval.nix {
     inherit (lib) nixosSystem;
     module = nixosModules.default;
+    kakaotalkModule = nixosModules.kakaotalk;
   };
   spec = pkgs.callPackage ./spec.nix {
     inherit (packages) quint;
@@ -106,6 +107,10 @@
     module = nixosModules.default;
     smsModule = nixosModules.sms;
     inherit (packages) puppetroid-adapter;
+  };
+  kakaotalk = pkgs.callPackage ./vm/kakaotalk.nix {
+    module = nixosModules.default;
+    kakaotalkModule = nixosModules.kakaotalk;
   };
   calls = androidPkgs.callPackage ./vm/calls.nix {
     module = nixosModules.default;

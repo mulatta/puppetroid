@@ -110,6 +110,19 @@
           };
         };
 
+      nixosModules.kakaotalk =
+        { pkgs, ... }:
+        {
+          puppetroid.adapters.kakaotalk = {
+            package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-kakaotalk;
+            claims = [ "notifications/com.kakao.talk" ];
+            requires.apps."com.kakao.talk" = {
+              state = "installed";
+              permissions."android.permission.POST_NOTIFICATIONS" = "grant";
+            };
+          };
+        };
+
       nixosModules.calls =
         { pkgs, ... }:
         {

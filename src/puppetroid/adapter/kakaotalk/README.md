@@ -17,6 +17,81 @@ with Kakao. KakaoTalk is a trademark of Kakao Corp. You follow Kakao's terms and
 policies for the account that you use. Kakao can restrict an account that it
 finds automated.
 
+## Turn it on
+
+First [set up the host and the phone](../../../../docs/guide/host-and-phone.md).
+The adapter gets the notifications through the companion, an app that puppetroid
+installs on the phone. The host therefore needs
+[a key that signs the companion](../../../../docs/guide/host-and-phone.md#the-companions-signing-key).
+Then install KakaoTalk on the phone and log in by hand.
+
+1. Make a token for the program that will use the adapter, and print the hash of
+   the token:
+
+   ```sh
+   token=$(openssl rand -hex 32)
+   printf 'sha256:%s\n' "$(printf %s "$token" | sha256sum | cut -d ' ' -f 1)"
+   ```
+
+   The token itself is only in the shell variable `token`. Keep it in your secret
+   manager, because the program sends it with each request. The host's
+   configuration holds only the hash.
+
+2. Pass the input `puppetroid` of your flake to the host's modules, with
+   `specialArgs = { inherit puppetroid; }` in the call of `nixosSystem`. Then
+   import the two modules and declare the adapter. Replace the zeros with the
+   hash, and the paths with those of your secrets:
+
+   ```nix
+   { puppetroid, ... }:
+   {
+     imports = [
+       puppetroid.nixosModules.default
+       puppetroid.nixosModules.kakaotalk
+     ];
+
+     puppetroid = {
+       enable = true;
+       adbKeyFile = "/run/secrets/puppetroid-adbkey";
+       companion = {
+         keystoreFile = "/run/secrets/puppetroid-companion.keystore";
+         keystorePasswordFile = "/run/secrets/puppetroid-companion.password";
+       };
+       devices.phone1.serialFile = "/run/secrets/phone1-serial";
+       adapters.kakaotalk = {
+         device = "phone1";
+         chat = {
+           enable = true;
+           clients.first = {
+             tokenHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+             send = true;
+           };
+         };
+       };
+     };
+   }
+   ```
+
+   The module installs the program, claims the notifications of KakaoTalk, and
+   asks the owner to grant the app its permission to post them. The API listens
+   on `127.0.0.1:7441` unless you set `chat.listen`.
+
+3. Deploy the host. A chat shows in the list after its first notification. As
+   root, find its ID there, and let the program read the chat and answer in it:
+
+   ```sh
+   puppetroid-kakaotalk chats list
+   puppetroid-kakaotalk chats allow <chat> --client first
+   ```
+
+   The program gets the messages that arrive from then on. It
+   [looks them up](../../../../docs/reference/chat-api.md#get-v1messages) or
+   [follows the stream](../../../../docs/reference/chat-api.md#get-v1events).
+
+[Run a chat service](../../../../docs/guide/chat-service.md) describes the other
+commands, such as a client that only reads and a chat that is open to chosen
+senders.
+
 ## What it cannot do
 
 The adapter sees the notifications and nothing else of the chats. These limits
