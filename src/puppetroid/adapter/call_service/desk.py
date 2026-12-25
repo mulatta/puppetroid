@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -65,6 +66,10 @@ async def _hang_up(connection: Connection, id: str) -> calls.Outcome:
 
 async def _turn_away(connection: Connection, id: str) -> calls.Outcome:
     return await calls.end(connection, id, ref="not_allowed")
+
+
+def _by(client: str | None) -> str | None:
+    return None if client is None else f"client:{client}"
 
 
 class Declined(Exception):
@@ -353,7 +358,9 @@ class Desk:
     async def _answer(self, call: Call) -> None:
         error: Error | None = None
         try:
-            outcome = await self._ask(calls.answer, call.id)
+            outcome = await self._ask(
+                partial(calls.answer, ref=_by(call.holder)), call.id
+            )
             error = _error(outcome)
         except Declined as e:
             error = e.error
@@ -395,7 +402,7 @@ class Desk:
             self._check(client, call)
         if not call.ending:
             call.cause = "client"
-        op = _hang_up if call.holder == client else calls.end
+        op = partial(calls.end, ref=_by(client), held=call.holder == client)
         error: Error | None = "rejected"
         call.ends += 1
         try:
@@ -436,7 +443,10 @@ class Desk:
             await asyncio.wait({call.answering})
         if call.holder != holder:
             call.ending, call.cause = False, None
-        elif await self._end_until(call.id, call.over, _hang_up) == "not_holder":
+            return
+        client = holder if call.cause == "client" else None
+        op = partial(calls.end, ref=_by(client), held=True)
+        if await self._end_until(call.id, call.over, op) == "not_holder":
             self._let_go(call)
 
     async def _end_orphan(
@@ -496,7 +506,7 @@ class Desk:
         self._check(client, call)
         seat = call.seat = Seat()
         try:
-            audio = await self._open(call)
+            audio = await self._open(call, client)
             try:
                 if seat.taken:
                     self._check(client, call)
@@ -512,10 +522,10 @@ class Desk:
             if call.state != "ended" and call.longest and call.vacant is None:
                 self._vacate(call)
 
-    async def _open(self, call: Call) -> CallAudio:
+    async def _open(self, call: Call, client: str) -> CallAudio:
         tries = BUSY_TRIES
         while True:
-            opened = await self._ask(calls.audio, call.id)
+            opened = await self._ask(partial(calls.audio, ref=_by(client)), call.id)
             if isinstance(opened, CallAudio):
                 return opened
             tries -= 1

@@ -189,8 +189,10 @@ class SecondsLeft(Service):
     async def test_before_the_answer_is_done_the_whole_time_is_left(self):
         answer, late = calls.answer, asyncio.Event()
 
-        async def answer_late(connection: Connection, id: str) -> calls.Outcome:
-            outcome = await answer(connection, id)
+        async def answer_late(
+            connection: Connection, id: str, ref: str | None = None
+        ) -> calls.Outcome:
+            outcome = await answer(connection, id, ref)
             await late.wait()
             return outcome
 

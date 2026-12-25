@@ -143,8 +143,13 @@ asks again every second while the call still rings.
 
 The log says that a call was declined, also one of a blocked number. In
 [the owner's audit](../design/audit.md#the-audit) the call ends with `adapter` as `why`, as after a client's decline, and the request
-`call.end` has the `ref` `not_allowed`, which a client's does not have. A decline of a
-person at the phone ends with `other`. The audit has the number only as a hash.
+`call.end` has the `ref` `not_allowed`. A decline of a person at the phone ends with
+`other`. The audit has the number only as a hash.
+
+The audit names the client that answered a call, opened its audio, or ended it, as
+`client:<name>` in the `ref` of `call.answer`, `call.audio` and `call.end`. A `call.end`
+without a `ref` comes from the service itself, such as after `unattended`. The audit
+holds no word of what anybody said.
 
 ## API
 

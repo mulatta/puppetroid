@@ -80,6 +80,37 @@ class Taking(Service):
         return asyncio.create_task(client.post("/v1/calls/c7/end"))
 
 
+class Audit(Taking):
+    def refs(self) -> list[tuple[str, str | None]]:
+        return [
+            (op["op"], op.get("ref"))
+            for op in self.recorded.records("op")
+            if op["op"] in ("call.answer", "call.audio", "call.end")
+        ]
+
+    async def test_the_audit_names_the_client_of_each_request(self):
+        phone, events, link, _ = await self.conversing()
+        ws = await self.takes(self.second, link)
+        await ws.send_json({"type": "end"})
+        await self.ends(phone, events, "client")
+        self.assertEqual(
+            self.refs(),
+            [
+                ("call.answer", "client:first"),
+                ("call.audio", "client:first"),
+                ("call.audio", "client:second"),
+                ("call.end", "client:second"),
+            ],
+        )
+
+    async def test_the_audit_names_no_client_when_the_service_ends_the_call(self):
+        phone, events, _, ws = await self.conversing()
+        await ws.close()
+        await asyncio.sleep(desk.REOPEN_S)
+        await self.ends(phone, events, "unattended")
+        self.assertEqual(self.refs()[-1], ("call.end", None))
+
+
 class Take(Taking):
     async def test_a_client_with_the_right_goes_on_with_the_call(self):
         phone, events, link, old = await self.conversing()
@@ -166,8 +197,8 @@ class Take(Taking):
         opened, going_on = asyncio.Event(), asyncio.Event()
         audio = calls.audio
 
-        async def audio_late(*args: Any) -> Any:
-            got = await audio(*args)
+        async def audio_late(*args: Any, **given: Any) -> Any:
+            got = await audio(*args, **given)
             opened.set()
             await going_on.wait()
             return got
@@ -357,7 +388,7 @@ class Wait(Taking):
 
     async def test_a_take_that_the_owner_does_not_answer(self):
         phone, events, _, old = await self.conversing()
-        with mock.patch.object(calls, "audio", lambda *_: asyncio.Event().wait()):
+        with mock.patch.object(calls, "audio", lambda *_, **__: asyncio.Event().wait()):
             taking = asyncio.create_task(self.second.take())
             self.assertEqual(await self.closing(old), (4005, "taken"))
             await self.ends_in_time(phone, events, self.now())
@@ -379,9 +410,9 @@ class Meanwhile(Taking):
         phone, events, _, old = await self.conversing()
         audio, going_on = calls.audio, asyncio.Event()
 
-        async def audio_late(*args: Any) -> Any:
+        async def audio_late(*args: Any, **given: Any) -> Any:
             await going_on.wait()
-            return await audio(*args)
+            return await audio(*args, **given)
 
         self.enterContext(mock.patch.object(calls, "audio", audio_late))
         taking = asyncio.create_task(self.second.take())

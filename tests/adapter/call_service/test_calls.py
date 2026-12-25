@@ -770,7 +770,7 @@ class Others(Declining):
                 for op in self.recorded.records("op")
                 if op["op"] == "call.end"
             ],
-            [({"call": "c7"}, None), ({"call": "c8"}, "not_allowed")],
+            [({"call": "c7"}, "client:first"), ({"call": "c8"}, "not_allowed")],
         )
 
     async def test_a_call_that_already_rings_is_declined(self):
