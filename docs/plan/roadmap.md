@@ -9,19 +9,24 @@ checked.
 | --- | --- | --- |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [The plan for chats over MCP](chat-mcp.md), M4 |
 | Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [The tasks of the plan for the screen](screen.md#tasks) |
-| Calls | An agent answers the phone, and calls the numbers that the operator allowed | [The plan for calls](calls.md), the live checks of K2, U7 of K4b and K6, and [the plan for the call API](call-api.md), the calls of K5 on the phone and K7 to K10 |
+| Calls | A client of the call API answers a call, places one, and takes one over from another client | [The plan for calls](calls.md), the live checks of K2, U7 of K4b and K6, and [the plan for the call API](call-api.md), what is left of K5, and K7 to K10 |
 
 ## Order
 
 ```text
  MCP      M4
- Calls    U7 of K4b ─▶ K5 on the phone ─▶ K9 ─┬─▶ K7 ─▶ K8
-                                              └─▶ K6
+ Calls    U7 of K4b ─▶ K5, the calls on the phone
+          K5, the kinds of numbers ─▶ K6 ─────┐
+          K7, the trial ─▶ K7, call.dial ─────┴─▶ K7, /v1/dials ─┐
+          K9, Line ──────────────────────────────────────────────┴─▶ K9, the command ─▶ K9, the API is stable
+          Put off: K8, K10
 ```
 
-The calls wait for no other track. The code of K4b and K5 is built, and what is left
-of both runs on the real phone. K9 answers incoming calls first. The parts of K9 that
-need no phone can start now.
+The calls wait for no other track. The code of K4b is built, and so is the code of K5
+but for the kinds of numbers. The kinds of numbers and `Line` need no phone and can start
+now. K6 does not wait for dialing, so it is built also when the trial of K7 fails.
+The track ends at the API and a small command that uses it. What an agent says is a matter
+of the agent's own settings.
 
 ## What waits for the operator
 
@@ -29,11 +34,10 @@ need no phone can start now.
 | --- | --- |
 | M4 | Makes a token for the new client, deploys, and gives the agent its chats |
 | U7 of K4b | Deploys the audio link, places the test calls, and sets the carrier's forwarding for one of them |
-| K5 | Approves the test calls |
-| K6 | Picks how a call goes back to the operator |
-| K7 | Reviews before the merge, and approves each test call. K7 lets a client place calls that cost money |
-| K8 | Approves the test calls |
-| K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
+| K5 | Approves the test calls, and reviews the kinds of numbers before the merge |
+| K6 | Reviews before the merge |
+| K7 | Approves the trial and each test call, and reviews before the merge. K7 lets a client place calls that cost money |
+| K9 | Reviews how the command is used, approves the test calls, deploys, and judges whether the API is stable |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
 | The measures of [the plan for the screen](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
 

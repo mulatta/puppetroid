@@ -638,8 +638,10 @@ The operator made these. [The plan for calls](../plan/calls.md) does not reopen 
   that one process takes whole. A dedicated USB Bluetooth dongle is the
   fallback, for stronger isolation and for an onboard chip that fails K2 or
   K3.
-- **Hand-back and the agent's behaviour stay open.** Their questions are in
-  [Open](../plan/calls.md#open). The operator decides the legal ones.
+- **What an agent says is not decided here.** What it says, asks, notes and announces
+  is a matter of the agent's own settings. This repository ends at the API of the call
+  service. [K6](../plan/calls.md#k6-taking-a-call-over) plans how one client takes a
+  call over from another.
 
 The plan adds these, and the operator has not confirmed them.
 

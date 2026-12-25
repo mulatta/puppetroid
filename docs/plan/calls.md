@@ -2,9 +2,9 @@
 
 At the end, a call to the operator's own number that the operator does not
 answer, or declines, is forwarded by the carrier to this phone's number, and
-an agent answers it. The agent handles part of the conversation and then ends
-the call, continues it, or hands it back to the operator. The phone uses its
-own SIM and its own number. No SIP account and no VoIP number takes part.
+an agent answers it. Another client of the operator can take the call over
+while the other party stays on the line. The phone uses its own SIM and its own
+number. No SIP account and no VoIP number takes part.
 
 Every part of a call goes through the owner. An adapter sees a ringing call
 with its number, answers it and ends it through ops, and the owner sends each
@@ -52,7 +52,7 @@ lease.
 | K4a | puppetroid | `call.audio` in the owner, against a fake audio link | K1 | No |
 | K4b | puppetroid | The helper, the bond and the module | K4a, and the first call of K3 | Yes, for U7 |
 | K5 | puppetroid | The call service, in [the plan for the call API](call-api.md) | K4b | Yes |
-| K6 | not decided | Handing a call back to the operator | K9 of [the plan for the call API](call-api.md#order) | Yes |
+| K6 | puppetroid | Taking a call over from another client | [The kinds of numbers](call-api.md#k5-the-kinds-of-numbers) of K5 | No. K9 of [the plan for the call API](call-api.md#k9-the-clients-side) tries it |
 
 K0 and K1 branch from trunk and do not wait for each other. K2 waits for K0,
 so that the host turns a radio on only after the boundary allows it. K3 needs
@@ -102,39 +102,55 @@ U7 is on the real phone, with approval.
 - [ ] U7, measure: what a forwarded call shows as its number, and whether anything
       marks it as forwarded. The operator sets the carrier's forwarding.
 
-## K5 and K7 to K10: the API, dialing and the agents
+## K5 and K7 to K10: the API, dialing and the clients
 
 These tasks are in [the plan for the call API](call-api.md). The adapter that holds
 the claim `calls` serves an API to clients on the network, and the agent is one
-of these clients. The voice model therefore runs outside the adapter.
+of these clients. What the agent says, asks, notes and announces is a matter of its own
+settings, and not of this repository.
 
 Agents that are built with several SDKs will use this API. They share one contract,
 which is written: [`calls-api.json`](../../contract/public/calls-api.json). Every
 client sees the calls of every allowed number, and the first to answer gets the call.
 [K10](call-api.md#k10-numbers-for-each-client) lets the operator give a number to one
-client, and is built when a second agent comes.
+client, and is put off until a second agent comes.
 
-## K6: handing a call back
+## K6: taking a call over
 
-K6 is not designed. Its three candidates are in [Open](#open), and the
-operator picks one. Only the first needs nothing beyond K9.
+A client takes over a call that another client holds, and the other party stays on the
+line. Only the client that holds the call in [the call service](../guide/call-service.md)
+changes. The owner and the phone do not change.
 
-- [ ] Depends on: K9, and the operator's choice.
+The new client opens `GET /v1/calls/{id}/audio?take=true`. The old one gets the close code
+4005 `taken` and does not open its WebSocket again. The owner gives a call one audio
+connection, so the service closes the old one before it opens the new one.
+
+- [ ] Depends on: [the kinds of numbers](call-api.md#k5-the-kinds-of-numbers) of K5,
+      which changes the same code. It does not wait for K7.
+- [ ] First, in `spec/call_service.qnt`: one client at a time hears and speaks, no
+      client takes a call without the right to, the late `end` of the old client does
+      not end the call of the new one, and each call ends at some time.
+- [ ] Builds: `take` of a client in Nix, false by default. Only a client that has it can
+      take a call over.
+- [ ] Builds: `take=true` for an `active` call that another client holds. The service
+      refuses it without the right, for a call that rings, for one that nobody holds, and
+      for one that is ending. A call is ending from the moment `end` is sent.
+- [ ] Builds: the 5 seconds that a call may be without a WebSocket. Taking the call over
+      does not start them anew, and only audio that has opened stops them.
+- [ ] Builds: `longestTaken`, a host option for the longest time of a call that was taken
+      over. It counts from the first answer, so taking a call again does not add time.
+- [ ] Unit: two clients take one call at the same time, the new audio does not open, the
+      other party hangs up in between, the owner is lost in between, and the client that
+      holds the call takes it.
+- [ ] Live, in the VM with a fake phone: two clients take a call from each other ten
+      times, and the phone has one call throughout.
+- [ ] Measure: the gap in each direction, and the old client's audio that comes after the
+      change. The limit is 100 milliseconds for the gap, and no old audio. First measure
+      one client that opens its WebSocket again. A run that is all silence and one with
+      old audio mixed in both have to fail the check.
 
 ## Open
 
-- **How a call goes back to the operator.** Three candidates:
-  - The agent ends the call with a summary for the operator and a promise
-    to the caller that the operator calls back. Nothing new on the phone.
-    The caller waits.
-  - A three-way call through the carrier. The phone calls the operator and
-    joins the two calls. It needs `call.dial` of K7, an op that joins two
-    calls, and the carrier's conference service on this SIM, which is unverified.
-    A call to the operator's number that the operator does not answer would
-    itself be forwarded to this phone. Inferred.
-  - The adapter bridges the audio to the operator over another channel. The
-    call stays on the audio link for the whole conversation, and the
-    operator needs a client for that channel.
 - **The ring signal and the caller's number over Bluetooth.** BlueALSA hands
   them out only over the interface that also dials, so the owner takes neither.
   See [Choices](../design/audio-link.md#choices).
@@ -144,8 +160,6 @@ operator picks one. Only the first needs nothing beyond K9.
   Android 14 does on the emulator.
 - **Whether the phone and the chip are patched** against the published
   attacks on classic Bluetooth's session key.
-- **Whether the narrowband codec is enough for a voice model.** The phone offers
-  the wideband codec, so this matters for another phone only.
 - **What the dialer role changes for a person at the phone.** The
   companion's call screen, or none, replaces the vendor's. Whether a person
   can still place a call, an emergency call among them, and whether the
@@ -155,14 +169,7 @@ operator picks one. Only the first needs nothing beyond K9.
   carrier's behaviour and is unverified.
 - **Where a call goes when this phone does not answer**, such as while the
   owner is down. The carrier decides, and what it does is unverified.
-- **Which calls the agent answers.** Whether a forwarded call can be told
+- **Which calls were forwarded.** Whether a forwarded call can be told
   from a call to this phone's own number is measured in U7.
-- **The agent.** Which realtime voice model. How the agent's own voice is
-  kept from coming back to it as the caller's. How a caller interrupts it.
-  What the agent may say and promise.
-- **Notice and the law.** Whether and how a caller is told that an agent
-  answers, whether the call may be recorded or transcribed, and whether the
-  caller's voice may go to a model's vendor. The operator decides.
-- **How the operator learns of a call.** By SMS to the operator's own number, as
-  [K9](call-api.md#k9-the-agent) says. A KakaoTalk message needs a
-  notification to reply to, so it cannot be the first message.
+- **The gap over real Bluetooth** when a client takes a call over. The check of K6
+  runs against a fake phone.
