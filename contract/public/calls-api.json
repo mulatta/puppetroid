@@ -1,7 +1,7 @@
 {
   "steps": [
     "Get the address of the service and a token from the operator. Send `Authorization: Bearer <token>` with every request, also for the event stream and the WebSocket. Programs that share a token are one client. The service speaks HTTP/1.1 without TLS.",
-    "Open `GET /v1/events` and keep it open. Open it again when it ends.",
+    "Open `GET /v1/events` and keep it open. When it ends or cannot be opened, open it again after a short pause, such as half a second.",
     "When an event shows a call whose `state` is `ringing` and whose `held_by` is null, send `POST /v1/calls/{id}/answer`, and read on in the events while you wait. Go on when the request answers 200 or when an event shows `you` as `held_by`, whichever comes first. The error `unknown` counts as a 200 for now. Any other error says why you do not hold the call.",
     "Open the WebSocket `GET /v1/calls/{id}/audio` at once, also when the call still rings. You have [`reopen_seconds`](#limits).",
     "Wait for `start`. Then send audio at its `rate`, and read what arrives without a pause. Say goodbye before `seconds_left` runs out.",
@@ -269,7 +269,7 @@
     ],
     "again": [
       "After a handshake that was refused with 401, 404 or 426, after `ended`, and after the close code 4001, stop. When you closed the WebSocket yourself, the call goes on. Open the next one in the way that follows, unless you have it already.",
-      "After any other refusal or close code, also one that you do not know, after a handshake without a reply, and after a connection that broke without a code, read the call with `GET /v1/calls/{id}`. Send that request again when no reply comes. Wait at most two seconds for each reply, also for that of the handshake, because `reopen_seconds` run on. While `held_by` is `you` and `state` is not `ended`, open the WebSocket again after a short pause, such as half a second. In any other case, stop. Do not count `reopen_seconds` yourself, because the service may not have begun to. When you have tried for longer than that, the phone may be out of reach. Go on with a pause of one second, for as long as the call shows `you`. To give the call up, stop. The service then asks the phone to end it.",
+      "After any other refusal or close code, also one that you do not know, after a handshake without a reply, and after a connection that broke without a code, read the call with `GET /v1/calls/{id}`. When no reply comes or the connection is refused, send that request again after a short pause, such as half a second. Wait at most two seconds for each reply, also for that of the handshake, because `reopen_seconds` run on. While `held_by` is `you` and `state` is not `ended`, open the WebSocket again after the same pause. In any other case, stop. Do not count `reopen_seconds` yourself, because the service may not have begun to. When you have tried for longer than that, the phone may be out of reach. Go on with a pause of one second, for as long as the call shows `you`. To give the call up, stop. The service then asks the phone to end it.",
       "A WebSocket that you open again begins anew. Wait for its `start`, take its `rate`, and send again what the other party still has to hear. What the other party said while you had no WebSocket is lost.",
       "To notice a connection that died without a sign, send WebSocket pings of your own, which the service answers. Missing audio is no proof, because a call of a person at the phone stops it too."
     ],
