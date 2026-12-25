@@ -5,6 +5,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -117,6 +118,13 @@ class Seat:
 
 
 @dataclass(eq=False)
+class Sound:
+    opened: float | None = None
+    closed: float | None = None
+    spoken_s: float = 0.0
+
+
+@dataclass(eq=False)
 class Sending:
     dial: Dial
     done: asyncio.Future[Dial]
@@ -138,6 +146,7 @@ class Call:
     vacant: asyncio.TimerHandle | None = None
     longest: asyncio.TimerHandle | None = None
     over: asyncio.Event = field(default_factory=asyncio.Event)
+    sound: Sound = field(default_factory=Sound)
 
 
 type News = asyncio.Queue[Seen | None]
@@ -325,11 +334,27 @@ class Desk:
         call.state, call.why = "ended", why
         call.over.set()
         log.info("call %s ended: %s", call.id, why)
+        if call.holder is not None or call.sound.opened is not None:
+            log.info("call %s audio: %s", call.id, self._sounded(call))
         self._publish(call)
         self._calls[call.id] = self._calls.pop(call.id)
         ended = [id for id, other in self._calls.items() if other.state == "ended"]
         for id in ended[:-KEPT]:
             del self._calls[id]
+
+    def _sounded(self, call: Call) -> str:
+        sound = call.sound
+        if sound.opened is None:
+            return "never opened"
+        closed = self._clock() if call.seat else sound.closed or sound.opened
+        opened, closed = (
+            datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+            for at in (sound.opened, closed)
+        )
+        return (
+            f"opened {opened}, closed {closed},"
+            f" the client sent {sound.spoken_s:.1f} s that were not silent"
+        )
 
     def _publish(self, call: Call, refused: str | None = None) -> None:
         seen = self._seen(call)
@@ -669,6 +694,8 @@ class Desk:
         try:
             audio = await self._open(call, client)
             try:
+                if call.sound.opened is None:
+                    call.sound.opened = self._clock()
                 if seat.taken:
                     self._check(client, call)
                 if call.vacant is not None:
@@ -676,6 +703,7 @@ class Desk:
                     call.vacant = None
                 yield call, seat, audio
             finally:
+                call.sound.closed = self._clock()
                 await audio.close()
         finally:
             call.seat = None

@@ -151,6 +151,15 @@ ended it, as `client:<name>` in the `ref` of `call.answer`, `call.dial`, `call.a
 and `call.end`. A `call.end` without a `ref` comes from the service itself, such as
 after `unattended`. The audit holds no word of what anybody said.
 
+The log of the service has one line for each call that a client held, once the call is
+over. The line says when the audio of the call opened and closed, and for how many
+seconds the audio that the clients sent was not silent. It has no number and no audio:
+
+```text
+call c9 audio: opened 2026-01-01T09:00:05+00:00, closed 2026-01-01T09:01:05+00:00, the client sent 12.5 s that were not silent
+call c7 audio: never opened
+```
+
 ## API
 
 [The reference of the API](../reference/calls-api.md) is all that a client's author

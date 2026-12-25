@@ -8,7 +8,7 @@ from typing import Any
 
 from aiohttp import ClientWebSocketResponse
 from audio_helper.clock import Clock
-from bench import DIALS, NUMBER, RING, STRANGER, Client, Events, Phone, Service
+from bench import DIALS, NUMBER, RATE, RING, STRANGER, Client, Events, Phone, Service
 from fakecompanion import described
 from test_call_audio import LINKED
 
@@ -74,6 +74,11 @@ class Dialing(Service):
 
     def count(self) -> int:
         return self.dials.since(self.today - DAY_S)
+
+    async def joined(self, client: Client, query: str = "") -> ClientWebSocketResponse:
+        ws = await client.talk("c9", query)
+        self.addAsyncCleanup(ws.close)
+        return ws
 
     def reading(self, ws: ClientWebSocketResponse) -> None:
         async def read() -> None:
@@ -451,11 +456,6 @@ class Ringing(Dialing):
 
 
 class Talking(Dialing):
-    async def joined(self, client: Client, query: str = "") -> ClientWebSocketResponse:
-        ws = await client.talk("c9", query)
-        self.addAsyncCleanup(ws.close)
-        return ws
-
     async def test_the_dialer_opens_the_audio_while_it_rings_and_hears_from_the_pickup(
         self,
     ):
@@ -497,6 +497,50 @@ class Talking(Dialing):
             await asyncio.sleep(1)
         await self.hung_up(phone, asked)
         self.assertEqual((await events.until("ended"))["why"], "time_limit")
+
+
+class Logged(Dialing):
+    def line(self, call: str = "c9") -> str:
+        (line,) = [line for line in self.logs if f"call {call} audio:" in line]
+        return line
+
+    async def test_a_line_says_that_the_audio_of_an_answered_call_was_open(self):
+        phone, events, _, ws = await self.conversing()
+        await ws.send_json({"type": "end"})
+        await self.ends(phone, events, "client")
+        self.assertIn("the client sent 0.0 s that were not silent", self.line("c7"))
+
+    async def test_a_line_says_when_the_audio_was_open_and_how_long_the_client_spoke(
+        self,
+    ):
+        link = await self.sounding()
+        phone, events, asked = await self.picked_up()
+        ws = await self.joined(self.first)
+        await self.starts(link, ws)
+        spoken = b"\x01\x00" * (RATE // 2)
+        await ws.send_bytes(spoken)
+        await ws.send_bytes(bytes(len(spoken)))
+        await ws.send_bytes(spoken)
+        await ws.send_json({"type": "mark", "name": "said"})
+        await ws.send_json({"type": "clear"})
+        while await self.told(ws) != {"type": "mark", "name": "said"}:
+            pass
+        self.today += 60
+        self.shows(phone, asked, "ended", cause="remote", ms=None)
+        await events.until("ended")
+        self.assertEqual(
+            self.line(),
+            "INFO:puppetroid.adapter.call_service.desk:call c9 audio:"
+            " opened 1970-01-12T13:46:40+00:00, closed 1970-01-12T13:47:40+00:00,"
+            " the client sent 1.0 s that were not silent",
+        )
+        self.assertFalse([line for line in self.logs if NUMBER in line])
+
+    async def test_a_line_says_that_the_audio_of_a_held_call_never_opened(self):
+        phone, events, asked = await self.picked_up()
+        self.shows(phone, asked, "ended", cause="remote", ms=None)
+        await events.until("ended")
+        self.assertTrue(self.line().endswith("call c9 audio: never opened"))
 
 
 UPGRADE = {
