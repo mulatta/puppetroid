@@ -73,6 +73,12 @@ class MediaLimits:
 
 
 @dataclass(frozen=True)
+class DialLimits:
+    ring: int = 60
+    longest: int = 3600
+
+
+@dataclass(frozen=True)
 class Config:
     devices: dict[str, Desired]
     adapters: dict[str, Adapter]
@@ -83,6 +89,7 @@ class Config:
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
     server_idle: dict[str, int] = field(default_factory=dict)
     audio_links: dict[str, str] = field(default_factory=dict)
+    dials: dict[str, DialLimits] = field(default_factory=dict)
 
 
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
@@ -385,6 +392,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     popups: dict[str, tuple[Popup, ...]] = {}
     server_idle: dict[str, int] = {}
     audio_links: dict[str, str] = {}
+    dials: dict[str, DialLimits] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
         if not DEVICE_NAME.fullmatch(name):
             raise ConfigError(f"devices.{name}: name must match {DEVICE_NAME.pattern}")
@@ -407,6 +415,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         keep_apps = fields.pop("keepApps", [])
         popups[name] = _popups(fields.pop("popups", {}), f"{where}.popups")
         audio_link = fields.pop("audioLink", None)
+        dial = fields.pop("dial", None)
         radio_name = None
         if audio_link is not None:
             radio_name = _string(
@@ -424,6 +433,17 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             audio_links[name] = _string(audio_link, f"{where}.audioLink")
             if not desired.calls:
                 raise ConfigError(f"{where}.audioLink: needs calls")
+        if dial is not None:
+            if audio_link is None:
+                raise ConfigError(f"{where}.dial: needs audioLink")
+            limits = _fields(dial, f"{where}.dial", {"ring", "longest"})
+            dials[name] = DialLimits(
+                _seconds(limits.get("ring", DialLimits.ring), f"{where}.dial.ring"),
+                _seconds(
+                    limits.get("longest", DialLimits.longest),
+                    f"{where}.dial.longest",
+                ),
+            )
     adapters: dict[str, Adapter] = {}
     claimants: dict[tuple[str, Claim], str] = {}
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
@@ -462,6 +482,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         popups,
         server_idle,
         audio_links,
+        dials,
     )
 
 

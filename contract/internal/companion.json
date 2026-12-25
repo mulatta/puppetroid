@@ -33,6 +33,12 @@
     { "type": "part", "id": "p1", "part": 11, "offset": 0 },
     { "type": "send", "id": "t1", "address": "5550100", "text": "hi" },
     { "type": "answer", "id": "k1", "call": "c1" },
+    {
+      "type": "dial",
+      "id": "k4",
+      "number": "5550102",
+      "request": "0123456789abcdef0123456789abcdef"
+    },
     { "type": "end", "id": "k2", "call": "c1" },
     { "type": "end", "id": "k3", "call": "c1", "decline": true },
     { "type": "ping" }
@@ -42,7 +48,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 10,
+      "version": 11,
       "dropped": 0
     },
     {
@@ -222,6 +228,15 @@
           "app": false,
           "explained": false,
           "answered": true
+        },
+        {
+          "call": "c5",
+          "state": "dialing",
+          "number": "5550102",
+          "dialed": true,
+          "app": false,
+          "request": "0123456789abcdef0123456789abcdef",
+          "answered": false
         }
       ]
     },
@@ -275,6 +290,26 @@
       "app": false,
       "cause": "remote",
       "ms": 1500
+    },
+    {
+      "type": "call",
+      "call": "c5",
+      "state": "dialing",
+      "number": "5550102",
+      "dialed": true,
+      "app": false,
+      "request": "0123456789abcdef0123456789abcdef"
+    },
+    {
+      "type": "call",
+      "call": "c5",
+      "state": "ended",
+      "number": "5550102",
+      "dialed": true,
+      "app": false,
+      "request": "0123456789abcdef0123456789abcdef",
+      "cause": "host",
+      "ms": null
     },
     { "type": "pong" }
   ]

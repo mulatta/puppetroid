@@ -167,7 +167,7 @@ class Link(OwnerSocket):
         self.assertTrue(await phone.closed())
         self.assertIn("unsupported version 6", self.log.getvalue())
         phone = await self.companion.phone()
-        phone.send(type="hello", token=phone.token, session="s1", version=10, dropped=0)
+        phone.send(type="hello", token=phone.token, session="s1", version=11, dropped=0)
         phone.post(MSG)
         self.assertTrue(await phone.closed())
         self.assertIn("'posted' came before the keys", self.log.getvalue())

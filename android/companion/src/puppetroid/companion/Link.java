@@ -241,6 +241,12 @@ final class Link {
                 });
             } else if (type.equals("answer")) {
                 sendAhead(Calls.answer(message.getString("id"), message.getString("call")));
+            } else if (type.equals("dial")) {
+                sendAhead(Calls.dial(
+                        store.context(),
+                        message.getString("id"),
+                        message.getString("number"),
+                        message.getString("request")));
             } else if (type.equals("end")) {
                 sendAhead(Calls.end(
                         message.getString("id"),

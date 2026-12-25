@@ -1,26 +1,35 @@
 package puppetroid.companion;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.telecom.Call;
 import android.telecom.DisconnectCause;
 import android.telecom.InCallService;
+import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class Calls extends InCallService {
     static final long GRACE_MS = 30000;
+    private static final String MARK = "puppetroid.request";
+    private static final Pattern REQUEST = Pattern.compile("[0-9a-f]{32}");
+    private static final Pattern NUMBER = Pattern.compile("\\+?[0-9]+");
     private static final int KEPT = 16;
     private static final String RINGING = "ringing";
     private static final String DIALING = "dialing";
@@ -36,6 +45,7 @@ public final class Calls extends InCallService {
     private static final class Entry {
         final String id = UUID.randomUUID().toString();
         final Call call;
+        final String request;
         String state;
         String cause;
         boolean answered;
@@ -46,6 +56,11 @@ public final class Calls extends InCallService {
 
         Entry(Call call) {
             this.call = call;
+            this.request = isDialed() ? marked(call) : null;
+        }
+
+        boolean isOwners() {
+            return answered || request != null;
         }
 
         boolean isApps() {
@@ -65,8 +80,17 @@ public final class Calls extends InCallService {
                     .put("number", number ? handle.getSchemeSpecificPart() : JSONObject.NULL)
                     .put("dialed", isDialed())
                     .put("app", isApps());
+            if (request != null) {
+                described.put("request", request);
+            }
             return HELD.equals(state) ? described.put("explained", explained) : described;
         }
+    }
+
+    private static String marked(Call call) {
+        Bundle sent = call.getDetails().getIntentExtras();
+        String mark = sent == null ? null : sent.getString(MARK);
+        return mark != null && REQUEST.matcher(mark).matches() ? mark : null;
     }
 
     private final Call.Callback changes = new Call.Callback() {
@@ -252,7 +276,7 @@ public final class Calls extends InCallService {
             }
         }
         boolean isLeft = left != null
-                && left.answered
+                && left.isOwners()
                 && HELD.equals(left.state)
                 && left.heldByListed
                 && !left.explained
@@ -268,7 +292,7 @@ public final class Calls extends InCallService {
                 MAIN.removeCallbacks(UNHOLD);
                 left.heldByListed = false;
                 left.call.unhold();
-                Log.i(Link.TAG, "took an answered call off hold");
+                Log.i(Link.TAG, "took a call of the owner off hold");
             }
         }
     }
@@ -315,13 +339,13 @@ public final class Calls extends InCallService {
             }
             boolean left = false;
             for (Entry entry : LIVE.values()) {
-                if (entry.answered) {
+                if (entry.isOwners()) {
                     if (entry.cause == null) {
                         entry.cause = "link";
                     }
                     entry.call.disconnect();
                     left = true;
-                    Log.i(Link.TAG, "no link for " + GRACE_MS + " ms, ended an answered call");
+                    Log.i(Link.TAG, "no link for " + GRACE_MS + " ms, ended a call of the owner");
                 }
             }
             if (left) {
@@ -347,6 +371,48 @@ public final class Calls extends InCallService {
             entry.call.answer(VideoProfile.STATE_AUDIO_ONLY);
         }
         return result.put("outcome", "executed");
+    }
+
+    static JSONObject dial(Context context, String id, String number, String request) throws JSONException {
+        JSONObject result = new JSONObject().put("type", "result").put("id", id);
+        String refusal = refusal(context, number, request);
+        if (refusal != null) {
+            return result.put("outcome", "failed").put("reason", refusal);
+        }
+        Bundle carried = new Bundle();
+        carried.putString(MARK, request);
+        Bundle extras = new Bundle();
+        extras.putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, carried);
+        try {
+            context.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), extras);
+        } catch (RuntimeException e) {
+            Log.w(Link.TAG, "Android took no dial: " + e.getClass().getSimpleName());
+            return result.put("outcome", "failed").put("reason", "refused by Android");
+        }
+        return result.put("outcome", "executed");
+    }
+
+    private static String refusal(Context context, String number, String request) {
+        if (!NUMBER.matcher(number).matches()) {
+            return "not a number";
+        }
+        if (!REQUEST.matcher(request).matches()) {
+            return "not a request";
+        }
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            return "no permission";
+        }
+        try {
+            if (context.getSystemService(TelephonyManager.class).isEmergencyNumber(number)) {
+                return "emergency number";
+            }
+        } catch (RuntimeException e) {
+            return "cannot check the number";
+        }
+        synchronized (Store.INSTANCE) {
+            look();
+            return LIVE.isEmpty() ? null : "busy";
+        }
     }
 
     static JSONObject end(String id, String name, boolean decline) throws JSONException {
