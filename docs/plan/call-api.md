@@ -100,7 +100,7 @@ message is JSON.
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| Service to client | `start` with `rate` | The first message. The rate is the number of samples a second, 8000 or 16000, and the call's codec decides it. The audio has no header, so the client cannot tell it from the samples |
+| Service to client | `start` with `rate` and `seconds_left` | The call carries audio from now on. The rate is the number of samples a second, 8000 or 16000, and the call's codec decides it. The audio has no header, so the client cannot tell it from the samples. `seconds_left` is how long the call may still last |
 | Service to client | `answered` | The other party picked up a call that the service placed |
 | Service to client | `mark` with `name` | The audio before this mark has left for the phone, or `clear` dropped it |
 | Service to client | `ended` with `why` | The last message |

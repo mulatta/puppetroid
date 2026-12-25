@@ -103,7 +103,8 @@ class Talk:
                             return OVER
                         case Start(rate=rate):
                             self.rate = rate
-                            await self._tell(type="start", rate=rate)
+                            left = self.desk.seconds_left(self.call)
+                            await self._tell(type="start", rate=rate, seconds_left=left)
                         case Audio(samples=samples):
                             self.unsent = max(0, self.unsent - len(samples))
                             await self.ws.send_bytes(samples)

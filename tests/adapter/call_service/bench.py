@@ -165,11 +165,15 @@ class Service(Linked):
         await self.starts(link, ws)
         return phone, events, link, ws
 
-    async def starts(self, link: FakeLink, ws: ClientWebSocketResponse) -> None:
+    async def starts(self, link: FakeLink, ws: ClientWebSocketResponse) -> int:
         await self.opened_to(1)
         await link.exchange(b"\x01\x00")
-        self.assertEqual(await self.told(ws), {"type": "start", "rate": RATE})
+        start = await self.told(ws)
+        left = start.get("seconds_left")
+        self.assertEqual(start, {"type": "start", "rate": RATE, "seconds_left": left})
+        self.assertIs(type(left), int)
         self.assertEqual(await self.told(ws), b"\x01\x00")
+        return left
 
     async def opened_to(self, count: int) -> None:
         line = self.owner.companions["phone"].line

@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
 import json
+import math
+import time
 import unittest
 from unittest import mock
 
@@ -8,6 +10,7 @@ from aiohttp import ClientWebSocketResponse, WSServerHandshakeError, web
 from bench import NUMBER, RATE, WAIT, Phone, Service
 
 from puppetroid import audio, companion
+from puppetroid.adapter import Connection, calls
 from puppetroid.adapter.call_service import desk, talk
 
 TONE = b"\x11\x22" * RATE
@@ -165,6 +168,67 @@ class Over(Service):
             phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
             self.assertEqual(await self.told(ws), {"type": "ended", "why": "remote"})
             self.assertEqual(await self.told(ws), (1000, "ended"))
+
+
+class SecondsLeft(Service):
+    async def test_start_says_how_long_the_call_may_still_last(self):
+        link = await self.sounding()
+        asked = time.monotonic()
+        await self.held()
+        answered = time.monotonic()
+        for wait in (0, 1.1):
+            await asyncio.sleep(wait)
+            opened = time.monotonic()
+            ws = await self.first.talk()
+            self.addAsyncCleanup(ws.close)
+            left = await self.starts(link, ws)
+            told = time.monotonic()
+            self.assertGreaterEqual(left, math.floor(60 - (told - asked)))
+            self.assertLessEqual(left, math.floor(60 - (opened - answered)))
+
+    async def test_before_the_answer_is_done_the_whole_time_is_left(self):
+        answer, late = calls.answer, asyncio.Event()
+
+        async def answer_late(connection: Connection, id: str) -> calls.Outcome:
+            outcome = await answer(connection, id)
+            await late.wait()
+            return outcome
+
+        self.enterContext(mock.patch.object(calls, "answer", answer_late))
+        link = await self.sounding()
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        phone.call("c7", "active", NUMBER)
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        self.assertEqual(await self.starts(link, ws), 60)
+        self.assertFalse(answering.done())
+        late.set()
+        self.assertEqual((await answering)[0], 200)
+
+
+class NoSecondsLeft(Service):
+    longest_s = 0.1
+
+    async def test_a_call_that_outlasts_its_time_has_no_negative_time_left(self):
+        _, _, link, _ = await self.conversing()
+        await asyncio.sleep(self.longest_s + 1.1)
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        self.assertEqual(await self.starts(link, ws), 0)
+
+
+class HangingUp(Service):
+    reopen_s = 0.1
+
+    async def test_a_call_that_the_service_hangs_up_has_no_time_left(self):
+        link = await self.sounding()
+        phone, _ = await self.held()
+        await self.asked(phone, "end", "c7")
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        self.assertEqual(await self.starts(link, ws), 0)
 
 
 class Leave(Service):

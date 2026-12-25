@@ -370,6 +370,14 @@ class Desk:
             raise Declined(error)
         return self._seen(call)
 
+    def seconds_left(self, call: Call) -> int:
+        if call.ending or call.over.is_set():
+            return 0
+        if call.longest is None:
+            return int(self._longest_s)
+        left = call.longest.when() - asyncio.get_running_loop().time()
+        return max(0, int(left))
+
     def hang_up(self, client: str, call: Call) -> None:
         if call.holder == client:
             self._hang_up(call, "client")

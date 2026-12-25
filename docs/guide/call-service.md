@@ -209,7 +209,7 @@ message is JSON with a `type`.
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| Service to client | `{"type": "start", "rate": 16000}` | The first message. `rate` is the number of samples a second, 8000 or 16000. The call decides it, and the audio does not say it |
+| Service to client | `{"type": "start", "rate": 16000, "seconds_left": 178}` | The first message. `rate` is the number of samples a second, 8000 or 16000. The call decides it, and the audio does not say it. `seconds_left` is the whole number of seconds, rounded down, until the service ends the call for `longestCall` |
 | Service to client | `{"type": "mark", "name": "..."}` | The audio before this mark has left for the phone, or `clear` dropped it |
 | Service to client | `{"type": "ended", "why": "..."}` | The last message. The service then closes with code 1000 |
 | Client to service | `{"type": "mark", "name": "..."}` | Asks for the mark above. A name has up to 64 bytes of UTF-8 |
@@ -222,6 +222,9 @@ message is JSON with a `type`.
 - The client may open the WebSocket as soon as `answer` returned. `start` comes
   once the call carries audio. Before it, a client may send `end` and nothing
   else.
+- `longestCall` counts from the answer. A WebSocket that is opened again gets in
+  `seconds_left` what is left then, or 0 once the service hangs up. An agent uses it
+  to say goodbye before the service ends the call.
 - A client may send audio faster than it is spoken, up to 50 seconds ahead. It
   sends `mark` after a sentence to learn when the other party has heard it, and
   `clear` when the other party interrupts.
