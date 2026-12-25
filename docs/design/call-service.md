@@ -141,6 +141,35 @@ length of each wait, a second call, the USB link, and the four cases above. It a
 leaves out the declines by the service, of a blocked number and of `others`, which
 the owner and the phone treat as the decline of a client that the model has.
 
+The check `calls-replay` plays runs of the model against the service.
+[`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
+action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
+an answered call with audio, and the eleven of `spec/call_service_replay_test.qnt`.
+`tests/adapter/call_service/replay.py` plays each action with three clients over
+HTTP and WebSocket, the owner, a fake phone, and a clock that only the test moves.
+It holds a request of the service to the owner until the model says that it
+arrives. After each step it compares what `GET /v1/calls/{id}` shows each client,
+who hears the other party, whose WebSocket is open, and whether the service asks
+to end the call. The model also names the requests that the service refuses, and
+the replay sends them.
+
+A run stops where the test cannot make the service follow the model:
+
+- The model lets a WebSocket stay after another took its place. The service
+  closes it at once.
+- The model lets a WebSocket send `end` before its audio is open. The service
+  finishes the handshake only once the audio is open.
+- The model has no clock, so it lets the time limit pass before the 5 seconds
+  without a WebSocket do.
+
+A run also stops at the two places where the model and the service differ:
+
+- The model lets a restarted service answer a call whose first answer is still
+  with the phone. The owner refuses that answer with `busy`.
+- The model lets go of a call when the owner refuses the `end` of its holder,
+  because a person answered the call. The service shows the holder until the 5
+  seconds without a WebSocket are over.
+
 ### The audio
 
 The service holds no audio of its own. It passes each message on in both directions
