@@ -94,19 +94,26 @@ API 31.
 
 ### The model
 
-[`spec/call_service.qnt`](../../spec/call_service.qnt) models two clients, one call,
+[`spec/call_service.qnt`](../../spec/call_service.qnt) models three clients, one call,
 the owner and the phone. A client answers, opens a WebSocket, opens a second one
-that takes the place of the first, declines, and hangs up. The answer and the
+that takes the place of the first, declines, and hangs up. Two of the clients have
+the right to take the call from its holder. The answer and the
 decline travel while a person picks up, the phone says later who answered, the
 owner connection breaks and comes back or stays away, the service dies and may
-start again, and the operator denies the number during the call. TLC checks in 11350 states, in 2 seconds, that:
+start again, and the operator denies the number during the call. TLC checks in 37050 states, in 2 seconds, that:
 
-- one client holds the call, and no other client hears or ends it;
+- one client holds the call, and no other client ends it, also not with an `end`
+  that it sent before it lost the call;
+- no other client hears the call, but for the moment in which the WebSocket of a
+  client that lost the call closes;
+- only a client with the right takes a call, and only from a client that holds it;
+- a take without audio does not stop the timer of a call without a WebSocket;
+- no `end` keeps a call from being taken for good;
 - the service ends no call that a person answered;
 - a held call without a WebSocket has the timer that ends it;
 - an answered call gets an audio connection or ends;
 - every answered call ends, also when the service or the owner connection is gone
-  for good.
+  for good, and also when clients take it from each other without a pause.
 
 `spec/call_service_test.qnt` shows the trace that breaks one of them for each rule
 that is left out. The model takes the rules of the owner from

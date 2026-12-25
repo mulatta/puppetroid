@@ -62,13 +62,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify call.qnt --main call_as_coded --backend tlc \
     --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder aReservationLeavesTheCallRinging oneEndAtATime noConnectionWithoutAudio \
     --temporal noCallWithoutALink,noCallIsLeftOnHold,noCallWithoutAnAdapter,noConnectionWithoutThePhone
-  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call as_coded; do
+  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call anyone_takes take_from_nobody take_beside_an_end old_websocket_stays take_starts_the_wait_anew each_take_adds_time sent_end_stays as_coded; do
     quint test call_service_test.qnt --main $m
   done
   reached call_service.qnt call_service_as_coded
   quint verify call_service.qnt --main call_service_as_coded --backend tlc \
-    --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds aHeldCallIsServed \
-    --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds
+    --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds onlyWhoMayTakesAHeldCall onlyAudioStopsTheWait aHeldCallIsServed \
+    --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds,noEndKeepsACallFromBeingTaken
   for m in up_for_a_call_only up_in_a_persons_call radio_stays_on both_sides_open waits_for_good answers_at_once keeps_the_last_wish no_word_of_a_dialed_call no_word_of_an_apps_call the_wish_lasts ends_the_held_call pairs_at_any_time waits_for_a_drop a_hold_counts_as_audio the_mode_explains_a_hold nobody_looks refuses_without_the_host forgets_the_bond designed; do
     quint test audio_link_test.qnt --main $m
   done
