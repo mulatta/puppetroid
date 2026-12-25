@@ -336,6 +336,7 @@ module call_service {
   action ownerEnds: bool = all {
     s.phase == "active",
     s.taken,
+    s.request == "none",
     s.audio == NOBODY,
     s' = s.ended(),
   }
