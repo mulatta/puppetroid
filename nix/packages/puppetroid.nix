@@ -24,6 +24,7 @@ let
           ../../src/puppetroid/adapter/call_service
           ../../src/puppetroid/adapter/kakaotalk
           ../../src/puppetroid/audio_helper
+          ../../src/puppetroid/call_client
         ]
       );
 in
