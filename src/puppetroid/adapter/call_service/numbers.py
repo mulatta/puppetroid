@@ -15,6 +15,8 @@ PREFIX_0 = (
 PREFIXED = re.compile(rf"\+(?:{PREFIX_0})0[1-9][0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
 SEPARATORS = str.maketrans("", "", " -.()")
+# A call to 060 in South Korea is charged by the minute to the caller's bill.
+PAID = {"+82": ("60",)}
 
 
 def written(number: str) -> str:
@@ -43,6 +45,11 @@ def shown(number: str | None, country: str | None) -> str | None:
     if country is not None and NATIONAL.fullmatch(plain):
         return country + plain[1:]
     return None
+
+
+def at_home(number: str, country: str) -> bool:
+    national = number.removeprefix(country)
+    return national != number and not national.startswith(PAID.get(country, ()))
 
 
 class Standing(Enum):

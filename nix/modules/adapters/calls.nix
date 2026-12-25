@@ -73,7 +73,18 @@ in
                 in the national form, with a single leading `0`. The service
                 puts it in place of that `0` before it looks the number up.
                 With `null`, a call that shows such a number reaches no client.
+                It is also the one country whose numbers a client with
+                {option}`calls.clients.<name>.dial` may call.
                 See [Numbers](../guide/call-service.md#numbers).
+              '';
+            };
+            dialsPerDay = mkOption {
+              type = types.ints.unsigned;
+              default = 20;
+              description = ''
+                The most calls that the clients together place in 24 hours. A
+                dial that failed does not count. It matters only when a client
+                has {option}`calls.clients.<name>.dial`.
               '';
             };
             others = mkOption {
@@ -122,6 +133,23 @@ in
                         [Taking a call over](../guide/call-service.md#taking-a-call-over).
                       '';
                     };
+                    dial = mkOption {
+                      type = types.enum [
+                        "none"
+                        "listed"
+                        "any"
+                      ];
+                      default = "none";
+                      description = ''
+                        Whether this client may place calls. With `listed`, it
+                        calls each number that `allow` allowed. With `any`, it
+                        calls each number of {option}`calls.country` that is not
+                        blocked. A value other than `none` needs
+                        {option}`calls.country`, or evaluation fails, and the
+                        device needs {option}`puppetroid.devices.<name>.dial.enable`.
+                        See [Placing a call](../guide/call-service.md#placing-a-call).
+                      '';
+                    };
                   };
                 }
               );
@@ -162,6 +190,11 @@ in
             message = "${at}.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\".";
           }
           {
+            assertion =
+              lib.any (c: c.dial != "none") (lib.attrValues a.calls.clients) -> a.calls.country != null;
+            message = "${at}.calls: a client with dial calls only numbers of one country, so set country, such as \"+82\".";
+          }
+          {
             assertion = a.calls.others == "serve" -> a.calls.country != null;
             message = "${at}.calls: others = \"serve\" would show clients the call of a blocked number that the phone shows in the national form, so set country, such as \"+82\".";
           }
@@ -191,6 +224,8 @@ in
               (toString a.calls.longestCall)
               "--longest-taken"
               (toString a.calls.longestTaken)
+              "--dials-per-day"
+              (toString a.calls.dialsPerDay)
             ]
             ++ lib.optionals (a.calls.country != null) [
               "--country"
@@ -210,6 +245,10 @@ in
                 ++ lib.optionals c.take [
                   "--take"
                   client
+                ]
+                ++ lib.optionals (c.dial != "none") [
+                  "--dial"
+                  "${client}=${c.dial}"
                 ]
               ) a.calls.clients
             )

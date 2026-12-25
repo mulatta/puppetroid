@@ -1,25 +1,34 @@
 import asyncio
+import contextlib
+import copy
 import hashlib
 import json
 import logging
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
 from aiohttp import ClientSession, ClientWebSocketResponse, WSMsgType
 from fakecompanion import WAIT, Phone
 from fakelink import FakeLink
-from test_call_audio import RATE, Linked
+from test_call_audio import LINKED, RATE, Linked
 from test_call_ops import NUMBER
 
 from puppetroid.adapter.call_service import api
 from puppetroid.adapter.call_service import desk as desk_module
 from puppetroid.adapter.call_service.api import Api, listening
+from puppetroid.adapter.call_service.desk import Client as Rights
 from puppetroid.adapter.call_service.desk import Desk
+from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.numbers import Numbers
 
 STRANGER = "+15550100199"
+RING = 40
+DIALS: dict[str, Any] = copy.deepcopy(LINKED)
+DIALS["devices"]["phone"]["dial"] = {"ring": RING, "longest": 600}
 TOKENS = {name: f"token-of-{name}" for name in ("first", "second", "third")}
 CLIENTS = {
     name: hashlib.sha256(token.encode()).digest() for name, token in TOKENS.items()
@@ -29,19 +38,26 @@ __all__ = ["NUMBER", "RATE", "STRANGER", "WAIT", "FakeLink", "Phone", "Service"]
 
 
 class Client:
-    def __init__(self, url: str, session: ClientSession) -> None:
-        self.url = url
+    def __init__(self, service: "Service", session: ClientSession) -> None:
+        self.service = service
         self.session = session
 
-    async def ask(self, method: str, path: str) -> tuple[int, Any]:
-        async with self.session.request(method, self.url + path) as response:
+    @property
+    def url(self) -> str:
+        return self.service.url
+
+    async def ask(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
+        async with self.session.request(method, self.url + path, json=body) as response:
             return response.status, await response.json()
 
     async def get(self, path: str) -> tuple[int, Any]:
         return await self.ask("GET", path)
 
-    async def post(self, path: str) -> tuple[int, Any]:
-        return await self.ask("POST", path)
+    async def post(self, path: str, body: Any = None) -> tuple[int, Any]:
+        return await self.ask("POST", path, body)
+
+    async def dial(self, number: str, key: str = "k1") -> tuple[int, Any]:
+        return await self.post("/v1/dials", {"number": number, "client_key": key})
 
     async def calls(self) -> Any:
         return (await self.get("/v1/calls"))[1]["calls"]
@@ -77,6 +93,9 @@ class Service(Linked):
     longest_s: float = 60
     longest_taken_s: float = 600
     takers: frozenset[str] = frozenset()
+    dialers: Mapping[str, desk_module.Right] = MappingProxyType({})
+    country = "+1"
+    dials_per_day: int = PER_DAY
     reopen_s: float = 30
     others: desk_module.Others = "ring"
 
@@ -85,33 +104,56 @@ class Service(Linked):
         self.enterContext(mock.patch.object(desk_module, "RETRY_S", 0.02))
         self.enterContext(mock.patch.object(desk_module, "REOPEN_S", self.reopen_s))
         self.logs = self.enterContext(self.assertLogs(level=logging.INFO)).output
-        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.numbers = Numbers(state / "state.db")
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.numbers = Numbers(self.state / "state.db")
         self.addCleanup(self.numbers.close)
         self.numbers.allow(NUMBER)
-        self.desk = Desk(
-            self.numbers,
-            "+1",
-            self.longest_s,
-            "agent",
-            self.socket,
-            self.others,
-            self.takers,
-            self.longest_taken_s,
-        )
+        self.today = 1000000.0
         self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
-        port = await self.enterAsyncContext(
-            listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
-        )
-        self.url = f"http://127.0.0.1:{port}"
+        await self.listen()
         self.first = await self.client("first")
         self.second = await self.client("second")
         self.third = await self.client("third")
 
+    async def listen(self) -> None:
+        self.dials = Dials(self.state / "state.db")
+        self.addCleanup(self.dials.close)
+        self.desk = Desk(
+            self.numbers,
+            self.country,
+            self.longest_s,
+            "agent",
+            self.socket,
+            self.others,
+            [
+                Rights(name, name in self.takers, self.dialers.get(name, "none"))
+                for name in TOKENS
+            ],
+            self.longest_taken_s,
+            dials=self.dials,
+            dials_per_day=self.dials_per_day,
+            clock=lambda: self.today,
+        )
+        self.door = contextlib.AsyncExitStack()
+        self.addAsyncCleanup(self.door.aclose)
+        port = await self.door.enter_async_context(
+            listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
+        )
+        self.url = f"http://127.0.0.1:{port}"
+
     async def client(self, name: str) -> Client:
         session = ClientSession(headers={"Authorization": f"Bearer {TOKENS[name]}"})
         self.addAsyncCleanup(session.close)
-        return Client(self.url, session)
+        return Client(self, session)
+
+    async def starts_again(self) -> None:
+        await self.stop()
+        await self.door.aclose()
+        self.dials.close()
+        self.logs.clear()
+        await self.listen()
+        self.serve()
+        await self.said("the owner tells of calls")
 
     def serve(self) -> None:
         self.users.connect_as("agent")

@@ -140,9 +140,11 @@ let
     longestTaken = 1200;
     country = "+82";
     others = "decline";
+    dialsPerDay = 5;
     clients.second = {
       tokenHash = hash "1";
       take = true;
+      dial = "listed";
     };
   };
 
@@ -975,6 +977,8 @@ assert expect "the call service's unit"
       "60"
       "--longest-taken"
       "1200"
+      "--dials-per-day"
+      "5"
       "--country"
       "+82"
       "--others"
@@ -985,6 +989,8 @@ assert expect "the call service's unit"
       "second=${hash "1"}"
       "--take"
       "second"
+      "--dial"
+      "second=listed"
     ];
     User = "puppetroid-calls";
     StateDirectory = "puppetroid-calls";
@@ -993,18 +999,21 @@ assert expect "the call service's unit"
     CapabilityBoundingSet = "";
   };
 assert expect
-  "the longest calls, the country, the calls of others and the right to take, unless the host sets them"
+  "the longest calls, the country, the calls of others, the dials of a day and the rights to take and to dial, unless the host sets them"
   {
     inherit ((calls { }).puppetroid.adapters.calls.calls)
       longestCall
       longestTaken
       country
       others
+      dialsPerDay
       ;
-    inherit ((calls { }).puppetroid.adapters.calls.calls.clients.first) take;
+    inherit ((calls { }).puppetroid.adapters.calls.calls.clients.first) take dial;
   }
   {
     take = false;
+    dial = "none";
+    dialsPerDay = 20;
     longestCall = 180;
     longestTaken = 3600;
     country = null;
@@ -1016,6 +1025,20 @@ assert expect "a call service that declines others without knowing its country"
   }))
   [
     "puppetroid.adapters.calls.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\"."
+  ];
+assert expect "a call service whose client dials, with and without its country"
+  (map failed [
+    (calls {
+      clients.first.dial = "any";
+      country = "+82";
+    })
+    (calls { clients.first.dial = "listed"; })
+  ])
+  [
+    [ ]
+    [
+      "puppetroid.adapters.calls.calls: a client with dial calls only numbers of one country, so set country, such as \"+82\"."
+    ]
   ];
 assert expect "a call service that serves others, with and without its country"
   (map failed [

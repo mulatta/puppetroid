@@ -531,7 +531,9 @@ class Owner(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         await self.stop()
-        self.desk = desk.Desk(self.numbers, "+1", adapter="agent", socket=self.socket)
+        self.desk = desk.Desk(
+            self.numbers, "+1", adapter="agent", socket=self.socket, dials=self.dials
+        )
         self.serve()
         await self.said("the owner tells of calls", 2)
         await self.said("call c7 rings", 2)

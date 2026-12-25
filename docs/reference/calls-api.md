@@ -11,6 +11,7 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 5. Wait for `start`. Then send audio at its `rate`, and read what arrives without a pause. Say goodbye before `seconds_left` runs out.
 6. To hang up, send `mark` after your last audio and wait until it comes back. That audio is then still on its way to the other party, so wait longer. Half a second is an estimate. Then send `end`, and read on until `ended`. Stop waiting for a mark when the call ends or the WebSocket closes.
 7. When the service refuses the WebSocket, or when it closes, follow [the rule for opening it again](#when-to-open-it-again).
+8. To place a call, when the operator lets your client dial, send `POST /v1/dials` with the number and a `client_key` that you make up for this one call. When no reply reached you, send the same request again with the same `client_key`. A dial in the state `placed` names its call. You hold that call from the start, so open its WebSocket at once and go on as with a call that you answered. `start` comes when the other party picks up.
 
 ## How the API may grow
 
@@ -18,6 +19,7 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 - The service may get new routes, fields, events, message types, errors, close codes, and values of `state`, `held_by`, `why` and `caller` under `/v1`. A limit changes under `/v1` only so that a client that keeps to this page still works. A removed or renamed name, another meaning, or a new demand on a request comes under `/v2`.
 - Ignore a field, an event and a message type that you do not know.
 - A call in a `state` that you do not know is not ringing, and you cannot answer it. It is not over either. Wait for its next event.
+- A dial in a `state` that you do not know is not over. Read it again later. Take a `reason` that you do not know for `rejected`.
 - Take a `held_by` that you do not know for `another`, a `why` that you do not know for `other`, and a `caller` that you do not know for `stranger`.
 - Take an error that you do not know by its status. After a status below 500, do not repeat the request unchanged. After 500 or above, the phone may have acted, so read the call with `GET /v1/calls/{id}` before you go on. Do the same with a failed answer, one with a status of 400 or more, that has no JSON body. A refused WebSocket and a close code that you do not know have [a rule of their own](#when-to-open-it-again).
 - The service ignores a field that it does not know in a message that it knows. A service that is older than your copy of this page refuses the rest. It closes the WebSocket with 1008 for a newer message, and answers `not_found` or `method_not_allowed` for a newer route.
@@ -32,6 +34,8 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 | [`POST /v1/calls/{id}/answer`](#post-v1callsidanswer) | yes | 200 |
 | [`POST /v1/calls/{id}/end`](#post-v1callsidend) | yes | 200 |
 | [`GET /v1/calls/{id}/audio`](#get-v1callsidaudio) | yes | 101 |
+| [`POST /v1/dials`](#post-v1dials) | yes | 200 |
+| [`GET /v1/dials/{id}`](#get-v1dialsid) | yes | 200 |
 
 ### `GET /v1/events`
 
@@ -171,6 +175,55 @@ The request needs `Authorization: Bearer <token>`.
 
 Answers 101 with [the WebSocket](#the-websocket).
 
+### `POST /v1/dials`
+
+Places a call. Set the timeout of the request to a minute. The service writes the dial down before it sends anything to the phone, and then waits for the phone. A 200 brings the dial in the state `placed`, `failed` or `unknown`. With `placed`, your client holds the call, which is in the state `dialing` until the other party picks up. A request that the service refuses with an error made no dial and dialed nothing. When no reply reached you, send the request again with the same `client_key`. It waits for the first one and gets the same dial, and the phone dials once.
+
+The request needs `Authorization: Bearer <token>`.
+
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `number` | body | `string` | yes | at least 1 character | The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that your client gives this one call, of at most `client_key_characters`. A repeated `client_key` with the same number, however it is written, returns the dial that exists and dials nothing. The same `client_key` with another number is refused with `idempotency_conflict`. Another client may use the same key. |
+
+Answers 200 with [`dial`](#shape-dial).
+
+For example:
+
+```json
+{
+  "id": "0123456789abcdef0123456789abcdef",
+  "number": "+821000000001",
+  "state": "placed",
+  "call": "c9",
+  "reason": null
+}
+```
+
+### `GET /v1/dials/{id}`
+
+Returns one dial that your client sent. The service keeps a dial across its restarts.
+
+The request needs `Authorization: Bearer <token>`.
+
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | path | `string` | yes |  | The `id` of the dial. |
+
+Answers 200 with [`dial`](#shape-dial).
+
+For example:
+
+```json
+{
+  "id": "0123456789abcdef0123456789abcdef",
+  "number": "+821000000001",
+  "state": "unknown",
+  "call": null,
+  "reason": null
+}
+```
+
 ## Kinds
 
 | Kind | A value that is |
@@ -188,7 +241,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | yes |  | The name of the call in every request. No other call gets it. |
-| `number` | `string` or `null` | yes |  | The number of the other party, with its country code as in `+821000000001`, or a number that has none, such as `15880000`. It is null in the state `withdrawn`, and may be null in any state when the phone shows no number that the service can read. A caller can forge a number, so it does not prove who speaks. |
+| `number` | `string` or `null` | yes |  | The number of the other party, with its country code as in `+821000000001`, or a number that has none, such as `15880000`. It is null in the state `withdrawn`, and may be null in any state when the phone shows no number that the service can read. A caller can forge a number, so it does not prove who speaks. For a call that a client placed, it is the number that was dialed. |
 | `caller` | [`caller`](#values-of-caller) or `null` | yes |  | Whether the operator allowed the number, as of now. It is null in the state `withdrawn`. An older service does not send it, and shows only calls of allowed numbers. |
 | `state` | [`state`](#values-of-state) | yes |  | Where the call is now. |
 | `held_by` | [`held_by`](#values-of-held_by) or `null` | yes |  | Which client holds the call now, or null when no client does. The holder can change. When it is no longer `you`, stop, and end nothing. On a call that ended, it says who held it at the end, and gives no right. After a restart of the service, no client holds the calls from before. One that you held can show up again with null. It is not yours, and it is ended soon. |
@@ -199,6 +252,16 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `calls` | list of [`call`](#shape-call) | yes |  | Every call that you may see and that is not over. |
+
+### Shape `dial`
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `id` | `string` | yes |  | The name of the dial in `GET /v1/dials/{id}`. The service makes it up. |
+| `number` | `string` | yes |  | The number that the service dials, with its country code as in `+821000000001`, however the request wrote it. |
+| `state` | [`dial_state`](#values-of-dial_state) | yes |  | What became of the dial. |
+| `call` | `string` or `null` | yes |  | The `id` of the call in the state `placed`, and null in every other state. |
+| `reason` | [`dial_reason`](#values-of-dial_reason) or `null` | yes |  | Why no call was placed in the state `failed`, and null in every other state. |
 
 ### Shape `error`
 
@@ -217,6 +280,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 
 | Value | Meaning |
 | --- | --- |
+| `dialing` | A client placed the call, and the other party has not picked up. The client that placed it holds it. An older service has no such state. |
 | `ringing` | The phone rings. The call can be answered when `held_by` is null. |
 | `active` | The two sides are connected. When `held_by` is null, no client has the call, such as when a person at the phone answered it. |
 | `ended` | The call is over, and `why` says what ended it. Only a call that ended with `owner` may ring again under the same `id`. |
@@ -229,6 +293,25 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `you` | The client of this token holds the call. It alone can hear and end the call. A client that the operator lets take calls can take it from you while it is `active`. `held_by` then turns into `another`. While you wait for `answer`, and after its error `unknown`, `you` can turn into null again, also when the call is `active`. You then do not hold the call. |
 | `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. An event then shows `held_by` null, and you may answer the call. An older service sends no such event. While the call is `active`, a client that the operator lets take calls can open the audio with `take=true`. |
 
+### Values of `dial_state`
+
+| Value | Meaning |
+| --- | --- |
+| `sent` | The service wrote the dial down and sent it to the phone. No answer has come yet. You see this state only with `GET /v1/dials/{id}`, while the request that placed the dial waits. |
+| `placed` | The phone placed the call, and `call` names it. The state stays, also when the call is over. |
+| `failed` | No call was placed, and `reason` says why. The service does not try again. You may place a new dial with a new `client_key`. |
+| `unknown` | No answer came from the phone, or the service started again while it waited. The phone may have placed the call, or may place it later. The service never dials for this dial again, and it ends the call of this dial when it shows. Do not place the same call again without a person or a new reason, because the other party's phone may ring twice. |
+
+### Values of `dial_reason`
+
+| Value | Meaning |
+| --- | --- |
+| `busy` | The phone had a call, which may be one that no event tells you of. |
+| `not_connected` | The service or the program that owns the phone did not reach the phone. |
+| `no_audio_link` | The audio of the phone does not reach the host. |
+| `not_enabled` | The operator did not let this phone place calls. |
+| `rejected` | The phone, or the program that owns it, refused to dial, such as for an emergency number. |
+
 ### Values of `why`
 
 | Value | Meaning |
@@ -236,7 +319,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `client` | A client ended the call, with a request or over the WebSocket. |
 | `remote` | The other party hung up, or gave up ringing. |
 | `unattended` | The client that held the call had no WebSocket in time. |
-| `time_limit` | The time of the client that held the call was over. `seconds_left` counts it down. |
+| `time_limit` | The time of the client that held the call was over. `seconds_left` counts it down. For a call that a client placed, the other party may also not have picked up in the time that the operator gives a call to ring. |
 | `audio_link` | The audio between the phone and the host was lost, or none came for too long. |
 | `link` | The link between the phone and the host was lost. |
 | `owner` | The service lost the program that owns the phone. A call that still rings comes back with an event in the state `ringing`. A call that a client held is ended. |
@@ -372,8 +455,11 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 
 | Error | Status | What it means |
 | --- | --- | --- |
+| `invalid_request` | 400 | The body of the request is not the JSON object that the route takes, or a field is missing, empty or too long. Correct the client. |
 | `unauthorized` | 401 | The request has no token, or one that the service does not know. The answer has the header `WWW-Authenticate: Bearer`, and the connection closes. Do not repeat the request with the same token. |
-| `not_found` | 404 | There is no such route, or no call of this `id` that you may see. The service forgets old calls. After a restart it does not know a call that was `active` before, and it knows a call that still rings only from the moment an event shows it. You may answer that call then. |
+| `dial_not_allowed` | 403 | The operator did not let your client place calls. Nothing was dialed. |
+| `number_not_allowed` | 403 | The service does not dial this number for your client. The operator blocked it, or did not allow it while your client may dial allowed numbers only, or the number is not one of the operator's country, or a call to it is charged by the minute. Nothing was dialed. The error does not say which. |
+| `not_found` | 404 | There is no such route, no dial of this `id` that your client sent, or no call of this `id` that you may see. The service forgets old calls. After a restart it does not know a call that was `active` before, and it knows a call that still rings only from the moment an event shows it. You may answer that call then. |
 | `method_not_allowed` | 405 | The path has no such method. |
 | `held_by_another` | 409 | Another client holds the call or is taking it. [`another`](#values-of-held_by) says what you can do. With `take=true`, the operator did not let your client take calls, the service is older than `take`, or one more client took the call while yours opened. Do not repeat that request. |
 | `not_held` | 409 | No client holds the call, so there is nothing that you may end or hear. You did not answer it, the phone refused your answer, or a person at the phone was faster. `held_by` can still show `you` for some seconds. |
@@ -381,11 +467,14 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `not_active` | 409 | You cannot take the call yet. It rings, or the phone has not confirmed the answer of the client that holds it. An event comes when that changes. Try again then. |
 | `ending` | 409 | You cannot take the call, because the client that holds it or the service is ending it. An event says when it is over. When the call is still `active` after `ending_seconds`, you may try again. |
 | `ended` | 409 | The call is over. `GET /v1/calls/{id}` says why. |
-| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings, and no sooner when an event shows it. For the audio, an earlier connection for the call has not closed yet. |
+| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings, and no sooner when an event shows it. For the audio, an earlier connection for the call has not closed yet. For a dial, the service knows of a call that is not over or sends another dial, and nothing was dialed. Try again when that call is over. |
+| `idempotency_conflict` | 409 | Your client used this `client_key` before for another number. Nothing was dialed. Make up a new `client_key` for a new call. |
+| `invalid_number` | 422 | The service cannot read `number` as a phone number. Nothing was dialed. |
+| `dial_limit` | 429 | The clients together placed as many calls in the last 24 hours as the operator lets them. Nothing was dialed. A dial that `failed` does not count. |
 | `upgrade_required` | 426 | The request for the audio is no WebSocket handshake that the service can take. |
 | `rejected` | 502 | The phone, or the program that owns it, did not act on the request. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. After `end`, you may try again. |
 | `no_audio_link` | 503 | The audio of the phone does not reach the host. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. |
-| `not_connected` | 503 | The service does not reach the phone now, or does not know yet who answered the call. Nothing was done. Try again after a second. |
+| `not_connected` | 503 | The service does not reach the phone now, or does not know yet who answered the call. Nothing was done, and nothing was dialed. Try again after a second. |
 | `unknown` | 504 | No answer came from the phone, and it may have acted. After `answer`, you hold the call for now, until an event shows `held_by` null. If the call still rings then, you may answer it again. Before that, `answer` brings the same error while the call rings. After `end`, read the call after some seconds, as after a 200. |
 
 ## Limits
@@ -394,7 +483,7 @@ The name of a limit ends with its unit, or says what the limit counts.
 
 | Limit | Value | Meaning |
 | --- | --- | --- |
-| `reopen_seconds` | 5 | The time to open the WebSocket. It runs from the moment the phone took your answer, which can be before the reply reaches you, or from the end of the last WebSocket of the call. After a take, that is the WebSocket of the client that held the call, so you have only what is left when it had closed before. Only an open WebSocket stops the time, not a repeated `answer`, not a take, and not a refused handshake. When it is over, the service asks the phone to end the call, with `unattended`. While the phone is out of reach, the service repeats that and the call stays as it is. |
+| `reopen_seconds` | 5 | The time to open the WebSocket. It runs from the moment the phone took your answer, which can be before the reply reaches you, or from the end of the last WebSocket of the call. For a call that you placed, it does not run while the call is `dialing`, and begins when the other party picks up. After a take, that is the WebSocket of the client that held the call, so you have only what is left when it had closed before. Only an open WebSocket stops the time, not a repeated `answer`, not a take, and not a refused handshake. When it is over, the service asks the phone to end the call, with `unattended`. While the phone is out of reach, the service repeats that and the call stays as it is. |
 | `ending_seconds` | 5 | The time after an `end` that brought a 200 or `unknown` in which nobody can take the call. When the call goes on after it, the `end` had no effect. After any other error of an `end`, the call can be taken at once. |
 | `mark_name_bytes` | 64 | The most bytes of UTF-8 in the name of a mark. |
 | `waiting_marks` | 1000 | The most marks that may wait for their audio to leave. |
@@ -407,3 +496,5 @@ The name of a limit ends with its unit, or says what the limit counts.
 | `unread_events` | 100 | The events that may wait for a client that does not read them. When so many wait and one more comes, the service ends the stream after them. The events with which a stream begins all come, also when they are more. |
 | `remembered_calls` | 100 | The calls that ended and that `GET /v1/calls/{id}` still knows. |
 | `idle_connection_seconds` | 60 | The service closes an HTTP connection that brings no whole request for this time. |
+| `dial_number_characters` | 40 | The most characters in the `number` of a dial, with its spaces and hyphens. |
+| `client_key_characters` | 200 | The most characters in the `client_key` of a dial. |

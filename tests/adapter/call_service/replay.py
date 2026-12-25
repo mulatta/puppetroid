@@ -37,7 +37,8 @@ from puppetroid.adapter import Connection, calls, connect
 from puppetroid.adapter.call_service import api
 from puppetroid.adapter.call_service import desk as desk_module
 from puppetroid.adapter.call_service.api import Api, listening
-from puppetroid.adapter.call_service.desk import Desk
+from puppetroid.adapter.call_service.desk import Client, Desk
+from puppetroid.adapter.call_service.dials import Dials
 from puppetroid.adapter.call_service.numbers import Numbers
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contract/public/calls-api.json"
@@ -153,12 +154,12 @@ class Gate:
 
 @dataclass(eq=False)
 class Withheld:
-    real: Callable[[Connection], Awaitable[calls.Event]]
+    real: Callable[[Connection], Awaitable[calls.AnyEvent]]
     waiting: list[Passage]
 
-    async def __call__(self, connection: Connection) -> calls.Event:
+    async def __call__(self, connection: Connection) -> calls.AnyEvent:
         event = await self.real(connection)
-        if isinstance(event, calls.Ended):
+        if isinstance(event, calls.Ended | calls.DialedEnded):
             passage = Passage("event", None, False)
             self.waiting.append(passage)
             try:
@@ -226,8 +227,8 @@ class Replay(Linked):
         for op in ("end", "audio"):
             gate = Gate(op, getattr(calls, op), self.passages)
             self.enterContext(mock.patch.object(calls, op, gate))
-        withheld = Withheld(calls.event, self.passages)
-        self.enterContext(mock.patch.object(calls, "event", withheld))
+        withheld = Withheld(calls.any_event, self.passages)
+        self.enterContext(mock.patch.object(calls, "any_event", withheld))
         self.sessions = {name: self.session(name) for name in NAMES}
         self.sockets: list[Socket] = []
         self.posts: dict[str, asyncio.Task[tuple[int, Any]]] = {}
@@ -299,6 +300,7 @@ class Replay(Linked):
 
     async def begin(self) -> None:
         self.numbers = Numbers(self.state / "state.db")
+        self.dials = Dials(self.state / "state.db")
         service = Desk(
             self.numbers,
             "+1",
@@ -306,8 +308,9 @@ class Replay(Linked):
             "agent",
             self.socket,
             "ring",
-            TAKERS,
+            [Client(name, name in TAKERS) for name in NAMES],
             LONGEST_TAKEN_S,
+            dials=self.dials,
         )
         self.door = contextlib.AsyncExitStack()
         self.port = await self.door.enter_async_context(
@@ -330,6 +333,7 @@ class Replay(Linked):
             task.cancel()
         await asyncio.gather(*mine, closing, return_exceptions=True)
         self.numbers.close()
+        self.dials.close()
         self.lives = 0
 
     async def ask(self, client: str, method: str, path: str) -> tuple[int, Any]:

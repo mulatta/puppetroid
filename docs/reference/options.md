@@ -481,6 +481,36 @@ attribute set of (submodule)
 
 
 
+## puppetroid\.adapters\.\<name>\.calls\.clients\.\<name>\.dial
+
+
+
+Whether this client may place calls\. With ` listed `, it
+calls each number that ` allow ` allowed\. With ` any `, it
+calls each number of ` calls.country ` that is not
+blocked\. A value other than ` none ` needs
+` calls.country `, or evaluation fails, and the
+device needs ` puppetroid.devices.<name>.dial.enable `\.
+See [Placing a call](\.\./guide/call-service\.md\#placing-a-call)\.
+
+
+
+*Type:*
+one of “none”, “listed”, “any”
+
+
+
+*Default:*
+
+```nix
+"none"
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.calls\.clients\.\<name>\.take
 
 
@@ -544,6 +574,8 @@ The calling code of the country whose numbers the phone shows
 in the national form, with a single leading ` 0 `\. The service
 puts it in place of that ` 0 ` before it looks the number up\.
 With ` null `, a call that shows such a number reaches no client\.
+It is also the one country whose numbers a client with
+` calls.clients.<name>.dial ` may call\.
 See [Numbers](\.\./guide/call-service\.md\#numbers)\.
 
 
@@ -565,6 +597,32 @@ null
 
 ```nix
 "+82"
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.calls\.dialsPerDay
+
+
+
+The most calls that the clients together place in 24 hours\. A
+dial that failed does not count\. It matters only when a client
+has ` calls.clients.<name>.dial `\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+20
 ```
 
 *Declared by:*
@@ -3099,8 +3157,6 @@ attribute set of (submodule)
 
 ## puppetroid\.devices\.\<name>\.wifi\.\<name>\.passphraseFile
 
-
-
 A file outside the store that holds the passphrase\. The
 owner’s unit loads it as the credential
 ` wifi-<name>-<label>-psk `\. ` wpa2 ` and ` wpa3 ` without it
@@ -3150,6 +3206,8 @@ one of “open”, “owe”, “wpa2”, “wpa3”
 
 
 ## puppetroid\.devices\.\<name>\.wifi\.\<name>\.ssidFile
+
+
 
 A file outside the store that holds the SSID\. An SSID names a
 place, so it stays out of the repository\. The owner’s unit

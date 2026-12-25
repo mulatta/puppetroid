@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import io
+import json
 import os
 import signal
 import socket
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bench import CLIENTS, NUMBER, TOKENS, WAIT, Service
+from bench import CLIENTS, DIALS, NUMBER, TOKENS, WAIT, Service
 
 from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD
@@ -95,6 +96,19 @@ class Numbers(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("--take", error)
 
+    def test_serve_refuses_a_dialer_that_is_no_client_or_has_no_country(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        for flags, named in (
+            (("--dial=b=any", "--country=+82"), "--dial names no --client"),
+            (("--dial=a=any",), "--dial needs --country"),
+            (("--dial=a=all", "--country=+82"), "NAME=listed or NAME=any"),
+            (("--dial=a=none", "--country=+82"), "NAME=listed or NAME=any"),
+        ):
+            with self.subTest(flags=flags):
+                status, _, error = self.run_cli(*serve, *flags)
+                self.assertEqual(status, 2)
+                self.assertIn(named, error)
+
     def test_serve_takes_no_strangers_without_the_country(self):
         status, _, error = self.run_cli(
             "serve",
@@ -128,7 +142,7 @@ class Process(Service):
             stderr=asyncio.subprocess.PIPE,
         )
         self.addAsyncCleanup(self.killed, process)
-        self.first.url = self.second.url = self.url = f"http://127.0.0.1:{port}"
+        self.url = f"http://127.0.0.1:{port}"
         assert process.stderr is not None
         async with asyncio.timeout(WAIT * 5):
             while b"tells of calls" not in await process.stderr.readline():
@@ -180,6 +194,53 @@ class Process(Service):
         new = await self.second.take()
         self.assertEqual(await self.closing(old), (4005, "taken"))
         self.assertGreater(await self.starts(link, new), 180)
+
+    async def test_a_client_with_the_right_dials_and_the_others_do_not(self):
+        self.path.write_text(json.dumps(DIALS))
+        self.assertTrue(self.owner.load())
+        phone = await self.up()
+        await self.serving(
+            f"--client=second=sha256:{CLIENTS['second'].hex()}",
+            "--dial=second=listed",
+            "--country=+1",
+            "--dials-per-day=1",
+        )
+        self.assertEqual(
+            await self.first.dial(NUMBER), (403, {"error": "dial_not_allowed"})
+        )
+        placing = asyncio.create_task(self.second.dial(NUMBER))
+        asked = await phone.receive()
+        assert asked is not None
+        self.assertEqual((asked["type"], asked["number"]), ("dial", NUMBER))
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        phone.send(
+            type="call",
+            call="c9",
+            state="dialing",
+            number=NUMBER,
+            dialed=True,
+            app=False,
+            request=asked["request"],
+        )
+        status, dial = await placing
+        self.assertEqual((status, dial["state"]), (200, "placed"))
+        phone.send(
+            type="call",
+            call="c9",
+            state="ended",
+            number=NUMBER,
+            dialed=True,
+            app=False,
+            request=asked["request"],
+            cause="remote",
+            ms=None,
+        )
+        async with asyncio.timeout(WAIT):
+            while await self.second.calls():
+                await asyncio.sleep(0.01)
+        self.assertEqual(
+            await self.second.dial(NUMBER, "k2"), (429, {"error": "dial_limit"})
+        )
 
     async def rung(self) -> None:
         async with asyncio.timeout(WAIT):
