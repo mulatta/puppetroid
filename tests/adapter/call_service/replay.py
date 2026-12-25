@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import contextvars
+import copy
 import json
 import math
 import os
@@ -25,7 +26,7 @@ from aiohttp import (
     TCPConnector,
     WSMsgType,
 )
-from bench import CLIENTS, NUMBER, TOKENS
+from bench import CLIENTS, DIALS, NUMBER, TOKENS
 from fakecompanion import Phone, described
 from fakelink import FakeLink
 from itf import Step
@@ -49,6 +50,11 @@ TAKEN = 4005
 NOBODY = "nobody"
 NAMES = ("first", "second", "third")
 TAKERS = frozenset({"second", "third"})
+DIALERS = frozenset({"first", "third"})
+KEY = "the call"
+NEVER_S = 86400
+OURS: dict[str, Any] = copy.deepcopy(DIALS)
+OURS["devices"]["phone"]["dial"] = {"ring": NEVER_S, "longest": NEVER_S}
 LONGEST_S = 60.0
 LONGEST_TAKEN_S = 600.0
 RETRY_S = 0.02
@@ -152,23 +158,43 @@ class Gate:
         return passage.outcome
 
 
+async def held(passage: Passage, waiting: list[Passage]) -> None:
+    waiting.append(passage)
+    try:
+        await passage.go.wait()
+    finally:
+        waiting.remove(passage)
+    if passage.held:
+        raise ConnectionError("the owner was lost before it told of this")
+
+
 @dataclass(eq=False)
 class Withheld:
     real: Callable[[Connection], Awaitable[calls.AnyEvent]]
     waiting: list[Passage]
+    flying: Callable[[], bool]
 
     async def __call__(self, connection: Connection) -> calls.AnyEvent:
         event = await self.real(connection)
         if isinstance(event, calls.Ended | calls.DialedEnded):
-            passage = Passage("event", None, False)
-            self.waiting.append(passage)
-            try:
-                await passage.go.wait()
-            finally:
-                self.waiting.remove(passage)
-            if passage.held:
-                raise ConnectionError("the owner was lost before it told of the end")
+            await held(Passage("event", None, False), self.waiting)
+        elif isinstance(event, calls.Dialing) and self.flying():
+            await held(Passage("dialing", None, False), self.waiting)
         return event
+
+
+@dataclass(eq=False)
+class Answered:
+    real: Callable[..., Awaitable[calls.Dialed | calls.Failed | calls.Unknown]]
+    waiting: list[Passage]
+
+    async def __call__(
+        self, connection: Connection, number: str, request: str, **given: Any
+    ) -> calls.Dialed | calls.Failed | calls.Unknown:
+        outcome = await self.real(connection, number, request, **given)
+        if not isinstance(outcome, calls.Unknown):
+            await held(Passage("dialed", given.get("ref"), False), self.waiting)
+        return outcome
 
 
 @dataclass(eq=False)
@@ -206,6 +232,7 @@ class Socket:
 
 class Replay(Linked):
     loop_factory = Clock
+    config = OURS
     plays: ClassVar[dict[str, Play]] = {}
     played: ClassVar[Counter[str]] = Counter()
     cuts: ClassVar[Counter[str]] = Counter()
@@ -227,8 +254,14 @@ class Replay(Linked):
         for op in ("end", "audio"):
             gate = Gate(op, getattr(calls, op), self.passages)
             self.enterContext(mock.patch.object(calls, op, gate))
-        withheld = Withheld(calls.any_event, self.passages)
+        withheld = Withheld(calls.any_event, self.passages, lambda: self.flying)
         self.enterContext(mock.patch.object(calls, "any_event", withheld))
+        answered = Answered(calls.dial, self.passages)
+        self.enterContext(mock.patch.object(calls, "dial", answered))
+        self.flying = False
+        self.dialed_at = 0.0
+        self.asked_to_dial: dict[str, Any] = {}
+        self.refused = 0
         self.sessions = {name: self.session(name) for name in NAMES}
         self.sockets: list[Socket] = []
         self.posts: dict[str, asyncio.Task[tuple[int, Any]]] = {}
@@ -308,7 +341,10 @@ class Replay(Linked):
             "agent",
             self.socket,
             "ring",
-            [Client(name, name in TAKERS) for name in NAMES],
+            [
+                Client(name, name in TAKERS, "any" if name in DIALERS else "none")
+                for name in NAMES
+            ],
             LONGEST_TAKEN_S,
             dials=self.dials,
         )
@@ -344,6 +380,31 @@ class Replay(Linked):
         except ClientConnectionError:
             return 0, None
 
+    async def place(self, client: str, key: str) -> tuple[int, Any]:
+        body = {"number": NUMBER, "client_key": key}
+        try:
+            async with self.sessions[client].post(
+                f"{self.url}/v1/dials", json=body
+            ) as response:
+                return response.status, await response.json()
+        except ClientConnectionError:
+            return 0, None
+
+    def tells(self, state: str, **said: Any) -> None:
+        if self.asked_to_dial:
+            said |= {"dialed": True, "request": self.asked_to_dial["request"]}
+        self.phone.call(CALL, state, NUMBER, **said)
+
+    def strays(self, world: World) -> bool:
+        return (
+            world["running"]
+            and world["owner"]
+            and world["seen"] == "over"
+            and world["dialer"] != NOBODY
+            and world["dial"] != "Sent"
+            and world["phase"] in ("Dialing", "Active")
+        )
+
     async def refusal(self, client: str, query: str) -> tuple[int, Any]:
         url = f"{self.url}/v1/calls/{CALL}/audio{query}"
         async with self.sessions[client].get(url, headers=UPGRADE) as response:
@@ -368,15 +429,20 @@ class Replay(Linked):
             await link.exchange(b"\0\0")
             await asyncio.sleep(1)
 
-    async def ring(self) -> None:
+    async def ring(self, rings: bool) -> None:
         owner = Numbers(self.state / "state.db")
         owner.allow(NUMBER)
         owner.close()
         self.phone = await self.up()
         self.wire = await self.sounding()
         await self.serve()
-        self.phone.call(CALL, "ringing", NUMBER)
-        while (await self.ask("first", "GET", ""))[0] != 200:
+        if rings:
+            self.phone.call(CALL, "ringing", NUMBER)
+        else:
+            self.rang, self.known = "absent", False
+        while rings and (await self.ask("first", "GET", ""))[0] != 200:
+            await asyncio.sleep(0.005)
+        while not rings and not self.links:
             await asyncio.sleep(0.005)
         self.hands.until = self.now()
         self.start(self.listen(self.phone))
@@ -418,7 +484,7 @@ class Replay(Linked):
     async def over(self, cause: str) -> None:
         self.shown, self.rang = self.rang, "ended"
         self.counts = False
-        self.phone.call(CALL, "ended", NUMBER, cause=cause, ms=900)
+        self.tells("ended", cause=cause, ms=900)
         await self.still()
         for passage in self.wanted("end"):
             passage.go.set()
@@ -437,6 +503,8 @@ class Replay(Linked):
             due["TimeIsUp"] = self.limit(world)
         if self.lone(world):
             due["OwnerEnds"] = self.lone_at + owner_audio.UNATTENDED
+        if self.flying and world["order"] == "Given":
+            due["DialResultNeverComes"] = self.dialed_at + companion.DIAL_WAIT
         return due
 
     def lone(self, world: World) -> bool:
@@ -472,6 +540,7 @@ class Replay(Linked):
 
     def calm(self, world: World) -> bool:
         idle = world["ending"] == "no" and not world["orphan"]
+        idle = idle and not self.strays(world)
         return idle and world["asked"] == "nothing" and world["phase"] != "Ended"
 
     def follow(self, before: World, after: World, action: str) -> None:
@@ -490,7 +559,7 @@ class Replay(Linked):
 
     async def follows(self, steps: list[Step]) -> str | None:
         self.assertEqual(steps[0].did, "Began")
-        await self.ring()
+        await self.ring(steps[0].state["phase"] == "Ringing")
         self.was_lone = False
         await self.compare(steps[0].state, "Began")
         for at, (last, step) in enumerate(pairwise(steps), 1):
@@ -654,7 +723,7 @@ async def resultNeverComes(
 @play("BecomesActive")
 async def becomesActive(self: Replay, before: World, after: World, client: str) -> None:
     self.rang = "active"
-    self.phone.call(CALL, "active", NUMBER)
+    self.tells("active")
     await self.still()
 
 
@@ -960,9 +1029,11 @@ async def ownerIsLost(self: Replay, before: World, after: World, client: str) ->
     if before["asked"] != "nothing":
         await request_goes(self)
     self.socket.rename(self.away)
-    for event in self.wanted("event"):
-        event.held = True
-        event.go.set()
+    self.flying = False
+    for op in ("event", "dialing", "dialed"):
+        for passage in self.wanted(op):
+            passage.held = True
+            passage.go.set()
     for link in self.links:
         await link.close()
     self.links.clear()
@@ -976,7 +1047,8 @@ async def ownerIsLost(self: Replay, before: World, after: World, client: str) ->
 async def ownerIsBack(self: Replay, before: World, after: World, client: str) -> None:
     replaced(before)
     self.away.rename(self.socket)
-    await self.passes(before, self.now() + 2 * RETRY_S, "OwnerIsBack")
+    back = before | {"owner": True}
+    await self.passes(back, self.now() + 2 * RETRY_S, "OwnerIsBack")
 
 
 @play("ServiceDies")
@@ -985,6 +1057,7 @@ async def serviceDies(self: Replay, before: World, after: World, client: str) ->
         await request_goes(self)
     if self.socket.exists():
         self.socket.rename(self.away)
+    self.flying = False
     dying = self.start(self.die())
     await self.passes(forsaken(before), self.now() + 2 * STOP_S, "ServiceDies")
     self.assertTrue(dying.done(), "the service did not stop")
@@ -1061,3 +1134,93 @@ async def endRequestIsRefused(
         self.assertEqual(body["state"], "ended")
     else:
         self.assertGreaterEqual(status, 400, body)
+
+
+@play("Dials")
+async def dials(self: Replay, before: World, after: World, client: str) -> None:
+    self.flying, self.dialed_at = True, self.now()
+    self.posts[client] = self.start(self.place(client, KEY))
+    await self.still()
+    self.assertFalse(self.posts[client].done(), "the dial came back before the phone")
+    asked = [message for message in self.requests if message["type"] == "dial"]
+    self.assertEqual(len(asked), 1, "the phone was not asked to dial once")
+    (self.asked_to_dial,) = asked
+
+
+def phone_answers(self: Replay, outcome: str, **said: str) -> None:
+    asked = self.asked_to_dial
+    if asked in self.requests:
+        self.requests.remove(asked)
+        if self.now() < self.dialed_at + companion.DIAL_WAIT:
+            self.phone.send(type="result", id=asked["id"], outcome=outcome, **said)
+
+
+@play("PhoneDials")
+async def phoneDials(self: Replay, before: World, after: World, client: str) -> None:
+    phone_answers(self, "executed")
+    self.rang, self.counts = "dialing", True
+    self.tells("dialing")
+    await self.still()
+
+
+@play("PhoneRefusesTheDial")
+async def phoneRefusesTheDial(
+    self: Replay, before: World, after: World, client: str
+) -> None:
+    phone_answers(self, "failed", reason="refused by Android")
+    await self.still()
+
+
+@play("DialResultArrives")
+async def dialResultArrives(
+    self: Replay, before: World, after: World, client: str
+) -> None:
+    waiting = self.wanted("dialing") + self.wanted("dialed")
+    self.assertTrue(waiting, "the owner said nothing of the dial")
+    self.flying = False
+    for passage in waiting:
+        passage.go.set()
+    status, dial = await self.done(self.posts[before["dialer"]], "the dial")
+    placed = before["order"] == "Obeyed"
+    self.assertEqual(
+        (status, dial["state"], dial["call"]),
+        (200, "placed", CALL) if placed else (200, "failed", None),
+    )
+
+
+@play("DialResultNeverComes")
+async def dialResultNeverComes(
+    self: Replay, before: World, after: World, client: str
+) -> None:
+    gone = self.dialed_at + companion.DIAL_WAIT + EDGE_S
+    await self.passes(before, gone, "DialResultNeverComes")
+    self.flying = False
+    status, dial = await self.done(self.posts[before["dialer"]], "the dial")
+    self.assertEqual((status, dial["state"]), (200, "unknown"))
+
+
+@play("PickedUp")
+async def pickedUp(self: Replay, before: World, after: World, client: str) -> None:
+    self.rang = "active"
+    self.tells("active")
+    await self.still()
+
+
+@play("DialIsRefused")
+async def dialIsRefused(self: Replay, before: World, after: World, client: str) -> None:
+    self.refused += 1
+    status, body = await unchanged(
+        self, self.place(client, f"another call {self.refused}"), "a refused dial"
+    )
+    self.assertGreaterEqual(status, 400, body)
+
+
+@play("DialIsRepeated")
+async def dialIsRepeated(
+    self: Replay, before: World, after: World, client: str
+) -> None:
+    status, dial = await unchanged(self, self.place(client, KEY), "a repeated dial")
+    self.assertEqual(
+        (status, dial["id"], dial["state"]),
+        (200, self.asked_to_dial["request"], before["dial"].lower()),
+    )

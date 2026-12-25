@@ -42,6 +42,14 @@ module call_service_replayed {
     | TakeIsRefused
     | EndRequestIsRefused
     | EndOverTheWebsocketIsIgnored
+    | Dials
+    | PhoneDials
+    | PhoneRefusesTheDial
+    | DialResultArrives
+    | DialResultNeverComes
+    | PickedUp
+    | DialIsRefused
+    | DialIsRepeated
 
   var did: Did
   var by: Client
@@ -53,6 +61,15 @@ module call_service_replayed {
     by' = NOBODY,
     done' = 0,
   }
+
+  action beganFree = all {
+    free,
+    did' = Began,
+    by' = NOBODY,
+    done' = 0,
+  }
+
+  action beganEither = any { began, beganFree }
 
   action does(d: Did, c: Client): bool = all {
     if (d == Answer) answer(c)
@@ -87,7 +104,15 @@ module call_service_replayed {
     else if (d == ConnectIsRefused) connectIsRefused(c)
     else if (d == TakeIsRefused) takeIsRefused(c)
     else if (d == EndRequestIsRefused) endRequestIsRefused(c)
-    else all { d == EndOverTheWebsocketIsIgnored, endOverTheWebsocketIsIgnored },
+    else if (d == EndOverTheWebsocketIsIgnored) endOverTheWebsocketIsIgnored
+    else if (d == Dials) dial(c)
+    else if (d == PhoneDials) phoneDials
+    else if (d == PhoneRefusesTheDial) phoneRefusesTheDial
+    else if (d == DialResultArrives) dialResultArrives
+    else if (d == DialResultNeverComes) dialResultNeverComes
+    else if (d == PickedUp) pickedUp
+    else if (d == DialIsRefused) dialIsRefused(c)
+    else all { d == DialIsRepeated, dialIsRepeated(c) },
     did' = d,
     by' = c,
     done' = done + 1,
@@ -131,8 +156,22 @@ module call_service_replayed {
       does(TakeIsRefused, c),
       does(EndRequestIsRefused, c),
       happens(EndOverTheWebsocketIsIgnored),
+      does(Dials, c),
+      happens(PhoneDials),
+      happens(PhoneRefusesTheDial),
+      happens(DialResultArrives),
+      happens(DialResultNeverComes),
+      happens(PickedUp),
+      does(DialIsRefused, c),
+      does(DialIsRepeated, c),
     }
   }
+
+  action replayedInADial =
+    if (done == 0) does(Dials, "first")
+    else if (done == 1) happens(PhoneDials)
+    else if (done == 2) happens(DialResultArrives)
+    else replayed
 
   action replayedInACall =
     if (done == 0) does(Answer, "first")
@@ -176,4 +215,12 @@ module call_service_replayed {
   observation reachedByTakeIsRefused = did == TakeIsRefused
   observation reachedByEndRequestIsRefused = did == EndRequestIsRefused
   observation reachedByEndOverTheWebsocketIsIgnored = did == EndOverTheWebsocketIsIgnored
+  observation reachedByDials = did == Dials
+  observation reachedByPhoneDials = did == PhoneDials
+  observation reachedByPhoneRefusesTheDial = did == PhoneRefusesTheDial
+  observation reachedByDialResultArrives = did == DialResultArrives
+  observation reachedByDialResultNeverComes = did == DialResultNeverComes
+  observation reachedByPickedUp = did == PickedUp
+  observation reachedByDialIsRefused = did == DialIsRefused
+  observation reachedByDialIsRepeated = did == DialIsRepeated
 }

@@ -70,7 +70,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
     --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds onlyWhoMayTakesAHeldCall onlyAudioStopsTheWait aHeldCallIsServed oneSendForOneDial onlyWhoMayDials aFailedDialPlacedNoCall aDialedCallIsItsDialersFromTheStart onlyAnAnsweredCallWaits \
     --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds,noEndKeepsACallFromBeingTaken
   quint test call_service_replay_test.qnt --main replayed --max-samples 1
-  quint run call_service_replay.qnt --main call_service_replayed --init began --step replayed \
+  quint run call_service_replay.qnt --main call_service_replayed --init beganEither --step replayed \
     --max-samples 20000 --max-steps 40 --seed 1 --verbosity 1 | tee reached
   if grep -q 'no trace reached' reached; then
     exit 1

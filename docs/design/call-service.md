@@ -117,7 +117,11 @@ that takes the place of the first, declines, and hangs up. Two of the clients ha
 the right to take the call from its holder. The answer and the
 decline travel while a person picks up, the phone says later who answered, the
 owner connection breaks and comes back or stays away, the service dies and may
-start again, and the operator denies the number during the call. TLC checks in 26942 states, in 2 seconds, that:
+start again, and the operator denies the number during the call. The model begins
+with a call that rings, or with a free line on which a client with the right dials.
+The phone dials or refuses, the answer of a dial arrives, never comes, or is lost with
+the owner connection or the service, and the call of a dial may show after the service
+gave it up. TLC checks in 33568 states, in 2 seconds, that:
 
 - one client holds the call, and no other client ends it, also not with an `end`
   that it sent before it lost the call;
@@ -130,7 +134,12 @@ start again, and the operator denies the number during the call. TLC checks in 2
 - a held call without a WebSocket has the timer that ends it;
 - an answered call gets an audio connection or ends;
 - every answered call ends, also when the service or the owner connection is gone
-  for good, and also when clients take it from each other without a pause.
+  for good, and also when clients take it from each other without a pause;
+- a dial is sent to the phone at most once, also by a service that starts again, and
+  only for a client with the right;
+- a dial that failed placed no call;
+- a dialed call that still rings there is held by the client that dialed it, and has
+  no timer of a call without a WebSocket.
 
 `spec/call_service_test.qnt` shows the trace that breaks one of them for each rule
 that is left out. The model takes the rules of the owner from
@@ -144,8 +153,10 @@ the owner and the phone treat as the decline of a client that the model has.
 The check `calls-replay` plays runs of the model against the service.
 [`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
 action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
-an answered call with audio, and the fourteen of `spec/call_service_replay_test.qnt`.
-Each of the fourteen must play to its end.
+an answered call with audio, 40 that begin with a free line, 40 that begin in a
+dialed call, and the 23 of `spec/call_service_replay_test.qnt`. Each of the 23 must
+play to its end. For a dial, the replay holds the answer of the owner and its event
+of the call until the model says that the result arrives.
 `tests/adapter/call_service/replay.py` plays each action with three clients over
 HTTP and WebSocket, the owner, a fake phone, and a clock that only the test moves.
 It holds a request of the service to the owner until the model says that it
@@ -274,6 +285,23 @@ the owner connection to a thread and back. The token check is shared, in
   does.
 - **A take that is refused for want of the right says `held_by_another`.** A service
   that is older than `take` says the same, so a client needs one rule for both.
+- **The service decides whom a client may call, and the owner knows no list.** The
+  right belongs to a client, as `take` does: `none`, `listed` or `any`. The service
+  turns a number into the one form with the country code before it looks it up, so two
+  ways to write a number cannot have two answers. It dials only numbers of `country`,
+  and none that is charged by the minute.
+- **A dial is on disk before the phone hears of it.** The row has the client, its
+  `client_key`, the number and the time. The request that the owner marks the call
+  with is the `id` of the dial, so the service knows the call of a dial by one name,
+  also after a restart. The limit of a day counts the rows of the last 24 hours that
+  did not fail, so it has no counter of its own that could differ from the dials.
+- **`unknown` is final.** A dial whose answer did not come may still ring the other
+  party. A second dial could ring twice, so the service never sends one, and it ends
+  the call of such a dial when it shows. A client that wants to try again makes a new
+  dial, and the decision is its own.
+- **A refusal of the service is an error, and a failure at the phone is a dial.** What
+  the service decides itself answers at once and writes nothing. What the owner or the
+  phone refuses comes after the dial was written, so it is a dial that `failed`.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.

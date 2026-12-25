@@ -26,6 +26,9 @@ BEGAN: dict[str, Any] = {
     "audio": "nobody",
     "unsure": False,
     "asked": "nothing",
+    "dial": "NotDialed",
+    "dialer": "nobody",
+    "order": "NotGiven",
 }
 SENT = BEGAN | {"holder": "first", "request": "sent"}
 TAKEN = SENT | {"request": "taken", "taken": True}
