@@ -121,12 +121,16 @@ module call_service {
     spared: false,
   }
 
-  action answer(c: Client): bool = all {
+  def mayAnswer(c: Client): bool = and {
     s.owner,
     s.seen == "on",
     s.phase == "ringing",
     s.allowed,
     s.holder == NOBODY or (s.request == "sent" and s.holder != c and not(rule("first_answer_holds"))),
+  }
+
+  action answer(c: Client): bool = all {
+    mayAnswer(c),
     s' = { ...s, holder: c, request: "sent", rivals: s.rivals or s.holder != NOBODY },
   }
 
@@ -164,7 +168,7 @@ module call_service {
 
   def isEnding: bool = s.ending != "no" or s.asked != "nothing"
 
-  action take(c: Client): bool = all {
+  def mayTake(c: Client): bool = and {
     s.running,
     s.seen == "on",
     s.phase == "active",
@@ -172,6 +176,10 @@ module call_service {
     s.holder != c,
     TAKERS.contains(c) or not(rule("take_needs_the_right")),
     not(isEnding) or not(rule("take_spares_an_ending_call")),
+  }
+
+  action take(c: Client): bool = all {
+    mayTake(c),
     val old = s.seat != NOBODY and rule("take_closes_the_old_websocket")
     val waits = s.vacant and rule("take_keeps_the_wait")
     s' = {
@@ -221,11 +229,15 @@ module call_service {
     websocketCloses,
   }
 
-  action endOverTheWebsocket: bool = all {
+  def mayEndOverTheWebsocket: bool = and {
     s.seat != NOBODY,
     s.seen == "on",
     s.seat == s.holder or not(rule("end_needs_the_hold")),
     s.ending == "no",
+  }
+
+  action endOverTheWebsocket: bool = all {
+    mayEndOverTheWebsocket,
     s' = { ...s, ending: "asking", intruded: s.intruded or s.seat != s.holder },
   }
 
@@ -375,6 +387,41 @@ module call_service {
   action deny: bool = all {
     s.allowed,
     s' = { ...s, allowed: false },
+  }
+
+  def serviceJudges: bool = s.running and (s.seen == "over" or s.phase != "ended")
+
+  action answerIsRefused(c: Client): bool = all {
+    serviceJudges,
+    s.holder != c,
+    not(mayAnswer(c)),
+    s' = s,
+  }
+
+  action connectIsRefused(c: Client): bool = all {
+    s.running,
+    s.holder != c,
+    s' = s,
+  }
+
+  action takeIsRefused(c: Client): bool = all {
+    serviceJudges,
+    s.holder != c,
+    not(mayTake(c)),
+    s' = s,
+  }
+
+  action endRequestIsRefused(c: Client): bool = all {
+    serviceJudges,
+    s.holder != c,
+    not(s.seen == "on" and s.holder == NOBODY and s.phase == "ringing" and s.allowed),
+    s' = s,
+  }
+
+  action endOverTheWebsocketIsIgnored: bool = all {
+    s.seat != NOBODY,
+    not(mayEndOverTheWebsocket),
+    s' = s,
   }
 
   action step: bool = {
