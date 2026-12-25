@@ -1,5 +1,7 @@
 import asyncio
+import contextlib
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +10,18 @@ from typing import Any
 
 from aiohttp import ClientWebSocketResponse
 from audio_helper.clock import Clock
-from bench import DIALS, NUMBER, RATE, RING, STRANGER, Client, Events, Phone, Service
+from bench import (
+    DIALS,
+    NUMBER,
+    RATE,
+    RING,
+    STRANGER,
+    WAIT,
+    Client,
+    Events,
+    Phone,
+    Service,
+)
 from fakecompanion import described
 from test_call_audio import LINKED
 
@@ -288,13 +301,22 @@ class Limit(Dialing):
             )
         self.assertEqual(self.count(), 0)
 
+    def counted_on_disk(self) -> list[tuple[str, str]]:
+        path = f"file:{self.state / 'state.db'}?mode=ro"
+        with contextlib.closing(sqlite3.connect(path, uri=True)) as disk:
+            return disk.execute(
+                "SELECT id, state FROM dials WHERE at > ? AND state != 'failed'",
+                (self.today - DAY_S,),
+            ).fetchall()
+
     async def test_the_count_is_on_disk_before_the_dial_is_sent(self):
         phone, _ = await self.started()
+        self.assertEqual(self.counted_on_disk(), [])
         placing = asyncio.create_task(self.third.dial(STRANGER))
-        await self.sent(phone, STRANGER)
-        other = Dials(self.state / "state.db")
-        self.addCleanup(other.close)
-        self.assertIsNotNone(other.keyed("third", "k1"))
+        asked = await self.sent(phone, STRANGER)
+        self.assertEqual(self.counted_on_disk(), [(asked["request"], "sent")])
+        _, dial = await self.third.get(f"/v1/dials/{asked['request']}")
+        self.assertEqual(dial["state"], "sent")
         placing.cancel()
 
 
@@ -363,6 +385,46 @@ class Outcomes(Dialing):
             (status, dial["state"], dial["reason"]), (200, "failed", "not_enabled")
         )
         await self.quiet(phone)
+
+
+class Disk(Dialing):
+    def takes_writes(self, wanted: bool) -> None:
+        self.dials._db.execute(f"PRAGMA query_only = {'OFF' if wanted else 'ON'}")
+
+    async def test_an_outcome_that_the_disk_does_not_take_still_answers(self):
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.third.dial(STRANGER, "a"))
+        asked = await self.sent(phone, STRANGER)
+        self.takes_writes(False)
+        phone.send(type="result", id=asked["id"], outcome="failed", reason="x")
+        status, dial = await asyncio.wait_for(placing, WAIT)
+        self.assertEqual((status, dial["state"]), (200, "failed"))
+        self.takes_writes(True)
+        placing = asyncio.create_task(self.third.dial(STRANGER, "b"))
+        await self.sent(phone, STRANGER)
+        placing.cancel()
+
+    async def test_a_call_whose_dial_the_disk_does_not_take_is_still_the_dialers(self):
+        phone, events = await self.started()
+        placing = asyncio.create_task(self.first.dial(NUMBER))
+        asked = await self.sent(phone)
+        self.takes_writes(False)
+        self.shows(phone, asked, "dialing")
+        status, dial = await asyncio.wait_for(placing, WAIT)
+        self.assertEqual((status, dial["state"], dial["call"]), (200, "placed", "c9"))
+        self.assertEqual((await events.until("dialing"))["held_by"], "you")
+
+    async def test_a_dial_that_the_disk_does_not_take_is_not_sent(self):
+        phone, _ = await self.started()
+        self.takes_writes(False)
+        url, body = f"{self.url}/v1/dials", {"number": STRANGER, "client_key": "a"}
+        async with self.third.session.post(url, json=body) as response:
+            self.assertEqual(response.status, 500)
+        await self.quiet(phone)
+        self.takes_writes(True)
+        placing = asyncio.create_task(self.third.dial(STRANGER, "b"))
+        await self.sent(phone, STRANGER)
+        placing.cancel()
 
 
 class Restart(Dialing):

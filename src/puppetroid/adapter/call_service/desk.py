@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
@@ -653,8 +654,16 @@ class Desk:
                 self._settle(sending, replace(dial, state="unknown"))
 
     def _settle(self, sending: Sending, dial: Dial) -> None:
-        self._dials.settle(dial)
         self._sending = None
+        try:
+            self._dials.settle(dial)
+        except sqlite3.Error as e:
+            log.error(
+                "dial %s is %s, and the disk did not take that: %s",
+                dial.id,
+                dial.state,
+                e,
+            )
         sending.done.set_result(dial)
 
     def _place(self, sending: Sending, id: str) -> Call:
