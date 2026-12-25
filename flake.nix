@@ -118,130 +118,14 @@
 
       checks = eachSystem (
         system:
-        {
-          devshell-default = devShells.${system}.default;
-          puppetroid = packages.${system}.puppetroid;
-          puppetroid-adapter = packages.${system}.puppetroid-adapter;
-          puppetroid-sms = packages.${system}.puppetroid-sms;
-          puppetroid-calls = packages.${system}.puppetroid-calls;
-          puppetroid-sms-hermes = packages.${system}.puppetroid-sms-hermes;
-          hermes-unit = packages.${system}.puppetroid-sms-hermes.overrideAttrs { doCheck = true; };
-          calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
-          puppetroid-audio = packages.${system}.puppetroid-audio;
-          unit = packages.${system}.puppetroid.overridePythonAttrs (old: {
-            src = old.passthru.checkSrc;
-            doCheck = true;
-          });
-          audio-unit = packages.${system}.puppetroid-audio.overridePythonAttrs (old: {
-            src = old.passthru.checkSrc;
-            doCheck = true;
-          });
-          adapter-unit = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
-            src = old.passthru.checkSrc;
-            doCheck = true;
-          });
-          performance = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
-            src = old.passthru.checkSrc;
-            doCheck = true;
-            unittestFlags = old.unittestFlags ++ [
-              "-p"
-              "*performance.py"
-            ];
-          });
+        import ./nix/checks {
+          inherit lib;
+          inherit (self) nixosModules;
+          pkgs = pkgsFor.${system};
+          androidPkgs = androidPkgsFor system;
+          packages = packages.${system};
+          devshell = devShells.${system}.default;
           formatting = formatter.${system}.check self;
-          docs-linkcheck = pkgsFor.${system}.callPackage ./nix/checks/docs-linkcheck.nix { };
-          access-point-privileges = pkgsFor.${system}.callPackage ./nix/checks/access-point-privileges.nix {
-            inherit (lib) nixosSystem;
-            module = self.nixosModules.default;
-          };
-          module-eval = pkgsFor.${system}.callPackage ./nix/checks/module-eval.nix {
-            inherit (lib) nixosSystem;
-            module = self.nixosModules.default;
-          };
-          spec = pkgsFor.${system}.callPackage ./nix/checks/spec.nix {
-            inherit (packages.${system}) quint;
-          };
-          reference = pkgsFor.${system}.callPackage ./nix/checks/reference.nix {
-            inherit (packages.${system}.reference) pages;
-          };
-          reference-unit = pkgsFor.${system}.callPackage ./nix/checks/reference-unit.nix { };
-        }
-        // lib.optionalAttrs (system == "x86_64-linux") {
-          audio-bond = (androidPkgsFor system).callPackage ./nix/checks/vm/audio-bond.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          audio-link = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) puppetroid puppetroid-adapter;
-            part = "calls";
-          };
-          audio-link-classic-bus = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) puppetroid puppetroid-adapter;
-            part = "classic";
-          };
-          audio-link-faults = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) puppetroid puppetroid-adapter;
-            part = "faults";
-          };
-          audio-link-waits = pkgsFor.${system}.callPackage ./nix/checks/vm/audio-link.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) puppetroid puppetroid-adapter;
-            part = "waits";
-          };
-          serve = (androidPkgsFor system).callPackage ./nix/checks/vm/serve.nix {
-            module = self.nixosModules.default;
-          };
-          companion = (androidPkgsFor system).callPackage ./nix/checks/vm/companion.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test;
-          };
-          notifications = (androidPkgsFor system).callPackage ./nix/checks/vm/notifications.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          sms = (androidPkgsFor system).callPackage ./nix/checks/vm/sms.nix {
-            module = self.nixosModules.default;
-            smsModule = self.nixosModules.sms;
-            inherit (packages.${system}) puppetroid-adapter;
-          };
-          calls = (androidPkgsFor system).callPackage ./nix/checks/vm/calls.nix {
-            module = self.nixosModules.default;
-            callsModule = self.nixosModules.calls;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          lock = (androidPkgsFor system).callPackage ./nix/checks/vm/lock.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          uiautomator = (androidPkgsFor system).callPackage ./nix/checks/vm/uiautomator.nix {
-            inherit (packages.${system}) companion-test uiautomator;
-          };
-          uiautomator-unit = packages.${system}.uiautomator.overrideAttrs { doCheck = true; };
-          uiautomator-contract = (androidPkgsFor system).callPackage ./nix/checks/uiautomator-contract.nix {
-            inherit (packages.${system}) uiautomator;
-          };
-          access-point = pkgsFor.${system}.callPackage ./nix/checks/vm/access-point.nix {
-            module = self.nixosModules.default;
-          };
-          chat = (androidPkgsFor system).callPackage ./nix/checks/vm/chat.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          operators = (androidPkgsFor system).callPackage ./nix/checks/vm/operators.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          mcp = (androidPkgsFor system).callPackage ./nix/checks/vm/mcp.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid-adapter;
-          };
-          lease = (androidPkgsFor system).callPackage ./nix/checks/vm/lease.nix {
-            module = self.nixosModules.default;
-            inherit (packages.${system}) companion-test puppetroid puppetroid-adapter;
-          };
         }
       );
     };
