@@ -98,6 +98,7 @@ class Phone:
         self.unheard: list[tuple[Gateway, bytes]] = []
         self.lag = 0.0
         self.eager = False
+        self.flees = False
         self.opens_sco = True
         self.waiting: list[Any] | None = None
         self.said: list[str] = []
@@ -167,6 +168,8 @@ class Phone:
         channel.sink = hear
         gateway.on("codec_connection_request", lambda: self.start(self.offer(gateway)))
         self.note("profile")
+        if self.flees:
+            self.start(self.leave())
 
     async def choose(self, gateway: Gateway, codec: hfp.AudioCodec) -> None:
         if gateway.supported_audio_codecs and self.codec != codec:
@@ -347,6 +350,9 @@ class Phone:
     async def turn_eager(self, eager: bool) -> None:
         self.eager = eager
 
+    async def turn_fleeing(self, flees: bool) -> None:
+        self.flees = flees
+
     async def open_sco(self, opens: bool) -> None:
         self.opens_sco = opens
 
@@ -418,6 +424,7 @@ async def main() -> None:
             "leave": phone.leave,
             "deaf": phone.turn_deaf,
             "eager": phone.turn_eager,
+            "flees": phone.turn_fleeing,
             "lag": phone.answer_late,
             "sco": phone.open_sco,
             "state": phone.state,

@@ -1032,6 +1032,23 @@ let
         phone("eager", False)
         idle()
 
+    with subtest("a phone that leaves as soon as the profile is open crashes no part"):
+        before, began = unit("MainPID", *PARTS), now()
+        phone("flees", True)
+        for _ in range(100):
+            down()
+            until("the radio is off", lambda: not powered())
+            until("nobody connected", lambda: not phone("state")["connected"])
+            since = now()
+            owner("want", "up")
+            after(phone, "profile", since)
+            after(phone, "disconnected", since)
+        phone("flees", False)
+        show("a phone that left 100 times: seconds", round(now() - began))
+        assert before == unit("MainPID", *PARTS)
+        call()
+        hang_up()
+
     with subtest("a phone that was away for two minutes has the link again by itself, and nothing restarts for it"):
         idle()
         before = unit("MainPID", *PARTS)
