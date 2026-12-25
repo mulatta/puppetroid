@@ -355,11 +355,12 @@ class Desk:
 
     async def end(self, client: str, id: str) -> Seen:
         call = self._find(id)
-        if call.holder == client and call.answering is not None:
+        held = call.holder == client
+        if held and call.answering is not None:
             await asyncio.wait({call.answering})
         if call.state == "ended":
             return call.seen()
-        if call.state != "ringing" or call.holder is not None:
+        if held or call.state != "ringing" or call.holder is not None:
             self._check(client, call)
         if not call.ending:
             call.cause = "client"

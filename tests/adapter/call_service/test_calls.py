@@ -419,6 +419,18 @@ class Ends(Service):
         self.assertEqual(await ending, (409, {"error": "not_held"}))
         await self.quiet(phone)
 
+    async def test_an_end_of_a_refused_answer_leaves_the_call_to_others(self):
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        await self.quiet(phone)
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
+        await self.quiet(phone)
+        self.assertEqual(await ending, (409, {"error": "not_held"}))
+        self.assertEqual(await self.second.calls(), [call("ringing")])
+
     async def test_a_call_that_got_no_websocket_ends(self):
         phone, events = await self.held()
         await self.quiet(phone)

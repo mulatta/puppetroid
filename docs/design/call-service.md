@@ -26,8 +26,8 @@ A service that starts during a call does not serve that call, because it does no
 know who answered it, and the owner ends the call.
 
 An `end` waits for an `answer` of the same client that is still on its way. The
-phone may refuse the answer because a person picked up first. The client then
-holds nothing, and the call of that person goes on.
+phone may refuse the answer, for example because a person picked up first. The
+client then holds nothing and gets `not_held`. The call goes on or rings on.
 
 These rules leave four cases open:
 
