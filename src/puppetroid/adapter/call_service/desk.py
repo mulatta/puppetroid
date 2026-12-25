@@ -187,17 +187,11 @@ class Desk:
                 number = shown(given, self._country)
                 if self._numbers.standing(number) is not Standing.LISTED:
                     log.info("a call rings that no client is served")
-                    if self._decline_others:
+                    if self._unwanted(number):
                         over = self._declining[id] = asyncio.Event()
                         self._spawn(
                             self._end_until(
-                                id,
-                                over,
-                                _turn_away,
-                                lambda: (
-                                    self._numbers.standing(number)
-                                    is not Standing.LISTED
-                                ),
+                                id, over, _turn_away, lambda: self._unwanted(number)
                             )
                         )
                     return
@@ -212,6 +206,15 @@ class Desk:
                     self._over(call, call.cause or "other")
                 else:
                     self._over(call, why)
+
+    def _unwanted(self, number: str | None) -> bool:
+        match self._numbers.standing(number):
+            case Standing.LISTED:
+                return False
+            case Standing.BLOCKED:
+                return True
+            case None:
+                return self._decline_others
 
     def _stop_timers(self, call: Call) -> None:
         for timer in (call.vacant, call.longest):

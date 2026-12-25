@@ -28,7 +28,7 @@ def parser() -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         default=Path(f"/var/lib/puppetroid-{NAME}"),
-        help="the directory of the list of numbers (default: %(default)s)",
+        help="the directory of the numbers (default: %(default)s)",
     )
     commands = root.add_subparsers(dest="command", required=True)
     serve = commands.add_parser(
@@ -80,6 +80,8 @@ def parser() -> argparse.ArgumentParser:
             "deny",
             "keep the calls of this number from every client, also one that rings now",
         ),
+        ("block", "decline the calls of this number, and take it off the list"),
+        ("unblock", "decline the calls of this number no more, and allow none"),
     ):
         commands.add_parser(command, help=does).add_argument(
             "number",
@@ -87,7 +89,10 @@ def parser() -> argparse.ArgumentParser:
             help="the number with its country code, such as +82 10 0000 0001, or a"
             " number that has none, such as 15880000",
         )
-    commands.add_parser("list", help="print each allowed number")
+    listing = commands.add_parser("list", help="print each allowed number")
+    listing.add_argument(
+        "--blocked", action="store_true", help="print each blocked number instead"
+    )
     return root
 
 
@@ -119,8 +124,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if not numbers.deny(args.number):
                     print("this number was not allowed", file=sys.stderr)
                     return 1
+            case "block":
+                numbers.block(args.number)
+            case "unblock":
+                if not numbers.unblock(args.number):
+                    print("this number was not blocked", file=sys.stderr)
+                    return 1
             case "list":
-                for number in numbers.numbers(Standing.LISTED):
+                standing = Standing.BLOCKED if args.blocked else Standing.LISTED
+                for number in numbers.numbers(standing):
                     print(number)
     return 0
 

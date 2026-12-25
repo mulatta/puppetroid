@@ -591,9 +591,7 @@ class Owner(Service):
         self.assertEqual(await self.first.calls(), [call("ringing")])
 
 
-class Others(Service):
-    decline_others = True
-
+class Declining(Service):
     async def declining(self, phone: Phone, id: str = "c8") -> str:
         request = await self.asked(phone, "end", id)
         self.assertTrue(request["decline"])
@@ -605,6 +603,102 @@ class Others(Service):
         )
         phone.call(id, "ended", STRANGER, cause="host", ms=None)
         await self.said(f"call {id} was declined")
+
+
+class Blocked(Declining):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.numbers.block(STRANGER)
+
+    async def test_a_blocked_number_is_declined_and_reaches_no_client(self):
+        phone, events = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.assertEqual(await self.first.calls(), [])
+        self.assertEqual(await self.first.get("/v1/calls/c8"), NOT_FOUND)
+        for op in ("answer", "end"):
+            self.assertEqual(await self.first.post(f"/v1/calls/c8/{op}"), NOT_FOUND)
+        phone.send(type="result", id=request, outcome="executed")
+        phone.call("c8", "ended", STRANGER, cause="host", ms=None)
+        await self.said("call c8 was declined")
+        phone.call("c7", "ringing", NUMBER)
+        self.assertEqual(await events.next(), call("ringing"))
+        await self.quiet(phone)
+        self.assertNotIn(STRANGER[1:], "".join(self.logs + self.recorded.lines))
+
+    async def test_a_listed_number_that_is_blocked_is_declined(self):
+        phone, _ = await self.started()
+        self.numbers.allow(STRANGER)
+        self.numbers.block(STRANGER)
+        phone.call("c8", "ringing", STRANGER)
+        await self.declined(phone)
+
+    async def test_a_blocked_call_that_already_rings_is_declined(self):
+        phone = await self.up()
+        phone.call("c8", "ringing", STRANGER)
+        self.serve()
+        await self.declined(phone)
+
+    async def test_the_decline_goes_on_after_the_owner_connection_was_lost(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.lose_the_owner()
+        await self.said("the owner tells of calls", 2)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.declined(phone)
+        await self.quiet(phone)
+
+    async def test_a_number_that_is_unblocked_while_it_rings_is_declined_no_more(self):
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.numbers.unblock(STRANGER)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.quiet(phone)
+        self.assertEqual(await self.first.calls(), [])
+
+    async def test_a_number_that_is_blocked_while_it_rings_is_served_no_more(self):
+        phone, events = await self.ringing()
+        self.numbers.block(NUMBER)
+        self.assertEqual(await self.first.calls(), [])
+        self.assertEqual(await self.first.post("/v1/calls/c7/answer"), NOT_FOUND)
+        await self.quiet(phone)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        self.assertEqual(await events.next(), WITHDRAWN)
+        phone.call("c8", "ringing", NUMBER)
+        await self.declined(phone)
+
+    async def test_a_held_call_goes_on_when_its_number_is_blocked(self):
+        phone, events = await self.held()
+        self.numbers.block(NUMBER)
+        self.assertEqual(await self.first.calls(), [call("active", "you")])
+        await self.quiet(phone)
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=5)
+        self.assertEqual(await events.next(), call("ended", "you", "remote"))
+
+    async def test_without_a_country_only_the_national_form_escapes_a_block(self):
+        self.desk._country = None
+        phone, _ = await self.started()
+        phone.call("c1", "ringing", "0(555) 010-0199")
+        await self.said("no client is served")
+        await self.quiet(phone)
+        self.assertEqual(await self.first.calls(), [])
+        phone.call("c8", "ringing", STRANGER)
+        await self.declined(phone)
+
+
+class Others(Declining):
+    decline_others = True
+
+    async def test_a_number_that_is_unblocked_is_still_declined_as_any_other(self):
+        self.numbers.block(STRANGER)
+        phone, _ = await self.started()
+        phone.call("c8", "ringing", STRANGER)
+        request = await self.declining(phone)
+        self.numbers.unblock(STRANGER)
+        phone.send(type="result", id=request, outcome="failed")
+        await self.declined(phone)
 
     async def test_calls_of_no_allowed_number_are_declined_and_reach_no_client(self):
         phone, events = await self.started()
@@ -736,7 +830,7 @@ class Longest(Service):
         self.assertEqual(await self.told(ws), {"type": "ended", "why": "time_limit"})
 
 
-del Service
+del Declining, Service
 
 if __name__ == "__main__":
     unittest.main()

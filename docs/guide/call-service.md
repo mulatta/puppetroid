@@ -44,18 +44,24 @@ the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.
 
 ## Numbers
 
-The operator allows each number whose calls a client may have. No request of the
-API changes or shows the list.
+The operator allows each number whose calls a client may have, and blocks each
+number whose calls the service declines. A number is allowed, blocked, or neither.
+No request of the API changes or shows the numbers.
 
 | Command | Does |
 | --- | --- |
-| `puppetroid calls allow <number>` | Serves the calls of this number from the next one on |
+| `puppetroid calls allow <number>` | Serves the calls of this number from the next one on. A blocked number is blocked no more |
 | `puppetroid calls deny <number>` | Takes the number off the list. A call that rings right now is served no more, and a call that a client holds goes on |
-| `puppetroid calls list` | Prints each allowed number |
+| `puppetroid calls block <number>` | Declines the calls of this number from the next one on, and takes it off the list. A call that rings right now is served no more, but rings on, and a call that a client holds goes on |
+| `puppetroid calls unblock <number>` | Declines the calls of this number no more. The number does not go back on the list |
+| `puppetroid calls list` | Prints each allowed number, or with `--blocked` each blocked one |
+
+A call from a blocked number reaches no client by any route. The service declines
+it as soon as it hears of the call, whatever [`others`](#calls-of-others) says.
 
 A call from any other number, or one that shows no number, reaches no client by
-any route. The service does nothing with it, so it rings on, unless
-[`others`](#calls-of-others) is `decline`.
+any route either. The service does nothing with it, so it rings on, unless
+`others` is `decline`.
 
 The same number has several forms. The list holds one of them, and the service
 brings the number of a call to that form and compares it as a whole:
@@ -68,7 +74,7 @@ brings the number of a call to that form and compares it as a whole:
 | `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
 | `00821000000001`, a word, or no number | Nothing. The call reaches no client |
 
-- `allow` and `deny` refuse a number with a leading `0`, because it does not say
+- The commands refuse a number with a leading `0`, because it does not say
   its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
   `+82 010-0000-0001`, because no Korean number has that `0` after the country
   code and no call would match. They know 102 calling codes with this rule, and
@@ -78,8 +84,13 @@ brings the number of a call to that form and compares it as a whole:
 - The network tells the phone the number, and a caller can forge it. The list
   says whose calls ring for an agent. It does not prove who speaks.
 
-The list is the file `state.db` in `/var/lib/puppetroid-calls`. It holds the numbers
-in clear and nothing else. No log line holds a number or audio.
+- The service knows a blocked number only by the form that it compares. A blocked
+  caller who hides the number counts as hidden, and one whose number is in the
+  national form counts as unreadable without `country`.
+
+The numbers are in the file `state.db` in `/var/lib/puppetroid-calls`. It holds them
+in clear, each with whether it is allowed or blocked, and nothing else. No log line
+holds a number or audio.
 
 ### Calls of others
 
@@ -90,7 +101,8 @@ asks again every second while the call still rings.
 
 - Everybody who is not on the list is declined, such as a doctor, a courier, or
   emergency services that call back. An empty list declines every call, and so
-  does a lost one: the service makes a new list when `state.db` is gone.
+  does a lost one: the service makes a new list when `state.db` is gone. The
+  blocked numbers are then lost too.
 - Allow the numbers first and let each of them call once with `ring`. The log says
   `call <id> rings` for a call that is allowed, and `a call rings that no client is
   served` for one that `decline` would decline. A wrong `country` makes an allowed
@@ -100,8 +112,8 @@ asks again every second while the call still rings.
   happens on a phone.
 - A call that a person answered goes on, also when the person was faster than the
   decline. The last of the [four open cases](../design/call-service.md#who-ends-a-call) is the exception.
-- The service decides when it hears of a call. `deny` lets a call of the number that
-  rings right now ring on. `allow` serves the next call of the number. For one that
+- The service decides when it hears of a call. `deny` and `block` let a call of the
+  number that rings right now ring on. `allow` serves the next call of the number. For one that
   rings right now, the service stops asking, but the phone may have declined it
   already. After the service lost the owner, it hears of a ringing call anew.
 - Without the USB link or the service, a call rings on. A service that cannot read
@@ -112,7 +124,7 @@ asks again every second while the call still rings.
 - The owner tells the service of no call inside another app, such as a messenger, so
   such a call rings as before.
 
-The log says that a call was declined. In [the owner's audit](../design/audit.md#the-audit)
+The log says that a call was declined, also one of a blocked number. In [the owner's audit](../design/audit.md#the-audit)
 the call ends with `adapter` as `why`, as after a client's decline, and the request
 `call.end` has the `ref` `not_allowed`, which a client's does not have. A decline of a
 person at the phone ends with `other`. The audit has the number only as a hash.
