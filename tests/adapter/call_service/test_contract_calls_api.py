@@ -36,6 +36,7 @@ UPGRADE = {
 RINGS = {
     "id": "c7",
     "number": NUMBER,
+    "caller": "listed",
     "state": "ringing",
     "held_by": None,
     "why": None,
@@ -114,6 +115,7 @@ class File(unittest.TestCase):
     def test_the_values_are_the_ones_that_the_service_has(self):
         self.assertCountEqual(VALUES["state"], words(desk.Shown))
         self.assertCountEqual(VALUES["why"], words(desk.Why))
+        self.assertCountEqual(VALUES["caller"], words(desk.Caller))
 
     def test_the_errors_are_the_ones_that_the_service_has(self):
         self.assertCountEqual(words(desk.Error), api.STATUS)
@@ -352,12 +354,18 @@ class Values(Contracted):
         await until("denied", "withdrawn")
         self.numbers.allow(NUMBER)
 
+        with mock.patch.object(self.desk, "_others", "serve"):
+            phone.call("stranger", "ringing", None)
+            phone.call("stranger", "ended", None, cause="remote", ms=None)
+            await until("stranger", "ended")
+
         phone.call("lost", "ringing", NUMBER)
         await until("lost", "ringing")
         self.lose_the_owner()
         self.assertEqual(await until("lost", "ended"), "owner")
 
         self.assertEqual(seen["state"], VALUES["state"].keys())
+        self.assertEqual(seen["caller"], VALUES["caller"].keys() | {None})
         self.assertEqual(seen["held_by"], VALUES["held_by"].keys() | {None})
         self.assertEqual(seen["why"], VALUES["why"].keys() | {None})
 

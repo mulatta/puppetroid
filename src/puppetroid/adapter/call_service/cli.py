@@ -67,10 +67,12 @@ def parser() -> argparse.ArgumentParser:
         " single leading 0, such as +82",
     )
     serve.add_argument(
-        "--decline-others",
-        action="store_true",
-        help="decline each ringing call whose number is not allowed, is hidden, or"
-        " cannot be read (default: let it ring)",
+        "--others",
+        choices=("ring", "decline", "serve"),
+        default="ring",
+        help="what happens to a call whose number is neither allowed nor blocked, is"
+        " hidden, or cannot be read: it rings on and no client sees it, it is"
+        " declined, or clients see it and may answer it (default: %(default)s)",
     )
     serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
@@ -78,7 +80,7 @@ def parser() -> argparse.ArgumentParser:
         ("allow", "let clients see and answer the calls of this number from now on"),
         (
             "deny",
-            "keep the calls of this number from every client, also one that rings now",
+            "take this number off the list, also for a call that rings now",
         ),
         ("block", "decline the calls of this number, and take it off the list"),
         ("unblock", "decline the calls of this number no more, and allow none"),
@@ -107,6 +109,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error("--client names one client twice")
         if len(set(hashes)) < len(hashes):
             root.error("--client gives two clients the same token")
+        if args.others == "serve" and args.country is None:
+            root.error(
+                "--others serve needs --country, or it shows a blocked number that"
+                " the phone writes in the national form"
+            )
     with contextlib.closing(Numbers(args.state_dir / "state.db")) as numbers:
         match args.command:
             case "serve":
@@ -147,7 +154,7 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
         args.longest_call,
         args.adapter,
         args.socket,
-        args.decline_others,
+        args.others,
     )
     async with listening(Api(desk, dict(args.clients)), args.listen) as port:
         log.info("the API listens on port %d", port)

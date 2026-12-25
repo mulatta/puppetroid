@@ -932,7 +932,8 @@ assert expect "the call service's unit"
       "60"
       "--country"
       "+82"
-      "--decline-others"
+      "--others"
+      "decline"
       "--client"
       "first=${hash "0"}"
       "--client"
@@ -957,6 +958,20 @@ assert expect "a call service that declines others without knowing its country"
   }))
   [
     "puppetroid.adapters.calls.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\"."
+  ];
+assert expect "a call service that serves others, with and without its country"
+  (map failed [
+    (calls {
+      others = "serve";
+      country = "+82";
+    })
+    (calls { others = "serve"; })
+  ])
+  [
+    [ ]
+    [
+      "puppetroid.adapters.calls.calls: others = \"serve\" would show clients the call of a blocked number that the phone shows in the national form, so set country, such as \"+82\"."
+    ]
   ];
 assert expect "a call service without clients, without the claim, or beside chat"
   (map failed [

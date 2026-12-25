@@ -43,6 +43,7 @@ def described(seen: Seen, client: str) -> dict[str, str | None]:
     return {
         "id": seen.id,
         "number": seen.number,
+        "caller": seen.caller,
         "state": seen.state,
         "held_by": "you" if seen.holder == client else held_by,
         "why": seen.why,

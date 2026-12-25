@@ -24,6 +24,8 @@ MAX_NEWS = 100
 
 type State = Literal["ringing", "active", "ended"]
 type Shown = State | Literal["withdrawn"]
+type Caller = Literal["listed", "stranger"]
+type Others = Literal["ring", "decline", "serve"]
 type Cause = Literal["client", "unattended", "time_limit"]
 type Why = Cause | Literal["remote", "link", "audio_link", "owner", "other"]
 type Error = Literal[
@@ -70,6 +72,7 @@ class Declined(Exception):
 class Seen:
     id: str
     number: str | None
+    caller: Caller | None
     state: Shown
     holder: str | None = None
     why: Why | None = None
@@ -96,9 +99,6 @@ class Call:
     longest: asyncio.TimerHandle | None = None
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def seen(self) -> Seen:
-        return Seen(self.id, self.number, self.state, self.holder, self.why)
-
 
 type News = asyncio.Queue[Seen | None]
 
@@ -117,14 +117,14 @@ class Desk:
         longest_s: float = LONGEST_S,
         adapter: str = "calls",
         socket: Path = SOCKET,
-        decline_others: bool = False,
+        others: Others = "ring",
     ) -> None:
         self._numbers = numbers
         self._country = country
         self._longest_s = longest_s
         self._adapter = adapter
         self._socket = socket
-        self._decline_others = decline_others
+        self._others: Others = others
         self._owner: Connection | None = None
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
@@ -185,13 +185,13 @@ class Desk:
         match event:
             case calls.Ringing(number=given):
                 number = shown(given, self._country)
-                if self._numbers.standing(number) is not Standing.LISTED:
+                if self._meant_for(self._numbers.standing(number)) != "serve":
                     log.info("a call rings that no client is served")
-                    if self._unwanted(number):
+                    if self._declines(number):
                         over = self._declining[id] = asyncio.Event()
                         self._spawn(
                             self._end_until(
-                                id, over, _turn_away, lambda: self._unwanted(number)
+                                id, over, _turn_away, lambda: self._declines(number)
                             )
                         )
                     return
@@ -207,14 +207,17 @@ class Desk:
                 else:
                     self._over(call, why)
 
-    def _unwanted(self, number: str | None) -> bool:
-        match self._numbers.standing(number):
+    def _meant_for(self, standing: Standing | None) -> Others:
+        match standing:
             case Standing.LISTED:
-                return False
+                return "serve"
             case Standing.BLOCKED:
-                return True
+                return "decline"
             case None:
-                return self._decline_others
+                return self._others
+
+    def _declines(self, number: str | None) -> bool:
+        return self._meant_for(self._numbers.standing(number)) == "decline"
 
     def _stop_timers(self, call: Call) -> None:
         for timer in (call.vacant, call.longest):
@@ -240,11 +243,11 @@ class Desk:
             del self._calls[id]
 
     def _publish(self, call: Call) -> None:
-        served, seen = self._served(call), self._seen(call)
+        seen = self._seen(call)
         for watcher in list(self._watchers):
-            if not served and call.id not in watcher.shown:
+            if seen.state == "withdrawn" and call.id not in watcher.shown:
                 continue
-            if served and call.state != "ended":
+            if seen.state not in ("ended", "withdrawn"):
                 watcher.shown.add(call.id)
             else:
                 watcher.shown.discard(call.id)
@@ -267,27 +270,24 @@ class Desk:
             self._watchers.discard(watcher)
 
     def now(self) -> list[Seen]:
+        live = (call for call in self._calls.values() if call.state != "ended")
         return [
-            call.seen()
-            for call in self._calls.values()
-            if call.state != "ended" and self._served(call)
+            seen for call in live if (seen := self._seen(call)).state != "withdrawn"
         ]
 
-    def _served(self, call: Call) -> bool:
-        return (
-            call.holder is not None
-            or self._numbers.standing(call.number) is Standing.LISTED
-        )
-
     def _seen(self, call: Call) -> Seen:
-        return call.seen() if self._served(call) else Seen(call.id, None, "withdrawn")
+        standing = self._numbers.standing(call.number)
+        if call.holder is None and self._meant_for(standing) != "serve":
+            return Seen(call.id, None, None, "withdrawn")
+        caller = "listed" if standing is Standing.LISTED else "stranger"
+        return Seen(call.id, call.number, caller, call.state, call.holder, call.why)
 
     def show(self, id: str) -> Seen:
-        return self._find(id).seen()
+        return self._seen(self._find(id))
 
     def _find(self, id: str) -> Call:
         call = self._calls.get(id)
-        if call is None or not self._served(call):
+        if call is None or self._seen(call).state == "withdrawn":
             raise Declined("not_found")
         return call
 
@@ -368,7 +368,7 @@ class Desk:
         if held and call.answering is not None:
             await asyncio.wait({call.answering})
         if call.state == "ended":
-            return call.seen()
+            return self._seen(call)
         if held or call.state != "ringing" or call.holder is not None:
             self._check(client, call)
         if not call.ending:

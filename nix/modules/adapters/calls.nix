@@ -25,9 +25,10 @@ in
               as the service `puppetroid-${name}`, makes its user, and puts a
               command of the same name on the PATH that runs the program as
               that user. The service has a state directory of its own and the
-              sandbox of a chat adapter. It answers no call of a number that
-              `puppetroid-${name} allow <number>` did not allow on this
-              machine. It needs the claim `calls` in {option}`claims`, and an
+              sandbox of a chat adapter. Clients get the calls of each number
+              that `puppetroid-${name} allow <number>` allowed on this
+              machine, and {option}`calls.others` says what happens to the
+              rest. It needs the claim `calls` in {option}`claims`, and an
               adapter sets one of {option}`chat`, {option}`screenMcp` and
               {option}`calls`, or evaluation fails
             '';
@@ -65,15 +66,19 @@ in
               type = types.enum [
                 "ring"
                 "decline"
+                "serve"
               ];
               default = "ring";
               description = ''
-                What happens to a call whose number is not allowed, is hidden,
-                or cannot be read as a number. No client sees it. With `ring`,
-                it rings on. With `decline`, the service declines it as soon as
-                it hears of it, so nobody can reach a person at the phone
-                without being on the list, emergency services that call back
-                included. `decline` needs {option}`calls.country`, or
+                What happens to a call whose number is neither allowed nor
+                blocked, is hidden, or cannot be read as a number. With `ring`,
+                it rings on and no client sees it. With `decline`, the service
+                declines it as soon as it hears of it, so nobody can reach a
+                person at the phone without being on the list, emergency
+                services that call back included. With `serve`, each client sees
+                it with `stranger` as its `caller` and may answer it. The call
+                of a blocked number is declined with each of the three.
+                `decline` and `serve` need {option}`calls.country`, or
                 evaluation fails. See
                 [Calls of others](../guide/call-service.md#calls-of-others).
               '';
@@ -96,7 +101,8 @@ in
               default = { };
               description = ''
                 The clients of the API, by name. Each one sees the calls of the
-                allowed numbers and may answer them. The one that answers a call
+                allowed numbers, and with {option}`calls.others` set to `serve`
+                those of strangers, and may answer them. The one that answers a call
                 has it alone. At least one client is declared, and a name
                 matches `[a-z][a-z0-9-]{0,31}`, or evaluation fails.
               '';
@@ -127,6 +133,10 @@ in
             assertion = a.calls.others == "decline" -> a.calls.country != null;
             message = "${at}.calls: others = \"decline\" would decline an allowed number that the phone shows in the national form, so set country, such as \"+82\".";
           }
+          {
+            assertion = a.calls.others == "serve" -> a.calls.country != null;
+            message = "${at}.calls: others = \"serve\" would show clients the call of a blocked number that the phone shows in the national form, so set country, such as \"+82\".";
+          }
         ]
         ++ checkClients "${at}.calls" a.calls.clients
       ) adapters
@@ -156,7 +166,10 @@ in
               "--country"
               a.calls.country
             ]
-            ++ lib.optional (a.calls.others == "decline") "--decline-others"
+            ++ lib.optionals (a.calls.others != "ring") [
+              "--others"
+              a.calls.others
+            ]
             ++ lib.concatLists (
               lib.mapAttrsToList (client: c: [
                 "--client"

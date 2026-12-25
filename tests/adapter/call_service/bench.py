@@ -72,7 +72,7 @@ class Service(Linked):
     loop_factory = None
     longest_s: float = 60
     reopen_s: float = 30
-    decline_others = False
+    others: desk_module.Others = "ring"
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -89,7 +89,7 @@ class Service(Linked):
             self.longest_s,
             "agent",
             self.socket,
-            self.decline_others,
+            self.others,
         )
         self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
         port = await self.enterAsyncContext(

@@ -51,7 +51,7 @@ No request of the API changes or shows the numbers.
 | Command | Does |
 | --- | --- |
 | `puppetroid calls allow <number>` | Serves the calls of this number from the next one on. A blocked number is blocked no more |
-| `puppetroid calls deny <number>` | Takes the number off the list. A call that rings right now is served no more, and a call that a client holds goes on |
+| `puppetroid calls deny <number>` | Takes the number off the list, so its caller is a stranger. A call that rings right now is served no more, unless [`others`](#calls-of-others) is `serve`, and a call that a client holds goes on |
 | `puppetroid calls block <number>` | Declines the calls of this number from the next one on, and takes it off the list. A call that rings right now is served no more, but rings on, and a call that a client holds goes on |
 | `puppetroid calls unblock <number>` | Declines the calls of this number no more. The number does not go back on the list |
 | `puppetroid calls list` | Prints each allowed number, or with `--blocked` each blocked one |
@@ -59,9 +59,9 @@ No request of the API changes or shows the numbers.
 A call from a blocked number reaches no client by any route. The service declines
 it as soon as it hears of the call, whatever [`others`](#calls-of-others) says.
 
-A call from any other number, or one that shows no number, reaches no client by
-any route either. The service does nothing with it, so it rings on, unless
-`others` is `decline`.
+A call from any other number, or one that shows no number, is the call of a
+stranger. By default it reaches no client by any route either, and rings on.
+[`others`](#calls-of-others) can decline it or show it to the clients.
 
 The same number has several forms. The list holds one of them, and the service
 brings the number of a call to that form and compares it as a whole:
@@ -70,9 +70,9 @@ brings the number of a call to that form and compares it as a whole:
 | --- | --- |
 | `+821000000001`, with spaces, dots, hyphens or parentheses in it or not | `+821000000001` |
 | `010-0000-0001`, with `country = "+82"` | `+821000000001` |
-| `010-0000-0001`, without `country` | Nothing. The call reaches no client |
+| `010-0000-0001`, without `country` | Nothing. The caller counts as a stranger |
 | `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
-| `00821000000001`, a word, or no number | Nothing. The call reaches no client |
+| `00821000000001`, a word, or no number | Nothing. The caller counts as a stranger |
 
 - The commands refuse a number with a leading `0`, because it does not say
   its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
@@ -83,16 +83,33 @@ brings the number of a call to that form and compares it as a whole:
   and the United Kingdom, and wrong for Italy, where the `0` belongs to the number.
 - The network tells the phone the number, and a caller can forge it. The list
   says whose calls ring for an agent. It does not prove who speaks.
-
-- The service knows a blocked number only by the form that it compares. A blocked
-  caller who hides the number counts as hidden, and one whose number is in the
-  national form counts as unreadable without `country`.
+- A block holds only for a number that the service can read. A blocked caller who
+  hides the number counts as a stranger. So does one whose number the phone shows in
+  the national form while `country` is not set.
 
 The numbers are in the file `state.db` in `/var/lib/puppetroid-calls`. It holds them
 in clear, each with whether it is allowed or blocked, and nothing else. No log line
 holds a number or audio.
 
 ### Calls of others
+
+`others` says what happens to the call of a stranger, whose number is neither
+allowed nor blocked, is hidden, or cannot be read as a number:
+
+| `others` | The call |
+| --- | --- |
+| `ring`, the default | Rings on and reaches no client |
+| `decline` | Is declined and reaches no client |
+| `serve` | Reaches each client with `stranger` as its `caller`, and `null` as its `number` when the service can read none |
+
+`decline` and `serve` need `country`, because without it the service takes an
+allowed or a blocked number in the national form for that of a stranger.
+
+With `serve`, a client may answer anybody who knows the number of the phone, such as
+[the example client](#an-example-client), which answers each call that it sees. A
+client that is not for strangers has to look at `caller`. The service reads the
+numbers at each request and at each change of a call, so `caller` turns into
+`stranger` when you deny the number of a call that rings or is on.
 
 With `others = "decline"`, the service declines a ringing call whose number is
 not on the list, is hidden, or cannot be read as a number. It does so as soon as
@@ -113,19 +130,19 @@ asks again every second while the call still rings.
 - A call that a person answered goes on, also when the person was faster than the
   decline. The last of the [four open cases](../design/call-service.md#who-ends-a-call) is the exception.
 - The service decides when it hears of a call. `deny` and `block` let a call of the
-  number that rings right now ring on. `allow` serves the next call of the number. For one that
-  rings right now, the service stops asking, but the phone may have declined it
-  already. After the service lost the owner, it hears of a ringing call anew.
+  number that rings right now ring on. `allow` serves the next call of the number.
+  For one that rings right now, the service stops asking, but the phone may have
+  declined it already. After the service lost the owner, it hears of a ringing call anew.
 - Without the USB link or the service, a call rings on. A service that cannot read
   the list stops without declining, and systemd starts it again after 5 seconds.
-  For a hidden number, or a call that it already asked about, it only stops asking.
+  For a call that it already asked about, it only stops asking.
 - The phone may ring for a moment before the decline. What the caller hears depends
   on the carrier, and nobody checked it.
 - The owner tells the service of no call inside another app, such as a messenger, so
   such a call rings as before.
 
-The log says that a call was declined, also one of a blocked number. In [the owner's audit](../design/audit.md#the-audit)
-the call ends with `adapter` as `why`, as after a client's decline, and the request
+The log says that a call was declined, also one of a blocked number. In
+[the owner's audit](../design/audit.md#the-audit) the call ends with `adapter` as `why`, as after a client's decline, and the request
 `call.end` has the `ref` `not_allowed`, which a client's does not have. A decline of a
 person at the phone ends with `other`. The audit has the number only as a hash.
 
@@ -157,7 +174,8 @@ The `number` of [a call](../reference/calls-api.md#shape-call) is the one that
 `why`, and one whose Bluetooth link was lost, or brought no audio for 10 seconds, with
 `audio_link`. `link` says that the owner's link to the phone was lost.
 
-Each client sees every call of an allowed number. One client holds a call: the one
+Each client sees every call of an allowed number, and with `others = "serve"` those
+of strangers too. One client holds a call: the one
 that answered it first. Another client gets `held_by_another` for `answer`,
 `end` and `audio`.
 
@@ -165,7 +183,7 @@ that answered it first. Another client gets `held_by_another` for `answer`,
 
 ```text
 event: call
-data: {"id": "c7", "number": "+821000000001", "state": "ringing", "held_by": null, "why": null}
+data: {"id": "c7", "number": "+821000000001", "caller": "listed", "state": "ringing", "held_by": null, "why": null}
 ```
 
 An event carries the whole call each time something in it changed. The stream
@@ -175,13 +193,14 @@ its stream during a call reads how the call ended from `GET /v1/calls/<id>`. A
 comment line comes every 15 seconds when nothing else does. The service ends a
 stream whose client left 100 events unread, and the client connects again.
 
-A call whose number was denied while nobody held it is gone for the clients. The
+A call whose number was blocked while nobody held it is gone for the clients. So is
+one whose number was denied, unless `others` is `serve`. The
 service reads the list at each request and at each change of a call, so every
 request for that call gets `not_found` at once. A stream that had shown the call
 gets one event for it at the call's next change:
 
 ```json
-{"id": "c7", "number": null, "state": "withdrawn", "held_by": null, "why": null}
+{"id": "c7", "number": null, "caller": null, "state": "withdrawn", "held_by": null, "why": null}
 ```
 
 It says nothing of the call itself, which may still ring, be on, or be over. Any
@@ -236,7 +255,8 @@ second app may be using the phone. The call ends as `audio_link` after 10
 seconds on hold without another known call or an app's voice to explain it,
 or after 10 seconds without audio once the call resumes. A
 Bluetooth link that drops during the person's call ends nothing. The client gets
-events of the person's call only when he picked it up and its number is allowed.
+events of the person's call only when he picked it up and the clients see the calls
+of its number.
 
 An app may hide its calls from the companion. A held call that Android put on hold
 for such a call ends after 10 seconds, unless the app's voice plays, because the
@@ -267,7 +287,7 @@ for 5 seconds.
 
 ## An example client
 
-[`calls-client.py`](calls-client.py) answers each call of an allowed number, plays
+[`calls-client.py`](calls-client.py) answers each call that it sees, plays
 a tone of 10 seconds, stops it with `clear` when the other party speaks, and
 hangs up. It needs Python and `aiohttp`:
 

@@ -85,6 +85,16 @@ class Numbers(unittest.TestCase):
             flags = [f"--client={client}" for client in clients]
             self.assertEqual(self.run_cli(*listen, *flags)[0], 2)
 
+    def test_serve_takes_no_strangers_without_the_country(self):
+        status, _, error = self.run_cli(
+            "serve",
+            "--listen=127.0.0.1:0",
+            f"--client=a=sha256:{'1' * 64}",
+            "--others=serve",
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("--country", error)
+
 
 class Process(Service):
     async def serving(self) -> asyncio.subprocess.Process:
