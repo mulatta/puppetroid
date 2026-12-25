@@ -421,22 +421,25 @@ class Sounding(Scripted):
         await self.service.tell("active", "another")
         await self.service.sockets[0].close(code=4777)
         await self.over(call)
-        self.assertEqual(call.standing, Lost("another"))
+        self.assertEqual(call.standing, Lost("taken"))
         await call.end()
         await asyncio.sleep(5)
         self.assertEqual(len(self.service.times("audio")), 1)
         self.assertEqual(self.service.times("end"), [])
 
     async def test_a_newer_websocket_stops_this_one(self):
-        call, _ = await self.sounding()
-        await self.service.sockets[0].close(code=4001)
-        await self.over(call)
-        self.assertEqual(call.standing, Lost("replaced"))
-        await self.service.tell("active", "you")
-        await call.end()
-        await asyncio.sleep(5)
-        self.assertEqual(len(self.service.times("audio")), 1)
-        self.assertEqual(self.service.times("end"), [])
+        for code, why in ((4001, "replaced"), (4005, "taken")):
+            with self.subTest(code):
+                self.service.__init__()
+                call, _ = await self.sounding()
+                await self.service.sockets[0].close(code=code)
+                await self.over(call)
+                self.assertEqual(call.standing, Lost(why))
+                await self.service.tell("active", "you")
+                await call.end()
+                await asyncio.sleep(5)
+                self.assertEqual(len(self.service.times("audio")), 1)
+                self.assertEqual(self.service.times("end"), [])
 
     async def test_a_handshake_that_is_refused_for_good(self):
         for status in (401, 404, 426):

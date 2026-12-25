@@ -26,7 +26,7 @@ SETTLE_S = 3
 PING_S = 5
 SILENT_STREAM_S = 45
 PIECE = 65536
-REPLACED = 4001
+STOPS = {4001: "replaced", 4005: "taken"}
 PAUSES = {
     "busy": 2,
     "ended": PAUSE_S,
@@ -125,6 +125,8 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return standing
         case _, Told(held_by=None):
             return Lost("not_held")
+        case ((Stage.HELD | Stage.HANGING_UP), Told(state="active")):
+            return Lost("taken")
         case _, Told():
             return Lost("another")
 
@@ -409,8 +411,8 @@ class Call:
             if audio is not None:
                 audio._close()
             await ws.close()
-        if ws.close_code == REPLACED:
-            self._learn(Lost("replaced"))
+        if ws.close_code in STOPS:
+            self._learn(Lost(STOPS[ws.close_code]))
         return True
 
     async def _hang_up(self) -> float:

@@ -420,6 +420,22 @@ class Two(Scene):
         await self.over(program, Lost("not_found"))
 
 
+class Taken(Scene):
+    takers = frozenset({"second"})
+
+    async def test_another_client_takes_the_call(self):
+        program = await self.greeted()
+        taken = await self.second.take()
+        self.addAsyncCleanup(taken.close)
+        await self.over(program, Lost("taken"))
+        await program.calls[0].end()
+        for _ in range(300):
+            await asyncio.wait_for(taken.receive(), 1)
+        self.assertEqual((await self.second.calls())[0]["held_by"], "you")
+        self.assertEqual(len(self.door.handshakes), 1)
+        self.assertEqual(self.asked_for, ["answer"])
+
+
 del Service, Scene
 
 if __name__ == "__main__":
