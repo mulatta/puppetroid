@@ -374,10 +374,10 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/sms\.nix](../../nix/modules/sms.nix)
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/sms\.nix](../../nix/modules/adapters/sms.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
  - [nix/modules/default\.nix](../../nix/modules/default.nix)
 
 
@@ -447,7 +447,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -474,7 +474,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -501,7 +501,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -537,7 +537,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -572,7 +572,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -596,7 +596,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -627,7 +627,7 @@ one of “ring”, “decline”
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -663,7 +663,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -691,7 +691,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -714,7 +714,7 @@ refused also in a chat where it answered before\.
 boolean
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -747,7 +747,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -781,7 +781,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -808,7 +808,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -834,7 +834,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -860,7 +860,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -1190,7 +1190,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1218,7 +1218,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1244,7 +1244,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1278,7 +1278,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1317,7 +1317,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/sms\.nix](../../nix/modules/sms.nix)
+ - [nix/modules/adapters/sms\.nix](../../nix/modules/adapters/sms.nix)
 
 
 
@@ -1621,8 +1621,8 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1650,7 +1650,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1692,7 +1692,7 @@ attribute set of (one of “allow”, “ignore”, “deny”, “default”, �
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1734,7 +1734,7 @@ attribute set of (one of “allow”, “ignore”, “deny”, “default”, �
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1762,7 +1762,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1803,7 +1803,7 @@ attribute set of (one of “grant”, “deny”)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1856,7 +1856,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1872,7 +1872,7 @@ The node to tap that closes the popup, searched in the app\.
 submodule
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1896,7 +1896,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1920,7 +1920,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1944,7 +1944,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1968,7 +1968,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -1992,7 +1992,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2008,7 +2008,7 @@ A node that the popup shows, searched in the app\.
 submodule
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2032,7 +2032,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2056,7 +2056,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2080,7 +2080,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2104,7 +2104,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2128,7 +2128,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2157,7 +2157,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2201,7 +2201,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2227,7 +2227,7 @@ string matching the pattern \[A-Za-z0-9]\[A-Za-z0-9 \._-]{0,30}
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2253,7 +2253,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2289,7 +2289,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2319,7 +2319,7 @@ integer between 1 and 86400 (both inclusive)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2356,7 +2356,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2390,7 +2390,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2422,7 +2422,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2471,7 +2471,7 @@ list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2499,7 +2499,7 @@ integer between 1 and 86400 (both inclusive)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2529,7 +2529,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2556,7 +2556,7 @@ integer between 1 and 86400 (both inclusive)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2589,7 +2589,7 @@ unsigned integer, meaning >=0
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2617,7 +2617,7 @@ unsigned integer, meaning >=0
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2644,7 +2644,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2675,7 +2675,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2711,7 +2711,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2752,7 +2752,7 @@ integer between 0 and 86400 (both inclusive)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2780,7 +2780,7 @@ attribute set of string
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2805,7 +2805,7 @@ attribute set of string
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2830,7 +2830,7 @@ attribute set of string
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2869,7 +2869,7 @@ false
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2898,7 +2898,7 @@ one of “keep”, “remove”
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2944,7 +2944,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2979,7 +2979,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -2996,7 +2996,7 @@ a network suggestion\.
 one of “open”, “owe”, “wpa2”, “wpa3”
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
@@ -3022,7 +3022,7 @@ absolute path not in the Nix store
 ```
 
 *Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
 
 
 
