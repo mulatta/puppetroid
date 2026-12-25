@@ -239,6 +239,7 @@ class Leave(Service):
         await asyncio.sleep(self.reopen_s + 0.1)
         await self.quiet(phone)
         await ws.close()
+        self.assertEqual(ws.close_code, 1000)
         await self.quiet(phone)
         await self.ends(phone, events, "unattended")
 

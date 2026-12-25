@@ -7,7 +7,7 @@ from unittest import mock
 from aiohttp import WSServerHandshakeError
 from bench import NUMBER, STRANGER, TOKENS, WAIT, Events, Phone, Service
 
-from puppetroid import companion
+from puppetroid import audio, companion
 from puppetroid.adapter.call_service import api, desk
 from puppetroid.adapter.call_service.numbers import Allowed
 
@@ -478,6 +478,27 @@ class Owner(Service):
         phone.call("c8", "ringing", NUMBER)
         self.assertEqual((await events.next())["id"], "c8")
         self.assertEqual([c["id"] for c in await self.first.calls()], ["c8"])
+
+    async def test_an_answered_call_is_nobodys_after_a_restart_and_is_ended(self):
+        self.enterContext(mock.patch.object(audio, "UNATTENDED", 0.2))
+        await self.sounding()
+        phone, _ = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        await self.stop()
+        self.desk = desk.Desk(self.allowed, "+1", adapter="agent", socket=self.socket)
+        self.serve()
+        await self.said("the owner tells of calls", 2)
+        await self.said("call c7 rings", 2)
+        with self.assertRaises(desk.Declined) as declined:
+            await self.desk.answer("first", "c7")
+        self.assertEqual(declined.exception.error, "busy")
+        phone.call("c7", "active", NUMBER)
+        await self.asked(phone, "end", "c7")
+        self.assertEqual(
+            self.desk.now(), [desk.Seen("c7", NUMBER, "active", holder=None)]
+        )
 
     async def test_a_ringing_call_comes_back_with_the_connection(self):
         _, events = await self.ringing()

@@ -470,7 +470,7 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 
 ## Errors
 
-A request that fails answers one of these statuses with the body `{"error": "<name>"}`.
+A request that fails has a status of 400 or more. Its body is `{"error": "<name>"}` with one of these errors. A malformed request and other failures of HTTP itself can have another status and no such body.
 
 | Error | Status |
 | --- | --- |

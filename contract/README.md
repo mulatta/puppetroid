@@ -23,17 +23,19 @@ clients that were built before it.
 | --- | --- | --- |
 | `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
+| `calls-api.json` | the API of the call service: what a client does, the rules under which the API grows, each route with the shape of its answer and an example, each value of a call and what it means, the messages of the WebSocket with their fields and their order, each close code and what the client does next, the status of each error, and the limits | `tests/adapter/call_service/test_contract_calls_api.py` for the service |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the adapter |
 
 A public file owes its clients two things. One is a version. The other is a
 rule that says which changes raise the version and which changes an older
-client reads over. `owner.json` has both. The other three have a version at
-most, and no rule:
+client reads over. `owner.json` and `calls-api.json` have both. The other three
+have a version at most, and no rule:
 
 | File | Its version | When the version rises |
 | --- | --- | --- |
 | `owner.json` | `version`, the protocol of the socket | when a peer of the last version would be refused or misread. [owner.json](#ownerjson) lists the changes that raise it and the ones that keep it |
+| `calls-api.json` | `/v1` in the path of each route | when a client of the last version would be refused or misread. [calls-api.json](#calls-apijson) lists the changes that raise it and the ones that keep it |
 | `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
 | `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
 | `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
@@ -336,6 +338,72 @@ It refuses a request of the plugin to a route that is not listed, with a
 field that is not listed, without a `required` field of the body, or with a
 value of another kind or outside its limits, and each such request fails the
 test.
+
+### calls-api.json
+
+[The call service](../docs/guide/call-service.md#api) serves this API to agents
+that are built with different SDKs. Each of them is written from this file or
+from [its page](../docs/reference/calls-api.md), and none of them is built with
+the service. The file therefore says what each value means and what a client
+does next, where `chat-api.json` lists a name.
+
+The version is `/v1` in the path of each route. These changes keep it: a new
+route, field, event, message type, error or close code, and a new value of
+`state`, `held_by` or `why`. A limit may change as long as a client that keeps to
+the file still works. These changes need `/v2`: one of them that goes away, is
+renamed or gets another meaning, and a new requirement on a request.
+A client can only be built on that promise when it reads over what it does not
+know, so `rules` tells it how: it ignores an unknown field, event and message
+type, and it takes an unknown `state`, `why`, error or close code in the way
+that does no harm. The service does not read over an unknown message. It closes
+the WebSocket with 1008, so that a client with a fault learns of it.
+
+`routes` has the form of [chat-api.json](#chat-apijson), with the `content_type`
+`websocket` for the route that upgrades. The rest of the file is:
+
+| Key | Holds |
+| --- | --- |
+| `steps` | what a client does, in order |
+| `rules` | how the API may grow, and what a client does with what it does not know |
+| `errors` | each error with its `status` and a `description` |
+| `values` | the strings that a field may be, each with what it means |
+| `shapes` | each shape with its fields, in [the words that say what a value means](#how-a-contract-says-what-a-value-means) |
+| `websocket` | `handshake`, `again` and `audio` in sentences. `again` is the one rule for a refused or broken connection, and the close codes and the errors do not repeat it. `messages`, by direction, with the `fields` that stand beside `type`. `closes`, by code, with the `reason` when it is a fixed name |
+| `limits` | each number that the code enforces, as `value`, with what it counts. The close codes say what happens beyond it. The texts of the file name a limit and do not repeat its number |
+
+A kind is `string`, `integer`, `null`, a name in `shapes`, a name in `values`,
+`{"one_of": [...]}`, or `{"array": kind}`.
+
+The service's test runs the service against an owner with a fake phone. It
+checks that:
+
+- the routes, the errors with their status, the values of `state` and `why`, the
+  message types, the close codes with a `reason`, and the limits are the ones in
+  the code;
+- each route refuses a request without a token, and answers with its status and
+  its shape;
+- the event stream sends the listed event and its comment line;
+- calls bring each value of `state`, `held_by` and `why`, and requests bring
+  each error;
+- each message has exactly the listed fields, in both directions, and an unknown
+  field in a message of a client changes nothing;
+- only `end` may come before `start`;
+- a second answer after `unknown` gets `unknown` again while the call rings, until
+  an event shows that nobody holds it, and a call that rings through a restart
+  gets `not_found` until an event shows it;
+- no event tells of an answer that the phone refused, and a withdrawn call comes
+  back when its number is allowed again;
+- a repeated answer and a refused WebSocket do not extend `reopen_seconds`, a
+  refused WebSocket still closes the open one, and `not_held` can come while
+  `held_by` is `you`;
+- a second `end` reaches the phone when the first had no effect, and a stream
+  begins with every call, also with more than `unread_events`;
+- a client's fault or the end of the call brings each close code;
+- a mark, a message, the audio that waits and the marks that wait pass at their
+  limit;
+- each example has its shape, and each named thing has a `description`.
+
+Beyond these points, the test does not check a `description` or a sentence.
 
 ### chat-mcp.json
 

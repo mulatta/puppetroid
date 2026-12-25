@@ -119,20 +119,11 @@ person at the phone ends with `other`. The audit has the number only as a hash.
 
 ## API
 
-Every request carries `Authorization: Bearer <token>`. An answer is JSON, and a
-refusal is `{"error": <name>}`.
-
-| Request | Does |
-| --- | --- |
-| `GET /v1/events` | Streams the calls as server-sent events and stays open |
-| `GET /v1/calls` | Lists the calls that ring or are on, as `{"calls": [...]}` |
-| `GET /v1/calls/<id>` | Returns one call. The service remembers the last 100 that ended, until it starts again |
-| `POST /v1/calls/<id>/answer` | Answers a ringing call. The client then holds it. A repeated request of the holder answers 200 and does nothing |
-| `POST /v1/calls/<id>/end` | Hangs up a call that the client holds, or declines a ringing one that nobody holds. When a person picks up before the decline arrives, it answers `not_held` and the call goes on. For a call that ended, it answers 200 and does nothing |
-| `GET /v1/calls/<id>/audio` | Upgrades to [the WebSocket](#the-websocket) |
-
-`answer` and `end` have no body and return the call as it is then. A 200 says that
-the phone took the request. The change of the call comes as an event.
+[The reference of the API](../reference/calls-api.md) is all that a client's author
+needs. It lists each route, the fields of a call, the messages of the WebSocket, the
+close codes, the errors and the limits. It also says how the API may grow, and what a
+client does with a value that it does not know. The sections here explain the API to
+the operator, who knows the host and its options.
 
 The service closes a connection that sent no whole request for 60 seconds. It
 closes one that sent an unknown token at once, or after about 10 seconds when the
@@ -149,28 +140,10 @@ the requests and the audio of the others.
 
 ### A call
 
-```json
-{"id": "c7", "number": "+821000000001", "state": "active", "held_by": "you", "why": null}
-```
-
-| Field | Content |
-| --- | --- |
-| `id` | The name of the call in every request. No later call has it again |
-| `number` | The number as [the list](#numbers) has it, or null in the state `withdrawn` |
-| `state` | `ringing`, `active` once the two sides are connected, `ended`, or `withdrawn` when the number was denied and no client held the call |
-| `held_by` | `you`, `another` for another client, or null when no client answered. An `active` call with null was answered by a person at the phone |
-| `why` | Null until the call ended |
-
-| `why` | What ended the call |
-| --- | --- |
-| `client` | A client, with a request or over the WebSocket |
-| `remote` | The other party hung up, or gave up ringing |
-| `unattended` | The client that held it had no WebSocket in time |
-| `time_limit` | It reached `longestCall` |
-| `audio_link` | The Bluetooth link to the phone was lost, or brought no audio for 10 seconds |
-| `link` | The owner's link to the phone was lost |
-| `owner` | The service lost the owner. A call that still rings comes back with a new `ringing` event, and a call that a client held is ended |
-| `other` | Anything else, such as a person at the phone |
+The `number` of [a call](../reference/calls-api.md#shape-call) is the one that
+[the list](#numbers) has. A call that reached `longestCall` ends with `time_limit` as
+`why`, and one whose Bluetooth link was lost, or brought no audio for 10 seconds, with
+`audio_link`. `link` says that the owner's link to the phone was lost.
 
 Each client sees every call of an allowed number. One client holds a call: the one
 that answered it first. Another client gets `held_by_another` for `answer`,
@@ -193,28 +166,20 @@ stream whose client left 100 events unread, and the client connects again.
 A call whose number was denied while nobody held it is gone for the clients. The
 service reads the list at each request and at each change of a call, so every
 request for that call gets `not_found` at once. A stream that had shown the call
-gets one last event for it at the call's next change:
+gets one event for it at the call's next change:
 
 ```json
 {"id": "c7", "number": null, "state": "withdrawn", "held_by": null, "why": null}
 ```
 
 It says nothing of the call itself, which may still ring, be on, or be over. Any
-other stream gets no event for the call.
+other stream gets no event for the call. When the operator allows the number again
+before the call is over, the clients see the call again.
 
 ### The WebSocket
 
-A binary message is audio: 16-bit little-endian samples, one channel. A text
-message is JSON with a `type`.
-
-| Direction | Message | Meaning |
-| --- | --- | --- |
-| Service to client | `{"type": "start", "rate": 16000, "seconds_left": 178}` | The first message. `rate` is the number of samples a second, 8000 or 16000. The call decides it, and the audio does not say it. `seconds_left` is the whole number of seconds, rounded down, until the service ends the call for `longestCall` |
-| Service to client | `{"type": "mark", "name": "..."}` | The audio before this mark has left for the phone, or `clear` dropped it |
-| Service to client | `{"type": "ended", "why": "..."}` | The last message. The service then closes with code 1000 |
-| Client to service | `{"type": "mark", "name": "..."}` | Asks for the mark above. A name has up to 64 bytes of UTF-8 |
-| Client to service | `{"type": "clear"}` | Drops the audio that has not left yet |
-| Client to service | `{"type": "end"}` | Hangs up |
+[The reference](../reference/calls-api.md#the-websocket) lists each message with its
+fields. These rules say how a client uses them:
 
 - The client has 5 seconds after its answer to open the WebSocket, and 5 seconds
   to open it again after it closed. The service then ends the call. `start` comes
@@ -225,15 +190,17 @@ message is JSON with a `type`.
 - `longestCall` counts from the answer. A WebSocket that is opened again gets in
   `seconds_left` what is left then, or 0 once the service hangs up. An agent uses it
   to say goodbye before the service ends the call.
-- A client may send audio faster than it is spoken, up to 50 seconds ahead. It
-  sends `mark` after a sentence to learn when the other party has heard it, and
-  `clear` when the other party interrupts.
+- A client may send audio faster than it is spoken, up to 50 seconds ahead. The
+  service closes the WebSocket of one that sends more. A client sends `mark` after
+  a sentence to learn when it has left for the phone, and `clear` when the other
+  party interrupts.
 - Audio that has not left is lost when the WebSocket closes, so a client waits
   for a `mark` before it closes or sends `end`.
 - A second WebSocket of the same client takes the place of the first one, so a
   client whose network changed need not wait for the old connection to die.
-- The service pings every 5 seconds, and closes when no answer comes in 2.5. Most
-  libraries answer a ping by themselves while the program reads.
+- The service pings a client that sent nothing for 5 seconds, and closes when
+  nothing comes in the next 2.5. Most libraries answer a ping by themselves while
+  the program reads.
 
 While a person at the phone has a call of his own, Android puts the held call on
 hold, and nothing of the person's call reaches the client. The WebSocket stays open
@@ -282,31 +249,9 @@ that call, in three cases:
 - An app may use no Telecom, the part of Android that knows of calls, and play its
   voice as another kind of sound. The companion does not see such a call.
 
-The service closes the WebSocket with one of these codes when something is wrong.
-The call stays the client's for 5 seconds:
-
-| Code | Reason | What happened |
-| --- | --- | --- |
-| 1008 | What was wrong | The client sent a message that is not in the table, an odd number of bytes, or audio before `start` |
-| 1009 | | The client sent a message of more than 1 MiB. A client that still sends may see the connection reset instead |
-| 4001 | `replaced` | The client opened another WebSocket for the call |
-| 4002 | `too_much_audio` | The client sent more than 50 seconds of audio that has not left. The service drops no part of it silently |
-| 4003 | `audio_lost` | The owner closed the audio and the service knows of no end of the call. This happens after more than 1000 marks that have not come back, when the USB link to the phone stayed away for 30 seconds, or when the Bluetooth link came back at another rate |
-| 4004 | `too_slow` | The client did not take audio for 3 seconds. The code may not reach it, because the connection is full |
-
-### Errors
-
-| Status | Error |
-| --- | --- |
-| 400 | `invalid_request` |
-| 401 | `unauthorized` |
-| 404 | `not_found`: no such route, or no call that the client may see |
-| 405 | `method_not_allowed` |
-| 409 | `held_by_another`, `not_held` for a call that no client answered, `not_ringing` for a call that a person answered, `ended`, or `busy` while another call is on |
-| 426 | `upgrade_required`: the request for the audio was no WebSocket handshake |
-| 502 | `rejected`: the phone or the owner did not act |
-| 503 | `not_connected`: the owner has no link to the phone, or does not know yet who answered the call. `no_audio_link`: the phone's audio does not reach the owner |
-| 504 | `unknown`: no answer came from the phone, and it may have acted. After `answer`, the client holds the call and watches the events. An event with `held_by` null then says that the call is not the client's |
+When something is wrong, the service closes the WebSocket with one of
+[the close codes](../reference/calls-api.md#close-codes). The call stays the client's
+for 5 seconds.
 
 ## An example client
 

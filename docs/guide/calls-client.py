@@ -33,6 +33,7 @@ async def talk(session: ClientSession, call: str) -> None:
                 await ws.send_bytes(tone(told["rate"]))
                 await ws.send_json({"type": "mark", "name": "tone"})
             elif told["type"] == "mark":
+                await asyncio.sleep(0.5)
                 await ws.send_json({"type": "end"})
 
 

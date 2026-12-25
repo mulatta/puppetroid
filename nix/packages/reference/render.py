@@ -22,6 +22,17 @@ KINDS = {
     "null": "the JSON null",
     "chat_or_alias": "a string that names a chat by its chat ID or its alias",
 }
+CALL_KINDS = ("string", "integer", "null")
+SIDES = {"to_client": "to the client", "to_service": "to the service"}
+MESSAGE_WORDS = {"description", "fields", "example"}
+CLOSE_WORDS = {"reason", "description"}
+ERROR_WORDS = {"status", "description"}
+LIMIT_WORDS = {"value", "description"}
+FAILURES = (
+    'A request that fails has a status of 400 or more. Its body is `{"error": "<name>"}`'
+    " with one of these errors. A malformed request and other failures of HTTP itself"
+    " can have another status and no such body."
+)
 PARAMETERS = (("params", "path"), ("query", "query"), ("headers", "header"))
 REQUEST_PARTS = (*PARAMETERS, ("body", "body"))
 SCHEMA_KEYWORDS = {
@@ -137,6 +148,10 @@ def known(word: str, words: dict[str, str], what: str) -> str:
     if word not in words:
         raise ValueError(f"the generator explains no {what} {word!r}")
     return code(word)
+
+
+def bullets(sentences: Iterable[str]) -> str:
+    return "\n".join(f"- {sentence}" for sentence in sentences)
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
@@ -274,6 +289,8 @@ def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
                     for event, kind in events.items()
                 ),
             )
+        case {"content_type": "websocket"}:
+            yield f"{answers} [the WebSocket](#the-websocket)."
         case {"content_type": "file"}:
             yield f"{answers} the bytes of a file, under the file's own content type."
         case {"content_type": other}:
@@ -313,37 +330,37 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
     yield from answer_blocks(route["response"], link)
 
 
+def routes_blocks(routes: Sequence[Contract], link: Link) -> Iterator[str]:
+    yield "## Routes"
+    yield table(
+        ["Route", "Needs a token", "Answers"],
+        (
+            [
+                f"[{code(name)}](#{slug(name)})",
+                "yes" if route["token"] else "no",
+                route["response"]["status"],
+            ]
+            for route in routes
+            for name in [f"{route['method']} {route['path']}"]
+        ),
+    )
+    for route in routes:
+        yield from route_blocks(route, link)
+
+
 def chat_api(contract: Contract) -> str:
     link = local(contract["shapes"])
-    routes = contract["routes"]
 
     def blocks() -> Iterator[str]:
         yield "# The HTTP API of a chat adapter"
         yield notice("chat-api.json")
-        yield "## Routes"
-        yield table(
-            ["Route", "Needs a token", "Answers"],
-            (
-                [
-                    f"[{code(name)}](#{slug(name)})",
-                    "yes" if route["token"] else "no",
-                    route["response"]["status"],
-                ]
-                for route in routes
-                for name in [f"{route['method']} {route['path']}"]
-            ),
-        )
-        for route in routes:
-            yield from route_blocks(route, link)
+        yield from routes_blocks(contract["routes"], link)
         yield "## Kinds"
         yield legend(("Kind", "A value that is"), KINDS)
         yield "A linked name is a [shape](#shapes)."
         yield from shape_blocks(contract["shapes"], link)
         yield "## Errors"
-        yield (
-            "A request that fails answers one of these statuses with the body"
-            ' `{"error": "<name>"}`.'
-        )
+        yield FAILURES
         yield table(
             ["Error", "Status"],
             ([code(name), status] for name, status in contract["errors"].items()),
@@ -723,19 +740,124 @@ def value_kind(kind: Kind) -> str:
 
 
 def field_rows(
-    fields: dict[str, Contract], where: str, audited: bool
+    fields: dict[str, Contract],
+    where: str,
+    audited: bool,
+    kind: Callable[[Kind], str] = value_kind,
 ) -> Iterator[list[str]]:
     words = FIELD_WORDS | ({"audit"} if audited else set())
     for name, given in fields.items():
         field = rendered(given, words, f"{where}.{name}")
         yield [
             code(name),
-            value_kind(field["kind"]),
+            kind(field["kind"]),
             "yes" if field.get("required") else "no",
             limits(field),
             *([known(field["audit"], AUDITS, "audit rule")] if audited else []),
             field.get("description", ""),
         ]
+
+
+def websocket_blocks(websocket: Contract, link: Link) -> Iterator[str]:
+    yield "## The WebSocket"
+    yield bullets(websocket["handshake"])
+    yield "### When to open it again"
+    yield bullets(websocket["again"])
+    yield "### Audio"
+    yield bullets(websocket["audio"])
+    yield "### Messages"
+    yield (
+        "A text message is a JSON object. Its `type` is the name of the message,"
+        " and the fields listed stand beside it."
+    )
+    for side, to in SIDES.items():
+        for name, given in websocket["messages"][side].items():
+            where = f"the message {name} {to}"
+            message = rendered(given, MESSAGE_WORDS, where)
+            yield f"#### Message {code(name)} {to}"
+            yield message["description"]
+            if message["fields"]:
+                yield field_table(message["fields"], where, link)
+            yield fenced(message["example"])
+    yield "### Close codes"
+    yield table(
+        ["Code", "Reason", "What happened, and what you do"],
+        (
+            [
+                number,
+                code(close["reason"]) if "reason" in close else "",
+                close["description"],
+            ]
+            for number, given in websocket["closes"].items()
+            for close in [rendered(given, CLOSE_WORDS, f"the close code {number}")]
+        ),
+    )
+
+
+def field_table(fields: dict[str, Contract], where: str, link: Link) -> str:
+    return table(
+        ["Field", "Kind", "Always", "Limits", "Description"],
+        field_rows(
+            fields, where, audited=False, kind=lambda kind: kind_text(kind, link)
+        ),
+    )
+
+
+def calls_api(contract: Contract) -> str:
+    shapes, values = contract["shapes"], contract["values"]
+    shape = local(shapes)
+
+    def link(name: str) -> str:
+        if name in values:
+            return f"[{code(name)}](#{slug(f'Values of {name}')})"
+        return shape(name)
+
+    def blocks() -> Iterator[str]:
+        yield "# The API of the call service"
+        yield notice("calls-api.json")
+        yield "## What a client does"
+        yield "\n".join(f"{n}. {step}" for n, step in enumerate(contract["steps"], 1))
+        yield "## How the API may grow"
+        yield bullets(contract["rules"])
+        yield from routes_blocks(contract["routes"], link)
+        yield "## Kinds"
+        yield legend(
+            ("Kind", "A value that is"), {kind: KINDS[kind] for kind in CALL_KINDS}
+        )
+        yield (
+            "A linked name is a [shape](#shapes) or a string with one of the listed"
+            " values."
+        )
+        yield "## Shapes"
+        for name, fields in shapes.items():
+            yield f"### Shape {code(name)}"
+            yield field_table(fields, f"the shape {name}", link)
+        for name, words in values.items():
+            yield f"### Values of {code(name)}"
+            yield legend(("Value", "Meaning"), words)
+        yield from websocket_blocks(contract["websocket"], link)
+        yield "## Errors"
+        yield FAILURES
+        yield table(
+            ["Error", "Status", "What it means"],
+            (
+                [code(name), error["status"], error["description"]]
+                for name, given in contract["errors"].items()
+                for error in [rendered(given, ERROR_WORDS, f"the error {name}")]
+            ),
+        )
+        yield "## Limits"
+        yield "The name of a limit ends with its unit, or says what the limit counts."
+        yield table(
+            ["Limit", "Value", "Meaning"],
+            (
+                [code(name), limit["value"], limit["description"]]
+                for name, given in contract["limits"].items()
+                for limit in [rendered(given, LIMIT_WORDS, f"the limit {name}")]
+            ),
+        )
+
+    return page(blocks())
 
 
 def op_blocks(name: str, given: Contract) -> Iterator[str]:
@@ -861,6 +983,7 @@ def read(root: Path, name: str) -> Contract:
 def pages(root: Path) -> dict[str, str]:
     api = read(root, "chat-api.json")
     return {
+        "calls-api.md": calls_api(read(root, "calls-api.json")),
         "chat-api.md": chat_api(api),
         "chat-mcp.md": chat_mcp(read(root, "chat-mcp.json"), api),
         "mcp.md": mcp(read(root, "mcp.json")),

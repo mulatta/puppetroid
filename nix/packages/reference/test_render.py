@@ -100,6 +100,70 @@ SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["chat"],
 }
+RING = {"id": "c7", "held_by": None}
+CALLS: dict[str, Any] = {
+    "steps": ["Open the stream.", "Answer the call."],
+    "rules": ["Ignore a field that you do not know."],
+    "errors": {"ended": {"status": 409, "description": "The call is over."}},
+    "values": {"held_by": {"you": "You hold it.", "another": "Another client does."}},
+    "shapes": {
+        "call": {
+            "id": {"kind": "string", "required": True, "description": "Its name."},
+            "held_by": {
+                "kind": {"one_of": ["held_by", "null"]},
+                "required": True,
+                "description": "Who holds it.",
+            },
+        }
+    },
+    "routes": [
+        {
+            "method": "GET",
+            "path": "/v1/calls/{id}",
+            "token": True,
+            "response": {"status": 200, "body": "call", "example": RING},
+        },
+        {
+            "method": "GET",
+            "path": "/v1/calls/{id}/audio",
+            "token": True,
+            "response": {"status": 101, "content_type": "websocket"},
+        },
+    ],
+    "websocket": {
+        "handshake": ["The service speaks no subprotocol."],
+        "again": ["After 4001, stop."],
+        "audio": ["A binary message is audio."],
+        "messages": {
+            "to_client": {
+                "start": {
+                    "description": "The first message.",
+                    "fields": {
+                        "seconds_left": {
+                            "kind": "integer",
+                            "required": True,
+                            "minimum": 0,
+                            "description": "The time left.",
+                        }
+                    },
+                    "example": {"type": "start", "seconds_left": 178},
+                }
+            },
+            "to_service": {
+                "end": {
+                    "description": "Hangs up.",
+                    "fields": {},
+                    "example": {"type": "end"},
+                }
+            },
+        },
+        "closes": {
+            "1009": {"description": "The message was too long."},
+            "4001": {"reason": "replaced", "description": "A newer one came."},
+        },
+    },
+    "limits": {"reopen_seconds": {"value": 5, "description": "The time to return."}},
+}
 NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
 CHAT_MCP: dict[str, Any] = {
     "instructions": {"read": "Read the {app} chats.", "send": " To answer, call send."},
@@ -382,6 +446,130 @@ class ChatApi(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "text/html"):
             render.chat_api(API | {"routes": [route]})
+
+
+class CallsApi(unittest.TestCase):
+    def setUp(self):
+        self.page = render.calls_api(CALLS)
+
+    def test_the_steps_are_numbered_and_the_rules_are_listed(self):
+        self.assertIn(
+            lines("1. Open the stream.", "2. Answer the call."),
+            section(self.page, "## What a client does"),
+        )
+        self.assertIn(
+            "- Ignore a field that you do not know.",
+            section(self.page, "## How the API may grow"),
+        )
+
+    def test_a_route_that_upgrades_links_to_the_websocket(self):
+        self.assertIn(
+            "Answers 101 with [the WebSocket](#the-websocket).",
+            section(self.page, "### `GET /v1/calls/{id}/audio`"),
+        )
+
+    def test_a_field_of_a_shape_links_to_its_values_and_says_what_it_means(self):
+        self.assertIn(
+            lines(
+                "| Field | Kind | Always | Limits | Description |",
+                "| --- | --- | --- | --- | --- |",
+                "| `id` | `string` | yes |  | Its name. |",
+                "| `held_by` | [`held_by`](#values-of-held_by) or `null` | yes |  |"
+                " Who holds it. |",
+            ),
+            section(self.page, "### Shape `call`"),
+        )
+        self.assertIn(
+            lines(
+                "| Value | Meaning |",
+                "| --- | --- |",
+                "| `you` | You hold it. |",
+                "| `another` | Another client does. |",
+            ),
+            section(self.page, "### Values of `held_by`"),
+        )
+
+    def test_a_message_has_its_fields_and_an_example(self):
+        self.assertEqual(
+            section(self.page, "#### Message `start` to the client").strip(),
+            lines(
+                "The first message.",
+                "",
+                "| Field | Kind | Always | Limits | Description |",
+                "| --- | --- | --- | --- | --- |",
+                "| `seconds_left` | `integer` | yes | at least 0 | The time left. |",
+                "",
+                "```json",
+                "{",
+                '  "type": "start",',
+                '  "seconds_left": 178',
+                "}",
+                "```",
+            ),
+        )
+        self.assertEqual(
+            section(self.page, "#### Message `end` to the service").strip(),
+            lines("Hangs up.", "", "```json", "{", '  "type": "end"', "}", "```"),
+        )
+
+    def test_the_rules_of_the_websocket_are_listed(self):
+        self.assertIn(
+            "- The service speaks no subprotocol.",
+            section(self.page, "## The WebSocket"),
+        )
+        self.assertIn(
+            "- After 4001, stop.", section(self.page, "### When to open it again")
+        )
+        self.assertIn("- A binary message is audio.", section(self.page, "### Audio"))
+
+    def test_a_close_code_has_its_reason_when_it_has_a_fixed_one(self):
+        self.assertIn(
+            lines(
+                "| 1009 |  | The message was too long. |",
+                "| 4001 | `replaced` | A newer one came. |",
+            ),
+            section(self.page, "### Close codes"),
+        )
+
+    def test_a_failure_may_come_without_a_body_of_the_api(self):
+        for page in (self.page, render.chat_api(API)):
+            self.assertIn(
+                "A request that fails has a status of 400 or more. Its body is"
+                ' `{"error": "<name>"}` with one of these errors. A malformed request'
+                " and other failures of HTTP itself can have another status and no such"
+                " body.",
+                section(page, "## Errors"),
+            )
+
+    def test_an_error_and_a_limit_say_what_they_mean(self):
+        self.assertIn(
+            "| `ended` | 409 | The call is over. |", section(self.page, "## Errors")
+        )
+        self.assertIn(
+            "| `reopen_seconds` | 5 | The time to return. |",
+            section(self.page, "## Limits"),
+        )
+
+    def test_a_word_or_a_kind_that_the_generator_does_not_render_fails(self):
+        websocket = CALLS["websocket"]
+        for broken, named in (
+            ({"shapes": {"call": {"id": {"kind": "number"}}}}, "number"),
+            ({"shapes": {"call": {"id": {"kind": "string", "most": 1}}}}, "most"),
+            (
+                {"websocket": websocket | {"closes": {"1009": {"then": "x"}}}},
+                "then.*1009",
+            ),
+            (
+                {"errors": {"busy": {"status": 409, "description": "", "retry": 1}}},
+                "retry.*busy",
+            ),
+            (
+                {"limits": {"ahead": {"value": 5, "description": "", "most": 9}}},
+                "most.*ahead",
+            ),
+        ):
+            with self.subTest(named=named), self.assertRaisesRegex(ValueError, named):
+                render.calls_api(CALLS | broken)
 
 
 class Tools(unittest.TestCase):
@@ -893,6 +1081,7 @@ class Pages(unittest.TestCase):
             contracts = Path(root, "contract", "public")
             contracts.mkdir(parents=True)
             for name, contract in (
+                ("calls-api", CALLS),
                 ("chat-api", API),
                 ("chat-mcp", CHAT_MCP),
                 ("mcp", MCP),
@@ -905,6 +1094,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(
             written,
             {
+                "calls-api.md": render.calls_api(CALLS),
                 "chat-api.md": render.chat_api(API),
                 "chat-mcp.md": render.chat_mcp(CHAT_MCP, API),
                 "mcp.md": render.mcp(MCP),
