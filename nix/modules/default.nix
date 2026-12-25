@@ -786,12 +786,12 @@ in
 {
   imports = [
     ./access-point.nix
-    ./adapter-cli.nix
+    ./adapters/cli.nix
     ./audio-link.nix
-    ./calls.nix
-    ./chat.nix
-    ./mcp.nix
-    ./sms.nix
+    ./adapters/calls.nix
+    ./adapters/chat.nix
+    ./adapters/screen-mcp.nix
+    ./adapters/sms.nix
   ];
 
   options.puppetroid = {

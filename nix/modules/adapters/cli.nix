@@ -13,7 +13,7 @@ let
 
   cliSocket = name: "/run/puppetroid-${name}/cli.sock";
 
-  sandbox = import ./sandbox.nix;
+  sandbox = import ../sandbox.nix;
 
   cli =
     name: a:

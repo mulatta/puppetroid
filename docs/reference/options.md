@@ -374,10 +374,10 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/sms\.nix](../../nix/modules/sms.nix)
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/sms\.nix](../../nix/modules/adapters/sms.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
  - [nix/modules/default\.nix](../../nix/modules/default.nix)
 
 
@@ -447,7 +447,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -474,7 +474,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -501,7 +501,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -537,7 +537,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -572,7 +572,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -596,7 +596,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -627,7 +627,7 @@ one of “ring”, “decline”
 ```
 
 *Declared by:*
- - [nix/modules/calls\.nix](../../nix/modules/calls.nix)
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
 
 
 
@@ -663,7 +663,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -691,7 +691,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -714,7 +714,7 @@ refused also in a chat where it answered before\.
 boolean
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -747,7 +747,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -781,7 +781,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -808,7 +808,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -834,7 +834,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -860,7 +860,7 @@ positive integer, meaning >0
 ```
 
 *Declared by:*
- - [nix/modules/chat\.nix](../../nix/modules/chat.nix)
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
 
 
 
@@ -1190,7 +1190,7 @@ true
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1218,7 +1218,7 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1244,7 +1244,7 @@ string matching the pattern sha256:\[0-9a-f]{64}
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1278,7 +1278,7 @@ string matching the pattern \.+:\[0-9]+
 ```
 
 *Declared by:*
- - [nix/modules/mcp\.nix](../../nix/modules/mcp.nix)
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
 
 
 
@@ -1317,7 +1317,7 @@ null
 ```
 
 *Declared by:*
- - [nix/modules/sms\.nix](../../nix/modules/sms.nix)
+ - [nix/modules/adapters/sms\.nix](../../nix/modules/adapters/sms.nix)
 
 
 

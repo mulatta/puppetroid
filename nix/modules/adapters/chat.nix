@@ -185,7 +185,7 @@ in
             Restart = "on-failure";
             RestartSec = 5;
           }
-          // import ./sandbox.nix;
+          // import ../sandbox.nix;
         }
       ) adapters;
     })
