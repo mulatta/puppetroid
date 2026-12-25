@@ -20,7 +20,7 @@ deploys it and gives the agent its chats with `chats allow`.
 ## Later
 
 - **Tools of one app.** An app adds its own tools beside the five, such as one
-  that fetches a file from a KakaoTalk chat. The first such tool settles how
+  that fetches a file from a chat. The first such tool settles how
   `App` takes them.
 
 ## Unproven

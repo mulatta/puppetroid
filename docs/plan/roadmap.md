@@ -34,24 +34,8 @@ need no phone can start now.
 | K7 | Reviews before the merge, and approves each test call. K7 lets a client place calls that cost money |
 | K8 | Approves the test calls |
 | K9 | Decides what the agent may say and agree to, and whether it says that it is an agent |
-| KakaoTalk's screen | Decides whether to start |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
 | The measures of [the plan for the screen](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
-
-## KakaoTalk's screen
-
-No plan exists yet, and it needs the operator's word first. What it builds on is
-there: a macro's rights are enforced, and the phone ops are served. The
-measurements are in `kakaotalk/docs/findings.md` of puppetroid-adapters.
-
-1. **Fetch a file.** The adapter opens the chat for 2 to 3 seconds and starts
-   the download. It then reads the file from the app's folder. It has to recover
-   the messages that came while the chat was in front. Several photos of one
-   message belong here.
-2. **Send a file.** A share that names no chat keeps the chat closed.
-   [Files and shares](not-built.md#files-and-shares) designs a share that names the
-   chat, which opens it. Settle which of the two is built, and change the design
-   before any code.
 
 ## Beside the tracks
 

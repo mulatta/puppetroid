@@ -94,8 +94,8 @@ notifications, and sends through the owner's `notifications.reply`.
   When the owner link breaks while a file of one is read, that notification
   and the later ones that had already arrived are left, and the owner sends
   them again on the next link.
-- A `removed` event changes nothing. An app such as KakaoTalk removes a chat's
-  notification when it takes a reply, and its reply action still runs after
+- A `removed` event changes nothing. An app may remove a chat's
+  notification when it takes a reply, and the reply action can still run after
   that, so further replies to the chat go through the same notification. When
   the action no longer runs, the owner answers `unknown_key`, and the reply
   waits with `no_reply_target` until the chat's next notification.

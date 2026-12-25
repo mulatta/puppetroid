@@ -45,8 +45,7 @@ The operator has read the rest and has not confirmed each point.
 
 ## Unproven
 
-- Whether the IDs of KakaoTalk's nodes stay the same after an update. A grant
+- Whether the IDs of an app's nodes stay the same after an update. A grant
   whose ID is gone fails closed: the tap finds no node.
 - Whether an app draws a button without a resource ID that a macro needs. Such a
-  button cannot be granted. KakaoTalk's `더보기` in its share menu had no
-  checked ID.
+  button cannot be granted.
