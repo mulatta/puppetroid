@@ -28,7 +28,7 @@ let
     ];
   };
   sampled = 40;
-  fixed = 13;
+  fixed = 14;
 in
 runCommand "calls-replay"
   {

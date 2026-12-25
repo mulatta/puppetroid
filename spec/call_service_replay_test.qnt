@@ -164,4 +164,16 @@ module replayed {
       .then(does(AnswerIsRefused, "second"))
       .then(happens(BecomesActive))
       .then(happens(OwnerEnds))
+
+  run refusedEndOfAPersonsCallKeepsTheHoldForTheWaitTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(BecomesActive))
+      .then(happens(PhoneDecides))
+      .then(happens(ResultNeverComes))
+      .then(happens(PhoneSaysWhoAnswered))
+      .then(does(EndByRequest, "first"))
+      .then(happens(RequestHasNoEffect))
+      .then(happens(NobodyCame))
+      .then(happens(OwnerRefusesTheEnd))
 }

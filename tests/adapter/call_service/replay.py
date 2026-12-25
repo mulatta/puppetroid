@@ -72,10 +72,6 @@ class Gap(Exception):
     pass
 
 
-class Differs(Exception):
-    pass
-
-
 class Hands(selectors.DefaultSelector):
     def __init__(self) -> None:
         super().__init__()
@@ -503,7 +499,7 @@ class Replay(Linked):
                 self.follow(before, after, step.did)
                 await self.passes(after, self.now() + TICK_S)
                 await self.compare(after, where)
-            except (Gap, Differs) as cut:
+            except Gap as cut:
                 Replay.cuts[str(cut)] += 1
                 return f"{where}: {cut}"
             except AssertionError as error:
@@ -824,12 +820,6 @@ async def requestHasNoEffect(
     self: Replay, before: World, after: World, client: str
 ) -> None:
     passed = await request_goes(self)
-    refused = self.requested and self.requested.outcome == calls.Failed("not_holder")
-    if refused and before["asked"] == "an end":
-        raise Differs(
-            "difference 2: the service shows the holder of a call for some"
-            " seconds after the owner refused its end"
-        )
     for request in self.ends_asked():
         late = request.get("decline") and self.rang != "ringing"
         self.replies(request, "failed", "not ringing" if late else "no effect")

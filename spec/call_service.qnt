@@ -277,8 +277,7 @@ module call_service {
   action requestHasNoEffect: bool = all {
     s.asked != "nothing",
     rule("an_end_without_effect_is_over"),
-    val w = s.unasked()
-    s' = if (requestIsRefused and s.asked == "an end") w.letGo() else w,
+    s' = s.unasked(),
   }
 
   action phoneSaysWhoAnswered: bool = all {
