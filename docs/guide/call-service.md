@@ -213,7 +213,7 @@ before the call is over, the clients see the call again.
 
 A client with `take = true` can take a call from the client that holds it, for example
 to let a person go on with a call that a program answered. The other party stays
-connected and hears silence for a moment.
+connected and hears [a short silence](../design/call-service.md#the-gap-of-a-take).
 
 ```nix
 puppetroid.adapters.calls.calls.clients = {

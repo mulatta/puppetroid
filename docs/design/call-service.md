@@ -170,6 +170,31 @@ for the next chunk of the link takes the time, up to 20 milliseconds, because
 silence in the ear of the other party also has what the helper, the Bluetooth link
 and the phone hold, and that is not measured yet.
 
+### The gap of a take
+
+`tests/adapter/call_service/take_performance.py` compares every sample at both ends
+while two clients take a call from each other 100 times. Each holder and the other
+party have a signal of their own, and each holder is half a second ahead with its
+audio, so an old sample would show. On the machine above, in 5 runs with a chunk every
+20 milliseconds, with the clients, the service, the owner and a stand-in for the helper
+in one process:
+
+| What | Median of each run | Longest of 500 |
+| --- | --- | --- |
+| Silence at the phone between the two holders | 20 ms | 40 ms |
+| Audio of the other party that no client got | 20 ms | 20 ms |
+| Time from the last chunk at the old holder to the first at the new one | 39 ms | 42 ms |
+
+No sample of the old holder reached the phone after the first one of the new holder,
+and no client got a sample twice. A client that opens its own WebSocket again has the
+same gap, also before the service could take calls. The chunk of the link sets the
+number: with chunks of 7.5 milliseconds the longest silence was 22.5, and with 40 it was
+80. The numbers leave out Bluetooth and the network. The new holder sends its first
+audio after `start`, so the phone is silent for one more round trip to the client.
+
+`test_continuity.py` checks the same in the unit tests, where the time of the computer
+does not count, with a limit of 100 milliseconds.
+
 ### The library
 
 The service serves HTTP, an event stream and WebSockets with `aiohttp`. Only it and
