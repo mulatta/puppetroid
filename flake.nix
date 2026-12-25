@@ -128,16 +128,20 @@
           hermes-unit = packages.${system}.puppetroid-sms-hermes.overrideAttrs { doCheck = true; };
           calls-unit = pkgsFor.${system}.callPackage ./nix/checks/calls-unit.nix { };
           puppetroid-audio = packages.${system}.puppetroid-audio;
-          unit = packages.${system}.puppetroid.overridePythonAttrs {
+          unit = packages.${system}.puppetroid.overridePythonAttrs (old: {
+            src = old.passthru.checkSrc;
             doCheck = true;
-          };
-          audio-unit = packages.${system}.puppetroid-audio.overridePythonAttrs {
+          });
+          audio-unit = packages.${system}.puppetroid-audio.overridePythonAttrs (old: {
+            src = old.passthru.checkSrc;
             doCheck = true;
-          };
-          adapter-unit = packages.${system}.puppetroid-adapter.overridePythonAttrs {
+          });
+          adapter-unit = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
+            src = old.passthru.checkSrc;
             doCheck = true;
-          };
+          });
           performance = packages.${system}.puppetroid-adapter.overridePythonAttrs (old: {
+            src = old.passthru.checkSrc;
             doCheck = true;
             unittestFlags = old.unittestFlags ++ [
               "-p"

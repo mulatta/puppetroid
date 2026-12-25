@@ -9,6 +9,21 @@ let
   scrcpyServer = runCommand "scrcpy-server-${scrcpy.version}" { } ''
     cp ${scrcpy}/share/scrcpy/scrcpy-server $out
   '';
+
+  runtime =
+    lib.fileset.difference
+      (lib.fileset.unions [
+        ../../contract/public/owner.json
+        ../../pyproject.toml
+        ../../src
+      ])
+      (
+        lib.fileset.unions [
+          ../../src/puppetroid/adapter/chat
+          ../../src/puppetroid/adapter/call_service
+          ../../src/puppetroid/audio_helper
+        ]
+      );
 in
 python3Packages.buildPythonApplication {
   pname = "puppetroid";
@@ -17,26 +32,24 @@ python3Packages.buildPythonApplication {
 
   src = lib.fileset.toSource {
     root = ../../.;
-    fileset =
-      lib.fileset.difference
-        (lib.fileset.unions [
-          ../../contract
-          ../../docs/guide/write-an-adapter.md
-          ../../nix/modules/commands.json
-          ../../pyproject.toml
-          ../../spec/owner.qnt
-          ../../src
-          ../../tests
-        ])
-        (
-          lib.fileset.unions [
-            ../../src/puppetroid/adapter/chat
-            ../../src/puppetroid/adapter/call_service
-            ../../src/puppetroid/audio_helper
-            ../../tests/adapter
-            (lib.fileset.difference ../../tests/audio_helper ../../tests/audio_helper/clock.py)
-          ]
-        );
+    fileset = runtime;
+  };
+
+  passthru.checkSrc = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      runtime
+      ../../contract
+      ../../docs/guide/write-an-adapter.md
+      ../../nix/modules/commands.json
+      ../../spec/owner.qnt
+      (lib.fileset.difference ../../tests (
+        lib.fileset.unions [
+          ../../tests/adapter
+          (lib.fileset.difference ../../tests/audio_helper ../../tests/audio_helper/clock.py)
+        ]
+      ))
+    ];
   };
 
   build-system = [ python3Packages.setuptools ];

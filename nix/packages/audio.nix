@@ -22,6 +22,13 @@ let
       build-backend = "setuptools.build_meta";
     };
   };
+
+  runtime = lib.fileset.unions [
+    ../../src/puppetroid/__init__.py
+    (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
+    ../../src/puppetroid/audio_helper
+    ../../src/puppetroid/tell.py
+  ];
 in
 python3Packages.buildPythonApplication {
   pname = "puppetroid-audio";
@@ -30,13 +37,12 @@ python3Packages.buildPythonApplication {
 
   src = lib.fileset.toSource {
     root = ../../.;
-    fileset = lib.fileset.unions [
-      ../../src/puppetroid/__init__.py
-      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
-      ../../src/puppetroid/audio_helper
-      ../../src/puppetroid/tell.py
-      ../../tests/audio_helper
-    ];
+    fileset = runtime;
+  };
+
+  passthru.checkSrc = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.union runtime ../../tests/audio_helper;
   };
 
   postPatch = ''

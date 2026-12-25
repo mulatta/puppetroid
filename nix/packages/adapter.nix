@@ -18,6 +18,14 @@ let
     };
     tool.setuptools.package-data.puppetroid = [ "owner.json" ];
   };
+
+  runtime = lib.fileset.unions [
+    ../../contract/public/owner.json
+    ../../src/puppetroid/__init__.py
+    (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/call_service)
+    ../../src/puppetroid/contract.py
+    ../../src/puppetroid/owner.json
+  ];
 in
 python3Packages.buildPythonPackage {
   pname = "puppetroid-adapter";
@@ -26,14 +34,15 @@ python3Packages.buildPythonPackage {
 
   src = lib.fileset.toSource {
     root = ../../.;
+    fileset = runtime;
+  };
+
+  passthru.checkSrc = lib.fileset.toSource {
+    root = ../../.;
     fileset = lib.fileset.unions [
+      runtime
       ../../contract/public/chat-api.json
       ../../contract/public/chat-mcp.json
-      ../../contract/public/owner.json
-      ../../src/puppetroid/__init__.py
-      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/call_service)
-      ../../src/puppetroid/contract.py
-      ../../src/puppetroid/owner.json
       ../../tests/adapter/chat
     ];
   };
