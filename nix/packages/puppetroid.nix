@@ -61,6 +61,8 @@ python3Packages.buildPythonApplication {
     "tests"
   ];
 
+  pythonImportsCheck = [ "puppetroid.cli" ];
+
   makeWrapperArgs = [
     "--prefix"
     "PATH"
