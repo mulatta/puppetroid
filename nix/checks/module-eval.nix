@@ -462,6 +462,45 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
       failed = [ ];
     }
   ];
+assert expect "dial, off by default, with its limits when it is on"
+  (map (config: (json config).devices.phone1.dial or null) [
+    (sounding { })
+    (sounding { devices.phone1.dial.enable = true; })
+    (sounding {
+      devices.phone1.dial = {
+        enable = true;
+        ring = 30;
+        longest = 600;
+      };
+    })
+  ])
+  [
+    null
+    {
+      ring = 60;
+      longest = 3600;
+    }
+    {
+      ring = 30;
+      longest = 600;
+    }
+  ];
+assert expect "dial without an audio link"
+  (failed (machine {
+    devices.phone1 = {
+      calls = true;
+      dial.enable = true;
+    };
+  }))
+  [
+    "puppetroid.devices.phone1.dial: a call that the owner dials needs its audio, so it needs audioLink.enable = true."
+  ];
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.dial.enable = true;
+  };
+})) "an adapter that requires dial passes evaluation";
 assert expect "an audio link without calls"
   (failed (machine {
     devices.phone1.audioLink.enable = true;

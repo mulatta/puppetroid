@@ -153,6 +153,9 @@ let
         audioLink = config.systemd.services.puppetroid-audio.serviceConfig.User;
         radioName = d.audioLink.name;
       }
+      // lib.optionalAttrs d.dial.enable {
+        dial = { inherit (d.dial) ring longest; };
+      }
     ) cfg.devices;
     adapters = lib.mapAttrs (
       _: a:
@@ -498,6 +501,10 @@ in
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
     }) (lib.attrNames cfg.devices)
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.dial.enable -> d.audioLink.enable;
+      message = "puppetroid.devices.${name}.dial: a call that the owner dials needs its audio, so it needs audioLink.enable = true.";
+    }) cfg.devices
     ++ lib.mapAttrsToList (name: d: {
       assertion = d.media.maxFileBytes <= d.media.maxTotalBytes;
       message = "puppetroid.devices.${name}.media: maxFileBytes is at most maxTotalBytes.";

@@ -91,6 +91,8 @@ MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
+NUMBER = re.compile(r"\+?[0-9]{1,32}")
+REQUEST = re.compile(r"[0-9a-f]{32}")
 MAX_STDIN = 16384
 MAX_UNREAD = 160000
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
@@ -626,6 +628,16 @@ async def call_answer(connection: Connection, args: dict[str, Any]) -> Message:
     return await companion.answer_call(name, _named(args, "call"))
 
 
+async def call_dial(connection: Connection, args: dict[str, Any]) -> Message:
+    name, companion = connection.companion()
+    number, request = _named(args, "number"), _named(args, "request")
+    if NUMBER.fullmatch(number) is None:
+        raise RequestError("number is not digits after at most one +")
+    if REQUEST.fullmatch(request) is None:
+        raise RequestError("request is not 32 hex digits")
+    return await companion.dial_call(name, number, request)
+
+
 async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
     _, companion = connection.companion()
     return await companion.end_for_adapter(_named(args, "call"), _flag(args, "held"))
@@ -885,6 +897,7 @@ OPS: dict[object, Op] = {
     "sms.send": sms_send,
     "call.subscribe": call_subscribe,
     "call.answer": call_answer,
+    "call.dial": call_dial,
     "call.end": call_end,
     "call.audio": call_audio,
     "lease.open": lease_open,

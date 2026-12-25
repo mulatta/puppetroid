@@ -75,7 +75,7 @@ GROUPS = {
     "sms": ("sms.read", "sms.media", "sms.subscribe"),
     "act on sms": ("sms.send",),
     "calls": ("call.subscribe",),
-    "act on calls": ("call.answer", "call.end", "call.audio"),
+    "act on calls": ("call.answer", "call.dial", "call.end", "call.audio"),
     "open": ("lease.open",),
     "close": ("lease.close",),
     "screen": (

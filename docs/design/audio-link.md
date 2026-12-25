@@ -66,7 +66,9 @@ The owner wants the link up when all of these hold:
 - The companion's link is up and has listed the calls.
 - No call belongs to a person. A call belongs to one when he dials it, when it is
   an app's and does not ring any more, or when it does not ring any more and the
-  owner does not know of an adapter that answered it.
+  owner does not know of an adapter that answered it. A dialed call that carries
+  the mark of a `call.dial` belongs to the owner, see
+  [Dialing](calls.md#dialing).
 
 Otherwise the owner wants it down. It computes this anew from all known calls
 after each change, and keeps no memory of single events. So whatever the owner
@@ -150,6 +152,12 @@ it is down, `call.answer` waits for it:
 When `call.end` withdraws an answer, `call.answer` returns `failed` with reason
 `rejected` and detail `withdrawn`. With `held`, the end gets `not_holder`.
 Without `held`, it gets the result of the decline.
+
+`call.dial` waits for the link in the same way, with the same 10 seconds. It
+reserves the phone and not a call, so a `call.answer` or a second `call.dial`
+gets `busy` while it waits. A call that begins to ring, a person's call, and
+lost USB withdraw it with `busy` or `not_connected`, and the phone gets no
+dial. The link stays up for the call that the phone then places.
 
 Once the answer is on its way to the companion, the rules of
 [Call ops](calls.md#call-ops) hold as before.
@@ -243,7 +251,7 @@ unless it is the call of an app that only rings.
 
 | Report | When | What the owner does |
 | --- | --- | --- |
-| `dialing` | From the moment Android hands over a call that a person dials. A mark on each line of the call, `dialed`, says so to an owner that starts later | The call is a person's |
+| `dialing` | From the moment Android hands over a call that a person dials. A mark on each line of the call, `dialed`, says so to an owner that starts later | The call is a person's, unless the line also has the `request` of a `call.dial` |
 | `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run. The list that a new link begins with says the same of each call on hold |
 | `app`, a mark on a call | An app has a call, such as a messenger | While it only rings, the link stays up, with or without a held call. After that the call is a person's. The owner never answers or ends it, and the companion refuses to |
 

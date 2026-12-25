@@ -1,29 +1,29 @@
 # Calls
 
-An adapter sees, answers and ends the calls of a phone through the owner,
-and gets the audio of a call that it answered.
+An adapter sees, answers, places and ends the calls of a phone through the owner,
+and gets the audio of a call that it answered or placed.
 [The audio link](audio-link.md) brings that audio to the host, and
 [the call service](../guide/call-service.md) is the adapter that ships in
 this repository.
 
 ## Call ops
 
-An adapter sees the phone's calls, answers one, and ends one through
+An adapter sees the phone's calls, answers one, places one, and ends one through
 [the companion](companion.md#the-companion), which holds Android's default dialer role
 while the device declares `calls`. They need no lease and take no write turn, because a call does not touch the screen, so a
 lease or a reconcile run goes on beside a call. They need `hello` with an
 adapter whose `requires` sets `calls`. Any other adapter gets the error
 `adapter '<name>' requires no calls` from each of them. Several adapters may
 follow the calls, but only the adapter that claims `calls` may call
-`call.answer`, `call.end`, and `call.audio`. Another one gets
-`adapter '<name>' holds no claim calls`, and the call does not change. No op
-places a call.
+`call.answer`, `call.dial`, `call.end`, and `call.audio`. Another one gets
+`adapter '<name>' holds no claim calls`, and the call does not change.
+[Dialing](#dialing) describes `call.dial`.
 
 [The reference of the owner's ops](../reference/owner.md) lists
-`call.subscribe`, `call.answer`, `call.end` and `call.audio`: who may call
-each, its claim, its write turn, its arguments and its result.
+`call.subscribe`, `call.answer`, `call.dial`, `call.end` and `call.audio`: who
+may call each, its claim, its write turn, its arguments and its result.
 
-The events:
+The events of a call that came in:
 
 ```json
 {"event": "ringing", "call": "c7", "number": "5550100"}
@@ -31,11 +31,21 @@ The events:
 {"event": "ended", "call": "c7", "why": "adapter"}
 ```
 
+The events of a call that an adapter placed carry the `request` of its
+`call.dial`, and no number:
+
+```json
+{"event": "dialing", "call": "c9", "request": "0123456789abcdef0123456789abcdef"}
+{"event": "active", "call": "c9", "request": "0123456789abcdef0123456789abcdef"}
+{"event": "ended", "call": "c9", "why": "remote", "request": "0123456789abcdef0123456789abcdef"}
+```
+
 | Field | Content |
 | --- | --- |
 | `call` | An ID that the companion gives the call when Android hands it over. It holds no number, and a later call never has it again |
 | `number` | The other party's number as Android shows it, or null when the call has none, such as a withheld number |
-| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when an answered call ended because the link between the companion and the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
+| `request` | The ID that the adapter gave `call.dial`. Only a call that the phone placed for the owner has it |
+| `why` | Who ended the call. `adapter` after `call.end`, `remote` when the other party hung up or gave up ringing, `link` when a call that an adapter answered or placed ended because the link between the companion and the owner was down for the grace time, `audio_link` when the owner ended a call that [had lost its audio](#the-audio-of-a-call), `unattended` when the owner ended a call that [no adapter had the audio of](#the-audio-of-a-call), `limit` when the owner ended a placed call that [rang or lasted too long](#dialing), and `other` for any other end, such as a person at the phone or a call that a new link no longer lists |
 
 Every adapter of the device that requires `calls` gets the events. No event tells
 of a call that a person dials on the phone, or of a call in an app such as a
@@ -44,7 +54,8 @@ goes on hold and comes off it stays `active` for the adapters. One
 connection holds one call subscription, beside its other subscriptions. An
 event is not kept, so an adapter that subscribes late learns of a call that
 is on from the first events of its subscription and of nothing that ended
-before.
+before. A placed call is among them as `dialing` or `active`, with its
+`request`.
 
 `call.answer` and `call.end` have the outcomes of a reply: `executed` when
 Android took the request, `failed` with a `reason`, and `unknown` when the
@@ -92,8 +103,9 @@ the call does not ring any more or has an answer of the owner. The adapter gets
 | `unknown_call` | The owner | The owner knows no call of that ID that rang for the adapters, or the call ended. A repeated `call.end` gets this, so it ends nothing else |
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
 | `not_holder` | The owner | `call.end` named a call that a person answered, or with `held` one that rings and that nobody answered. No call ends |
-| `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer is on its way. A call that a person dials, one on hold, and one of an app count. The owner sends nothing |
-| `no_audio_link` | The owner | The helper stayed absent, the two ends do not report a matching bond, or the link took too long |
+| `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer or a dial is on its way. A call that a person dials, one on hold, and one of an app count. `call.dial` came while the device has any call, one that rings included, or while an answer or another dial is on its way. The owner sends nothing |
+| `no_audio_link` | The owner | The helper stayed absent, the two ends do not report a matching bond, or the link took too long. `call.dial` also gets it on a device without `audioLink` |
+| `not_declared` | The owner | `call.dial` came for a device that does not declare `dial` |
 | `rejected` | The owner | A `call.end` withdrew the answer before the owner sent it. The `detail` is `withdrawn` |
 | `rejected` | The companion | The companion got the request and did not act. `detail` holds its text, such as `unknown call` or `not ringing` |
 
@@ -112,9 +124,14 @@ answer of the owner for it, in `answered`.
 `puppetroid.adapter.calls` wraps the call ops for an adapter in Python.
 `event` returns a `Ringing`, an `Active`, or an `Ended`, and `answer` and
 `end` return `Executed`, `Failed`, or `Unknown`. `events` subscribes and
-yields the events. `audio` opens the audio of a call, see
-[The audio of a call](#the-audio-of-a-call). The module knows nothing of a
-model.
+yields the events. `event` and `events` tell of the calls that came in and
+skip a placed call, so an adapter that only answers reads what it read
+before. `any_event` and `all_events` also return a `Dialing`, a
+`DialedActive`, or a `DialedEnded` for a placed call, each with its
+`request`. `dial` returns a `Dialed` with the call's ID, a `Failed`, or an
+`Unknown`, and `new_request` makes a request. `audio` opens the audio of a
+call, see [The audio of a call](#the-audio-of-a-call). The module knows
+nothing of a model.
 
 In the check `calls` on the Android 14 emulator, a call that the
 emulator's console placed reached the adapter as `ringing` 0.187 seconds
@@ -125,6 +142,108 @@ the taps of another adapter's lease reached the app under the lease. A call
 that the adapter answered ended 30.8 seconds after the owner began to stop,
 and its record says `link`. The real phone's vendor build is not checked,
 and neither is what number a call that the carrier forwarded shows.
+
+## Dialing
+
+`call.dial` places a call to a number. The device must declare
+[`dial.enable`](../reference/options.md), and the adapter must claim `calls`.
+The owner knows no list of numbers and counts no calls. The adapter decides
+whom it calls and how often, as it decides whom it sends an SMS. The owner
+and the companion keep the phone safe:
+
+| Who | Rule |
+| --- | --- |
+| The owner | The number is up to 32 digits after one `+` or none. A `*` or a `#` can change a setting of the carrier, so the owner refuses the request with an error and sends nothing |
+| The owner | One call at a time. A dial beside any call of the phone, one that rings included, gets `busy` |
+| The owner | No call without audio. The dial waits for the audio link as [an answer does](audio-link.md#an-adapter-answers), up to 10 seconds, and gets `no_audio_link` otherwise |
+| The owner | No dial while the audit file takes no record, as for [every op with a claim](audit.md#when-the-file-cannot-be-written) |
+| The companion | It refuses an emergency number, by `TelephonyManager.isEmergencyNumber`, right before it places the call. The outcome is `failed` with `rejected` and the detail `emergency number` |
+| The companion | It looks for another call again, because a person can pick one up after the owner looked. The detail is then `busy` |
+| The companion | It checks the shape of the number and of the request again, and that it holds `CALL_PHONE`. The details are `not a number`, `not a request` and `no permission` |
+
+The adapter makes a `request` for each dial: 32 hex digits from a random
+source. The companion puts it into the call as a mark, in the bundle
+`EXTRA_OUTGOING_CALL_EXTRAS` of `TelecomManager.placeCall`, and Android hands
+the bundle back with the call. The companion reports a call with a valid mark
+as `dialing` with `request`, and the owner takes a dialed call for its own
+only by that mark. A person can dial on the phone a moment before the owner
+does. Android then has one call, the person's, and `placeCall` still returns
+without an error, so neither the time nor the number tells whose call it is.
+On the Android 14 emulator the person's call showed 28 milliseconds after
+the dial. The mark reaches the phone's radio software, so a request must say
+nothing about the call.
+
+| Outcome of `call.dial` | Meaning |
+| --- | --- |
+| `executed` with `call` | The phone reported a call with the mark of the request. The adapter holds the call |
+| `failed` with a `reason` | No call was placed |
+| `unknown` | The link broke, or 10 seconds passed, before a call with the mark showed. The phone may still place the call |
+
+**The owner never dials again by itself.** After `unknown` the adapter must
+not send the request again either, because the first one may still become a
+call. A call that shows later carries the request, so the adapter knows it
+from the `dialing` event and can end it. The owner remembers the last request
+that it sent, and a call with that request is held by the adapter that asked.
+A call with any other request has no holder: it is one of the owner before
+this one, or of an earlier request. Nobody can open its audio, and the owner
+ends it as it ends [an answered call of the last owner](#the-audio-of-a-call).
+
+A placed call is `dialing` until Android reports it `active`, and the two
+events keep the states apart. **Whether `active` is the moment at which the
+other party picks up is not proved.** On the Android 14 emulator `active`
+came by itself 2 seconds after the dial, also for a call that nobody picked
+up. AOSP's IMS code reports `active` when the network says that the call
+started. [The trial on the real phone](../plan/call-api.md) has to show it.
+Until then an adapter must not take `active` for a person who listens.
+
+The owner carries the audio of a placed call from `active` on, as for an
+answered call, and the clocks of [the audio of a call](#the-audio-of-a-call)
+start then. While the call is `dialing`, the adapter may open `call.audio`
+and gets no frame. Whether the ringing tone before the pickup reaches the
+host on a real phone is not known either.
+
+The device sets two limits, and the owner ends the call with `why` set to
+`limit` at each:
+
+| Option | Default | The owner ends the call |
+| --- | --- | --- |
+| `dial.ring` | 60 seconds | When it has been `dialing` that long |
+| `dial.longest` | 3600 seconds | That long after it became `active` |
+
+The companion ends a placed call once its link to the owner has been down
+for 30 seconds, as it ends an answered one, also while the call still rings
+at the other party.
+
+### When the companion dies during a call
+
+Android binds the in-call service of the default dialer when a call begins,
+and it does not bind it again when the service's process dies. This was tried
+on the Android 14 emulator with a second app in the dialer's place, and
+`InCallController.shouldHandleReconnect` of AOSP says the same. The companion
+that starts again therefore lists no call, although the phone still has one.
+The owner then does what it does for every call that a list leaves out: it
+tells the adapters `ended` with `why` set to `other`, closes the audio, and
+records the end. It cannot end the call. The other party hears silence until
+he hangs up. An answered call has the same gap.
+
+By AOSP's `InCallController`, Android hands every call to the service again
+when it binds the service for the next call. The placed call then shows a
+second time, with a new ID and the same `request`, and the owner holds it and
+ends it like any placed call. This was not tried.
+
+`spec/call.qnt` has this step for a placed call. Each property that says
+that a call ends excuses a call that the companion lost, and without the
+excuse the checker finds the call that goes on. Two ways to close the gap
+are proposed and not built:
+
+- A second in-call service without a screen, with the app op
+  `MANAGE_ONGOING_CALLS`. Android binds such a service again after it died.
+  The trial saw the call come back about 70 milliseconds later, with its
+  mark. Android 11 has no such service.
+- `input keyevent KEYCODE_ENDCALL` over adb, when a new link lists no call
+  and the owner knew one of its own. The check `companion` already ends a
+  person's call that way. It ends the call in front, whoever placed it, so
+  the owner must be sure that the phone has no call of a person.
 
 ## The audio of a call
 
@@ -362,6 +481,8 @@ on the branch `android14-release`:
   for `DIAL` with the data scheme `tel`. The companion's `.Dial` has both. It
   uses the theme `Theme.NoDisplay` and finishes at once, so a dial request
   shows nothing.
+- A phone permission for `call.dial`: the companion requests `CALL_PHONE`,
+  and `placeCall` needs it for a number that is no emergency number.
 - A service that requires `android.permission.BIND_INCALL_SERVICE`, handles
   the action `android.telecom.InCallService`, and carries the meta-data
   `android.telecom.IN_CALL_SERVICE_UI` set to true. The role asks this of an
@@ -379,8 +500,10 @@ The role does more than hand over calls:
   default holder. On the emulator that is `com.android.dialer`.
 - Android grants the holder each permission that it requests from the sets
   phone, contacts, SMS, microphone, camera, and notifications. The companion
-  requests `READ_SMS`, `RECEIVE_SMS`, and `SEND_SMS` only, so it gets these
-  three, with the flag `GRANTED_BY_ROLE`, and loses them when the role goes.
+  requests `READ_SMS`, `RECEIVE_SMS`, `SEND_SMS` and `CALL_PHONE` only, so it
+  gets these four, with the flag `GRANTED_BY_ROLE`, and loses them when the
+  role goes. It holds `CALL_PHONE` also on a device that does not declare
+  `dial`, and the owner then refuses each `call.dial`.
   On the emulator, a `pm revoke` of the three held after another app was
   installed and one removed.
 - Android allows the app op `RUN_ANY_IN_BACKGROUND` for the holder, and makes
@@ -403,6 +526,7 @@ of an app's, and shows nothing for it.
 | --- | --- | --- |
 | Rings, or a person picked it up | Telecom hands it over | `ringing`, then `active` |
 | A person dials it | Telecom hands it over when he dials | `dialing`, then `active`, with `dialed` |
+| The companion places it for the owner | Telecom hands it over with the mark | `dialing`, then `active`, with `dialed` and `request` |
 | Of an app that uses Telecom, which most apps for calls do | Telecom hands it over, because the companion declares `INCLUDE_SELF_MANAGED_CALLS` | The same states, with `app` |
 | Of an app that hides its calls from dialers, or uses no Telecom | The audio mode is `MODE_IN_COMMUNICATION`, or a player with the usage `USAGE_VOICE_COMMUNICATION` plays | One call for all of them, `active` with `app` and no number, until neither holds |
 
@@ -451,8 +575,8 @@ hand.
 
 - `number` is the keyed hash of the other party's number, the same hash that
   `audit find` computes. A call without a number has no `number`.
-- `peer` is the adapter that holds the call. A call that nobody answered has
-  none.
+- `peer` is the adapter that holds the call. A call that nobody answered or
+  placed through this owner has none.
 - `why` says who ended the call: `adapter`, `remote` for the other party,
   `audio_link` for the owner after the audio link dropped, `unattended` for the
   owner when no adapter took the audio, `link` for the companion after its link
@@ -462,7 +586,9 @@ hand.
   it. The narrowband codec, as 16-bit samples at 8 kHz, gives 16,000 bytes a
   second each way.
 
-`call.answer` and `call.end` are ops, so each also leaves an `op` record. K4b
+`call.answer`, `call.dial` and `call.end` are ops, so each also leaves an `op`
+record. The one of `call.dial` holds the number as the same keyed hash, and
+the request in plain. K4b
 adds a record for the audio link coming up and closing, as the companion link
 has, one for its audio that starts and stops, and one for each pairing.
 [What the audit holds](audio-link.md#what-the-audit-holds) lists them.
@@ -529,8 +655,9 @@ The plan adds these, and the operator has not confirmed them.
   to every adapter but the one that claims `calls`. Nix evaluation fails
   when two adapters of one device claim it, so a device has one claimant.
 - **No op of the plan for calls dials.** The operator asked for outgoing calls later.
-  [The plan for the call API](../plan/call-api.md) adds `call.dial` in K7. It goes over USB
-  through the companion, and only to a number that the operator allowed.
+  `call.dial` came with [the plan for the call API](../plan/call-api.md). It goes over
+  USB through the companion. The owner knows no list of numbers, and the adapter that
+  dials decides whom it calls, see [Dialing](#dialing).
 - **A call does not outlive the companion link either.** When USB is lost,
   the owner can no longer end a call. The companion then ends a call that
   an adapter answered, once its link to the owner has been down for a grace

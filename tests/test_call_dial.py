@@ -1,0 +1,425 @@
+import asyncio
+import copy
+import json
+import unittest
+from typing import Any
+
+from fakecompanion import WAIT, Adapter, Phone, described
+from fakelink import FakeLink
+from test_call_audio import LINKED, Linked
+from test_call_ops import CONFIG, EXECUTED, NUMBER, OwnerSocket, failed
+
+from puppetroid import companion
+from puppetroid.adapter import Connection, calls
+from puppetroid.adapter.frames import Audio, Start
+
+REQUEST = "0123456789abcdef0123456789abcdef"
+OTHER = "fedcba9876543210fedcba9876543210"
+UNKNOWN = {"outcome": "unknown"}
+RING, LONGEST = 40, 600
+DIALS: dict[str, Any] = copy.deepcopy(LINKED)
+DIALS["devices"]["phone"]["dial"] = {"ring": RING, "longest": LONGEST}
+
+
+def dialed(call: str, state: str, request: str | None = REQUEST) -> dict[str, Any]:
+    marked = {} if request is None else {"request": request}
+    return described(call, state, NUMBER, dialed=True) | marked
+
+
+class Dials(Linked):
+    config = DIALS
+
+    async def ready(self) -> tuple[Adapter, Phone]:
+        phone = await self.up()
+        agent = await self.adapter()
+        await agent.call("call.subscribe")
+        return agent, phone
+
+    def dial(self, agent: Adapter, request: str = REQUEST) -> asyncio.Task[Any]:
+        async def result() -> Any:
+            answer = await agent.request("call.dial", number=NUMBER, request=request)
+            return answer["result"]
+
+        return asyncio.create_task(result())
+
+    async def passes(
+        self, phone: Phone, seconds: int, link: FakeLink | None = None
+    ) -> None:
+        for _ in range(seconds):
+            phone.send(type="pong")
+            if link is not None:
+                await link.exchange(b"\x01\x00")
+            await asyncio.sleep(1)
+
+    async def sent(self, phone: Phone, request: str = REQUEST) -> dict[str, Any]:
+        asked = await phone.receive()
+        assert asked is not None
+        self.assertEqual(
+            {k: v for k, v in asked.items() if k != "id"},
+            {"type": "dial", "number": NUMBER, "request": request},
+        )
+        return asked
+
+    async def rings_there(self, call: str = "c9") -> tuple[Adapter, Phone]:
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        asked = await self.sent(phone)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        phone.send(type="call", **dialed(call, "dialing"))
+        self.assertEqual(await dialing, EXECUTED | {"call": call})
+        self.assertEqual(
+            await agent.event(), {"event": "dialing", "call": call, "request": REQUEST}
+        )
+        return agent, phone
+
+
+class Dialing(Dials):
+    async def test_a_dial_reaches_the_phone_and_answers_with_the_call(self):
+        agent, phone = await self.rings_there()
+        phone.send(type="call", **dialed("c9", "active"))
+        self.assertEqual(
+            await agent.event(), {"event": "active", "call": "c9", "request": REQUEST}
+        )
+        phone.send(type="call", **dialed("c9", "ended"), cause="remote", ms=1200)
+        self.assertEqual(
+            await agent.event(),
+            {"event": "ended", "call": "c9", "why": "remote", "request": REQUEST},
+        )
+
+    async def test_the_call_may_show_before_the_phones_result(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        asked = await self.sent(phone)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        self.assertEqual(await dialing, EXECUTED | {"call": "c9"})
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        await self.quiet(phone)
+
+    async def test_a_number_takes_digits_after_one_plus_at_most(self):
+        agent, phone = await self.ready()
+        for number in ("*21*5550100#", "#31#5550100", "555-0100", "+", "++1", "1+2"):
+            with self.subTest(number=number):
+                answer = await agent.request("call.dial", number=number, request=OTHER)
+                self.assertEqual(
+                    answer["error"], "number is not digits after at most one +"
+                )
+        await self.quiet(phone)
+
+    async def test_a_request_is_32_hex_digits(self):
+        agent, phone = await self.ready()
+        for request in ("table-1", REQUEST.upper(), REQUEST[:-1], REQUEST + "0"):
+            with self.subTest(request=request):
+                answer = await agent.request(
+                    "call.dial", number=NUMBER, request=request
+                )
+                self.assertEqual(answer["error"], "request is not 32 hex digits")
+        await self.quiet(phone)
+
+    async def test_no_dial_beside_a_call(self):
+        agent, phone = await self.ready()
+        for other in (
+            described("c1", "ringing", NUMBER),
+            described("c2", "active", NUMBER),
+            described("c3", "dialing", NUMBER, dialed=True),
+            described("c4", "active", None, app=True),
+        ):
+            with self.subTest(other=other):
+                phone.send(type="call", **other)
+                self.assertEqual(await self.dial(agent), failed("busy"))
+                phone.send(
+                    type="call", **other | {"state": "ended"}, cause="other", ms=None
+                )
+        await self.quiet(phone)
+
+    async def test_one_dial_at_a_time(self):
+        agent, phone = await self.ready()
+        first = self.dial(agent)
+        await self.sent(phone)
+        self.assertEqual(await self.dial(agent, OTHER), failed("busy"))
+        await self.quiet(phone)
+        first.cancel()
+
+    async def test_no_answer_while_a_dial_is_on_its_way(self):
+        agent, phone = await self.ready()
+        first = self.dial(agent)
+        await self.sent(phone)
+        phone.call("c1", "ringing", NUMBER)
+        await agent.event()
+        self.assertEqual(await agent.call("call.answer", call="c1"), failed("busy"))
+        await self.quiet(phone)
+        first.cancel()
+
+    async def test_a_refusal_of_the_phone_is_told_with_its_text(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        asked = await self.sent(phone)
+        phone.send(
+            type="result", id=asked["id"], outcome="failed", reason="emergency number"
+        )
+        self.assertEqual(
+            await dialing, failed("rejected") | {"detail": "emergency number"}
+        )
+        self.assertEqual(agent.pending(), 0)
+
+    async def test_a_dial_whose_call_does_not_show_is_unknown_and_is_not_sent_again(
+        self,
+    ):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        asked = await self.sent(phone)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        await self.passes(phone, companion.DIAL_WAIT)
+        self.assertEqual(await dialing, UNKNOWN)
+        await self.quiet(phone)
+        self.assertEqual(agent.pending(), 0)
+
+    async def test_a_call_that_shows_after_unknown_is_still_the_adapters(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        await self.passes(phone, companion.DIAL_WAIT)
+        self.assertEqual(await dialing, UNKNOWN)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        self.assertEqual(
+            await agent.event(), {"event": "dialing", "call": "c9", "request": REQUEST}
+        )
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        await self.sounding()
+        await self.opened(await self.agent(), "c9")
+
+    async def test_a_link_that_breaks_after_the_dial_is_unknown_and_dials_no_more(
+        self,
+    ):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        phone = await self.again(phone)
+        self.assertEqual(await dialing, UNKNOWN)
+        phone.calls(dialed("c9", "dialing"))
+        self.assertEqual(
+            await agent.event(), {"event": "dialing", "call": "c9", "request": REQUEST}
+        )
+        await self.quiet(phone)
+
+    async def test_a_call_that_a_person_dials_meanwhile_is_not_the_adapters(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        asked = await self.sent(phone)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        phone.send(type="call", **dialed("c8", "dialing", None))
+        await self.passes(phone, companion.DIAL_WAIT)
+        self.assertEqual(await dialing, UNKNOWN)
+        self.assertEqual(agent.pending(), 0)
+        self.assertEqual(
+            await calls.audio(await self.agent(), "c8"), calls.Failed("unknown_call")
+        )
+        self.assertEqual(self.owner.audio_links["phone"].wanted.name, "DOWN")
+
+    async def test_a_later_subscription_lists_a_dialed_call_in_its_state(self):
+        _, phone = await self.rings_there()
+        late = await self.adapter()
+        await late.call("call.subscribe")
+        self.assertEqual(
+            await late.event(), {"event": "dialing", "call": "c9", "request": REQUEST}
+        )
+        phone.send(type="call", **dialed("c9", "active"))
+        await late.event()
+        later = await self.adapter()
+        await later.call("call.subscribe")
+        self.assertEqual(
+            await later.event(), {"event": "active", "call": "c9", "request": REQUEST}
+        )
+
+    async def test_an_incoming_call_tells_of_no_request(self):
+        agent, phone = await self.ready()
+        phone.call("c1", "ringing", NUMBER)
+        await agent.event()
+        phone.call("c1", "active", NUMBER)
+        self.assertEqual(await agent.event(), {"event": "active", "call": "c1"})
+
+    async def test_an_end_hangs_up_a_call_that_still_rings_there(self):
+        agent, phone = await self.rings_there()
+        ending = asyncio.create_task(agent.call("call.end", call="c9", held=True))
+        asked = await self.asked(phone, "end", "c9")
+        self.assertNotIn("decline", asked)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
+        phone.send(type="call", **dialed("c9", "ended"), cause="host", ms=None)
+        self.assertEqual(
+            await agent.event(),
+            {"event": "ended", "call": "c9", "why": "adapter", "request": REQUEST},
+        )
+
+    async def test_the_owner_ends_a_call_that_rings_past_the_limit(self):
+        agent, phone = await self.rings_there()
+        await self.passes(phone, RING - 1)
+        await self.quiet(phone)
+        await self.passes(phone, 1)
+        asked = await self.asked(phone, "end", "c9")
+        self.assertNotIn("decline", asked)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        phone.send(type="call", **dialed("c9", "ended"), cause="host", ms=None)
+        self.assertEqual(
+            await agent.event(),
+            {"event": "ended", "call": "c9", "why": "limit", "request": REQUEST},
+        )
+        self.assertEqual(self.calls()[-1]["why"], "limit")
+
+    async def test_the_owner_ends_a_dialed_call_that_lasts_past_the_limit(self):
+        agent, phone = await self.rings_there()
+        link = await self.sounding()
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        audio = await self.opened(await self.agent(), "c9")
+        await self.passes(phone, LONGEST - 1, link)
+        await self.quiet(phone)
+        await self.passes(phone, 1, link)
+        await self.asked(phone, "end", "c9")
+        await self.gone(audio)
+
+    async def test_the_ring_limit_does_not_end_a_call_that_became_active(self):
+        agent, phone = await self.rings_there()
+        link = await self.sounding()
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        await self.opened(await self.agent(), "c9")
+        await self.passes(phone, RING + 5, link)
+        await self.quiet(phone)
+
+    async def test_a_dialed_call_carries_audio_once_it_is_active(self):
+        agent, phone = await self.rings_there()
+        link = await self.sounding()
+        audio = await self.opened(await self.agent(), "c9")
+        self.assertEqual(await link.exchange(b"\x01\x00"), bytes(2))
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        self.assertEqual(await link.exchange(b"\x02\x00"), bytes(2))
+        self.assertEqual(await self.frames(audio, 2), [Start(8000), Audio(b"\x02\x00")])
+
+    async def test_a_dialed_call_keeps_the_audio_link_up(self):
+        await self.rings_there()
+        link = self.owner.audio_links["phone"]
+        self.assertEqual(link.wanted.name, "UP")
+
+    async def test_a_dialed_call_of_an_owner_before_this_one_has_no_holder(self):
+        agent, phone = await self.ready()
+        phone.send(type="call", **dialed("c9", "dialing", OTHER))
+        self.assertEqual(
+            await agent.event(), {"event": "dialing", "call": "c9", "request": OTHER}
+        )
+        self.assertEqual(
+            await calls.audio(await self.agent(), "c9"), calls.Failed("not_holder")
+        )
+        self.assertEqual(self.owner.audio_links["phone"].wanted.name, "UP")
+
+    async def test_the_records_hold_the_number_as_its_hash_only(self):
+        agent, phone = await self.rings_there()
+        phone.send(type="call", **dialed("c9", "ended"), cause="remote", ms=None)
+        await agent.event()
+        hashed = self.owner.audit.hash(NUMBER)
+        ops = [r for r in self.recorded.records("op") if r["op"] == "call.dial"]
+        self.assertEqual(ops[-1]["args"], {"number": hashed, "request": REQUEST})
+        self.assertEqual(ops[-1]["result"], "executed")
+        placed = self.calls()[-2]
+        self.assertEqual(
+            (placed["event"], placed["number"], placed["peer"]),
+            ("dialed", hashed, "adapter:agent"),
+        )
+        written = json.dumps(self.recorded.records()) + self.stderr.getvalue()
+        self.assertNotIn(NUMBER, written)
+        self.assertNotIn(NUMBER.lstrip("+"), written)
+
+
+class LibraryDials(Dials):
+    async def test_the_library_dials_and_tells_the_events_of_the_call(self):
+        phone = await self.up()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        request = calls.new_request()
+        dialing = asyncio.create_task(calls.dial(agent, NUMBER, request))
+        await self.sent(phone, request)
+        phone.send(type="call", **dialed("c9", "dialing", request))
+        self.assertEqual(await dialing, calls.Dialed("c9"))
+        self.assertEqual(await self.any_event(agent), calls.Dialing("c9", request))
+        phone.send(type="call", **dialed("c9", "active", request))
+        self.assertEqual(await self.any_event(agent), calls.DialedActive("c9", request))
+        phone.send(type="call", **dialed("c9", "ended", request), cause="remote", ms=5)
+        self.assertEqual(
+            await self.any_event(agent), calls.DialedEnded("c9", request, "remote")
+        )
+        phone.call("c1", "ringing", NUMBER)
+        self.assertEqual(await self.any_event(agent), calls.Ringing("c1", NUMBER))
+        phone.call("c1", "active", NUMBER)
+        self.assertEqual(await self.any_event(agent), calls.Active("c1"))
+        phone.call("c1", "ended", NUMBER, cause="remote", ms=5)
+        self.assertEqual(await self.any_event(agent), calls.Ended("c1", "remote"))
+
+    async def test_the_events_of_today_tell_of_no_dialed_call(self):
+        phone = await self.up()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        dialing = asyncio.create_task(calls.dial(agent, NUMBER, REQUEST))
+        await self.sent(phone)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        await dialing
+        phone.send(type="call", **dialed("c9", "active"))
+        phone.send(type="call", **dialed("c9", "ended"), cause="host", ms=5)
+        phone.call("c1", "ringing", NUMBER)
+        self.assertEqual(await self.event(agent), calls.Ringing("c1", NUMBER))
+
+    async def any_event(self, agent: Connection) -> calls.AnyEvent:
+        return await asyncio.wait_for(calls.any_event(agent), WAIT)
+
+    async def test_the_library_tells_a_dial_that_stays_unknown(self):
+        phone = await self.up()
+        agent = await self.agent()
+        dialing = asyncio.create_task(calls.dial(agent, NUMBER, REQUEST))
+        await self.sent(phone)
+        await self.passes(phone, companion.DIAL_WAIT)
+        self.assertEqual(await dialing, calls.Unknown())
+
+    async def test_the_library_tells_why_the_owner_dialed_nothing(self):
+        phone = await self.up()
+        agent = await self.agent()
+        phone.call("c1", "ringing", NUMBER)
+        self.assertEqual(await calls.dial(agent, NUMBER, REQUEST), calls.Failed("busy"))
+
+
+class WithoutTheLink(Dials):
+    fake_helper = False
+
+    async def test_no_dial_without_an_audio_link(self):
+        phone = await self.up()
+        phone.calls()
+        agent = await self.adapter()
+        self.assertEqual(await self.dial(agent), failed("no_audio_link"))
+        await self.quiet(phone)
+
+    async def test_no_dial_before_the_phone_listed_its_calls(self):
+        phone = await self.up()
+        agent = await self.adapter()
+        self.assertEqual(await self.dial(agent), failed("not_connected"))
+        await self.quiet(phone)
+
+
+class NotDeclared(Linked):
+    async def test_a_device_that_declares_no_dial_dials_nothing(self):
+        phone = await self.up()
+        agent = await self.adapter()
+        answer = await agent.call("call.dial", number=NUMBER, request=REQUEST)
+        self.assertEqual(answer, failed("not_declared"))
+        await self.quiet(phone)
+
+
+class Config(OwnerSocket):
+    async def test_dial_needs_an_audio_link(self):
+        config: dict[str, Any] = copy.deepcopy(CONFIG)
+        config["devices"]["phone"]["dial"] = {"ring": RING, "longest": LONGEST}
+        self.path.write_text(json.dumps(config))
+        self.assertFalse(self.owner.load())
+        self.assertIn("devices.phone.dial: needs audioLink", self.stderr.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

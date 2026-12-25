@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
@@ -8,6 +9,9 @@ from . import Connection, frames
 from .frames import MAX_SAMPLES, Audio, Clear, Frame, Mark
 
 type Why = Literal["adapter", "remote", "link", "audio_link", "unattended", "other"]
+type DialedWhy = Literal[
+    "adapter", "remote", "link", "audio_link", "unattended", "limit", "other"
+]
 type Reason = Literal[
     "not_connected",
     "unknown_call",
@@ -15,6 +19,7 @@ type Reason = Literal[
     "not_holder",
     "busy",
     "no_audio_link",
+    "not_declared",
     "rejected",
 ]
 
@@ -23,6 +28,12 @@ type Reason = Literal[
 class Ringing:
     call: str
     number: str | None
+
+
+@dataclass(frozen=True)
+class Dialing:
+    call: str
+    request: str
 
 
 @dataclass(frozen=True)
@@ -36,12 +47,31 @@ class Ended:
     why: Why
 
 
+@dataclass(frozen=True)
+class DialedActive:
+    call: str
+    request: str
+
+
+@dataclass(frozen=True)
+class DialedEnded:
+    call: str
+    request: str
+    why: DialedWhy
+
+
 type Event = Ringing | Active | Ended
+type AnyEvent = Event | Dialing | DialedActive | DialedEnded
 
 
 @dataclass(frozen=True)
 class Executed:
     pass
+
+
+@dataclass(frozen=True)
+class Dialed:
+    call: str
 
 
 @dataclass(frozen=True)
@@ -71,6 +101,8 @@ async def subscribe(connection: Connection) -> None:
 async def event(connection: Connection) -> Event:
     while True:
         told = await connection.event()
+        if "request" in told:
+            continue
         match told["event"]:
             case "ringing":
                 return Ringing(told["call"], told["number"])
@@ -86,8 +118,44 @@ async def events(connection: Connection) -> AsyncIterator[Event]:
         yield await event(connection)
 
 
+async def any_event(connection: Connection) -> AnyEvent:
+    while True:
+        told = await connection.event()
+        match told:
+            case {"event": "ringing", "call": call, "number": number}:
+                return Ringing(call, number)
+            case {"event": "dialing", "call": call, "request": request}:
+                return Dialing(call, request)
+            case {"event": "active", "call": call, "request": request}:
+                return DialedActive(call, request)
+            case {"event": "active", "call": call}:
+                return Active(call)
+            case {"event": "ended", "call": call, "why": why, "request": request}:
+                return DialedEnded(call, request, _one_of(why, DialedWhy, "why"))
+            case {"event": "ended", "call": call, "why": why}:
+                return Ended(call, _one_of(why, Why, "why"))
+
+
+async def all_events(connection: Connection) -> AsyncIterator[AnyEvent]:
+    await subscribe(connection)
+    while True:
+        yield await any_event(connection)
+
+
 async def answer(connection: Connection, call: str, ref: str | None = None) -> Outcome:
     return _outcome(await connection.call("call.answer", ref, call=call))
+
+
+def new_request() -> str:
+    return secrets.token_hex(16)
+
+
+async def dial(
+    connection: Connection, number: str, request: str, ref: str | None = None
+) -> Dialed | Failed | Unknown:
+    result = await connection.call("call.dial", ref, number=number, request=request)
+    outcome = _outcome(result)
+    return Dialed(result["call"]) if isinstance(outcome, Executed) else outcome
 
 
 async def end(

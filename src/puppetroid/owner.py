@@ -312,6 +312,7 @@ class Owner:
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
             companion.carry_audio(self.audio_links.get(name))
+            companion.dial_limits = config.dials.get(name)
             companion.listened = self.devices[name].listener
             companion.feed.readers = {
                 adapter: spec.requires.notifications

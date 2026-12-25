@@ -402,7 +402,7 @@
       }
     },
     "call.subscribe": {
-      "description": "Follows the phone's calls. The result is followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. The calls that are on when the adapter subscribes come first, each as its current state.",
+      "description": "Follows the phone's calls. The result is followed by an event each time a call rings, is dialed for an adapter, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. A `dialing` event carries the call's ID and the `request` of the `call.dial` that placed it, and so do the `active` and the `ended` event of that call. The calls that are on when the adapter subscribes come first, each as its current state.",
       "peers": [
         "calls"
       ],
@@ -446,8 +446,54 @@
         }
       }
     },
+    "call.dial": {
+      "description": "Places a call. The adapter then holds the call. The owner refuses a number that holds anything but digits after at most one `+`, so no `*` and no `#`, and the companion refuses an emergency number. See [Dialing](../design/calls.md#dialing).",
+      "peers": [
+        "calls"
+      ],
+      "claim": "calls",
+      "turn": "none",
+      "args": {
+        "number": {
+          "kind": "string",
+          "audit": "private",
+          "required": true,
+          "description": "The number to call: up to 32 digits, after one `+` or none."
+        },
+        "request": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The phone marks the call with it, and the events of the call carry it. It must say nothing about the call, because it reaches the phone's radio software."
+        }
+      },
+      "result": {
+        "outcome": {
+          "kind": "string",
+          "required": true,
+          "enum": [
+            "executed",
+            "failed",
+            "unknown"
+          ],
+          "description": "`executed` when the phone reported a call with the mark of the request, `failed` with a `reason` when no call was placed, or `unknown` when the link broke, or 10 seconds passed, before such a call showed. After `unknown` the phone may still place the call, and the owner does not dial again."
+        },
+        "call": {
+          "kind": "string",
+          "description": "With `executed`, the ID of the call."
+        },
+        "reason": {
+          "kind": "string",
+          "description": "With a `failed` outcome, one of the reasons in [Dialing](../design/calls.md#dialing)."
+        },
+        "detail": {
+          "kind": "string",
+          "description": "With a `failed` outcome, a text about it, when there is one."
+        }
+      }
+    },
     "call.end": {
-      "description": "Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.",
+      "description": "Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered or dialed it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.",
       "peers": [
         "calls"
       ],

@@ -2388,6 +2388,90 @@ integer between 1 and 86400 (both inclusive)
 
 
 
+## puppetroid\.devices\.\<name>\.dial\.enable
+
+
+
+` true ` lets the adapter that claims ` calls ` place a call with
+[` call.dial `](\.\./design/calls\.md\#dialing)\. The companion places it,
+so no screen shows, and a call costs what the carrier charges\. The
+owner checks the shape of the number and that the phone has no
+other call\. It knows no list of numbers and counts no calls, so
+the adapter decides whom it calls and how often\. It needs
+` audioLink.enable `, because a call without audio reaches
+a person who hears nothing\. Evaluation fails otherwise\. An
+adapter’s ` requires ` cannot set it\. With ` false ` the owner
+refuses each ` call.dial ` with ` not_declared `\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
+## puppetroid\.devices\.\<name>\.dial\.longest
+
+
+
+The longest time in seconds that a call that the owner dialed may
+last from the moment Android reports it ` active `\. The owner then
+ends it with the reason ` limit `\.
+
+
+
+*Type:*
+integer between 1 and 86400 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+3600
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
+## puppetroid\.devices\.\<name>\.dial\.ring
+
+
+
+The longest time in seconds that a call that the owner dialed may
+stay ` dialing `\. The owner then ends it with the reason ` limit `\.
+
+
+
+*Type:*
+integer between 1 and 86400 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+60
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
 ## puppetroid\.devices\.\<name>\.dnd
 
 
@@ -3067,8 +3151,6 @@ one of “open”, “owe”, “wpa2”, “wpa3”
 
 ## puppetroid\.devices\.\<name>\.wifi\.\<name>\.ssidFile
 
-
-
 A file outside the store that holds the SSID\. An SSID names a
 place, so it stays out of the repository\. The owner’s unit
 loads it as the credential ` wifi-<name>-<label>-ssid `\.
@@ -3116,6 +3198,8 @@ positive integer, meaning >0
 
 
 ## puppetroid\.operators
+
+
 
 Users who work on the phones without root\. The module adds them to
 the group ` puppetroid-operators `, writes them to ` config.json `, and
