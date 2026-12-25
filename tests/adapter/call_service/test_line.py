@@ -20,7 +20,7 @@ type Answer = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 def told(state: str, held_by: str | None = None, **more: object) -> dict[str, Any]:
     call = {"id": "c7", "number": "+821000000001", "state": state, "held_by": held_by}
-    return call | {"why": None} | more
+    return call | {"caller": "listed", "why": None} | more
 
 
 def error(status: int, name: str) -> Answer:
@@ -168,8 +168,8 @@ class Scripted(unittest.IsolatedAsyncioTestCase):
     async def line(self) -> Line:
         return await self.enterAsyncContext(Line(self.url, TOKEN))
 
-    async def ringing(self) -> Call:
-        self.service.call = told("ringing")
+    async def ringing(self, **more: Any) -> Call:
+        self.service.call = told("ringing", **more)
         self.line_ = await self.line()
         return await self.next()
 
@@ -555,6 +555,27 @@ class Following(Scripted):
         await self.nothing_new()
         await self.service.tell("ringing")
         self.assertEqual((await self.next()).number, "+821000000001")
+
+    async def test_a_call_says_whether_the_operator_listed_its_number(self):
+        for sent, caller in (
+            ("listed", "listed"),
+            ("stranger", "stranger"),
+            ("invented", "stranger"),
+        ):
+            with self.subTest(sent):
+                self.assertEqual((await self.ringing(caller=sent)).caller, caller)
+
+    async def test_a_service_older_than_the_caller_shows_listed_numbers_only(self):
+        self.service.call = told("ringing")
+        del self.service.call["caller"]
+        self.line_ = await self.line()
+        self.assertEqual((await self.next()).caller, "listed")
+
+    async def test_a_number_that_leaves_the_list_turns_its_caller_into_a_stranger(self):
+        call = await self.ringing()
+        await self.service.tell("ringing", caller="stranger")
+        await asyncio.sleep(0.1)
+        self.assertEqual(call.caller, "stranger")
 
     async def test_a_call_that_ended_before_it_was_taken_up_is_not_offered(self):
         self.service.call = told("ringing")

@@ -7,7 +7,7 @@ from typing import Any
 from unittest import mock
 
 from audio_helper.clock import Clock
-from bench import NUMBER, RATE, TOKENS, FakeLink, Phone, Service
+from bench import NUMBER, RATE, STRANGER, TOKENS, FakeLink, Phone, Service
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import desk
@@ -213,6 +213,7 @@ class Scene(Service):
 class Whole(Scene):
     async def test_a_call_from_the_ring_to_the_end(self):
         program = await self.greeted()
+        self.assertEqual(program.calls[0].caller, "listed")
         self.assertEqual(self.played.count(b"\x01\x00"), RATE)
         await self.goes_on(program, 0.5)
         await self.hangs_up(program)
@@ -232,6 +233,17 @@ class Whole(Scene):
         await asyncio.sleep(0.1)
         await self.hangs_up(program)
         self.assertEqual(self.asked_for, ["answer", "end"])
+
+
+class Strangers(Scene):
+    others = "serve"
+
+    async def test_the_call_of_a_number_that_is_not_listed(self):
+        await self.begin()
+        program = await self.program()
+        self.phone.call("c7", "ringing", STRANGER)
+        await asyncio.sleep(0.5)
+        self.assertEqual(program.calls[0].caller, "stranger")
 
 
 class Broken(Scene):

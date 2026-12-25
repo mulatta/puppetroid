@@ -48,6 +48,7 @@ WHYS = {
     "owner",
     "other",
 }
+CALLERS = {"listed", "stranger"}
 GONE = (ClientError, OSError, TimeoutError)
 
 
@@ -58,6 +59,7 @@ class Told:
     state: str
     held_by: str | None
     why: str | None
+    caller: str | None
 
     @property
     def free(self) -> bool:
@@ -140,13 +142,14 @@ class Refused(Exception):
 
 
 def told(call: dict[str, Any]) -> Told:
-    held_by, why = call["held_by"], call["why"]
+    held_by, why, caller = call["held_by"], call["why"], call.get("caller", "listed")
     return Told(
         call["id"],
         call["number"],
         call["state"],
         held_by if held_by in ("you", None) else "another",
         why if why is None or why in WHYS else "other",
+        caller if caller is None or caller in CALLERS else "stranger",
     )
 
 
@@ -237,6 +240,10 @@ class Call:
     @property
     def standing(self) -> Standing:
         return self._standing
+
+    @property
+    def caller(self) -> str | None:
+        return self._told.caller
 
     @property
     def over(self) -> bool:
