@@ -610,6 +610,23 @@ class Logged(Dialing):
         )
         self.assertFalse([line for line in self.logs if NUMBER in line])
 
+    async def refused(self, why: str) -> None:
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.first.dial(NUMBER))
+        asked = await self.sent(phone)
+        phone.send(type="result", id=asked["id"], outcome="failed", reason=why)
+        await placing
+
+    async def test_a_line_says_why_the_phone_did_not_dial(self):
+        await self.refused("emergency number")
+        self.assertTrue(
+            [line for line in self.logs if line.endswith("failed: emergency number")]
+        )
+
+    async def test_no_line_holds_a_number_that_the_phone_names(self):
+        await self.refused(f"no route to {NUMBER}")
+        self.assertEqual([line for line in self.logs if NUMBER in line], [])
+
     async def test_a_line_says_that_the_audio_of_a_held_call_never_opened(self):
         phone, events, asked = await self.picked_up()
         self.shows(phone, asked, "ended", cause="remote", ms=None)

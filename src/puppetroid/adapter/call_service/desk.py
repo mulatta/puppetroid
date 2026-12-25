@@ -642,7 +642,8 @@ class Desk:
             case calls.Dialed(call=id):
                 self._place(sending, id)
             case Failed(reason=reason, detail=detail):
-                log.info("dial %s failed: %s", dial.id, detail or reason)
+                worded = detail and not any(map(str.isdigit, detail))
+                log.info("dial %s failed: %s", dial.id, detail if worded else reason)
                 self._settle(
                     sending,
                     replace(
