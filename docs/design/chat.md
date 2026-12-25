@@ -15,8 +15,9 @@ the `puppetroid-adapter` package beside `puppetroid.adapter`.
 
 A layer never imports a layer above it. The core outside its channels
 imports nothing that names a notification, a session, a reply target or
-SMS, no library imports anything from the core, and one channel
-imports nothing of the other. A test fails when any does.
+SMS, no library imports anything from the core, one channel
+imports nothing of the other, and no other module of `puppetroid.adapter`
+imports the adapter of an app. A test fails when any does.
 
 `chat.notification` is the channel for an app that posts conversation
 notifications. A conversation notification uses `MessagingStyle` and is tied
@@ -186,9 +187,8 @@ the caller decides what a lost link means for it. `sms.send` of
 
 `chat.sms` reads the phone's SMS store through the owner's `sms.read`,
 `sms.subscribe` and `sms.send`, and `puppetroid-sms` is the adapter built
-on it. The adapter has no app code, so it ships in this repository as the
-package `puppetroid-sms`. Its [API](#api) is the one of every chat adapter, and so is
-[its CLI](../guide/chat-service.md).
+on it, in a package of the same name. Its [API](#api) is the one of every chat
+adapter, and so is [its CLI](../guide/chat-service.md).
 
 | Thing | Is |
 | --- | --- |

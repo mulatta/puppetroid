@@ -22,10 +22,13 @@ names operations of a phone, not of a messenger. A messenger that replies throug
 notifications and an SMS adapter that can write to any number share no useful
 send operation.
 
-An adapter of an app lives in its own repository, which holds its own
-design and its parser for that app. The SMS adapter `puppetroid-sms` needs
-no parser, so it lives in this repository. `puppetroid-adapter` gives an
-adapter these libraries beside [macros](#a-macro):
+An adapter of an app can live in a repository of its own, with its design and
+its parser for that app. [The KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md)
+lives in this repository, in a folder that no other module imports. The SMS
+adapter `puppetroid-sms` lives here too and needs no parser.
+
+`puppetroid-adapter` gives an adapter these libraries beside
+[macros](#a-macro):
 
 - `puppetroid.adapter.notifications` subscribes to the notifications of the
   adapter's packages, connects again after a lost link, and acknowledges a
@@ -175,7 +178,7 @@ holds its unit and assertions.
 Nix module names the file:
 
 ```nix
-puppetroid.adapters.kakaotalk.rights = ./puppetroid.toml;
+puppetroid.adapters.messenger.rights = ./puppetroid.toml;
 ```
 
 | Key | What it sets |

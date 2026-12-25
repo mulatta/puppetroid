@@ -13,6 +13,7 @@
     puppetroid
     puppetroid-adapter
     puppetroid-sms
+    puppetroid-kakaotalk
     puppetroid-calls
     puppetroid-sms-hermes
     puppetroid-audio
@@ -31,6 +32,14 @@
   adapter-unit = packages.puppetroid-adapter.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
+  });
+  kakaotalk-unit = packages.puppetroid-adapter.overridePythonAttrs (old: {
+    src = old.passthru.checkSrc;
+    doCheck = true;
+    unittestFlags = [
+      "-s"
+      "tests/adapter/kakaotalk"
+    ];
   });
   performance = packages.puppetroid-adapter.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;

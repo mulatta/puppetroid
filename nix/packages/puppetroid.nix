@@ -21,6 +21,7 @@ let
         lib.fileset.unions [
           ../../src/puppetroid/adapter/chat
           ../../src/puppetroid/adapter/call_service
+          ../../src/puppetroid/adapter/kakaotalk
           ../../src/puppetroid/audio_helper
         ]
       );

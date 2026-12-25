@@ -29,7 +29,12 @@ python3Packages.buildPythonApplication {
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../src/puppetroid/__init__.py
-      (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/chat)
+      (lib.fileset.difference ../../src/puppetroid/adapter (
+        lib.fileset.unions [
+          ../../src/puppetroid/adapter/chat
+          ../../src/puppetroid/adapter/kakaotalk
+        ]
+      ))
     ];
   };
 

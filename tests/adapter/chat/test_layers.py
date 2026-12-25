@@ -10,6 +10,7 @@ CORE = ADAPTER / "chat"
 CHANNEL = CORE / "notification.py"
 SMS_CHANNEL = CORE / "sms.py"
 CORE_MODULE = "puppetroid.adapter.chat"
+APP = ADAPTER / "kakaotalk"
 LIBRARY = ADAPTER / "notifications.py"
 SMS_LIBRARY = ADAPTER / "sms.py"
 NAMES_A_NOTIFICATION = re.compile("notification|session|reply_?target", re.IGNORECASE)
@@ -75,6 +76,17 @@ class Layers(unittest.TestCase):
         self.assertEqual(
             [name for name in imported(CHANNEL) if NAMES_SMS.search(name)], []
         )
+
+    def test_nothing_outside_an_app_imports_it(self):
+        self.assertTrue(imported(APP / "app.py"))
+        for path in sorted(ADAPTER.rglob("*.py")):
+            if path.is_relative_to(APP):
+                continue
+            with self.subTest(path=str(path.relative_to(ADAPTER))):
+                self.assertEqual(
+                    [name for name in imported(path) if APP.name in name.split(".")],
+                    [],
+                )
 
 
 if __name__ == "__main__":

@@ -67,11 +67,13 @@ controls its screen from another machine.
 
 puppetroid does not do these things:
 
-- Know any specific app. Adapters do, and most live in their own
-  repositories. This repository holds [the contract](#the-contract) that they
-  build on, a test adapter and a test app for its own checks, the SMS
-  adapter `puppetroid-sms`, and [the call service](../guide/call-service.md)
-  `puppetroid-calls`. The last two need no app code.
+- Know any specific app in the owner, in `nixosModules.default`, or in the chat
+  core. Adapters do, and an adapter can live in a repository of its own. This
+  repository holds [the contract](#the-contract) that they build on, a test
+  adapter and a test app for its own checks, the SMS adapter `puppetroid-sms`,
+  [the call service](../guide/call-service.md) `puppetroid-calls`, and
+  [the KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md)
+  `puppetroid-kakaotalk`. Only the last one has app code.
 - Serve consumers. An adapter opens whatever API its consumers need. The MCP
   adapter for the screen is one of that kind, and it ships in this repository.
 - Decide which operations to run in which order, such as exploring a phone
@@ -105,11 +107,12 @@ The flake packages the contract:
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](../guide/host-and-phone.md#access-point) |
 | `packages.puppetroid` | The owner and the CLI |
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
+| `packages.puppetroid-kakaotalk` | [The KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md) |
 | `packages.puppetroid-calls`, `nixosModules.calls` | [The call service](../guide/call-service.md), which depends on `aiohttp`, and a module that registers it as the adapter `calls` with the claim `calls` |
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-audio`, `packages.bluealsa` | The [helper](calls.md#the-audio-of-a-call) of the audio link, which depends on `dbus-fast`, and BlueALSA with the wideband codec. Both are for Linux |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](messages.md#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](calls.md#call-ops) as typed events and outcomes, `puppetroid.adapter.screen`, the functions of [a macro](adapters.md#a-macro) and their error `Failed`, `puppetroid.adapter.mcp`, which answers [MCP](mcp.md#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](../guide/write-an-adapter.md) for an adapter's tests, and `puppetroid.adapter.chat`, the [chat core](chat.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](owner.md#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](messages.md#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](calls.md#call-ops) as typed events and outcomes, `puppetroid.adapter.screen`, the functions of [a macro](adapters.md#a-macro) and their error `Failed`, `puppetroid.adapter.mcp`, which answers [MCP](mcp.md#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](../guide/write-an-adapter.md) for an adapter's tests, `puppetroid.adapter.chat`, the [chat core](chat.md), and `puppetroid.adapter.kakaotalk`, the [KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](owner.md#the-socket) |
 
 ## Assumptions
 

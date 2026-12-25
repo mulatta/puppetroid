@@ -22,7 +22,12 @@ let
   runtime = lib.fileset.unions [
     ../../contract/public/owner.json
     ../../src/puppetroid/__init__.py
-    (lib.fileset.difference ../../src/puppetroid/adapter ../../src/puppetroid/adapter/call_service)
+    (lib.fileset.difference ../../src/puppetroid/adapter (
+      lib.fileset.unions [
+        ../../src/puppetroid/adapter/call_service
+        ../../src/puppetroid/adapter/kakaotalk/README.md
+      ]
+    ))
     ../../src/puppetroid/contract.py
     ../../src/puppetroid/owner.json
   ];
@@ -44,6 +49,7 @@ python3Packages.buildPythonPackage {
       ../../contract/public/chat-api.json
       ../../contract/public/chat-mcp.json
       ../../tests/adapter/chat
+      ../../tests/adapter/kakaotalk
     ];
   };
 

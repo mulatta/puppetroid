@@ -9,6 +9,7 @@ says what is left.
 - [Set up a host and a phone](guide/host-and-phone.md)
 - [Pair the audio link](guide/audio-link.md)
 - [Run a chat service](guide/chat-service.md)
+- [Read and answer KakaoTalk chats](../src/puppetroid/adapter/kakaotalk/README.md)
 - [Run the call service](guide/call-service.md), with
   [an example client](guide/calls-client.py)
 - [Write an adapter with a macro](guide/write-an-adapter.md)
