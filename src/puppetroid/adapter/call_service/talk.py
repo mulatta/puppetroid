@@ -79,14 +79,17 @@ class Talk:
         tasks = (hearing, speaking, outliving, replaced)
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in (hearing, speaking, outliving):
-                if task.done():
-                    return task.result()
-            return REPLACED
+            works = (hearing, speaking, outliving)
+            close = next((work.result() for work in works if work.done()), REPLACED)
         finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        if close is OVER:
+            with contextlib.suppress(ConnectionError, TimeoutError):
+                async with asyncio.timeout(SLOW_S):
+                    await self._tell(type="ended", why=self.call.why)
+        return close
 
     async def _tell(self, **message: Any) -> None:
         await self.ws.send_json(message)
@@ -96,6 +99,8 @@ class Talk:
             while (frame := await self.audio.read()) is not None:
                 async with asyncio.timeout(SLOW_S):
                     match frame:
+                        case Start() if self.call.over.is_set():
+                            return OVER
                         case Start(rate=rate):
                             self.rate = rate
                             await self._tell(type="start", rate=rate)
@@ -112,16 +117,11 @@ class Talk:
             await asyncio.wait_for(self.call.over.wait(), OVER_S)
         except TimeoutError:
             return AUDIO_LOST
-        return await self._ended()
+        return OVER
 
     async def _outlive(self) -> Close:
         await self.call.over.wait()
         await asyncio.sleep(OVER_S)
-        return await self._ended()
-
-    async def _ended(self) -> Close:
-        with contextlib.suppress(ConnectionError):
-            await self._tell(type="ended", why=self.call.why)
         return OVER
 
     async def _speak(self) -> Close | None:

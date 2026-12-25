@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest import mock
 
-from aiohttp import ClientWebSocketResponse, WSServerHandshakeError
+from aiohttp import ClientWebSocketResponse, WSServerHandshakeError, web
 from bench import NUMBER, RATE, WAIT, Phone, Service
 
 from puppetroid import audio, companion
@@ -136,6 +136,35 @@ class Carry(Service):
         link.drop()
         await self.ends(phone, events, "audio_link")
         self.assertEqual(await self.told(ws), {"type": "ended", "why": "audio_link"})
+
+
+class Over(Service):
+    async def test_a_call_that_ended_before_its_audio_brings_no_start(self):
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 60))
+        link = await self.sounding()
+        _, events = await self.held()
+        ws = await self.first.talk()
+        self.addAsyncCleanup(ws.close)
+        await self.opened_to(1)
+        self.lose_the_owner()
+        await events.until("ended")
+        await link.exchange(b"\x01\x00")
+        self.assertEqual(await self.told(ws), {"type": "ended", "why": "owner"})
+        self.assertEqual(await self.told(ws), (1000, "ended"))
+
+    async def test_a_client_that_reads_slowly_is_told_the_end_once(self):
+        self.enterContext(mock.patch.object(talk, "OVER_S", 0.05))
+        phone, _, _, ws = await self.conversing()
+        send = web.WebSocketResponse.send_json
+
+        async def send_slowly(self: web.WebSocketResponse, data: object) -> None:
+            await send(self, data)
+            await asyncio.sleep(0.3)
+
+        with mock.patch.object(web.WebSocketResponse, "send_json", send_slowly):
+            phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+            self.assertEqual(await self.told(ws), {"type": "ended", "why": "remote"})
+            self.assertEqual(await self.told(ws), (1000, "ended"))
 
 
 class Leave(Service):
