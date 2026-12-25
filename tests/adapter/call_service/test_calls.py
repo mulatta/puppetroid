@@ -242,6 +242,26 @@ class Answers(Service):
             self.assertEqual((await answer)[0], 200)
         await self.quiet(phone)
 
+    async def repeated(self, outcome: str) -> list[tuple[int, Any]]:
+        phone, events = await self.ringing()
+        first = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        phone.call("c7", "active", NUMBER)
+        self.assertEqual(await events.next(), call("active", "you"))
+        again = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.quiet(phone)
+        self.assertFalse(again.done())
+        phone.send(type="result", id=request["id"], outcome=outcome)
+        return [await first, await again]
+
+    async def test_a_repeated_answer_during_the_call_waits_for_the_first(self):
+        for answer in await self.repeated("executed"):
+            self.assertEqual(answer, (200, call("active", "you")))
+
+    async def test_a_repeated_answer_is_refused_with_the_first(self):
+        for answer in await self.repeated("failed"):
+            self.assertEqual(answer, (502, {"error": "rejected"}))
+
     async def test_an_answer_that_the_phone_refused_leaves_the_call_to_others(self):
         phone, _ = await self.ringing()
         answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))

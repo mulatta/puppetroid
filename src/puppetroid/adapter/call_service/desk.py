@@ -311,7 +311,9 @@ class Desk:
         if call.holder is None and call.state == "active":
             raise Declined("not_ringing")
         self._check(client, call)
-        if call.answering is not None and call.state == "ringing":
+        if call.answering is not None and (
+            call.state == "ringing" or not call.answering.done()
+        ):
             await asyncio.shield(call.answering)
         return self._seen(call)
 
