@@ -190,3 +190,36 @@ puppetroid takes these rules from nix-android, which tested them on phones:
 - `pm grant` and `pm revoke` change runtime permissions only. A declared
   change to an install-time permission is a finding, not an action.
 - App ops are read one declared op at a time, not as a whole dump.
+
+### When another tool fits better
+
+Running a phone brings problems that an official API or a hosted service
+does not have. The phone is a device to keep powered, paired and unlocked.
+A vendor's update can move a screen that the owner taps. A service can
+restrict an account that it finds automated, and its terms may forbid
+automation. If one of the following covers what you need, use it, and keep
+puppetroid for what only a real phone and its own number can do.
+
+- **The KakaoTalk bot API.** Kakao's own API for a bot in a chat room, by
+  partnership with Kakao. Kakao has announced that it stops taking new
+  partners for the API on 24 January 2027, and that the API moves to a
+  product named Bot Studio. It is the way that Kakao approves, and the
+  KakaoTalk adapter of puppetroid is not.
+- **Naver Bird.** Naver's agent app, which looks up, books and shops through
+  Naver's own services, and asks the person before it pays or confirms. For
+  those services it needs no phone to drive.
+- **Pickle.** An agent app that does everyday tasks in a web browser as a
+  person would, and places a call where a website does not reach. It pays
+  and books only within what the person agreed to.
+- **A hosted telephony API with a number of its own**, such as
+  koreaaitel.com. It gives a new number over an API and carries the audio of a
+  call to an agent. puppetroid answers and places calls on the number that a SIM
+  already has.
+- **DroidPod.** An MCP server that runs on the phone and reads the screen
+  through an accessibility service. It needs no host and no cable. puppetroid
+  takes the other side of that choice: nothing on the phone accepts requests
+  from the network, and the host holds the policy.
+- **uiautomator2.** A Python library that drives the screen through a
+  uiautomator server on the phone. It is the closest relative of the screen
+  operations here. It has no declaration of the phone's state, no turn for
+  one writer at a time, and no audit.
