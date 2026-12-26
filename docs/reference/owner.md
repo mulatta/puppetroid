@@ -93,6 +93,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.dial`](#calldial) | `calls` | `calls` | `none` |
 | [`call.end`](#callend) | `calls` | `calls` | `none` |
 | [`call.audio`](#callaudio) | `calls` | `calls` | `none` |
+| [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
 | [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
@@ -442,6 +443,23 @@ The result is a JSON object of these fields:
 | --- | --- | --- | --- | --- |
 | `outcome` | `string` | yes | one of `executed`, `failed` | `executed`, or `failed` with a reason. |
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
+
+### `call.recording`
+
+Notes a recording of a call that the adapter keeps in its own store: the hashes of the recording, once its file is closed, and each time the adapter hands the file out. The owner writes the record and does nothing else, so the op also answers while the link to the phone is down. The `ref` of the request names the recording in the adapter's store. See [Recordings of a call](../design/calls.md#recordings-of-a-call).
+
+- Peers: `calls`
+- Claim: `calls`
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `call` | `string` | yes |  | `plain` | The ID of the call. |
+| `event` | `string` | yes | one of `closed`, `exported` | `plain` | `closed` when the adapter closed the file, `exported` when it hands the file to an operator. |
+| `pcm` | `string` | yes |  | `plain` | `sha256:` and the SHA-256 of the samples that the file decodes to, as 64 hex digits in lower case. |
+| `file` | `string` | yes |  | `plain` | `sha256:` and the SHA-256 of the closed file, as 64 hex digits in lower case. |
+
+The result is `{}`.
 
 ### `lease.open`
 

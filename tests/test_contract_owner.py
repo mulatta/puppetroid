@@ -137,6 +137,20 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "call.dial": [{"number": NUMBER, "request": "0123456789abcdef0123456789abcdef"}],
     "call.end": [{"call": "c7"}, {"call": "c7", "held": True}],
     "call.audio": [{"call": "c7"}],
+    "call.recording": [
+        {
+            "call": "c7",
+            "event": "closed",
+            "pcm": "sha256:" + "ab" * 32,
+            "file": "sha256:" + "cd" * 32,
+        },
+        {
+            "call": "c7",
+            "event": "exported",
+            "pcm": "sha256:" + "ab" * 32,
+            "file": "sha256:" + "cd" * 32,
+        },
+    ],
     "lease.open": [
         {"timeout": 5, "wait": 5},
         {"device": "phone", "script": "d.press('home')\n"},

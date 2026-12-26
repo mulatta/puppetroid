@@ -120,6 +120,9 @@ The fields of a `call` record:
   `op` record, whose `args` hold the `call` in plain. The record of a
   `call.dial` holds the `number` as its keyed hash, as `sms.send` holds its
   `address`, and the `request` in plain.
+- The record of a `call.recording` holds the two hashes of a recording that
+  the adapter keeps, in plain, and its `ref` names the recording in the
+  adapter's store. See [Recordings of a call](calls.md#recordings-of-a-call).
 
 The fields of an `adb` record:
 
@@ -258,7 +261,7 @@ screen, or acts on a channel:
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
-| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio`, `call.recording` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The
