@@ -117,7 +117,7 @@ that takes the place of the first, declines, and hangs up. Two of the clients ha
 the right to take the call from its holder. The answer and the
 decline travel while a person picks up, the phone says later who answered, the
 owner connection breaks and comes back or stays away, the service dies and may
-start again, and the operator denies the number during the call. TLC checks in 37050 states, in 2 seconds, that:
+start again, and the operator denies the number during the call. TLC checks in 26942 states, in 2 seconds, that:
 
 - one client holds the call, and no other client ends it, also not with an `end`
   that it sent before it lost the call;
@@ -140,6 +140,43 @@ without end, and that the device has an `audioLink`. It leaves out the audio, th
 length of each wait, a second call, the USB link, and the four cases above. It also
 leaves out the declines by the service, of a blocked number and of `others`, which
 the owner and the phone treat as the decline of a client that the model has.
+
+The check `calls-replay` plays runs of the model against the service.
+[`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
+action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
+an answered call with audio, and the fourteen of `spec/call_service_replay_test.qnt`.
+Each of the fourteen must play to its end.
+`tests/adapter/call_service/replay.py` plays each action with three clients over
+HTTP and WebSocket, the owner, a fake phone, and a clock that only the test moves.
+It holds a request of the service to the owner until the model says that it
+arrives. After each step it compares what `GET /v1/calls/{id}` shows each client,
+who hears the other party, whose WebSocket is open, and whether the service asks
+to end the call. The model also names the requests that the service refuses, and
+the replay sends them.
+
+A run stops where the test cannot make the service follow the model:
+
+- The model lets a WebSocket stay after another took its place. The service
+  closes it at once.
+- The model lets a WebSocket send `end` before its audio is open. The service
+  finishes the handshake only once the audio is open.
+- The model has no clock, so it lets the time limit pass before the 5 seconds
+  without a WebSocket do.
+
+The replay found three places where the model was wrong, and the model follows
+the service and the owner there now:
+
+- A service that dies with an answer on its way leaves the call with the owner.
+  The owner refuses every other answer with `busy` until the phone says who
+  answered. A phone that took nothing frees the call for the next answer. A phone
+  that took the call keeps it, and the owner ends it because no client carries
+  its audio.
+- When the owner refuses the `end` of a holder, because a person answered the
+  call, the service still shows the holder. It lets go when the owner refuses
+  its own `end`, which it sends after the 5 seconds without a WebSocket or at
+  the time limit.
+- The owner ends an answered call that no client carries the audio of only once
+  the result of the answer has reached it.
 
 ### The audio
 
