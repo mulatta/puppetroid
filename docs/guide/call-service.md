@@ -444,8 +444,8 @@ The table `recordings` in `state.db` has one row for each stretch:
 
 No row, no log line and no record of the audit holds audio or a number. The
 number of a call is in the `call` records of the audit as its keyed hash, so
-`puppetroid audit find` leads from a number to the ID of its calls, and the
-column `call` from there to the files.
+`puppetroid audit find` leads from a number to the ID of its calls, and
+`recordings list --call` from there to the files.
 
 When a file is closed, the service logs both hashes and sends them to the
 owner with [`call.recording`](../design/calls.md#recordings-of-a-call). The
@@ -457,7 +457,33 @@ After `calls.keepRecordings` days, 30 by default, the service deletes a
 recording, its file and its row. It looks once an hour, and never deletes one
 that is still written. The record in the audit stays.
 
-No route of the API serves a recording.
+No route of the API serves a recording. These commands read them, as root, as
+the user of the service, or as one of `puppetroid.operators`:
+
+```console
+$ puppetroid-calls recordings list
+57 c7 first sent 2026-01-01T09:00:00+00:00 42.0 0.0 closed noted
+$ puppetroid-calls recordings verify 57
+57 ok
+$ puppetroid-calls recordings export 57 | base64 -d > call.flac
+```
+
+- `list` prints the ID, the call, the client, the sides, the start in UTC, the
+  seconds in the file, the seconds of it that were dropped, the state, and
+  `noted` once the audit holds the hashes. `--call <id>` keeps the recordings
+  of one call.
+- `verify` hashes each file, decodes it and hashes the samples, and compares
+  both with the row. It prints `ok`, `file differs`, `pcm differs` or `missing`
+  for each, and exits with 1 unless all are `ok`. To check a file against the
+  audit, compare the hashes of its `call.recording` record with the row.
+- `export` checks the file as `verify` does, and prints nothing unless it is
+  `ok`. Then it asks the owner to write a `call.recording` record with the
+  event `exported` and the hashes of the file, and prints nothing when the
+  owner does not take it. Then it prints the file in base64, because the
+  socket of an operator's command carries text. That record names the adapter.
+  The line of the command in `journalctl -t puppetroid-calls-cli` names the
+  user who ran it. For an operator the whole file passes through the memory of
+  that socket's relay, about 120 MB for an hour of both sides.
 
 What can go wrong, and what is left:
 

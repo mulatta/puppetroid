@@ -531,13 +531,28 @@ class Restart(unittest.TestCase):
     def test_a_start_fails_a_row_without_a_file_and_deletes_a_file_without_a_row(self):
         store = self.store()
         store.begin("c7", "first", "sent", 8000, 1000.0)
-        stray = self.state / "recordings" / "9.flac"
+        store.begin("c7", "first", "sent", 8000, 1001.0)
+        empty, stray = (
+            self.state / "recordings" / name for name in ("2.flac", "9.flac")
+        )
+        empty.write_bytes(b"fLaC")
         stray.write_bytes(b"fLaC")
-        self.assertEqual(store.recover(), 1)
-        (row,) = store.all()
-        self.assertEqual((row.state, row.reason), ("failed", recordings.STOPPED))
-        self.assertFalse(stray.exists())
+        self.assertEqual(store.recover(), 2)
+        self.assertEqual(
+            [(row.state, row.reason, row.sha) for row in store.all()],
+            [("failed", recordings.STOPPED, None)] * 2,
+        )
+        self.assertFalse(empty.exists() or stray.exists())
         self.assertEqual(store.unnoted(), [])
+
+    def test_a_stretch_without_audio_is_a_closed_file_that_verifies(self):
+        store = self.store()
+        row = store.end(store.start("c7", "first", "both", 8000, 1000.0), 1000.0)
+        assert row is not None
+        self.assertEqual((row.state, row.frames, row.gaps), ("closed", 0, ()))
+        self.assertEqual(decoded(self.state / "recordings" / "1.flac"), b"")
+        self.assertEqual(row.pcm, hashlib.sha256(b"").hexdigest())
+        self.assertEqual(store.verify(row), "ok")
 
     def test_a_file_that_changed_no_longer_verifies(self):
         store = self.store()

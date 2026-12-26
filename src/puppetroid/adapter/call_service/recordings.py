@@ -118,8 +118,6 @@ def measured(path: Path, sides: Sides) -> Measured | None:
                 decoded += len(piece)
     except OSError:
         return None
-    if decoded < width(sides):
-        return None
     return Measured(decoded // width(sides), pcm.hexdigest(), sha, size)
 
 
@@ -371,7 +369,7 @@ class Recordings:
         reason: str,
     ) -> None:
         kept = measured(self.file(id), sides)
-        if kept is None:
+        if kept is None or not kept.frames:
             self.file(id).unlink(missing_ok=True)
             self._settle(id, "failed", ended, [], None, reason)
             return
@@ -385,17 +383,17 @@ class Recordings:
     def end(self, tape: Tape, at: float) -> Recording | None:
         if not tape.finish(CLOSE_S) or tape.id is None:
             return None
-        try:
-            if tape.error is not None:
-                raise OSError(tape.error)
-            sha, size = _hashed(self.file(tape.id))
-        except OSError as e:
-            self._salvage(
-                tape.id, tape.sides, at, tape.gaps, tape.error or f"disk: {e}"
-            )
-        else:
-            kept = Measured(tape.frames, tape.pcm.hexdigest(), sha, size)
-            self._settle(tape.id, "closed", at, tape.gaps, kept, None)
+        reason = tape.error
+        if reason is None:
+            try:
+                sha, size = _hashed(self.file(tape.id))
+            except OSError as e:
+                reason = f"disk: {e.strerror}"
+            else:
+                kept = Measured(tape.frames, tape.pcm.hexdigest(), sha, size)
+                self._settle(tape.id, "closed", at, tape.gaps, kept, None)
+        if reason is not None:
+            self._salvage(tape.id, tape.sides, at, tape.gaps, reason)
         return self.get(tape.id)
 
     def recover(self) -> int:

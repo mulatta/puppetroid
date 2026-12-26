@@ -524,8 +524,9 @@ as the other party got it\. With ` both `, also the audio
 of the other party, as the second channel of the same
 file\. With ` off `, nothing\. The files are FLAC, stay in
 the state directory of the service for
-` calls.keepRecordings ` days\. No route of the API
-serves one\. Recording both sides of a call
+` calls.keepRecordings ` days, and leave it only
+through ` puppetroid-<name> recordings export `\. No route
+of the API serves one\. Recording both sides of a call
 can need the consent of the other party, depending on
 where the call takes place\.
 See [Recordings](\.\./guide/call-service\.md\#recordings)\.

@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import base64
 import contextlib
 import logging
 import os
@@ -8,9 +9,10 @@ import shutil
 import signal
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
-from puppetroid.adapter import COMMAND_FD, SOCKET
+from puppetroid.adapter import COMMAND_FD, SOCKET, Refused, calls, connect
 from puppetroid.adapter.clients import client_name, declared_client, listen_address
 from puppetroid.adapter.stderr import STDERR
 
@@ -22,7 +24,9 @@ from .recordings import (
     CLOSE_S,
     ENCODER,
     KEEP_DAYS,
+    PIECE,
     Record,
+    Recording,
     Recordings,
 )
 
@@ -169,6 +173,29 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--blocked", action="store_true", help="print each blocked number instead"
     )
+    kept = commands.add_parser(
+        "recordings", help="read the recordings that the service keeps of calls"
+    ).add_subparsers(dest="action", required=True)
+    kept.add_parser(
+        "list",
+        help="print each recording's ID, call, client, sides, start in UTC, seconds,"
+        " seconds that were dropped, state, and whether the audit holds its hashes",
+    ).add_argument("--call", help="print only the recordings of this call")
+    kept.add_parser(
+        "verify",
+        help="hash the file of each recording, and the audio it decodes to, and"
+        " compare both with the hashes of its row",
+    ).add_argument(
+        "ids", nargs="*", type=int, metavar="ID", help="a recording (default: all)"
+    )
+    export = kept.add_parser(
+        "export",
+        help="print the FLAC file of a recording in base64, after the owner wrote"
+        " the export into its audit. Pipe it into `base64 -d`",
+    )
+    export.add_argument("id", type=int, metavar="ID", help="the recording")
+    export.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
+    export.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     return root
 
 
@@ -176,7 +203,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = parser()
     args = root.parse_args(argv)
     if COMMAND_FD in os.environ:
-        os.write(int(os.environ[COMMAND_FD]), args.command.encode())
+        words = (args.command, getattr(args, "action", None))
+        os.write(int(os.environ[COMMAND_FD]), " ".join(filter(None, words)).encode())
     if args.command == "serve":
         names, hashes = zip(*args.clients, strict=True)
         if len(set(names)) < len(names):
@@ -205,6 +233,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--others serve needs --country, or it shows a blocked number that"
                 " the phone writes in the national form"
             )
+    if args.command == "recordings":
+        files = args.state_dir / "recordings"
+        with contextlib.closing(Recordings(args.state_dir / "state.db", files)) as kept:
+            return _recordings(args, kept)
     with contextlib.closing(Numbers(args.state_dir / "state.db")) as numbers:
         match args.command:
             case "serve":
@@ -279,6 +311,85 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(3 * CLOSE_S):
                     await desk.rest()
+
+
+def _recordings(args: argparse.Namespace, kept: Recordings) -> int:
+    match args.action:
+        case "list":
+            for recording in kept.all(args.call):
+                print(_listed(recording))
+        case "verify":
+            chosen = [
+                recording
+                for recording in kept.all()
+                if not args.ids or recording.id in args.ids
+            ]
+            missing = set(args.ids) - {recording.id for recording in chosen}
+            for id in sorted(missing):
+                print(f"{id} unknown")
+            good = not missing
+            for recording in chosen:
+                if recording.sha is None:
+                    print(f"{recording.id} {recording.state}")
+                    continue
+                verdict = kept.verify(recording)
+                print(f"{recording.id} {verdict}")
+                good = good and verdict == "ok"
+            return 0 if good else 1
+        case "export":
+            recording = kept.get(args.id)
+            if recording is None or recording.pcm is None or recording.sha is None:
+                print("the service keeps no file of this recording", file=sys.stderr)
+                return 1
+            verdict = kept.verify(recording)
+            if verdict != "ok":
+                print(
+                    f"the recording is not what its row says, so nothing is printed:"
+                    f" {verdict}",
+                    file=sys.stderr,
+                )
+                return 1
+            try:
+                asyncio.run(_exported(args, recording, recording.pcm, recording.sha))
+            except (OSError, Refused) as e:
+                print(
+                    f"the owner did not record the export, so nothing is printed: {e}",
+                    file=sys.stderr,
+                )
+                return 1
+            with open(kept.file(recording.id), "rb") as file:
+                while piece := file.read(PIECE - PIECE % 57):
+                    sys.stdout.write(base64.encodebytes(piece).decode())
+    return 0
+
+
+async def _exported(
+    args: argparse.Namespace, recording: Recording, pcm: str, sha: str
+) -> None:
+    owner = await connect(args.adapter, args.socket)
+    try:
+        ref = f"recording:{recording.id}"
+        await calls.recording(owner, recording.call, "exported", pcm, sha, ref)
+    finally:
+        await owner.close()
+
+
+def _listed(recording: Recording) -> str:
+    started = datetime.fromtimestamp(recording.started, UTC)
+    seconds = (recording.frames or 0) / recording.rate
+    return " ".join(
+        (
+            str(recording.id),
+            recording.call,
+            recording.client,
+            recording.sides,
+            started.isoformat(timespec="seconds"),
+            f"{seconds:.1f}",
+            f"{recording.dropped / recording.rate:.1f}",
+            recording.state,
+            "noted" if recording.noted else "waiting" if recording.sha else "-",
+        )
+    )
 
 
 def _seconds(value: str) -> int:

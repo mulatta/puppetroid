@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -149,6 +151,25 @@ class Numbers(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertNotIn("flac", error)
             self.assertIn("--country", error)
+
+    def test_the_relay_learns_which_command_read_the_recordings(self):
+        reading, writing = os.pipe()
+        self.addCleanup(os.close, reading)
+        with mock.patch.dict(os.environ, {COMMAND_FD: str(writing)}):
+            self.assertEqual(self.run_cli("recordings", "export", "7")[0], 1)
+        os.close(writing)
+        self.assertEqual(os.read(reading, 100), b"recordings export")
+
+    def test_recordings_of_an_empty_store(self):
+        self.assertEqual(self.run_cli("recordings", "list"), (0, "", ""))
+        self.assertEqual(self.run_cli("recordings", "verify"), (0, "", ""))
+        self.assertEqual(
+            self.run_cli("recordings", "verify", "3"), (1, "3 unknown\n", "")
+        )
+        self.assertEqual(
+            self.run_cli("recordings", "export", "3"),
+            (1, "", "the service keeps no file of this recording\n"),
+        )
 
     def test_serve_takes_no_strangers_without_the_country(self):
         status, _, error = self.run_cli(
@@ -319,6 +340,76 @@ class Process(Service):
             Recordings(state / "state.db", state / "recordings")
         ) as store:
             return [(row, store.verify(row)) for row in store.all()]
+
+    def notes(self) -> list[tuple[str, str, str]]:
+        return [
+            (record["args"]["event"], record["args"]["file"], record["ref"])
+            for record in self.recorded.records("op")
+            if record["op"] == "call.recording"
+        ]
+
+    def exports(self) -> list[tuple[str, str, str]]:
+        return [note for note in self.notes() if note[0] == "exported"]
+
+    def operator(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(["--state-dir", self.served, "recordings", *argv])
+        return status, out.getvalue(), err.getvalue()
+
+    async def test_the_operator_lists_verifies_and_exports_a_recording(self):
+        link = await self.sounding()
+        phone = await self.up()
+        process = await self.serving()
+        phone.call("c7", "ringing", NUMBER)
+        await self.rung()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        phone.call("c7", "active", NUMBER)
+        ws = await self.first.talk()
+        await self.starts(link, ws)
+        await ws.send_bytes(b"\x11\x22" * 800)
+        for _ in range(10):
+            await link.exchange(bytes(320))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        closed = await self.read(process, b"recording 1 of call c7: closed")
+        self.assertIn(b"client first, sent, 0.2 s, 0.0 s dropped", closed)
+        async with asyncio.timeout(WAIT):
+            while "noted" not in (listed := self.operator("list"))[1]:
+                await asyncio.sleep(0.01)
+        self.assertRegex(
+            listed[1],
+            r"^1 c7 first sent \d{4}-\d\d-\d\dT[\d:]+\+00:00 0\.2 0\.0 closed noted\n$",
+        )
+        self.assertEqual(self.operator("list", "--call", "c8"), (0, "", ""))
+        self.assertEqual(self.operator("verify"), (0, "1 ok\n", ""))
+        file = Path(self.served) / "recordings" / "1.flac"
+        flags = ("--adapter=agent", f"--socket={self.socket}")
+        status, printed, error = await asyncio.to_thread(
+            self.operator, "export", "1", *flags
+        )
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual(base64.b64decode(printed), file.read_bytes())
+        sha = "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest()
+        self.assertEqual(
+            self.notes(),
+            [("closed", sha, "recording:1"), ("exported", sha, "recording:1")],
+        )
+        status, printed, error = await asyncio.to_thread(
+            self.operator, "export", "1", "--adapter=agent", "--socket=/nowhere"
+        )
+        self.assertEqual((status, printed), (1, ""))
+        self.assertIn("the owner did not record the export", error)
+        whole = file.read_bytes()
+        file.write_bytes(whole[:-1] + bytes([whole[-1] ^ 1]))
+        self.assertEqual(self.operator("verify", "1"), (1, "1 file differs\n", ""))
+        status, printed, error = await asyncio.to_thread(
+            self.operator, "export", "1", *flags
+        )
+        self.assertEqual((status, printed), (1, ""))
+        self.assertIn("file differs", error)
+        self.assertEqual(len(self.exports()), 1)
 
     async def test_a_service_that_was_killed_closes_its_recording_at_the_next_start(
         self,

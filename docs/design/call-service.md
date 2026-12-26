@@ -247,7 +247,8 @@ class Recording:  # one row of `recordings`, and the file `recordings/<id>.flac`
 | `failed` | None | None | Deleted after the retention |
 
 For each row with hashes, `flac -d` of the file gives samples with the hash
-`pcm`, and the file has the hash `sha`, also for a `cut` row.
+`pcm`, and the file has the hash `sha`. `recordings verify` checks exactly
+that, also for a `cut` row.
 
 The clock of a file is the audio that comes from the phone. `talk.py` hands the
 recorder each message of the client and each chunk of the phone. The recorder
