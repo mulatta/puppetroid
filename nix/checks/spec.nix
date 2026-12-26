@@ -62,7 +62,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify call.qnt --main call_as_coded --backend tlc \
     --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder aReservationLeavesTheCallRinging oneEndAtATime noConnectionWithoutAudio oneDialForOneRequest aDialHasTheLink noDialIsSentBesideACall activeIsNotSaidEarly theAdapterKnowsItsCall \
     --temporal noCallWithoutALink,noCallIsLeftOnHold,noCallWithoutAnAdapter,noConnectionWithoutThePhone,noRingWithoutAnEnd
-  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call anyone_takes take_from_nobody take_beside_an_end old_websocket_stays take_starts_the_wait_anew each_take_adds_time sent_end_stays anyone_dials same_key_dials_again restart_dials_again silence_is_a_failure dialing_waits websocket_spares_the_wait dialed_call_is_nobodys stray_call_stays as_coded; do
+  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call anyone_takes take_from_nobody take_beside_an_end old_websocket_stays take_starts_the_wait_anew each_take_adds_time sent_end_stays anyone_dials same_key_dials_again restart_dials_again silence_is_a_failure dialing_waits websocket_spares_the_wait dialed_call_is_nobodys stray_call_stays end_is_judged_late as_coded; do
     quint test call_service_test.qnt --main $m
   done
   reached call_service.qnt call_service_as_coded 200000 either

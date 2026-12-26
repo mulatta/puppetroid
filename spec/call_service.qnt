@@ -99,6 +99,10 @@ module call_service {
 
   pure def nobodyAnswered(w: World): bool = w.request == "none" and w.isAPersons()
 
+  pure def isTheOwnersAlone(w: World): bool =
+    not(w.isAPersons()) and
+      (w.holder == NOBODY or not(rule("an_end_is_judged_before_a_later_answer")))
+
   pure def letGo(w: World): World =
     {
       ...w,
@@ -288,9 +292,10 @@ module call_service {
       else { ...s, asked: "a decline" },
   }
 
+  def declines: bool = s.asked == "a decline" and not(s.isTheOwnersAlone())
+
   def requestIsRefused: bool = or {
-    s.asked == "a decline" and (s.phase == Active or s.taken) and
-      rule("decline_spares_an_answered_call"),
+    declines and (s.phase == Active or s.taken) and rule("decline_spares_an_answered_call"),
     s.asked == "an end" and s.nobodyAnswered() and rule("owner_spares_a_persons_call"),
   }
 
@@ -304,6 +309,7 @@ module call_service {
         s.intruded,
         s.phase == Active and s.isAPersons(),
         s.asked == "an end" and s.moved and s.asker != s.holder,
+        s.asked == "a decline" and s.taken and s.holder != NOBODY,
       },
     },
   }
@@ -666,6 +672,8 @@ module call_service {
   val reachedOrphan: bool = s.orphan and s.owner and answered
   val reachedLateDecline: bool =
     s.asked == "a decline" and s.phase == Active and s.isAPersons()
+  val reachedEndWithoutAHoldOfTheOwnersCall: bool =
+    s.asked == "a decline" and s.isLive() and s.isTheOwnersAlone()
   val reachedAPersonsCallHeld: bool =
     s.timed and s.phase == Active and s.nobodyAnswered()
   val reachedTake: bool = s.next != NOBODY and s.next != s.seat

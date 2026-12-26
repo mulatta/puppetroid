@@ -881,8 +881,9 @@ async def requestEndsTheCall(
     self: Replay, before: World, after: World, client: str
 ) -> None:
     passed = await request_goes(self)
-    declines = [bool(request.get("decline")) for request in self.ends_asked()]
-    self.assertEqual(declines[-1:], [before["asked"] == "a decline"])
+    counted = before["holder"] == NOBODY and (before["taken"] or before["unsure"])
+    declined = [bool(request.get("decline")) for request in self.ends_asked()]
+    self.assertEqual(declined[-1:], [before["asked"] == "a decline" and not counted])
     await self.hangs_up()
     if passed:
         status, _ = await self.done(self.posts[self.ender], "the end")

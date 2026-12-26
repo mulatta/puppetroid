@@ -295,4 +295,34 @@ module replayed {
       .then(does(DialIsRepeated, "first"))
       .then(happens(OwnerIsBack))
       .then(happens(EndWorks))
+
+  run endOfAnyClientEndsTheCallThatTheOwnerCountsForADeadServiceTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(EndByRequest, "second"))
+      .then(happens(RequestEndsTheCall))
+
+  run endOfAnyClientEndsTheCallThatThePhoneTookForADeadServiceTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(PhoneDecides))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(EndByRequest, "second"))
+      .then(happens(BecomesActive))
+      .then(happens(RequestEndsTheCall))
+
+  run endOfAnyClientDeclinesOnceThePhoneSaysThatNobodyAnsweredTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(happens(PhoneSaysWhoAnswered))
+      .then(does(EndByRequest, "second"))
+      .then(happens(RequestEndsTheCall))
 }

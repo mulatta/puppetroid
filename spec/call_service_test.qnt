@@ -329,6 +329,42 @@ module as_coded {
       .then(endByRequest("first"))
       .fail()
 
+  run endWithoutAHoldEndsTheCallThatADeadServiceAnsweredTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(serviceDies)
+      .then(serviceStarts)
+      .then(ownerIsBack)
+      .expect(and { s.holder == NOBODY, s.taken, s.phase == Ringing })
+      .then(endByRequest("second"))
+      .then(becomesActive)
+      .then(requestEndsTheCall)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run endWithoutAHoldIsADeclineOnceThePhoneSaysThatNobodyAnsweredTest =
+    init
+      .then(answer("first"))
+      .then(serviceDies)
+      .then(serviceStarts)
+      .then(ownerIsBack)
+      .then(endByRequest("second"))
+      .expect(not(declines))
+      .then(phoneSaysWhoAnswered)
+      .expect(declines)
+      .then(becomesActive)
+      .then(requestEndsTheCall)
+      .fail()
+
+  run endWithoutAHoldSparesTheCallThatAClientAnsweredLaterTest =
+    init
+      .then(endByRequest("second"))
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(requestEndsTheCall)
+      .fail()
+
   run serviceLetsGoOfTheCallOfAPersonTest =
     init
       .then(answer("first"))
@@ -861,4 +897,24 @@ module stray_call_stays {
       .then(ownerIsBack)
       .then(endWorks)
       .fail()
+}
+
+module end_is_judged_late {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("an_end_is_judged_before_a_later_answer"),
+  ).* from "./call_service"
+
+  run endWithoutAHoldEndsTheCallThatAClientAnsweredLaterTest =
+    init
+      .then(endByRequest("second"))
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .expect(s.holder == "first" and s.asked == "a decline")
+      .then(requestEndsTheCall)
+      .expect(not(onlyWhoAnsweredEnds))
 }

@@ -26,6 +26,14 @@ No call goes on without someone who attends it:
 A service that starts during a call does not serve that call, because it does not
 know who answered it, and the owner ends the call.
 
+Until the service hears that such a call is active, it shows the call as ringing
+and without a holder, and it passes on the `end` of any client. The owner counts the
+call as the adapter's own, because the answer of the service that died reached the
+phone or may have. So it does not ask the phone to decline. It asks the phone to end
+the call, and the call ends also when the phone took that answer. Once the phone
+says that it took no answer of the adapter, the owner gives the call up, and an
+`end` of a client that holds nothing declines again.
+
 An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer, for example because a person picked up first. The
 client then holds nothing and gets `not_held`. The call goes on or rings on.
@@ -124,7 +132,8 @@ the owner connection or the service, and the call of a dial may show after the s
 gave it up. TLC checks in 30340 states, in 2 seconds, that:
 
 - one client holds the call, and no other client ends it, also not with an `end`
-  that it sent before it lost the call;
+  that it sent before it lost the call, or before the phone took the answer of
+  the holder;
 - no other client hears the call, but for the moment in which the WebSocket of a
   client that lost the call closes;
 - only a client with the right takes a call, and only from a client that holds it;
@@ -155,7 +164,7 @@ The check `calls-replay` plays runs of the model against the service.
 [`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
 action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
 an answered call with audio, 40 that begin with a free line, 40 that begin in a
-dialed call, and the 23 of `spec/call_service_replay_test.qnt`. Each of the 23 must
+dialed call, and the 28 of `spec/call_service_replay_test.qnt`. Each of the 28 must
 play to its end. For a dial, the replay holds the answer of the owner and its event
 of the call until the model says that the result arrives.
 `tests/adapter/call_service/replay.py` plays each action with three clients over
@@ -175,7 +184,7 @@ A run stops where the test cannot make the service follow the model:
 - The model has no clock, so it lets the time limit pass before the 5 seconds
   without a WebSocket do.
 
-The replay found three places where the model was wrong, and the model follows
+The replay found four places where the model was wrong, and the model follows
 the service and the owner there now:
 
 - A service that dies with an answer on its way leaves the call with the owner.
@@ -189,6 +198,13 @@ the service and the owner there now:
   the time limit.
 - The owner ends an answered call that no client carries the audio of only once
   the result of the answer has reached it.
+- An `end` of a client that holds nothing is no decline for a call that the owner
+  counts as the adapter's own while no client holds it. That is the call of a
+  service that died after it sent an answer. The model had said that such an `end`
+  declines and leaves an answered call alone. The service passes it on, and the
+  owner ends the call. For a call that a client holds by the time the `end` is
+  judged, the model keeps the decline, because the service sends the `end` before
+  that client's answer and the owner judges it when it arrives.
 
 ### The audio
 
