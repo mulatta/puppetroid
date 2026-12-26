@@ -12,6 +12,7 @@ let
       inherit version;
       requires-python = ">=3.12";
       license = "AGPL-3.0-or-later";
+      authors = [ { name = "Seungwon Lee"; } ];
     };
     build-system = {
       requires = [ "setuptools>=77" ];

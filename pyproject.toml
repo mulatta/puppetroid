@@ -3,6 +3,7 @@ name = "puppetroid"
 version = "0.1.0"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
+authors = [{ name = "Seungwon Lee" }]
 
 [project.scripts]
 puppetroid = "puppetroid.cli:main"

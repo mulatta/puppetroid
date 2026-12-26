@@ -12,6 +12,7 @@ let
       inherit version;
       requires-python = ">=3.12";
       license = "AGPL-3.0-or-later";
+      authors = [ { name = "Seungwon Lee"; } ];
       dependencies = [ "aiohttp" ];
       scripts.puppetroid-calls = "puppetroid.adapter.call_service.cli:main";
     };
