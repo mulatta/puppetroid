@@ -14,8 +14,9 @@ from puppetroid.adapter.clients import client_name, declared_client, listen_addr
 from puppetroid.adapter.stderr import STDERR
 
 from .api import Api, listening
-from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk
-from .numbers import COUNTRY, Numbers, Standing, written
+from .desk import LONGEST_S, LONGEST_TAKEN_S, Client, Desk, Right
+from .dials import PER_DAY, Dials
+from .numbers import COUNTRY, Numbers, Standing, start, written
 
 NAME = "calls"
 
@@ -68,6 +69,34 @@ def parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="a client that may take a call from the client that holds it, while the"
         " other party stays connected. Give it once for each such client",
+    )
+    serve.add_argument(
+        "--dial",
+        action="append",
+        type=_dialer,
+        default=[],
+        dest="dialers",
+        metavar="NAME=listed|any",
+        help="a client that may place calls: to each allowed number with listed, or"
+        " to each number of the country that is not blocked with any. It needs"
+        " --country. Give it once for each such client",
+    )
+    serve.add_argument(
+        "--never-dial",
+        action="append",
+        type=_start,
+        default=[],
+        metavar="+DIGITS",
+        help="the start of numbers that no client dials, with the country code, such"
+        " as +8260. Give it once for each such start (default: none)",
+    )
+    serve.add_argument(
+        "--dials-per-day",
+        type=_count,
+        default=PER_DAY,
+        metavar="COUNT",
+        help="the most calls that the clients together place in 24 hours"
+        " (default: %(default)s)",
     )
     serve.add_argument(
         "--longest-taken",
@@ -129,6 +158,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error("--client gives two clients the same token")
         if not set(args.takers) <= set(names):
             root.error("--take names no --client")
+        if not {name for name, _ in args.dialers} <= set(names):
+            root.error("--dial names no --client")
+        if args.dialers and args.country is None:
+            root.error(
+                "--dial needs --country, or the service cannot tell which numbers"
+                " are at home"
+            )
         if args.others == "serve" and args.country is None:
             root.error(
                 "--others serve needs --country, or it shows a blocked number that"
@@ -168,25 +204,48 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    desk = Desk(
-        numbers,
-        args.country,
-        args.longest_call,
-        args.adapter,
-        args.socket,
-        args.others,
-        frozenset(args.takers),
-        args.longest_taken,
-    )
-    async with listening(Api(desk, dict(args.clients)), args.listen) as port:
-        log.info("the API listens on port %d", port)
-        await desk.run()
+    rights = dict(args.dialers)
+    clients = [
+        Client(name, name in args.takers, rights.get(name, "none"))
+        for name, _ in args.clients
+    ]
+    with contextlib.closing(Dials(args.state_dir / "state.db")) as dials:
+        desk = Desk(
+            numbers,
+            args.country,
+            args.longest_call,
+            args.adapter,
+            args.socket,
+            args.others,
+            clients,
+            args.longest_taken,
+            dials=dials,
+            dials_per_day=args.dials_per_day,
+            never_dial=args.never_dial,
+        )
+        async with listening(Api(desk, dict(args.clients)), args.listen) as port:
+            log.info("the API listens on port %d", port)
+            await desk.run()
 
 
 def _seconds(value: str) -> int:
     if not value.isascii() or not value.isdigit() or int(value) == 0:
         raise argparse.ArgumentTypeError("that is no whole number of seconds")
     return int(value)
+
+
+def _count(value: str) -> int:
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("that is no count")
+    return int(value)
+
+
+def _dialer(value: str) -> tuple[str, Right]:
+    name, _, right = value.partition("=")
+    match right:
+        case "listed" | "any":
+            return client_name(name), right
+    raise argparse.ArgumentTypeError("a dialer is NAME=listed or NAME=any")
 
 
 def _country(value: str) -> str:
@@ -200,6 +259,13 @@ def _country(value: str) -> str:
 def _number(value: str) -> str:
     try:
         return written(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def _start(value: str) -> str:
+    try:
+        return start(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
 

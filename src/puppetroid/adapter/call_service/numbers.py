@@ -13,6 +13,8 @@ PREFIX_0 = (
     "|85[056]|88[06]|96[1-467]|97[01267]|99[4-6]"
 )
 PREFIXED = re.compile(rf"\+(?:{PREFIX_0})0[1-9][0-9]*")
+START = re.compile(r"\+[1-9][0-9]{0,14}")
+START_0 = re.compile(rf"\+(?:{PREFIX_0})0[0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
 SEPARATORS = str.maketrans("", "", " -.()")
 
@@ -38,11 +40,24 @@ def shown(number: str | None, country: str | None) -> str | None:
     if number is None:
         return None
     plain = number.translate(SEPARATORS)
+    if country is not None and NATIONAL.fullmatch(plain):
+        plain = country + plain[1:]
     if INTERNATIONAL.fullmatch(plain) or LOCAL.fullmatch(plain):
         return plain
-    if country is not None and NATIONAL.fullmatch(plain):
-        return country + plain[1:]
     return None
+
+
+def start(value: str) -> str:
+    if START_0.fullmatch(value):
+        raise ValueError(
+            "leave out the 0 after the country code, such as +8260 for +82060"
+        )
+    if not START.fullmatch(value):
+        raise ValueError(
+            "write a + and the first digits of the numbers with their country code,"
+            " such as +8260"
+        )
+    return value
 
 
 class Standing(Enum):

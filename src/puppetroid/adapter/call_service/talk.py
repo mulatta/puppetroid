@@ -135,6 +135,7 @@ class Talk:
                     if message.type is WSMsgType.BINARY:
                         if not self._fits(message.data):
                             return TOO_MUCH
+                        self._count(message.data)
                         await self.audio.play(message.data)
                     elif message.type is WSMsgType.TEXT:
                         await self._obey(message.data)
@@ -153,6 +154,11 @@ class Talk:
             raise Invalid("a sample has 2 bytes")
         self.unsent += len(samples)
         return self.unsent <= MAX_UNSENT_S * rate * SAMPLE
+
+    def _count(self, samples: bytes) -> None:
+        if samples.count(0) < len(samples):
+            spoken = len(samples) / (SAMPLE * self._started())
+            self.call.sound.spoken_s += spoken
 
     async def _obey(self, text: str) -> None:
         try:

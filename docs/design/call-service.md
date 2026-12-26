@@ -26,6 +26,14 @@ No call goes on without someone who attends it:
 A service that starts during a call does not serve that call, because it does not
 know who answered it, and the owner ends the call.
 
+Until the service hears that such a call is active, it shows the call as ringing
+and without a holder, and it passes on the `end` of any client. The owner counts the
+call as the adapter's own, because the answer of the service that died reached the
+phone or may have. So it does not ask the phone to decline. It asks the phone to end
+the call, and the call ends also when the phone took that answer. Once the phone
+says that it took no answer of the adapter, the owner gives the call up, and an
+`end` of a client that holds nothing declines again.
+
 An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer, for example because a person picked up first. The
 client then holds nothing and gets `not_held`. The call goes on or rings on.
@@ -117,20 +125,31 @@ that takes the place of the first, declines, and hangs up. Two of the clients ha
 the right to take the call from its holder. The answer and the
 decline travel while a person picks up, the phone says later who answered, the
 owner connection breaks and comes back or stays away, the service dies and may
-start again, and the operator denies the number during the call. TLC checks in 26942 states, in 2 seconds, that:
+start again, and the operator denies the number during the call. The model begins
+with a call that rings, or with a free line on which a client with the right dials.
+The phone dials or refuses, the answer of a dial arrives, never comes, or is lost with
+the owner connection or the service, and the call of a dial may show after the service
+gave it up. TLC checks in 30340 states, in 2 seconds, that:
 
 - one client holds the call, and no other client ends it, also not with an `end`
-  that it sent before it lost the call;
+  that it sent before it lost the call, or before the phone took the answer of
+  the holder;
 - no other client hears the call, but for the moment in which the WebSocket of a
   client that lost the call closes;
 - only a client with the right takes a call, and only from a client that holds it;
-- a take without audio does not stop the timer of a call without a WebSocket;
+- a take without audio does not stop the timer of a call without a WebSocket, and
+  a WebSocket whose audio is not open yet does not keep that timer from starting;
 - no `end` keeps a call from being taken for good;
 - the service ends no call that a person answered;
 - a held call without a WebSocket has the timer that ends it;
 - an answered call gets an audio connection or ends;
 - every answered call ends, also when the service or the owner connection is gone
-  for good, and also when clients take it from each other without a pause.
+  for good, and also when clients take it from each other without a pause;
+- a dial is sent to the phone at most once, also by a service that starts again, and
+  only for a client with the right;
+- a dial that failed placed no call;
+- a dialed call that still rings there is held by the client that dialed it, and has
+  no timer of a call without a WebSocket.
 
 `spec/call_service_test.qnt` shows the trace that breaks one of them for each rule
 that is left out. The model takes the rules of the owner from
@@ -144,8 +163,10 @@ the owner and the phone treat as the decline of a client that the model has.
 The check `calls-replay` plays runs of the model against the service.
 [`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
 action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
-an answered call with audio, and the fourteen of `spec/call_service_replay_test.qnt`.
-Each of the fourteen must play to its end.
+an answered call with audio, 40 that begin with a free line, 40 that begin in a
+dialed call, and the 28 of `spec/call_service_replay_test.qnt`. Each of the 28 must
+play to its end. For a dial, the replay holds the answer of the owner and its event
+of the call until the model says that the result arrives.
 `tests/adapter/call_service/replay.py` plays each action with three clients over
 HTTP and WebSocket, the owner, a fake phone, and a clock that only the test moves.
 It holds a request of the service to the owner until the model says that it
@@ -163,7 +184,7 @@ A run stops where the test cannot make the service follow the model:
 - The model has no clock, so it lets the time limit pass before the 5 seconds
   without a WebSocket do.
 
-The replay found three places where the model was wrong, and the model follows
+The replay found four places where the model was wrong, and the model follows
 the service and the owner there now:
 
 - A service that dies with an answer on its way leaves the call with the owner.
@@ -177,6 +198,13 @@ the service and the owner there now:
   the time limit.
 - The owner ends an answered call that no client carries the audio of only once
   the result of the answer has reached it.
+- An `end` of a client that holds nothing is no decline for a call that the owner
+  counts as the adapter's own while no client holds it. That is the call of a
+  service that died after it sent an answer. The model had said that such an `end`
+  declines and leaves an answered call alone. The service passes it on, and the
+  owner ends the call. For a call that a client holds by the time the `end` is
+  judged, the model keeps the decline, because the service sends the `end` before
+  that client's answer and the owner judges it when it arrives.
 
 ### The audio
 
@@ -206,6 +234,17 @@ for the next chunk of the link takes the time, up to 20 milliseconds, because
 [the link is the clock](calls.md#the-audio-of-a-call). The time from `clear` to
 silence in the ear of the other party also has what the helper, the Bluetooth link
 and the phone hold, and that is not measured yet.
+
+A dial over the API takes about 10 milliseconds longer than `call.dial` at the owner,
+from the request to the word that the phone dials. On the same machine, with a fake
+phone that answers at once, the owner alone took 4.9 milliseconds in the median of
+200 dials, and `POST /v1/dials` to the event of the `dialing` call took 15.0 to 16.7
+in three runs of 200, with 17.9 at the 95th percentile. The service writes the dial
+to its disk before it sends it and again when the call is placed, and those two
+writes are the time: with the state on a disk in memory, the API adds 1.5
+milliseconds. `tests/adapter/call_service/dial_performance.py` measures it and fails
+above 50 milliseconds. The phone's host has a slower disk, and that is not measured
+yet.
 
 ### The gap of a take
 
@@ -274,6 +313,29 @@ the owner connection to a thread and back. The token check is shared, in
   does.
 - **A take that is refused for want of the right says `held_by_another`.** A service
   that is older than `take` says the same, so a client needs one rule for both.
+- **The service decides whom a client may call, and the owner knows no list.** The
+  right belongs to a client, as `take` does: `none`, `listed` or `any`. The service
+  turns a number into the one form with the country code before it looks it up, so two
+  ways to write a number cannot have two answers. A client with `any` dials only
+  numbers of `country`. A client with `listed` dials also an allowed number that has
+  no country code, because the operator named that very number.
+- **Which numbers of a country no client dials is a setting, and it is empty by
+  default.** `neverDial` lists how such numbers start, in the form with the country
+  code. The code holds no table of the numbers that a country charges by the minute:
+  what is true of one country is no default for a host in another, and a table that
+  knows one country reads as if the others had none.
+- **A dial is on disk before the phone hears of it.** The row has the client, its
+  `client_key`, the number and the time. The request that the owner marks the call
+  with is the `id` of the dial, so the service knows the call of a dial by one name,
+  also after a restart. The limit of a day counts the rows of the last 24 hours that
+  did not fail, so it has no counter of its own that could differ from the dials.
+- **`unknown` is final.** A dial whose answer did not come may still ring the other
+  party. A second dial could ring twice, so the service never sends one, and it ends
+  the call of such a dial when it shows. A client that wants to try again makes a new
+  dial, and the decision is its own.
+- **A refusal of the service is an error, and a failure at the phone is a dial.** What
+  the service decides itself answers at once and writes nothing. What the owner or the
+  phone refuses comes after the dial was written, so it is a dial that `failed`.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.

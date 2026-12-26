@@ -9,7 +9,7 @@ from replay import Replay
 
 TRACES = os.environ.get("CALL_SERVICE_TRACES")
 SUMMARY = os.environ.get("CALL_SERVICE_REPLAY_SUMMARY")
-SAMPLED = ("ringing_", "talking_")
+SAMPLED = ("ringing_", "talking_", "free_", "dialed_")
 
 
 class Traces(Replay):

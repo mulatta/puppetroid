@@ -3,8 +3,8 @@
 `puppetroid-calls` lets a program on the network answer the phone. The program
 is a client: it sees a call that rings, answers it, hears and speaks over a
 WebSocket, and hangs up. The service is an adapter that holds the claim `calls`
-and serves an HTTP API. Placing a call is not built, see
-[K7: dialing](../plan/call-api.md#k7-dialing).
+and serves an HTTP API. A client that the host lets dial also
+[places a call](#placing-a-call).
 
 ```text
 client --HTTP, WebSocket--> call service --owner.sock--> owner --USB--> phone
@@ -72,7 +72,7 @@ brings the number of a call to that form and compares it as a whole:
 | `010-0000-0001`, with `country = "+82"` | `+821000000001` |
 | `010-0000-0001`, without `country` | Nothing. The caller counts as a stranger |
 | `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
-| `00821000000001`, a word, or no number | Nothing. The caller counts as a stranger |
+| `00821000000001`, a number of more than 15 digits with its country code, a word, or no number | Nothing. The caller counts as a stranger |
 
 - The commands refuse a number with a leading `0`, because it does not say
   its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
@@ -146,10 +146,19 @@ The log says that a call was declined, also one of a blocked number. In
 `call.end` has the `ref` `not_allowed`. A decline of a person at the phone ends with
 `other`. The audit has the number only as a hash.
 
-The audit names the client that answered a call, opened its audio, or ended it, as
-`client:<name>` in the `ref` of `call.answer`, `call.audio` and `call.end`. A `call.end`
-without a `ref` comes from the service itself, such as after `unattended`. The audit
-holds no word of what anybody said.
+The audit names the client that answered a call, placed one, opened its audio, or
+ended it, as `client:<name>` in the `ref` of `call.answer`, `call.dial`, `call.audio`
+and `call.end`. A `call.end` without a `ref` comes from the service itself, such as
+after `unattended`. The audit holds no word of what anybody said.
+
+The log of the service has one line for each call that a client held, once the call is
+over. The line says when the audio of the call opened and closed, and for how many
+seconds the audio that the clients sent was not silent. It has no number and no audio:
+
+```text
+call c9 audio: opened 2026-01-01T09:00:05+00:00, closed 2026-01-01T09:01:05+00:00, the client sent 12.5 s that were not silent
+call c7 audio: never opened
+```
 
 ## API
 
@@ -246,6 +255,63 @@ call. `take` is off by default, and it changes nothing for the clients without i
 - A call that was taken ends `longestTaken` after its answer, by default an hour,
   when that is later than `longestCall`. Each further take leaves that time as it is.
 - The client that lost the call can take it back only when it has the right itself.
+
+### Placing a call
+
+A client places a call only when the host gives it the right, and only on a phone
+whose device has [`dial.enable`](../reference/options.md).
+
+```nix
+puppetroid.devices.phone1.dial.enable = true;
+puppetroid.adapters.calls.calls = {
+  country = "+82";
+  dialsPerDay = 20;
+  neverDial = [ "+8260" ];
+  clients.first = {
+    tokenHash = "sha256:<hex>";
+    dial = "listed";
+  };
+};
+```
+
+`dial` is `"none"` by default. With `"listed"`, the client dials each number that
+`puppetroid-calls allow` allowed, when it is a number of `country` or has no country
+code. With `"any"`, it dials each number of `country` that is not blocked. The
+service decides whom a client may call. The owner and the phone refuse only what is
+no number, and the phone refuses emergency numbers.
+
+- The service turns the number into the one form with the country code, and then
+  looks it up and dials it. So `010-0000-0001` and `+82 10 0000 0001` are the same
+  number. Evaluation fails for a client with `dial` when `country` is not set.
+- No client dials a blocked number or a number with the code of another country.
+- A number without a country code, such as `15880000`, is dialed as it is written.
+  Only a client with `"listed"` dials it, and only when `allow` allowed it. A client
+  with `"any"` dials none.
+- `neverDial` lists how the numbers start that no client dials, also when `allow`
+  allowed them. An entry is a `+`, the country code and the digits after it, without
+  the `0` that the national form has there. `"+8260"` keeps each client from 060 in
+  South Korea, where the caller pays by the minute. The list is empty by default: the
+  service knows no such number of any country, so list them for the country of this
+  host. Evaluation fails for an entry that is not a `+` and 1 to 15 digits. The
+  service does not start with an entry that keeps the `0`, such as `+82060`.
+- The clients together place at most `dialsPerDay` calls in 24 hours. A dial that
+  failed does not count.
+- The service writes a dial to its state directory before it sends anything to the
+  phone. A request that comes again with the same `client_key` gets the dial that is
+  there, and the phone dials once.
+- When no answer comes from the phone, or the service starts again while it waits,
+  the dial is `unknown`. The service never sends it again. When the call of such a
+  dial shows up, also after a restart, the service ends it.
+- The client that placed the call holds it from the start. The 5 seconds without a
+  WebSocket do not run while the call is `dialing`. They begin when the other party
+  picks up, and `longestCall` counts from then too. The owner ends a call that
+  nobody picks up after the device's `dial.ring`, with `time_limit` as `why`.
+- A client with `take` can take the call once the other party picked up.
+
+The service refuses a dial at once, with an error, when it can decide itself: the
+client has no right, the number is not allowed for it, the limit is reached, a call
+is on, or the owner is away. Nothing is written and nothing is dialed then. A dial
+that the phone or the owner did not place is `failed` and has a `reason`.
 
 ### The WebSocket
 

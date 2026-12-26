@@ -176,4 +176,153 @@ module replayed {
       .then(happens(RequestHasNoEffect))
       .then(happens(NobodyCame))
       .then(happens(OwnerRefusesTheEnd))
+
+  run dialedCallIsItsDialersAndIsTakenOnceItIsPickedUpTest =
+    beganFree
+      .then(does(DialIsRefused, "second"))
+      .then(does(Dials, "first"))
+      .then(does(DialIsRefused, "third"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(does(TakeIsRefused, "second"))
+      .then(does(EndRequestIsRefused, "third"))
+      .then(does(DialIsRefused, "third"))
+      .then(does(Connect, "first"))
+      .then(happens(AudioOpens))
+      .then(happens(PickedUp))
+      .then(does(DialIsRepeated, "first"))
+      .then(does(Take, "third"))
+      .then(happens(WebsocketCloses))
+      .then(happens(AudioOpens))
+      .then(happens(EndOverTheWebsocket))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run sentDialIsUnknownAfterARestartAndItsCallIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(does(DialIsRepeated, "first"))
+      .then(happens(OwnerIsBack))
+      .then(does(DialIsRepeated, "first"))
+      .then(happens(EndWorks))
+
+  run lateCallOfAnUnknownDialIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(DialResultNeverComes))
+      .then(does(DialIsRepeated, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(PickedUp))
+      .then(happens(EndHasNoEffect))
+      .then(happens(EndWorks))
+
+  run refusedDialFailedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneRefusesTheDial))
+      .then(happens(DialResultArrives))
+      .then(does(DialIsRepeated, "first"))
+
+  run dialerCancelsACallThatNobodyPickedUpTest =
+    beganFree
+      .then(does(Dials, "third"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(does(EndByRequest, "third"))
+      .then(happens(RequestEndsTheCall))
+      .then(happens(EndIsTold))
+
+  run callThatEndsBeforeTheResultIsPlacedAndOverTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(OtherPartyEnds))
+      .then(happens(DialResultArrives))
+      .then(happens(EndIsTold))
+
+  run pickedUpCallWithoutAWebsocketIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(happens(PickedUp))
+      .then(happens(NobodyCame))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run pickedUpCallBesideAWebsocketWithoutAudioIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(does(Connect, "first"))
+      .then(happens(PickedUp))
+      .then(happens(NobodyCame))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run answeredCallBesideAWebsocketWithoutAudioIsEndedTest =
+    began
+      .then(does(Answer, "first"))
+      .then(does(Connect, "first"))
+      .then(happens(PhoneDecides))
+      .then(happens(ResultArrives))
+      .then(happens(NobodyCame))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run dialedCallOutlivesTheOwnerConnectionAndIsEndedTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(DialResultArrives))
+      .then(happens(PickedUp))
+      .then(does(Connect, "first"))
+      .then(happens(AudioOpens))
+      .then(happens(OwnerIsLost))
+      .then(happens(WebsocketCloses))
+      .then(happens(OwnerIsBack))
+      .then(happens(EndWorks))
+
+  run ownerLostWithADialOnItsWayTest =
+    beganFree
+      .then(does(Dials, "first"))
+      .then(happens(PhoneDials))
+      .then(happens(OwnerIsLost))
+      .then(does(DialIsRepeated, "first"))
+      .then(happens(OwnerIsBack))
+      .then(happens(EndWorks))
+
+  run endOfAnyClientEndsTheCallThatTheOwnerCountsForADeadServiceTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(EndByRequest, "second"))
+      .then(happens(RequestEndsTheCall))
+
+  run endOfAnyClientEndsTheCallThatThePhoneTookForADeadServiceTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(PhoneDecides))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(does(EndByRequest, "second"))
+      .then(happens(BecomesActive))
+      .then(happens(RequestEndsTheCall))
+
+  run endOfAnyClientDeclinesOnceThePhoneSaysThatNobodyAnsweredTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(ServiceDies))
+      .then(happens(ServiceStarts))
+      .then(happens(OwnerIsBack))
+      .then(happens(PhoneSaysWhoAnswered))
+      .then(does(EndByRequest, "second"))
+      .then(happens(RequestEndsTheCall))
 }

@@ -8,7 +8,7 @@ from replay import Replay
 from puppetroid.adapter.call_service import desk
 
 BEGAN: dict[str, Any] = {
-    "phase": "ringing",
+    "phase": "Ringing",
     "taken": False,
     "allowed": True,
     "running": True,
@@ -26,6 +26,9 @@ BEGAN: dict[str, Any] = {
     "audio": "nobody",
     "unsure": False,
     "asked": "nothing",
+    "dial": "NotDialed",
+    "dialer": "nobody",
+    "order": "NotGiven",
 }
 SENT = BEGAN | {"holder": "first", "request": "sent"}
 TAKEN = SENT | {"request": "taken", "taken": True}

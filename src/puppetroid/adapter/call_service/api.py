@@ -10,12 +10,15 @@ from aiohttp import web
 from puppetroid.adapter.clients import known_client
 
 from .desk import Declined, Desk, Error, Seen
+from .dials import Dial
 from .talk import carry
 
 KEEPALIVE_S = 15
 STOP_S = 1
 IDLE_S = 60
 MAX_WAITING = 100
+MAX_NUMBER = 40
+MAX_KEY = 200
 CLIENT = web.RequestKey("client", str)
 STATUS: dict[Error, HTTPStatus] = {
     "not_found": HTTPStatus.NOT_FOUND,
@@ -30,8 +33,14 @@ STATUS: dict[Error, HTTPStatus] = {
     "not_connected": HTTPStatus.SERVICE_UNAVAILABLE,
     "rejected": HTTPStatus.BAD_GATEWAY,
     "unknown": HTTPStatus.GATEWAY_TIMEOUT,
+    "dial_not_allowed": HTTPStatus.FORBIDDEN,
+    "number_not_allowed": HTTPStatus.FORBIDDEN,
+    "invalid_number": HTTPStatus.UNPROCESSABLE_ENTITY,
+    "idempotency_conflict": HTTPStatus.CONFLICT,
+    "dial_limit": HTTPStatus.TOO_MANY_REQUESTS,
 }
 HTTP_ERRORS = {
+    HTTPStatus.BAD_REQUEST: "invalid_request",
     HTTPStatus.NOT_FOUND: "not_found",
     HTTPStatus.METHOD_NOT_ALLOWED: "method_not_allowed",
     HTTPStatus.UPGRADE_REQUIRED: "upgrade_required",
@@ -49,6 +58,16 @@ def described(seen: Seen, client: str) -> dict[str, str | None]:
         "state": seen.state,
         "held_by": "you" if seen.holder == client else held_by,
         "why": seen.why,
+    }
+
+
+def placed(dial: Dial) -> dict[str, str | None]:
+    return {
+        "id": dial.id,
+        "number": dial.number,
+        "state": dial.state,
+        "call": dial.call,
+        "reason": dial.reason,
     }
 
 
@@ -75,6 +94,8 @@ class Api:
                 web.post("/v1/calls/{id}/answer", self.answer),
                 web.post("/v1/calls/{id}/end", self.end),
                 web.get("/v1/calls/{id}/audio", self.audio),
+                web.post("/v1/dials", self.dial),
+                web.get("/v1/dials/{id}", self.dialed),
             ]
         )
         return app
@@ -122,6 +143,23 @@ class Api:
         return await carry(
             self.desk, request[CLIENT], request.match_info["id"], request
         )
+
+    async def dial(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest from None
+        match body:
+            case {"number": str(number), "client_key": str(key)} if (
+                0 < len(number) <= MAX_NUMBER and 0 < len(key) <= MAX_KEY
+            ):
+                dial = await self.desk.dial(request[CLIENT], number, key)
+                return web.json_response(placed(dial))
+        raise web.HTTPBadRequest
+
+    async def dialed(self, request: web.Request) -> web.Response:
+        dial = self.desk.dialed(request[CLIENT], request.match_info["id"])
+        return web.json_response(placed(dial))
 
     async def events(self, request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(

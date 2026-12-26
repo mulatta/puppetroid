@@ -28,7 +28,7 @@ let
     ];
   };
   sampled = 40;
-  fixed = 14;
+  fixed = 28;
 in
 runCommand "calls-replay"
   {
@@ -45,17 +45,19 @@ runCommand "calls-replay"
     mkdir traces
     sample() {
       quint run ${src}/spec/call_service_replay.qnt --main call_service_replayed \
-        --init began --step "$1" --seed 1 --max-steps 40 --verbosity 1 \
+        --init "$1" --step "$2" --seed 1 --max-steps 40 --verbosity 1 \
         --max-samples ${toString sampled} --n-traces ${toString sampled} \
-        --out-itf "traces/$2_{seq}.itf.json"
+        --out-itf "traces/$3_{seq}.itf.json"
     }
-    sample replayed ringing
-    sample replayedInACall talking
+    sample began replayed ringing
+    sample began replayedInACall talking
+    sample beganFree replayed free
+    sample beganFree replayedInADial dialed
     quint test ${src}/spec/call_service_replay_test.qnt --main replayed \
       --max-samples 1 --out-itf 'traces/{test}.itf.json'
     written=$(find traces -name '*.itf.json' | wc -l)
     echo "quint wrote $written traces"
-    test "$written" = ${toString (2 * sampled + fixed)}
+    test "$written" = ${toString (4 * sampled + fixed)}
     python3 -m unittest model_replay
     touch $out
   ''

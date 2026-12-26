@@ -377,6 +377,20 @@ class Wait(Taking):
         self.assertEqual(await self.holder(), ["second"])
         await self.ends_in_time(phone, events, answered)
 
+    async def test_an_audio_that_fails_to_open_after_the_answer_adds_no_time(self):
+        await self.sounding()
+        phone, events = await self.ringing()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        request = await self.asked(phone, "answer", "c7")
+        await self.opened(await self.agent(), "c7")
+        opening = asyncio.create_task(self.why(self.first))
+        await asyncio.sleep(0.1)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual((await answering)[0], 200)
+        answered = self.now()
+        self.assertEqual(await opening, (409, "busy"))
+        await self.ends_in_time(phone, events, answered)
+
     async def test_a_take_whose_audio_does_not_open_leaves_the_rest_of_the_time(self):
         phone, events, _, old = await self.conversing()
         await old.close()
