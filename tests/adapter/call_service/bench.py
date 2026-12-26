@@ -24,6 +24,7 @@ from puppetroid.adapter.call_service.desk import Client as Rights
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.numbers import Numbers
+from puppetroid.adapter.call_service.recordings import Record, Recordings
 
 STRANGER = "+15550100199"
 RING = 40
@@ -97,6 +98,8 @@ class Service(Linked):
     country = "+1"
     dials_per_day: int = PER_DAY
     never_dial: tuple[str, ...] = ()
+    records: Mapping[str, Record] | None = None
+    keep_s: float = 30 * 86400
     reopen_s: float = 30
     others: desk_module.Others = "ring"
 
@@ -119,6 +122,13 @@ class Service(Linked):
     async def listen(self) -> None:
         self.dials = Dials(self.state / "state.db")
         self.addCleanup(self.dials.close)
+        records = self.records or {}
+        self.recordings = None
+        if self.records is not None:
+            self.recordings = Recordings(
+                self.state / "state.db", self.state / "recordings"
+            )
+            self.addCleanup(self.recordings.close)
         self.desk = Desk(
             self.numbers,
             self.country,
@@ -127,13 +137,20 @@ class Service(Linked):
             self.socket,
             self.others,
             [
-                Rights(name, name in self.takers, self.dialers.get(name, "none"))
+                Rights(
+                    name,
+                    name in self.takers,
+                    self.dialers.get(name, "none"),
+                    records.get(name, "off"),
+                )
                 for name in TOKENS
             ],
             self.longest_taken_s,
             dials=self.dials,
             dials_per_day=self.dials_per_day,
             never_dial=self.never_dial,
+            recordings=self.recordings,
+            keep_s=self.keep_s,
             clock=lambda: self.today,
         )
         self.door = contextlib.AsyncExitStack()

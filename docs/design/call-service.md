@@ -208,11 +208,92 @@ the service and the owner there now:
 
 ### The audio
 
-The service holds no audio of its own. It passes each message on in both directions
-and counts how much of the client's audio has not left. It reads the client's next
+The service passes each message on in both directions and counts how much of
+the client's audio has not left. It keeps audio only as
+[a recording](#the-recording). It reads the client's next
 message once the owner took the last one, so a client that sends too fast is slowed
 down by its connection, and `clear` waits only for the bytes in front of it. The owner
 [drops what has not left](calls.md#the-audio-of-a-call).
+
+### The recording
+
+[The guide](../guide/call-service.md#recordings) says what an operator gets.
+This is how it is built, and why.
+
+A recording is one stretch of a call: one client, one open audio connection,
+one sample rate, one file. A take, an audio that opens again and a second
+`start` of the owner each close the stretch and begin the next. So the rows of
+a call, in the order of their IDs, are the history of who held it, and no row
+has to say when a holder changed inside a file.
+
+```python
+type Sides = Literal["sent", "both"]
+type State = Literal["open", "closed", "cut", "failed"]
+
+class Recording:  # one row of `recordings`, and the file `recordings/<id>.flac`
+    id: int; call: str; client: str; sides: Sides; rate: int
+    started: float; ended: float | None
+    state: State; reason: str | None
+    frames: int | None; gaps: tuple[tuple[int, int], ...]
+    pcm: str | None; sha: str | None; size: int | None
+    noted: float | None
+```
+
+| State | The file | Hashes | Becomes |
+| --- | --- | --- | --- |
+| `open` | Is written, or the service died | None | `closed`, `cut` or `failed`, at the close or at the next start |
+| `closed` | Holds the whole stretch | Both | Deleted after the retention |
+| `cut` | Holds the start of the stretch | Both, of what the file holds | Deleted after the retention |
+| `failed` | None | None | Deleted after the retention |
+
+For each row with hashes, `flac -d` of the file gives samples with the hash
+`pcm`, and the file has the hash `sha`, also for a `cut` row.
+
+The clock of a file is the audio that comes from the phone. `talk.py` hands the
+recorder each message of the client and each chunk of the phone. The recorder
+keeps what the client sent and has not left, as the owner does, and for each
+chunk of the phone it writes as many samples of it, or silence. `clear` empties
+it. The service counts unsent audio with the same model to refuse a client
+that sends too much. The model is early by the way from the service to the
+link, at most about one packet, because the service cannot see when the phone
+plays a sample.
+
+Nothing of the recorder waits in the event loop. A message costs one append to
+a queue. A thread per stretch writes the row, starts `flac`, and feeds it. The
+queue holds 5 seconds. When it is full, the chunk is dropped and the thread
+later writes silence of the same length, so the file keeps its length and
+`gaps` names the silence. The row is written and hashed in a thread too,
+because a write to `state.db` waits for the disk, and at a take the old
+stretch closes while the new one opens.
+
+`flac` writes the file itself. The first build read the encoder's standard
+output and wrote the file, as the prototype proposed, so that the hash of the
+file could be made in passing. That lost audio when the service died: the
+encoder keeps up to 8192 bytes of output, and silence that the client sent as
+zeros fills them slowly. With the service killed after 30 seconds of audio, the
+file held all but the last 0.6 seconds of noise, all but the last 4.1 seconds
+of one second of noise in every five, and nothing of 30 seconds of silence
+(two runs each, with the same result). When `flac` writes the file, it reads
+what the service gave it to the end and closes the file, and all 30 seconds
+were there in the three cases. The file then also has its length in its
+header, which a player needs to seek. The price is that the service reads the
+closed file once to hash it.
+
+systemd stops a unit with SIGTERM to each of its processes, the encoder
+included, and the encoder would die before the service closed its input. The
+VM check showed it: a stop during a call left a recording `failed`. So the
+thread that starts the encoder blocks SIGTERM and SIGINT first, and the
+encoder inherits that. A SIGKILL to the whole unit still kills it, and then
+the file holds what the encoder had written.
+
+The owner cannot write a recording into its audit by itself, because it never
+sees the file. The service sends both hashes with `call.recording` and marks
+the row `noted` when the owner answered. It sends what is not `noted` after
+each close, when the owner connects, and once an hour. A lost answer can leave
+two records of one recording, and never none.
+
+Recording adds no rule to [the model](#the-model): it changes neither who
+holds a call nor when a call ends, and a recording that fails ends nothing.
 
 ### What it adds in time
 

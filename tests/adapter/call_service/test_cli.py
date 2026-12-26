@@ -16,6 +16,7 @@ from bench import CLIENTS, DIALS, NUMBER, TOKENS, WAIT, Service
 from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.call_service import cli
+from puppetroid.adapter.call_service.recordings import Recording, Recordings
 
 EXAMPLE = Path(__file__).parents[3] / "docs" / "guide" / "calls-client.py"
 
@@ -126,6 +127,29 @@ class Numbers(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertIn(named, error)
 
+    def test_serve_refuses_a_record_that_names_no_client_or_no_kind(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        for flag, named in (
+            ("--record=b=both", "--record names no --client"),
+            ("--record=a=all", "NAME=sent, NAME=both or NAME=off"),
+            ("--keep-recordings=0", "no whole number of days"),
+        ):
+            with self.subTest(flag=flag):
+                status, _, error = self.run_cli(*serve, flag)
+                self.assertEqual(status, 2)
+                self.assertIn(named, error)
+
+    def test_serve_does_not_start_to_record_without_the_encoder(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        with mock.patch.dict(os.environ, {"PATH": self.state}):
+            status, _, error = self.run_cli(*serve, "--others=serve")
+            self.assertEqual(status, 2)
+            self.assertIn("flac, which is not on the PATH", error)
+            status, _, error = self.run_cli(*serve, "--others=serve", "--record=a=off")
+            self.assertEqual(status, 2)
+            self.assertNotIn("flac", error)
+            self.assertIn("--country", error)
+
     def test_serve_takes_no_strangers_without_the_country(self):
         status, _, error = self.run_cli(
             "serve",
@@ -138,12 +162,14 @@ class Numbers(unittest.TestCase):
 
 
 class Process(Service):
-    async def serving(self, *flags: str) -> asyncio.subprocess.Process:
+    async def serving(
+        self, *flags: str, alone: bool = False
+    ) -> asyncio.subprocess.Process:
         self.users.connect_as("agent")
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
-        state = self.enterContext(tempfile.TemporaryDirectory())
+        state = self.served = self.enterContext(tempfile.TemporaryDirectory())
         cli.main(["--state-dir", state, "allow", NUMBER])
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -157,6 +183,7 @@ class Process(Service):
             "--adapter=agent",
             f"--socket={self.socket}",
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=alone,
         )
         self.addAsyncCleanup(self.killed, process)
         self.url = f"http://127.0.0.1:{port}"
@@ -278,6 +305,87 @@ class Process(Service):
         assert asked is not None
         self.assertEqual((asked["type"], asked["number"]), ("dial", "+12025550100"))
         placing.cancel()
+
+    async def read(self, process: asyncio.subprocess.Process, text: bytes) -> bytes:
+        assert process.stderr is not None
+        async with asyncio.timeout(WAIT * 5):
+            while text not in (line := await process.stderr.readline()):
+                pass
+        return line
+
+    def kept(self) -> list[tuple[Recording, str]]:
+        state = Path(self.served)
+        with contextlib.closing(
+            Recordings(state / "state.db", state / "recordings")
+        ) as store:
+            return [(row, store.verify(row)) for row in store.all()]
+
+    async def test_a_service_that_was_killed_closes_its_recording_at_the_next_start(
+        self,
+    ):
+        link = await self.sounding()
+        phone = await self.up()
+        process = await self.serving()
+        phone.call("c7", "ringing", NUMBER)
+        await self.rung()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        phone.call("c7", "active", NUMBER)
+        ws = await self.first.talk()
+        await self.starts(link, ws)
+        await ws.send_bytes(b"\x11\x22" * 800)
+        for _ in range(10):
+            await link.exchange(bytes(320))
+        await asyncio.sleep(0.2)
+        process.kill()
+        await process.wait()
+        await asyncio.sleep(0.3)
+        self.assertEqual([row.state for row, _ in self.kept()], ["open"])
+        again = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "puppetroid.adapter.call_service.cli",
+            f"--state-dir={self.served}",
+            "serve",
+            "--listen=127.0.0.1:0",
+            f"--client=first=sha256:{CLIENTS['first'].hex()}",
+            "--adapter=agent",
+            f"--socket={self.socket}",
+            stderr=asyncio.subprocess.PIPE,
+        )
+        self.addAsyncCleanup(self.killed, again)
+        await self.read(again, b"1 recordings were open when the service stopped")
+        async with asyncio.timeout(WAIT):
+            while not (kept := self.kept())[0][0].noted:
+                await asyncio.sleep(0.01)
+        ((row, verdict),) = kept
+        self.assertEqual((row.state, row.frames, row.ended), ("cut", 1601, None))
+        self.assertEqual(verdict, "ok")
+
+    async def test_a_service_that_is_stopped_closes_its_recording_first(self):
+        link = await self.sounding()
+        phone = await self.up()
+        process = await self.serving(alone=True)
+        phone.call("c7", "ringing", NUMBER)
+        await self.rung()
+        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        await self.settle(phone, "answer")
+        self.assertEqual((await answering)[0], 200)
+        phone.call("c7", "active", NUMBER)
+        ws = await self.first.talk()
+        await self.starts(link, ws)
+        for _ in range(10):
+            await link.exchange(bytes(320))
+        async with asyncio.timeout(WAIT):
+            while not (Path(self.served) / "recordings" / "1.flac").exists():
+                await asyncio.sleep(0.01)
+        os.killpg(process.pid, signal.SIGTERM)
+        async with asyncio.timeout(WAIT * 4):
+            self.assertEqual(await process.wait(), 0)
+        ((row, verdict),) = self.kept()
+        self.assertEqual((row.state, row.frames, row.noted), ("closed", 1601, None))
+        self.assertEqual(verdict, "ok")
 
     async def rung(self) -> None:
         async with asyncio.timeout(WAIT):

@@ -105,6 +105,16 @@ in
                 [Placing a call](../guide/call-service.md#placing-a-call).
               '';
             };
+            keepRecordings = mkOption {
+              type = types.ints.positive;
+              default = 30;
+              description = ''
+                The days after its end at which the service deletes a recording
+                of a call, its file and its row. The hashes of the recording
+                stay in the owner's audit for as long as the audit keeps its
+                records. See [Recordings](../guide/call-service.md#recordings).
+              '';
+            };
             others = mkOption {
               type = types.enum [
                 "ring"
@@ -149,6 +159,27 @@ in
                         take each call that a client answered, also from a client
                         that has the same right. See
                         [Taking a call over](../guide/call-service.md#taking-a-call-over).
+                      '';
+                    };
+                    record = mkOption {
+                      type = types.enum [
+                        "sent"
+                        "both"
+                        "off"
+                      ];
+                      default = "sent";
+                      description = ''
+                        What the service records of a call while this client
+                        holds it. With `sent`, the audio that the client sent,
+                        as the other party got it. With `both`, also the audio
+                        of the other party, as the second channel of the same
+                        file. With `off`, nothing. The files are FLAC, stay in
+                        the state directory of the service for
+                        {option}`calls.keepRecordings` days. No route of the API
+                        serves one. Recording both sides of a call
+                        can need the consent of the other party, depending on
+                        where the call takes place.
+                        See [Recordings](../guide/call-service.md#recordings).
                       '';
                     };
                     dial = mkOption {
@@ -247,6 +278,8 @@ in
               (toString a.calls.longestTaken)
               "--dials-per-day"
               (toString a.calls.dialsPerDay)
+              "--keep-recordings"
+              (toString a.calls.keepRecordings)
             ]
             ++ lib.optionals (a.calls.country != null) [
               "--country"
@@ -274,6 +307,10 @@ in
                 ++ lib.optionals (c.dial != "none") [
                   "--dial"
                   "${client}=${c.dial}"
+                ]
+                ++ lib.optionals (c.record != "sent") [
+                  "--record"
+                  "${client}=${c.record}"
                 ]
               ) a.calls.clients
             )

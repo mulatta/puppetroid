@@ -4,6 +4,7 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 import signal
 import sys
 from collections.abc import Sequence
@@ -15,8 +16,15 @@ from puppetroid.adapter.stderr import STDERR
 
 from .api import Api, listening
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Client, Desk, Right
-from .dials import PER_DAY, Dials
+from .dials import DAY_S, PER_DAY, Dials
 from .numbers import COUNTRY, Numbers, Standing, start, written
+from .recordings import (
+    CLOSE_S,
+    ENCODER,
+    KEEP_DAYS,
+    Record,
+    Recordings,
+)
 
 NAME = "calls"
 
@@ -121,6 +129,25 @@ def parser() -> argparse.ArgumentParser:
         " hidden, or cannot be read: it rings on and no client sees it, it is"
         " declined, or clients see it and may answer it (default: %(default)s)",
     )
+    serve.add_argument(
+        "--record",
+        action="append",
+        type=_recorded,
+        default=[],
+        dest="records",
+        metavar="NAME=sent|both|off",
+        help="what the service records of a call while this client holds it: the"
+        " audio that the client sent, both sides, or nothing. Give it once for each"
+        " client that is not recorded as sent (default: sent)",
+    )
+    serve.add_argument(
+        "--keep-recordings",
+        type=_days,
+        default=KEEP_DAYS,
+        metavar="DAYS",
+        help="the days after its end at which the service deletes a recording"
+        " (default: %(default)s)",
+    )
     serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     for command, does in (
@@ -165,6 +192,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--dial needs --country, or the service cannot tell which numbers"
                 " are at home"
             )
+        if not {name for name, _ in args.records} <= set(names):
+            root.error("--record names no --client")
+        records = dict.fromkeys(names, "sent") | dict(args.records)
+        if set(records.values()) != {"off"} and shutil.which(ENCODER) is None:
+            root.error(
+                f"the service records calls with {ENCODER}, which is not on the PATH."
+                " Install it, or set --record NAME=off for each client"
+            )
         if args.others == "serve" and args.country is None:
             root.error(
                 "--others serve needs --country, or it shows a blocked number that"
@@ -204,12 +239,23 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    rights = dict(args.dialers)
+    rights, records = dict(args.dialers), dict(args.records)
     clients = [
-        Client(name, name in args.takers, rights.get(name, "none"))
+        Client(
+            name,
+            name in args.takers,
+            rights.get(name, "none"),
+            records.get(name, "sent"),
+        )
         for name, _ in args.clients
     ]
-    with contextlib.closing(Dials(args.state_dir / "state.db")) as dials:
+    state = args.state_dir / "state.db"
+    with (
+        contextlib.closing(Dials(state)) as dials,
+        contextlib.closing(Recordings(state, args.state_dir / "recordings")) as kept,
+    ):
+        if cut := kept.recover():
+            log.warning("%d recordings were open when the service stopped", cut)
         desk = Desk(
             numbers,
             args.country,
@@ -222,10 +268,17 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
             dials=dials,
             dials_per_day=args.dials_per_day,
             never_dial=args.never_dial,
+            recordings=kept,
+            keep_s=args.keep_recordings * DAY_S,
         )
-        async with listening(Api(desk, dict(args.clients)), args.listen) as port:
-            log.info("the API listens on port %d", port)
-            await desk.run()
+        try:
+            async with listening(Api(desk, dict(args.clients)), args.listen) as port:
+                log.info("the API listens on port %d", port)
+                await desk.run()
+        finally:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(3 * CLOSE_S):
+                    await desk.rest()
 
 
 def _seconds(value: str) -> int:
@@ -234,10 +287,24 @@ def _seconds(value: str) -> int:
     return int(value)
 
 
+def _days(value: str) -> int:
+    if not value.isascii() or not value.isdigit() or int(value) == 0:
+        raise argparse.ArgumentTypeError("that is no whole number of days")
+    return int(value)
+
+
 def _count(value: str) -> int:
     if not value.isascii() or not value.isdigit():
         raise argparse.ArgumentTypeError("that is no count")
     return int(value)
+
+
+def _recorded(value: str) -> tuple[str, Record]:
+    name, _, record = value.partition("=")
+    match record:
+        case "sent" | "both" | "off":
+            return client_name(name), record
+    raise argparse.ArgumentTypeError("a record is NAME=sent, NAME=both or NAME=off")
 
 
 def _dialer(value: str) -> tuple[str, Right]:

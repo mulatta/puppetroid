@@ -623,6 +623,8 @@ forgotten. It needs the claim `calls`, and the owner refuses it like every op
 with a claim [while the audit file takes no record](audit.md#when-the-file-cannot-be-written),
 so the adapter sends it again later. A request that got no answer may leave
 its record, and the second request then leaves the same record again.
+[The call service](../guide/call-service.md#recordings) is the adapter that
+uses it.
 
 ## Decisions
 
