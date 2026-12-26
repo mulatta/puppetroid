@@ -14,13 +14,19 @@ from puppetroid.call_client.line import (
     Call,
     Elsewhere,
     Ended,
+    Failed,
     Line,
     Lost,
     NotHeld,
+    Outcome,
+    Placed,
+    Refusal,
     Refused,
+    Unknown,
 )
 
 TOKEN = "token-of-first"
+NUMBER = "+821000000001"
 RATE = 8000
 SOUND = b"\x01\x00" * 80
 
@@ -28,8 +34,17 @@ type Answer = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
 def told(state: str, held_by: str | None = None, **more: object) -> dict[str, Any]:
-    call = {"id": "c7", "number": "+821000000001", "state": state, "held_by": held_by}
+    call = {"id": "c7", "number": NUMBER, "state": state, "held_by": held_by}
     return call | {"caller": "listed", "why": None} | more
+
+
+def dialed(state: str, **more: object) -> Answer:
+    dial = {"id": "d1", "number": NUMBER, "state": state, "call": None, "reason": None}
+
+    async def answer(_: web.Request) -> web.Response:
+        return web.json_response(dial | more)
+
+    return answer
 
 
 def error(status: int, name: str) -> Answer:
@@ -59,6 +74,8 @@ class Service:
         self.reads: list[Answer] = []
         self.handshakes: list[Answer] = []
         self.ends: list[Answer] = []
+        self.dials: list[Answer] = []
+        self.sent: list[object] = []
         self.asked: list[tuple[float, str]] = []
         self.got: list[object] = []
         self.sockets: list[web.WebSocketResponse] = []
@@ -74,6 +91,7 @@ class Service:
         app.router.add_post("/v1/calls/c7/answer", self.answer)
         app.router.add_post("/v1/calls/c7/end", self.end)
         app.router.add_get("/v1/calls/c7/audio", self.audio)
+        app.router.add_post("/v1/dials", self.dial)
         return app
 
     async def note(self, what: str) -> None:
@@ -104,7 +122,8 @@ class Service:
         self.call = told(state, held_by, **more)
         if not self.silent:
             for stream in self.streams:
-                await self.write(stream, self.call)
+                with contextlib.suppress(ConnectionError):
+                    await self.write(stream, self.call)
 
     def break_the_streams(self) -> None:
         for stream in self.streams:
@@ -135,6 +154,14 @@ class Service:
         held_by = self.call["held_by"] if self.call else None
         await self.tell("ended", held_by, why="client")
         return web.json_response(self.call)
+
+    async def dial(self, request: web.Request) -> web.StreamResponse:
+        self.sent.append(await request.json())
+        await self.note("dial")
+        if self.dials:
+            return await self.dials.pop(0)(request)
+        await self.tell("dialing", "you")
+        return await dialed("placed", call="c7")(request)
 
     async def audio(self, request: web.Request) -> web.StreamResponse:
         await self.note("audio")
@@ -195,6 +222,16 @@ class Scripted(unittest.IsolatedAsyncioTestCase):
         call = await self.ringing()
         await self.enterAsyncContext(call.answer())
         return call
+
+    async def dial(self) -> Outcome:
+        if not hasattr(self, "line_"):
+            self.line_ = await self.line()
+        return await asyncio.wait_for(self.line_.dial("010-0000-0001", "k1"), 300)
+
+    async def placed(self) -> Placed:
+        placed = await self.dial()
+        assert isinstance(placed, Placed), placed
+        return placed
 
     async def until(self, what: str, times: int = 1, within: float = 10) -> None:
         service = self.service
@@ -725,6 +762,115 @@ class Taking(Scripted):
             self.assertEqual(len(self.service.times("audio")), 1)
         async with again.take():
             self.assertEqual(len(self.service.times("take")), 2)
+
+
+class Dialing(Scripted):
+    async def test_a_dial_sends_the_number_and_the_key_and_names_its_call(self):
+        placed = await self.placed()
+        self.assertEqual(
+            self.service.sent, [{"number": "010-0000-0001", "client_key": "k1"}]
+        )
+        self.assertEqual(
+            (placed.id, placed.number, placed.caller), ("c7", NUMBER, "listed")
+        )
+
+    async def test_the_call_of_a_dial_is_held_without_an_answer(self):
+        placed = await self.placed()
+        self.assertEqual(self.service.times("audio"), [])
+        async with placed.hold() as call:
+            self.assertTrue(call.placed)
+            self.assertEqual((await anext(call.audio)).rate, RATE)
+            with self.assertRaises(NotHeld):
+                await self.enterAsyncContext(placed.hold())
+            await self.service.tell("active", "you")
+            await asyncio.sleep(6)
+            self.assertEqual(len(self.service.times("audio")), 1)
+            await asyncio.wait_for(call.end(), 1)
+        self.assertEqual(call.standing, Ended("client"))
+        self.assertEqual(self.service.times("answer"), [])
+
+    async def test_a_call_that_was_answered_is_not_one_that_was_placed(self):
+        self.assertFalse((await self.answered()).placed)
+
+    async def test_a_dial_without_a_reply_is_sent_again_with_the_same_key(self):
+        async def broken(_: web.Request) -> web.Response:
+            return web.Response(status=502, text="no json")
+
+        wrong = {never: 60.5, no_reply: 0.5, error(500, "invented"): 0.5, broken: 0.5}
+        self.service.dials += wrong
+        await self.placed()
+        self.assertEqual(
+            self.service.sent, [{"number": "010-0000-0001", "client_key": "k1"}] * 5
+        )
+        gaps = [b - a for a, b in itertools.pairwise(self.service.times("dial"))]
+        for gap, wait in zip(gaps, wrong.values(), strict=True):
+            self.assertGreaterEqual(gap, wait)
+            self.assertLess(gap, wait + 0.2)
+
+    async def test_a_dial_that_failed_says_why(self):
+        reasons = ("busy", "not_connected", "no_audio_link", "not_enabled", "rejected")
+        said = {reason: reason for reason in reasons} | {"invented": "rejected"}
+        for sent, reason in said.items():
+            with self.subTest(sent):
+                self.service.dials.append(dialed("failed", reason=sent))
+                self.assertEqual(await self.dial(), Failed(reason))
+        await asyncio.sleep(5)
+        self.assertEqual(len(self.service.times("dial")), len(said))
+
+    async def test_a_dial_that_is_unknown_is_not_sent_again(self):
+        self.service.dials.append(dialed("unknown"))
+        self.assertEqual(await self.dial(), Unknown())
+        await asyncio.sleep(120)
+        self.assertEqual(len(self.service.times("dial")), 1)
+        self.assertEqual(self.service.times("audio"), [])
+
+    async def test_each_error_of_the_route_comes_as_a_value(self):
+        async def wordless(_: web.Request) -> web.Response:
+            return web.Response(status=409, text="no json")
+
+        errors = (
+            (400, "invalid_request"),
+            (401, "unauthorized"),
+            (403, "dial_not_allowed"),
+            (403, "number_not_allowed"),
+            (404, "not_found"),
+            (409, "idempotency_conflict"),
+            (409, "busy"),
+            (418, "invented"),
+            (422, "invalid_number"),
+            (429, "dial_limit"),
+            (503, "not_connected"),
+        )
+        for status, name in errors:
+            with self.subTest(name):
+                self.service.dials.append(error(status, name))
+                self.assertEqual(await self.dial(), Refusal(status, name))
+        self.service.dials.append(wordless)
+        self.assertEqual(await self.dial(), Refusal(409, None))
+        await asyncio.sleep(5)
+        self.assertEqual(len(self.service.times("dial")), len(errors) + 1)
+
+    async def test_a_dial_in_a_state_that_is_new_is_read_until_it_is_over(self):
+        self.service.dials += [dialed("sent"), dialed("invented", call="c7")]
+        await self.placed()
+        first, second, third = self.service.times("dial")
+        self.assertGreaterEqual(min(second - first, third - second), 1)
+        self.assertEqual(len(self.service.sent), 3)
+
+    async def test_a_dial_whose_call_is_over_holds_nothing(self):
+        over = {
+            Ended("remote"): told("ended", "you", why="remote"),
+            Lost("not_found"): None,
+        }
+        for standing, call in over.items():
+            with self.subTest(standing):
+                self.service.call = call
+                self.service.dials.append(dialed("placed", call="c7"))
+                placed = await self.placed()
+                with self.assertRaises(NotHeld) as failed:
+                    await self.enterAsyncContext(placed.hold())
+                self.assertEqual(failed.exception.standing, standing)
+        self.assertEqual(self.service.times("audio"), [])
 
 
 class Following(Scripted):

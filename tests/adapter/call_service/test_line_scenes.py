@@ -1,14 +1,17 @@
 import asyncio
 import itertools
 import json
+import re
 import unittest
 from collections.abc import AsyncGenerator, Coroutine
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
 from audio_helper.clock import Clock
-from bench import NUMBER, RATE, STRANGER, TOKENS, FakeLink, Phone, Service
+from bench import DIALS, NUMBER, RATE, RING, STRANGER, TOKENS, FakeLink, Phone, Service
+from fakecompanion import described
 
 from puppetroid import companion
 from puppetroid.adapter.call_service import desk
@@ -17,9 +20,14 @@ from puppetroid.call_client.line import (
     Call,
     Elsewhere,
     Ended,
+    Failed,
     Line,
     Lost,
     NotHeld,
+    Outcome,
+    Placed,
+    Refusal,
+    Unknown,
 )
 
 HELLO = b"\x01\x00" * RATE
@@ -35,6 +43,8 @@ class Door:
         self.sockets: list[asyncio.StreamWriter] = []
         self.handshakes: list[float] = []
         self.takes: list[bool] = []
+        self.dials: list[asyncio.StreamWriter] = []
+        self.replies_to_lose = 0
         self.pipes: set[asyncio.Task[None]] = set()
 
     async def enter(
@@ -48,6 +58,16 @@ class Door:
             self.sockets.append(writer)
         there, out = await asyncio.open_connection("127.0.0.1", self.port)
         out.write(head)
+        if path == b"/v1/dials":
+            self.dials.append(out)
+            if len(self.dials) <= self.replies_to_lose:
+                length = re.search(rb"(?i)content-length: (\d+)", head)
+                assert length is not None
+                out.write(await reader.readexactly(int(length[1])))
+                writer.transport.abort()
+                await out.drain()
+                out.close()
+                return
         for pipe in (self.pipe(reader, out), self.pipe(there, writer)):
             task = asyncio.create_task(pipe)
             self.pipes.add(task)
@@ -108,6 +128,26 @@ class Program:
     async def greet(self, audio: Audio) -> None:
         if await audio.mark():
             self.greeted.set()
+
+
+class Dialer(Program):
+    def __init__(self, url: str, name: str = "first") -> None:
+        super().__init__(url, name)
+        self.outcomes: list[Outcome] = []
+
+    async def run(self) -> None:
+        async with self.line:
+            outcome = await self.line.dial(NUMBER, "k1")
+            self.outcomes.append(outcome)
+            if isinstance(outcome, Placed):
+                await self.talk(self.holding(outcome))
+            self.done.set()
+
+    @asynccontextmanager
+    async def holding(self, placed: Placed) -> AsyncGenerator[Call]:
+        async with placed.hold() as call:
+            self.calls.append(call)
+            yield call
 
 
 class Taker(Program):
@@ -228,7 +268,7 @@ class Scene(Service):
     async def goes_on(self, program: Program, seconds: float) -> None:
         before = len(program.heard)
         await asyncio.sleep(seconds)
-        call = (await self.first.get("/v1/calls/c7"))[1]
+        call = (await self.first.get(f"/v1/calls/{program.calls[-1].id}"))[1]
         self.assertEqual((call["state"], call["held_by"]), ("active", "you"))
         self.assertGreater(len(program.heard), before)
         self.assertNotIn("end", self.asked_for)
@@ -503,6 +543,122 @@ class Taken(Scene):
         self.assertEqual((await self.second.calls())[0]["held_by"], "you")
         self.assertEqual(self.front.takes, [False, True])
         self.assertEqual(self.asked_for, ["answer"])
+
+
+class Dials(Scene):
+    config = DIALS
+    dialers = MappingProxyType({"first": "listed"})
+    rings_there = True
+
+    async def handset(self, phone: Phone) -> None:
+        while not phone.writer.is_closing():
+            try:
+                asked = await phone.receive()
+            except TimeoutError:
+                continue
+            if asked is None:
+                return
+            self.asked_for.append(asked["type"])
+            if asked["type"] == "dial":
+                self.dialed = asked
+                phone.send(type="result", id=asked["id"], outcome=self.outcome)
+                if self.rings_there and self.outcome == "executed":
+                    self.shows("dialing")
+            else:
+                phone.send(type="result", id=asked["id"], outcome="executed")
+                self.shows("ended", cause="host", ms=900)
+
+    def shows(self, state: str, **said: Any) -> None:
+        marked = described("c9", state, self.dialed["number"], dialed=True, **said)
+        self.phone.send(type="call", **marked, request=self.dialed["request"])
+
+    async def dialer(self) -> Dialer:
+        dialer = Dialer(self.url)
+        self.keep(dialer.run())
+        await asyncio.sleep(0.1)
+        return dialer
+
+    async def line(self) -> Line:
+        return await self.enterAsyncContext(Line(self.url, TOKENS["first"]))
+
+    async def test_a_program_places_a_call_and_talks_from_the_pickup(self):
+        await self.begin()
+        program = await self.dialer()
+        await asyncio.sleep(2 * self.reopen_s)
+        self.assertTrue(program.calls[0].placed)
+        self.assertEqual((len(self.front.handshakes), program.starts), (1, []))
+        self.shows("active")
+        await asyncio.wait_for(program.greeted.wait(), 15)
+        self.assertEqual(self.played.count(b"\x01\x00"), RATE)
+        await self.goes_on(program, 6)
+        await self.hangs_up(program)
+        self.assertEqual(len(self.front.handshakes), 1)
+        self.assertEqual(self.asked_for, ["dial", "end"])
+
+    async def test_a_call_that_nobody_picks_up_ends_with_the_time_limit(self):
+        await self.begin()
+        program = await self.dialer()
+        await asyncio.wait_for(program.done.wait(), RING + 15)
+        self.assertEqual(program.calls[0].standing, Ended("time_limit"))
+        self.assertEqual(program.starts, [])
+        self.assertEqual(self.asked_for, ["dial", "end"])
+
+    async def test_the_dialer_hangs_up_before_the_pickup(self):
+        await self.begin()
+        program = await self.dialer()
+        await asyncio.sleep(2)
+        await self.hangs_up(program)
+        self.assertEqual(program.starts, [])
+        self.assertEqual(self.asked_for, ["dial", "end"])
+
+    async def test_a_reply_that_is_lost_brings_the_same_call_and_dials_once(self):
+        self.front.replies_to_lose = 1
+        await self.begin()
+        program = await self.dialer()
+        await asyncio.sleep(2)
+        self.assertEqual([call.id for call in program.calls], ["c9"])
+        self.assertEqual((len(self.front.dials), self.asked_for), (2, ["dial"]))
+
+    async def test_a_dial_beside_a_ringing_call_is_sent_again_with_its_key(self):
+        await self.begin()
+        line = await self.line()
+        self.phone.call("c7", "ringing", NUMBER)
+        await asyncio.sleep(0.5)
+        self.assertEqual(await line.dial(NUMBER, "k1"), Refusal(409, "busy"))
+        self.phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
+        await asyncio.sleep(0.5)
+        self.assertIsInstance(await line.dial(NUMBER, "k1"), Placed)
+        self.assertEqual(self.asked_for, ["dial"])
+
+    async def test_a_dial_without_the_phone_is_sent_again_with_its_key(self):
+        line = await self.line()
+        self.assertEqual(await line.dial(NUMBER, "k1"), Refusal(503, "not_connected"))
+        await self.begin()
+        self.assertIsInstance(await line.dial(NUMBER, "k1"), Placed)
+        self.assertEqual(self.asked_for, ["dial"])
+
+    async def test_a_dial_that_the_service_refuses_dials_nothing(self):
+        await self.begin()
+        line = await self.line()
+        refused = Refusal(403, "number_not_allowed")
+        self.assertEqual(await line.dial(STRANGER, "k1"), refused)
+        self.assertEqual(self.asked_for, [])
+
+    async def test_a_phone_that_does_not_dial(self):
+        self.outcome = "failed"
+        await self.begin()
+        program = await self.dialer()
+        self.assertEqual(program.outcomes, [Failed("rejected")])
+        self.assertEqual(self.front.handshakes, [])
+
+    async def test_a_dial_without_an_answer_is_left_to_the_program(self):
+        self.rings_there = False
+        await self.begin()
+        program = await self.dialer()
+        await asyncio.wait_for(program.done.wait(), 30)
+        self.assertEqual(program.outcomes, [Unknown()])
+        await asyncio.sleep(120)
+        self.assertEqual((len(self.front.dials), self.asked_for), (1, ["dial"]))
 
 
 del Service, Scene

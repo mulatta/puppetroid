@@ -50,6 +50,7 @@ WHYS = {
     "other",
 }
 CALLERS = {"listed", "stranger"}
+REASONS = {"busy", "not_connected", "no_audio_link", "not_enabled", "rejected"}
 GONE = (ClientError, OSError, TimeoutError)
 
 
@@ -79,6 +80,7 @@ class Stage(Enum):
     HANGING_UP = auto()
     ELSEWHERE = auto()
     TAKING = auto()
+    PLACED = auto()
 
 
 @dataclass(frozen=True)
@@ -95,10 +97,28 @@ class Wish(Enum):
     ANSWER = auto()
     END = auto()
     TAKE = auto()
+    HOLD = auto()
+
+
+@dataclass(frozen=True)
+class Failed:
+    reason: str
+
+
+@dataclass(frozen=True)
+class Unknown:
+    pass
+
+
+@dataclass(frozen=True)
+class Refusal:
+    status: int
+    error: str | None
 
 
 type Standing = Stage | Ended | Lost
 type Fact = Told | Lost | Wish
+type Outcome = Placed | Failed | Unknown | Refusal
 
 
 def step(standing: Standing, fact: Fact) -> Standing:
@@ -111,6 +131,8 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return Stage.ASKED
         case Stage.ELSEWHERE, Wish.TAKE:
             return Stage.TAKING
+        case Stage.PLACED, Wish.HOLD:
+            return Stage.HELD
         case Stage.OFFERED, Wish.END:
             return Stage.DECLINED
         case ((Stage.ASKED | Stage.HELD), Wish.END):
@@ -127,7 +149,7 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return standing
         case ((Stage.ELSEWHERE | Stage.TAKING), Told(held_by=None)):
             return Lost("not_held")
-        case ((Stage.HELD | Stage.HANGING_UP), Told(held_by="you")):
+        case ((Stage.PLACED | Stage.HELD | Stage.HANGING_UP), Told(held_by="you")):
             return standing
         case Stage.HELD, Told(free=True):
             return Stage.ASKED
@@ -261,6 +283,7 @@ class Call:
         self.id = first.id
         self.number = first.number
         self.audio: Feed[Audio] = Feed()
+        self.placed = stage is Stage.PLACED
         self._standing: Standing = stage
         self._line = line
         self._told = first
@@ -493,6 +516,20 @@ class Elsewhere:
         return self._call._hold(Wish.TAKE)
 
 
+class Placed:
+    def __init__(self, call: Call) -> None:
+        self.id = call.id
+        self.number = call.number
+        self._call = call
+
+    @property
+    def caller(self) -> str | None:
+        return self._call.caller
+
+    def hold(self) -> AbstractAsyncContextManager[Call]:
+        return self._call._hold(Wish.HOLD)
+
+
 class Line:
     def __init__(self, url: str, token: str) -> None:
         self._url = url.rstrip("/")
@@ -536,6 +573,33 @@ class Line:
         if not self._following.cancelled():
             self._following.result()
 
+    async def dial(self, number: str, key: str) -> Outcome:
+        asked = {"number": number, "client_key": key}
+        while True:
+            status, dial = await self._request("POST", "/v1/dials", POST_S, asked)
+            error = dial.get("error")
+            match status, dial:
+                case 200, {"state": "placed", "call": str(id), "number": str(dialed)}:
+                    return Placed(await self._own(id, dialed))
+                case 200, {"state": "failed", "reason": reason}:
+                    return Failed(reason if reason in REASONS else "rejected")
+                case 200, {"state": "unknown"}:
+                    return Unknown()
+                case 200, _:
+                    await asyncio.sleep(POLL_S)
+                case _ if 400 <= status < 500 or error == "not_connected":
+                    return Refusal(status, error)
+                case _:
+                    await asyncio.sleep(PAUSE_S)
+
+    async def _own(self, id: str, number: str) -> Call:
+        call = self._calls.get(id)
+        if call is None or call.over:
+            first = Told(id, number, "dialing", "you", None, None)
+            call = self._calls[id] = Call(self, first, Stage.PLACED)
+            await call._read_again()
+        return call
+
     def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(work)
         self._tasks.add(task)
@@ -543,12 +607,12 @@ class Line:
         return task
 
     async def _request(
-        self, method: str, path: str, seconds: float
+        self, method: str, path: str, seconds: float, sent: object = None
     ) -> tuple[int, dict[str, Any]]:
         limit = ClientTimeout(total=seconds)
         try:
             async with self._http.request(
-                method, self._url + path, timeout=limit
+                method, self._url + path, timeout=limit, json=sent
             ) as response:
                 body = await response.read()
         except GONE:
