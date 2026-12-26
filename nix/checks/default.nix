@@ -67,6 +67,10 @@
     inherit (packages.reference) pages;
   };
   reference-unit = pkgs.callPackage ./reference-unit.nix { };
+  readme = pkgs.callPackage ./readme.nix {
+    inherit (lib) nixosSystem;
+    module = nixosModules.default;
+  };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
