@@ -27,7 +27,6 @@ from test_call_audio import LINKED
 
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.dials import DAY_S, Dial, Dials
-from puppetroid.adapter.call_service.numbers import at_home
 
 
 class Dialing(Service):
@@ -258,15 +257,35 @@ class Numbers(Dialing):
         await self.sent(phone, STRANGER)
         placing.cancel()
 
-    def test_a_number_that_costs_by_the_minute_is_not_at_home(self):
-        self.assertTrue(at_home("+821000000001", "+82"))
-        self.assertFalse(at_home("+82601234567", "+82"))
-        self.assertFalse(at_home("+15550100123", "+82"))
-        self.assertFalse(at_home("15880000", "+82"))
+
+class Never(Dialing):
+    never_dial = ("+1900", "+1555010")
+
+    async def test_no_client_dials_a_number_that_starts_as_the_host_names(self):
+        phone, _ = await self.started()
+        for client, number in (
+            (self.first, NUMBER),
+            (self.first, "0555 010 0123"),
+            (self.third, NUMBER),
+            (self.third, STRANGER),
+            (self.third, "+1 900 555 0100"),
+        ):
+            with self.subTest(client=client, number=number):
+                self.assertEqual(
+                    await client.dial(number), (403, {"error": "number_not_allowed"})
+                )
+        await self.quiet(phone)
+        self.assertEqual(self.count(), 0)
+
+    async def test_a_number_that_starts_otherwise_is_dialed(self):
+        await self.dialing(self.third, "+15550200123")
 
 
 class Long(Dialing):
     country = "+82"
+
+    async def test_no_number_of_the_country_is_refused_by_default(self):
+        await self.dialing(self.third, "+82601234567")
 
     async def test_a_number_that_is_too_long_with_its_country_is_refused(self):
         phone, _ = await self.started()

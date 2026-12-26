@@ -16,7 +16,7 @@ from puppetroid.adapter.stderr import STDERR
 from .api import Api, listening
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Client, Desk, Right
 from .dials import PER_DAY, Dials
-from .numbers import COUNTRY, Numbers, Standing, written
+from .numbers import COUNTRY, Numbers, Standing, start, written
 
 NAME = "calls"
 
@@ -80,6 +80,15 @@ def parser() -> argparse.ArgumentParser:
         help="a client that may place calls: to each allowed number with listed, or"
         " to each number of the country that is not blocked with any. It needs"
         " --country. Give it once for each such client",
+    )
+    serve.add_argument(
+        "--never-dial",
+        action="append",
+        type=_start,
+        default=[],
+        metavar="+DIGITS",
+        help="the start of numbers that no client dials, with the country code, such"
+        " as +8260. Give it once for each such start (default: none)",
     )
     serve.add_argument(
         "--dials-per-day",
@@ -212,6 +221,7 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
             args.longest_taken,
             dials=dials,
             dials_per_day=args.dials_per_day,
+            never_dial=args.never_dial,
         )
         async with listening(Api(desk, dict(args.clients)), args.listen) as port:
             log.info("the API listens on port %d", port)
@@ -249,6 +259,13 @@ def _country(value: str) -> str:
 def _number(value: str) -> str:
     try:
         return written(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def _start(value: str) -> str:
+    try:
+        return start(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
 

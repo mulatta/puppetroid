@@ -87,6 +87,24 @@ in
                 has {option}`calls.clients.<name>.dial`.
               '';
             };
+            neverDial = mkOption {
+              type = types.listOf (types.strMatching "\\+[1-9][0-9]{0,14}");
+              default = [ ];
+              example = [ "+8260" ];
+              description = ''
+                How the numbers start that no client dials: a `+`, the country
+                code and the digits after it, without the `0` that the national
+                form has there. With `+8260`, no client dials 060 in South
+                Korea. A number that starts with an entry is refused for each
+                client with {option}`calls.clients.<name>.dial`, also when
+                `allow` allowed it. The list is empty by default, so the service
+                keeps no number of {option}`calls.country` from a client by
+                itself. An entry that is not a `+` and 1 to 15 digits fails
+                evaluation, and the service does not start with an entry that
+                keeps the `0`, such as `+82060`. See
+                [Placing a call](../guide/call-service.md#placing-a-call).
+              '';
+            };
             others = mkOption {
               type = types.enum [
                 "ring"
@@ -144,9 +162,11 @@ in
                         Whether this client may place calls. With `listed`, it
                         calls each number that `allow` allowed. With `any`, it
                         calls each number of {option}`calls.country` that is not
-                        blocked. A value other than `none` needs
-                        {option}`calls.country`, or evaluation fails, and the
-                        device needs {option}`puppetroid.devices.<name>.dial.enable`.
+                        blocked. Neither calls a number that
+                        {option}`calls.neverDial` names. A value other than
+                        `none` needs {option}`calls.country`, or evaluation
+                        fails, and the device needs
+                        {option}`puppetroid.devices.<name>.dial.enable`.
                         See [Placing a call](../guide/call-service.md#placing-a-call).
                       '';
                     };
@@ -235,6 +255,10 @@ in
               "--others"
               a.calls.others
             ]
+            ++ lib.concatMap (start: [
+              "--never-dial"
+              start
+            ]) a.calls.neverDial
             ++ lib.concatLists (
               lib.mapAttrsToList (
                 client: c:

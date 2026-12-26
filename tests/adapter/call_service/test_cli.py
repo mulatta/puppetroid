@@ -109,6 +109,23 @@ class Numbers(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertIn(named, error)
 
+    def test_serve_refuses_what_is_no_start_of_numbers_with_a_country_code(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        for value, named in (
+            ("8260", "a + and the first digits"),
+            ("+", "a + and the first digits"),
+            ("+0", "a + and the first digits"),
+            ("+82 60", "a + and the first digits"),
+            ("+82x", "a + and the first digits"),
+            ("+" + "1" * 16, "a + and the first digits"),
+            ("+82060", "leave out the 0"),
+            ("+820", "leave out the 0"),
+        ):
+            with self.subTest(value=value):
+                status, _, error = self.run_cli(*serve, f"--never-dial={value}")
+                self.assertEqual(status, 2)
+                self.assertIn(named, error)
+
     def test_serve_takes_no_strangers_without_the_country(self):
         status, _, error = self.run_cli(
             "serve",
@@ -241,6 +258,26 @@ class Process(Service):
         self.assertEqual(
             await self.second.dial(NUMBER, "k2"), (429, {"error": "dial_limit"})
         )
+
+    async def test_no_client_dials_what_the_host_says_is_never_dialed(self):
+        self.path.write_text(json.dumps(DIALS))
+        self.assertTrue(self.owner.load())
+        phone = await self.up()
+        await self.serving(
+            "--dial=first=any",
+            "--country=+1",
+            "--never-dial=+1900",
+            f"--never-dial={NUMBER[:6]}",
+        )
+        for number in (NUMBER, "+19005550100"):
+            self.assertEqual(
+                await self.first.dial(number), (403, {"error": "number_not_allowed"})
+            )
+        placing = asyncio.create_task(self.first.dial("+12025550100"))
+        asked = await phone.receive()
+        assert asked is not None
+        self.assertEqual((asked["type"], asked["number"]), ("dial", "+12025550100"))
+        placing.cancel()
 
     async def rung(self) -> None:
         async with asyncio.timeout(WAIT):

@@ -34,7 +34,7 @@
     },
     "number_not_allowed": {
       "status": 403,
-      "description": "The service does not dial this number for your client. The operator blocked it, or did not allow it while your client may dial allowed numbers only, or the number is not one of the operator's country, or a call to it is charged by the minute. Nothing was dialed. The error does not say which."
+      "description": "The service does not dial this number for your client, for one of these reasons. The operator blocked the number. The operator lets no client dial the numbers that start as it does. Your client dials allowed numbers only, and the operator did not allow this one. The number is not one of the operator's country. Nothing was dialed. The error does not say which reason it is."
     },
     "not_found": {
       "status": 404,

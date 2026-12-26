@@ -16,7 +16,7 @@ from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
 
 from . import dials
 from .dials import DAY_S, PER_DAY, Dial, Dials
-from .numbers import PREFIXED, Numbers, Standing, at_home, shown
+from .numbers import PREFIXED, Numbers, Standing, shown
 
 log = logging.getLogger(__name__)
 
@@ -175,11 +175,13 @@ class Desk:
         *,
         dials: Dials,
         dials_per_day: int = PER_DAY,
+        never_dial: Iterable[str] = (),
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._numbers = numbers
         self._dials = dials
         self._dials_per_day = dials_per_day
+        self._never_dial = tuple(never_dial)
         self._clock = clock
         self._country = country
         self._longest_s = longest_s
@@ -604,7 +606,8 @@ class Desk:
             return known
         standing = self._numbers.standing(plain)
         if (
-            not at_home(plain, self._country)
+            not plain.startswith(self._country)
+            or plain.startswith(self._never_dial)
             or standing is Standing.BLOCKED
             or (right == "listed" and standing is not Standing.LISTED)
         ):

@@ -488,9 +488,11 @@ attribute set of (submodule)
 Whether this client may place calls\. With ` listed `, it
 calls each number that ` allow ` allowed\. With ` any `, it
 calls each number of ` calls.country ` that is not
-blocked\. A value other than ` none ` needs
-` calls.country `, or evaluation fails, and the
-device needs ` puppetroid.devices.<name>.dial.enable `\.
+blocked\. Neither calls a number that
+` calls.neverDial ` names\. A value other than
+` none ` needs ` calls.country `, or evaluation
+fails, and the device needs
+` puppetroid.devices.<name>.dial.enable `\.
 See [Placing a call](\.\./guide/call-service\.md\#placing-a-call)\.
 
 
@@ -713,6 +715,50 @@ positive integer, meaning >0
 
 ```nix
 3600
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.calls\.neverDial
+
+
+
+How the numbers start that no client dials: a ` + `, the country
+code and the digits after it, without the ` 0 ` that the national
+form has there\. With ` +8260 `, no client dials 060 in South
+Korea\. A number that starts with an entry is refused for each
+client with ` calls.clients.<name>.dial `, also when
+` allow ` allowed it\. The list is empty by default, so the service
+keeps no number of ` calls.country ` from a client by
+itself\. An entry that is not a ` + ` and 1 to 15 digits fails
+evaluation, and the service does not start with an entry that
+keeps the ` 0 `, such as ` +82060 `\. See
+[Placing a call](\.\./guide/call-service\.md\#placing-a-call)\.
+
+
+
+*Type:*
+list of string matching the pattern \\+\[1-9]\[0-9]{0,14}
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "+8260"
+]
 ```
 
 *Declared by:*
@@ -3111,8 +3157,6 @@ one of “keep”, “remove”
 
 ## puppetroid\.devices\.\<name>\.wifi
 
-
-
 Wi-Fi networks by label, which the owner keeps suggested to the phone\.
 A label matches ` [a-z][a-z0-9_]* `, or evaluation and parsing fail\.
 The owner’s unit loads both files of a label as credentials, so
@@ -3156,6 +3200,8 @@ attribute set of (submodule)
 
 
 ## puppetroid\.devices\.\<name>\.wifi\.\<name>\.passphraseFile
+
+
 
 A file outside the store that holds the passphrase\. The
 owner’s unit loads it as the credential

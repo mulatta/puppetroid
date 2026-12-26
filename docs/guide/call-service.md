@@ -266,6 +266,7 @@ puppetroid.devices.phone1.dial.enable = true;
 puppetroid.adapters.calls.calls = {
   country = "+82";
   dialsPerDay = 20;
+  neverDial = [ "+8260" ];
   clients.first = {
     tokenHash = "sha256:<hex>";
     dial = "listed";
@@ -281,9 +282,15 @@ phone refuse only what is no number, and the phone refuses emergency numbers.
 - The service turns the number into the one form with the country code, and then
   looks it up and dials it. So `010-0000-0001` and `+82 10 0000 0001` are the same
   number. Evaluation fails for a client with `dial` when `country` is not set.
-- No client dials a blocked number, a number of another country, a number without a
-  country code such as `15880000`, or a number that is charged by the minute. The
-  service knows 060 in South Korea as such a number, and none for another country.
+- No client dials a blocked number, a number of another country, or a number without
+  a country code such as `15880000`.
+- `neverDial` lists how the numbers start that no client dials, also when `allow`
+  allowed them. An entry is a `+`, the country code and the digits after it, without
+  the `0` that the national form has there. `"+8260"` keeps each client from 060 in
+  South Korea, where the caller pays by the minute. The list is empty by default: the
+  service knows no such number of any country, so list them for the country of this
+  host. Evaluation fails for an entry that is not a `+` and 1 to 15 digits. The
+  service does not start with an entry that keeps the `0`, such as `+82060`.
 - The clients together place at most `dialsPerDay` calls in 24 hours. A dial that
   failed does not count.
 - The service writes a dial to its state directory before it sends anything to the

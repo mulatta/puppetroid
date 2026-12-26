@@ -96,6 +96,7 @@ class Service(Linked):
     dialers: Mapping[str, desk_module.Right] = MappingProxyType({})
     country = "+1"
     dials_per_day: int = PER_DAY
+    never_dial: tuple[str, ...] = ()
     reopen_s: float = 30
     others: desk_module.Others = "ring"
 
@@ -132,6 +133,7 @@ class Service(Linked):
             self.longest_taken_s,
             dials=self.dials,
             dials_per_day=self.dials_per_day,
+            never_dial=self.never_dial,
             clock=lambda: self.today,
         )
         self.door = contextlib.AsyncExitStack()

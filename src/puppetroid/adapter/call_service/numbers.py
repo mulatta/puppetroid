@@ -13,10 +13,10 @@ PREFIX_0 = (
     "|85[056]|88[06]|96[1-467]|97[01267]|99[4-6]"
 )
 PREFIXED = re.compile(rf"\+(?:{PREFIX_0})0[1-9][0-9]*")
+START = re.compile(r"\+[1-9][0-9]{0,14}")
+START_0 = re.compile(rf"\+(?:{PREFIX_0})0[0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
 SEPARATORS = str.maketrans("", "", " -.()")
-# A call to 060 in South Korea is charged by the minute to the caller's bill.
-PAID = {"+82": ("60",)}
 
 
 def written(number: str) -> str:
@@ -47,9 +47,17 @@ def shown(number: str | None, country: str | None) -> str | None:
     return None
 
 
-def at_home(number: str, country: str) -> bool:
-    national = number.removeprefix(country)
-    return national != number and not national.startswith(PAID.get(country, ()))
+def start(value: str) -> str:
+    if START_0.fullmatch(value):
+        raise ValueError(
+            "leave out the 0 after the country code, such as +8260 for +82060"
+        )
+    if not START.fullmatch(value):
+        raise ValueError(
+            "write a + and the first digits of the numbers with their country code,"
+            " such as +8260"
+        )
+    return value
 
 
 class Standing(Enum):

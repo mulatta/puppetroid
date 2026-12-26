@@ -300,8 +300,12 @@ the owner connection to a thread and back. The token check is shared, in
 - **The service decides whom a client may call, and the owner knows no list.** The
   right belongs to a client, as `take` does: `none`, `listed` or `any`. The service
   turns a number into the one form with the country code before it looks it up, so two
-  ways to write a number cannot have two answers. It dials only numbers of `country`,
-  and none that is charged by the minute.
+  ways to write a number cannot have two answers. It dials only numbers of `country`.
+- **Which numbers of a country no client dials is a setting, and it is empty by
+  default.** `neverDial` lists how such numbers start, in the form with the country
+  code. The code holds no table of the numbers that a country charges by the minute:
+  what is true of one country is no default for a host in another, and a table that
+  knows one country reads as if the others had none.
 - **A dial is on disk before the phone hears of it.** The row has the client, its
   `client_key`, the number and the time. The request that the owner marks the call
   with is the `id` of the dial, so the service knows the call of a dial by one name,
