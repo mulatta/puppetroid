@@ -152,6 +152,38 @@ a line. All other protocols get about one line a second at most. With
 `logQueries` dnsmasq logs each query. The phone reaches no service of the host
 other than DHCP and DNS, and no private address.
 
+This declaration adds the access point to a phone that is declared as
+`phone1`:
+
+```nix
+{
+  networking.nftables.enable = true;
+  networking.useNetworkd = true;
+  puppetroid.accessPoint = {
+    enable = true;
+    device = "phone1";
+    interface = "wlan0";
+    uplink = "eth0";
+    countryCode = "US";
+    channel = 36;
+    ssidFile = "/var/lib/secrets/access-point-ssid";
+    passphraseFile = "/var/lib/secrets/access-point-passphrase";
+  };
+}
+```
+
+`wlan0`, `eth0`, and `US` are examples. Use the Wi-Fi interface, the uplink,
+and the country code of your host, and a 5 GHz channel that the country
+allows. Before you switch, write the SSID and a passphrase of 8 to 63
+characters to the two files. With the access point on, the owner adds this
+network to the phone as a Wi-Fi network.
+
+The access point filters with nftables and runs on systemd-networkd, so the
+declaration turns both on for the whole host. With the access point on, the
+host forwards nothing but the phone's IPv4 traffic. Without
+`networking.useNetworkd`, NixOS warns that networkd and dhcpcd may manage the
+same interface.
+
 [The options reference](../reference/options.md) lists each option of
 `puppetroid.accessPoint` with its type, its default and its rule.
 
