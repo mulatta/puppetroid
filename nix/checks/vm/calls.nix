@@ -198,6 +198,7 @@ testers.runNixOSTest {
 
       environment.systemPackages = [
         pkgs.android-tools
+        pkgs.flac
         pkgs.jq
         audioHelper
         callsAdapter
@@ -695,6 +696,31 @@ testers.runNixOSTest {
         wait_for_call_state(idle)
         ended = last_call()
         assert (ended["peer"], ended["why"]) == ("adapter:calls", "adapter") and ended["audio_in"] == ended["audio_out"] > 0, ended
+
+    with subtest("the call that the client spoke on is a FLAC file whose hashes the row, the log and the audit hold"):
+        machine.wait_until_succeeds("puppetroid-calls recordings list | grep -q ' closed noted$'", timeout=30)
+        (listed,) = machine.succeed("puppetroid-calls recordings list").splitlines()
+        tape, call, holder, sides, _, seconds, dropped, *_ = listed.split()
+        assert (call, holder, sides, dropped) == (ended["call"], "first", "sent", "0.0") and float(seconds) > 1, listed
+        file = f"/var/lib/puppetroid-calls/recordings/{tape}.flac"
+        assert machine.succeed(f"stat -c '%U %a' {file}").split() == ["puppetroid-calls", "600"]
+        raw = f"flac --silent --decode --stdout --force-raw-format --endian=little --sign=signed {file}"
+        pcm = machine.succeed(f"{raw} | sha256sum").split()[0]
+        sha = machine.succeed(f"sha256sum {file}").split()[0]
+        spoken = int(machine.succeed(f"{raw} | tr -d '\\0' | wc -c"))
+        assert spoken > 8000, spoken
+        hashes = f"pcm sha256:{pcm}, file sha256:{sha}"
+        machine.succeed(f"journalctl -u puppetroid-calls -o cat | grep -F 'recording {tape} of call {call}: closed' | grep -qF '{hashes}'")
+        assert machine.succeed("puppetroid-calls recordings verify").strip() == f"{tape} ok"
+        noted = {"call": call, "event": "closed", "pcm": f"sha256:{pcm}", "file": f"sha256:{sha}"}
+
+        def notes():
+            return [(r["args"], r["ref"], r["peer"], r["result"]) for r in records() if r.get("op") == "call.recording"]
+
+        assert notes() == [(noted, f"recording:{tape}", "adapter:calls", "ok")], notes()
+        assert machine.succeed(f"puppetroid-calls recordings export {tape} | base64 -d | sha256sum").split()[0] == sha
+        assert notes()[1:] == [(noted | {"event": "exported"}, f"recording:{tape}", "adapter:calls", "ok")], notes()
+        assert "intact" in machine.succeed("puppetroid audit verify 2>&1")
 
     with subtest("a call of the client whose service dies ends"):
         helper(100000)

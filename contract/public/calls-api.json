@@ -18,7 +18,8 @@
     "Take a `held_by` that you do not know for `another`, a `why` that you do not know for `other`, and a `caller` that you do not know for `stranger`.",
     "Take an error that you do not know by its status. After a status below 500, do not repeat the request unchanged. After 500 or above, the phone may have acted, so read the call with `GET /v1/calls/{id}` before you go on. Do the same with a failed answer, one with a status of 400 or more, that has no JSON body. A refused WebSocket and a close code that you do not know have [a rule of their own](#when-to-open-it-again).",
     "When a request failed or its connection ended, wait about half a second before you send it again. This holds for the event stream and the WebSocket too. Where this page gives another time, use that one.",
-    "The service ignores a field that it does not know in a message that it knows. A service that is older than your copy of this page refuses the rest. It closes the WebSocket with 1008 for a newer message, and answers `not_found` or `method_not_allowed` for a newer route."
+    "The service ignores a field that it does not know in a message that it knows. A service that is older than your copy of this page refuses the rest. It closes the WebSocket with 1008 for a newer message, and answers `not_found` or `method_not_allowed` for a newer route.",
+    "The service may record a call: the audio that you sent, or both sides, as its host set it for your token. No route serves a recording, no field says whether a call is recorded, and a client cannot turn it on or off. Ask the operator of the service."
   ],
   "errors": {
     "invalid_request": {

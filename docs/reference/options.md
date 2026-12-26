@@ -514,6 +514,41 @@ one of “none”, “listed”, “any”
 
 
 
+## puppetroid\.adapters\.\<name>\.calls\.clients\.\<name>\.record
+
+
+
+What the service records of a call while this client
+holds it\. With ` sent `, the audio that the client sent,
+as the other party got it\. With ` both `, also the audio
+of the other party, as the second channel of the same
+file\. With ` off `, nothing\. The files are FLAC, stay in
+the state directory of the service for
+` calls.keepRecordings ` days, and leave it only
+through ` puppetroid-<name> recordings export `\. No route
+of the API serves one\. Recording both sides of a call
+can need the consent of the other party, depending on
+where the call takes place\.
+See [Recordings](\.\./guide/call-service\.md\#recordings)\.
+
+
+
+*Type:*
+one of “sent”, “both”, “off”
+
+
+
+*Default:*
+
+```nix
+"sent"
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.calls\.clients\.\<name>\.take
 
 
@@ -626,6 +661,33 @@ unsigned integer, meaning >=0
 
 ```nix
 20
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.calls\.keepRecordings
+
+
+
+The days after its end at which the service deletes a recording
+of a call, its file and its row\. The hashes of the recording
+stay in the owner’s audit for as long as the audit keeps its
+records\. See [Recordings](\.\./guide/call-service\.md\#recordings)\.
+
+
+
+*Type:*
+positive integer, meaning >0
+
+
+
+*Default:*
+
+```nix
+30
 ```
 
 *Declared by:*
@@ -3090,8 +3152,6 @@ attribute set of string
 
 ## puppetroid\.devices\.\<name>\.sms
 
-
-
 ` true ` lets the adapters that require it read the phone’s SMS store
 and send SMS through the
 [SMS ops](\.\./design/messages\.md\#sms-ops)\. The owner installs the
@@ -3157,6 +3217,8 @@ one of “keep”, “remove”
 
 
 ## puppetroid\.devices\.\<name>\.wifi
+
+
 
 Wi-Fi networks by label, which the owner keeps suggested to the phone\.
 A label matches ` [a-z][a-z0-9_]* `, or evaluation and parsing fail\.

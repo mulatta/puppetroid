@@ -15,13 +15,15 @@ lease or a reconcile run goes on beside a call. They need `hello` with an
 adapter whose `requires` sets `calls`. Any other adapter gets the error
 `adapter '<name>' requires no calls` from each of them. Several adapters may
 follow the calls, but only the adapter that claims `calls` may call
-`call.answer`, `call.dial`, `call.end`, and `call.audio`. Another one gets
-`adapter '<name>' holds no claim calls`, and the call does not change.
-[Dialing](#dialing) describes `call.dial`.
+`call.answer`, `call.dial`, `call.end`, `call.audio`, and `call.recording`.
+Another one gets `adapter '<name>' holds no claim calls`, and the call does not
+change. [Dialing](#dialing) describes `call.dial`, and
+[Recordings of a call](#recordings-of-a-call) describes `call.recording`.
 
 [The reference of the owner's ops](../reference/owner.md) lists
-`call.subscribe`, `call.answer`, `call.dial`, `call.end` and `call.audio`: who
-may call each, its claim, its write turn, its arguments and its result.
+`call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` and
+`call.recording`: who may call each, its claim, its write turn, its arguments
+and its result.
 
 The events of a call that came in:
 
@@ -592,6 +594,37 @@ the request in plain. K4b
 adds a record for the audio link coming up and closing, as the companion link
 has, one for its audio that starts and stops, and one for each pairing.
 [What the audit holds](audio-link.md#what-the-audit-holds) lists them.
+
+## Recordings of a call
+
+The owner records no audio and keeps none. An adapter that records the calls
+it holds keeps the files in its own store, as a chat adapter keeps the texts
+it sent, and tells the owner of each file with `call.recording`:
+
+```json
+{"id":2052,"time":1800000004.120,"prev":"sha256:…","kind":"op","peer":"adapter:calls","device":"phone","op":"call.recording","args":{"call":"c7","event":"closed","pcm":"sha256:5f1c…","file":"sha256:9be0…"},"ref":"recording:57","result":"ok","ms":0,"claim":"calls"}
+```
+
+- `event` is `closed` when the adapter closed the file, and `exported` each
+  time it hands the file to an operator.
+- `pcm` is the SHA-256 of the samples that the file decodes to, and `file` the
+  SHA-256 of the file. The owner takes `sha256:` and 64 hex digits in lower
+  case and refuses anything else. It cannot check either hash, because it
+  never sees the file.
+- `ref` names the recording in the adapter's store, as the `ref` of an
+  `sms.send` names the item of the outbox.
+
+The record is a line of [the audit](audit.md#the-audit), so the chain of the
+audit covers the hashes: a file that was changed or swapped later no longer
+has the hash of its record, and a record that was removed breaks the chain.
+The op touches neither the phone nor a call of the owner, so it answers while
+the link to the phone is down, and it names a call that the owner may have
+forgotten. It needs the claim `calls`, and the owner refuses it like every op
+with a claim [while the audit file takes no record](audit.md#when-the-file-cannot-be-written),
+so the adapter sends it again later. A request that got no answer may leave
+its record, and the second request then leaves the same record again.
+[The call service](../guide/call-service.md#recordings) is the adapter that
+uses it.
 
 ## Decisions
 

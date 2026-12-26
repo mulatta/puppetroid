@@ -104,7 +104,7 @@ Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](adapters.md#adapter-options), may act on it. The ops that act
 carry `claim` in the file: `notifications.reply` and `notifications.act`
 need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`,
-`call.dial`, `call.end` and `call.audio` need `calls`. After the check of the peers, the
+`call.dial`, `call.end`, `call.audio` and `call.recording` need `calls`. After the check of the peers, the
 gate refuses such an op to an adapter that lacks the claim, with
 `adapter '<name>' holds no claim <key>`, and nothing reaches the phone. It
 reads the claims at each request, so after a reload that moves a claim the
@@ -160,6 +160,7 @@ joins.
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](messages.md#media-of-a-message) |
 | `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](messages.md#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` | Follows the phone's calls, answers one, places one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](calls.md#call-ops) |
+| `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants`. See [The write turn](write-turn.md#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |

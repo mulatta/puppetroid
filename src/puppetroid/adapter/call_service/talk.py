@@ -11,6 +11,7 @@ from puppetroid.adapter.calls import CallAudio
 from puppetroid.adapter.frames import MAX_MARK, SAMPLE, Audio, Mark, Start
 
 from .desk import Call, Desk, Seat
+from .recordings import Tape
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ class Talk:
     ws: web.WebSocketResponse
     rate: int | None = None
     unsent: int = 0
+    tape: Tape | None = None
 
     async def run(self, seat: Seat) -> Close | None:
         hearing = asyncio.create_task(self._hear())
@@ -88,11 +90,17 @@ class Talk:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            self._shelve()
         if close is OVER:
             with contextlib.suppress(ConnectionError, TimeoutError):
                 async with asyncio.timeout(SLOW_S):
                     await self._tell(type="ended", why=self.call.why)
         return close
+
+    def _shelve(self) -> None:
+        if self.tape is not None:
+            self.desk.recorded(self.tape)
+            self.tape = None
 
     async def _tell(self, **message: Any) -> None:
         await self.ws.send_json(message)
@@ -106,10 +114,14 @@ class Talk:
                             return OVER
                         case Start(rate=rate):
                             self.rate = rate
+                            self._shelve()
+                            self.tape = self.desk.record(self.call, self.client, rate)
                             left = self.desk.seconds_left(self.call)
                             await self._tell(type="start", rate=rate, seconds_left=left)
                         case Audio(samples=samples):
                             self.unsent = max(0, self.unsent - len(samples))
+                            if self.tape is not None:
+                                self.tape.heard(samples)
                             await self.ws.send_bytes(samples)
                         case Mark(name=name):
                             await self._tell(type="mark", name=name)
@@ -136,6 +148,8 @@ class Talk:
                         if not self._fits(message.data):
                             return TOO_MUCH
                         self._count(message.data)
+                        if self.tape is not None:
+                            self.tape.sent(message.data)
                         await self.audio.play(message.data)
                     elif message.type is WSMsgType.TEXT:
                         await self._obey(message.data)
@@ -171,6 +185,8 @@ class Talk:
             case {"type": "clear"}:
                 self._started()
                 self.unsent = 0
+                if self.tape is not None:
+                    self.tape.cleared()
                 await self.audio.clear()
             case {"type": "mark", "name": str(name)} if _marks(name):
                 self._started()

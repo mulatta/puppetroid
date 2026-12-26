@@ -12,6 +12,7 @@ type Why = Literal["adapter", "remote", "link", "audio_link", "unattended", "oth
 type DialedWhy = Literal[
     "adapter", "remote", "link", "audio_link", "unattended", "limit", "other"
 ]
+type Noted = Literal["closed", "exported"]
 type Reason = Literal[
     "not_connected",
     "unknown_call",
@@ -210,6 +211,19 @@ async def audio(
         return CallAudio(reader, writer)
     await own.close()
     return outcome
+
+
+async def recording(
+    connection: Connection, call: str, event: Noted, pcm: str, file: str, ref: str
+) -> None:
+    await connection.call(
+        "call.recording",
+        ref,
+        call=call,
+        event=event,
+        pcm=f"sha256:{pcm}",
+        file=f"sha256:{file}",
+    )
 
 
 def _outcome(result: dict[str, Any]) -> Outcome:

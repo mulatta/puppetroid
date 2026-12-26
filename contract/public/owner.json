@@ -565,6 +565,45 @@
         }
       }
     },
+    "call.recording": {
+      "description": "Notes a recording of a call that the adapter keeps in its own store: the hashes of the recording, once its file is closed, and each time the adapter hands the file out. The owner writes the record and does nothing else, so the op also answers while the link to the phone is down. The `ref` of the request names the recording in the adapter's store. See [Recordings of a call](../design/calls.md#recordings-of-a-call).",
+      "peers": [
+        "calls"
+      ],
+      "claim": "calls",
+      "turn": "none",
+      "args": {
+        "call": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "The ID of the call."
+        },
+        "event": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "enum": [
+            "closed",
+            "exported"
+          ],
+          "description": "`closed` when the adapter closed the file, `exported` when it hands the file to an operator."
+        },
+        "pcm": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "`sha256:` and the SHA-256 of the samples that the file decodes to, as 64 hex digits in lower case."
+        },
+        "file": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "`sha256:` and the SHA-256 of the closed file, as 64 hex digits in lower case."
+        }
+      },
+      "result": {}
+    },
     "lease.open": {
       "description": "Takes the device's write turn, with a timeout.",
       "peers": [

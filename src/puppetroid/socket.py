@@ -93,6 +93,7 @@ TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 NUMBER = re.compile(r"\+?[0-9]{1,32}")
 REQUEST = re.compile(r"[0-9a-f]{32}")
+SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 MAX_STDIN = 16384
 MAX_UNREAD = 160000
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
@@ -656,6 +657,17 @@ async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
     return {"outcome": "executed"}
 
 
+async def call_recording(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.bound()
+    _named(args, "call")
+    if _named(args, "event") not in ("closed", "exported"):
+        raise RequestError("event is not closed or exported")
+    for name in ("pcm", "file"):
+        if SHA256.fullmatch(_named(args, name)) is None:
+            raise RequestError(f"{name} is not sha256: and 64 hex digits")
+    return {}
+
+
 def _macro(connection: Connection, args: dict[str, Any]) -> Macro | None:
     who = connection.who()
     if not isinstance(who, access.Adapter) or not isinstance(who.screen, Grants):
@@ -900,6 +912,7 @@ OPS: dict[object, Op] = {
     "call.dial": call_dial,
     "call.end": call_end,
     "call.audio": call_audio,
+    "call.recording": call_recording,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,

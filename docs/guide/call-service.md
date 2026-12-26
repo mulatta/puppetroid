@@ -391,6 +391,116 @@ When something is wrong, the service closes the WebSocket with one of
 [the close codes](../reference/calls-api.md#close-codes). After any of
 them but 4001 and 4005, the call stays the client's for 5 seconds.
 
+## Recordings
+
+The service records a call so that the operator can later say what a client
+said in it. A chat adapter keeps the texts that it sent in its outbox. The
+recordings are that store for calls.
+
+`calls.clients.<name>.record` says what is recorded while that client holds a
+call:
+
+| Value | What the file holds |
+| --- | --- |
+| `sent` (default) | One channel: the audio that the client sent, where the other party got it |
+| `both` | Two channels: the client first, the other party second |
+| `off` | Nothing. No file and no row |
+
+A recording covers one stretch: the time in which one client had the audio of
+a call open, from the `start` of the WebSocket to its close. A call that a
+second client takes therefore leaves two recordings, each with the client that
+held the call, and so does a client that opens the audio again. A placed call
+is recorded from the moment the other party picks up, because that is when
+`start` comes. The ringing before it is not recorded. Up to 5 seconds can lie
+between two stretches of a call, and no file holds them.
+
+The audio of the phone is the clock of a file. Each sample that came from the
+phone adds one sample to the file, so a time in which the client sent nothing
+is silence of the same length, and the two channels of `both` line up. The
+client's audio stands where the service passed it on to the owner, which is at
+most about one packet of the audio link before the phone played it. Audio that
+the client took back with `clear` before it left is not in the file.
+
+The files are FLAC, in `recordings/<id>.flac` under the state directory
+`/var/lib/puppetroid-calls`, which only the user of the service reads. The
+service runs `flac -5` for each stretch and gives it the samples as they pass.
+A second of both sides at 16 kHz takes about 25 kB, and a second of the client
+alone about 7 kB.
+
+The table `recordings` in `state.db` has one row for each stretch:
+
+| Column | Content |
+| --- | --- |
+| `id` | The number in the file's name, and in the `ref` `recording:<id>` of the audit. A number is never used twice |
+| `call`, `client`, `sides` | The call's ID, the client that held it, and `sent` or `both` |
+| `rate` | Samples in a second |
+| `started`, `ended` | When the stretch began and ended, in seconds since the epoch. A stretch that the service did not live to close has no `ended` |
+| `state` | `open` while it is written, `closed`, `cut` for a file that holds less than the stretch, `failed` when nothing is kept |
+| `frames` | The length of the file in samples of one channel |
+| `gaps` | The parts of the file that are silence in place of audio that was dropped, each as its first sample and its length |
+| `pcm`, `sha`, `size` | The SHA-256 of the samples that the file decodes to, the SHA-256 of the file, and its bytes |
+| `reason` | Why a recording is `cut` or `failed` |
+| `noted` | When the owner wrote the hashes into its audit |
+
+No row, no log line and no record of the audit holds audio or a number. The
+number of a call is in the `call` records of the audit as its keyed hash, so
+`puppetroid audit find` leads from a number to the ID of its calls, and
+`recordings list --call` from there to the files.
+
+When a file is closed, the service logs both hashes and sends them to the
+owner with [`call.recording`](../design/calls.md#recordings-of-a-call). The
+record of the audit names the recording as `recording:<id>` in its `ref`. While
+the owner is away or its audit takes no record, the row waits without `noted`,
+and the service sends the hashes when the owner is back, and at the next start.
+
+After `calls.keepRecordings` days, 30 by default, the service deletes a
+recording, its file and its row. It looks once an hour, and never deletes one
+that is still written. The record in the audit stays.
+
+No route of the API serves a recording. These commands read them, as root, as
+the user of the service, or as one of `puppetroid.operators`:
+
+```console
+$ puppetroid-calls recordings list
+57 c7 first sent 2026-01-01T09:00:00+00:00 42.0 0.0 closed noted
+$ puppetroid-calls recordings verify 57
+57 ok
+$ puppetroid-calls recordings export 57 | base64 -d > call.flac
+```
+
+- `list` prints the ID, the call, the client, the sides, the start in UTC, the
+  seconds in the file, the seconds of it that were dropped, the state, and
+  `noted` once the audit holds the hashes. `--call <id>` keeps the recordings
+  of one call.
+- `verify` hashes each file, decodes it and hashes the samples, and compares
+  both with the row. It prints `ok`, `file differs`, `pcm differs` or `missing`
+  for each, and exits with 1 unless all are `ok`. To check a file against the
+  audit, compare the hashes of its `call.recording` record with the row.
+- `export` checks the file as `verify` does, and prints nothing unless it is
+  `ok`. Then it asks the owner to write a `call.recording` record with the
+  event `exported` and the hashes of the file, and prints nothing when the
+  owner does not take it. Then it prints the file in base64, because the
+  socket of an operator's command carries text. That record names the adapter.
+  The line of the command in `journalctl -t puppetroid-calls-cli` names the
+  user who ran it. For an operator the whole file passes through the memory of
+  that socket's relay, about 120 MB for an hour of both sides.
+
+What can go wrong, and what is left:
+
+| Fault | The call | The recording |
+| --- | --- | --- |
+| The disk is slow or stands still | Goes on without delay. The audio does not pass through the disk | The service keeps up to 5 seconds for the encoder. What comes after that is dropped, the file gets silence of the same length, and `gaps` names it. A disk that does not take the end of a file within 20 seconds leaves the row `open` for the next start |
+| The disk is full | Goes on | `cut`, with the hashes of what the file holds, or `failed` when it holds nothing. When `state.db` takes no row, there is no recording, and the log says so |
+| `flac` dies | Goes on | `cut` at that point. The next stretch starts a new encoder |
+| `flac` is missing | The service does not start, and says so, unless every client has `record = "off"` | |
+| The process of the service dies | The owner ends the call | The encoder writes the file itself, so it finishes the file with all that the service gave it. The next start hashes the file and sets the row to `cut`, without `ended`. A file without a row is deleted |
+| The whole unit is killed, as by `systemctl kill -s KILL` or a stop that runs out of time | The owner ends the call | The encoder dies too. The file lacks what the encoder had not written, up to 8192 bytes of FLAC, which is half a second of speech or minutes of silence. The next start sets the row to `cut`, or to `failed` when nothing decodes |
+| The service is stopped or restarted | The owner ends the call | The encoder does not take the signal of the stop, so it ends the file. The service waits until the file is closed, and the next start sends the hashes |
+
+Recording both sides of a call can need the consent of the other party,
+depending on where the call takes place. The service plays no notice. What a
+client says at the start of a call is the client's.
+
 ## An example client
 
 [`calls-client.py`](calls-client.py) answers each call that it sees, plays

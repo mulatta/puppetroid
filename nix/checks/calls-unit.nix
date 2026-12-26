@@ -2,6 +2,7 @@
   lib,
   runCommand,
   python3,
+  flac,
 }:
 let
   src = lib.fileset.toSource {
@@ -27,7 +28,10 @@ let
 in
 runCommand "calls-unit"
   {
-    nativeBuildInputs = [ (python3.withPackages (ps: [ ps.aiohttp ])) ];
+    nativeBuildInputs = [
+      (python3.withPackages (ps: [ ps.aiohttp ]))
+      flac
+    ];
     __darwinAllowLocalNetworking = true;
   }
   ''
