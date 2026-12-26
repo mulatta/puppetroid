@@ -300,7 +300,9 @@ the owner connection to a thread and back. The token check is shared, in
 - **The service decides whom a client may call, and the owner knows no list.** The
   right belongs to a client, as `take` does: `none`, `listed` or `any`. The service
   turns a number into the one form with the country code before it looks it up, so two
-  ways to write a number cannot have two answers. It dials only numbers of `country`.
+  ways to write a number cannot have two answers. A client with `any` dials only
+  numbers of `country`. A client with `listed` dials also an allowed number that has
+  no country code, because the operator named that very number.
 - **Which numbers of a country no client dials is a setting, and it is empty by
   default.** `neverDial` lists how such numbers start, in the form with the country
   code. The code holds no table of the numbers that a country charges by the minute:

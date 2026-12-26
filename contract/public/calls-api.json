@@ -34,7 +34,7 @@
     },
     "number_not_allowed": {
       "status": 403,
-      "description": "The service does not dial this number for your client, for one of these reasons. The operator blocked the number. The operator lets no client dial the numbers that start as it does. Your client dials allowed numbers only, and the operator did not allow this one. The number is not one of the operator's country. Nothing was dialed. The error does not say which reason it is."
+      "description": "The service does not dial this number for your client, for one of these reasons. The operator blocked the number. The operator lets no client dial the numbers that start as it does. Your client dials allowed numbers only, and the operator did not allow this one. The number has the code of another country than the operator's. The number has no country code, and your client is not one that dials allowed numbers only. Nothing was dialed. The error does not say which reason it is."
     },
     "not_found": {
       "status": 404,
@@ -194,7 +194,7 @@
       "number": {
         "kind": "string",
         "required": true,
-        "description": "The number that the service dials, with its country code as in `+821000000001`, however the request wrote it."
+        "description": "The number that the service dials, with its country code as in `+821000000001`, however the request wrote it. A number that has no country code, such as `15880000`, is here without one."
       },
       "state": {
         "kind": "dial_state",
@@ -365,7 +365,7 @@
           "kind": "string",
           "required": true,
           "minLength": 1,
-          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits."
+          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. A number that has no country code and starts with no `0`, such as `1588-0000`, is dialed as it is written, and only for a client that dials allowed numbers only."
         },
         "client_key": {
           "kind": "string",

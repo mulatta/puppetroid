@@ -605,8 +605,11 @@ class Desk:
                 return await asyncio.shield(self._sending.done)
             return known
         standing = self._numbers.standing(plain)
+        within = plain.startswith(self._country) or (
+            right == "listed" and not plain.startswith("+")
+        )
         if (
-            not plain.startswith(self._country)
+            not within
             or plain.startswith(self._never_dial)
             or standing is Standing.BLOCKED
             or (right == "listed" and standing is not Standing.LISTED)

@@ -28,6 +28,9 @@ from test_call_audio import LINKED
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.dials import DAY_S, Dial, Dials
 
+ABROAD = "+821000000001"
+SHORT = "15880000"
+
 
 class Dialing(Service):
     loop_factory = Clock
@@ -196,17 +199,39 @@ class Refusals(Dialing):
 
     async def test_no_client_dials_a_blocked_number(self):
         self.numbers.block(NUMBER)
+        self.numbers.block(SHORT)
         for client in (self.first, self.third):
-            with self.subTest(client=client):
-                status, _ = await client.dial(NUMBER)
-                self.assertEqual(status, 403)
+            for number in (NUMBER, SHORT):
+                with self.subTest(client=client, number=number):
+                    status, _ = await client.dial(number)
+                    self.assertEqual(status, 403)
         self.assertEqual(self.count(), 0)
 
-    async def test_no_client_dials_abroad_or_a_number_without_a_country(self):
-        for number in ("+821000000001", "15880000", "911"):
+    async def test_a_client_with_any_dials_abroad_or_without_a_country_code_never(self):
+        self.numbers.allow(ABROAD)
+        self.numbers.allow(SHORT)
+        phone, _ = await self.started()
+        for number in (ABROAD, SHORT, "911"):
             with self.subTest(number=number):
-                status, error = await self.third.dial(number)
-                self.assertEqual((status, error["error"]), (403, "number_not_allowed"))
+                self.assertEqual(
+                    await self.third.dial(number),
+                    (403, {"error": "number_not_allowed"}),
+                )
+        await self.quiet(phone)
+        self.assertEqual(self.count(), 0)
+
+    async def test_a_listed_client_dials_no_allowed_number_abroad(self):
+        self.numbers.allow(ABROAD)
+        self.assertEqual(
+            await self.refused(self.first, ABROAD),
+            (403, {"error": "number_not_allowed"}),
+        )
+
+    async def test_a_listed_client_dials_no_other_number_without_a_country_code(self):
+        self.assertEqual(
+            await self.refused(self.first, SHORT),
+            (403, {"error": "number_not_allowed"}),
+        )
 
     async def test_what_is_no_number_is_refused(self):
         for number in ("11", "*21*5550100#", "+82 010 0000 0001", "call me"):
@@ -256,6 +281,13 @@ class Numbers(Dialing):
         placing = asyncio.create_task(self.third.dial(STRANGER))
         await self.sent(phone, STRANGER)
         placing.cancel()
+
+    async def test_a_listed_client_dials_an_allowed_number_without_a_country_code(self):
+        self.numbers.allow(SHORT)
+        _, events, _, dial = await self.dialing(number=SHORT)
+        self.assertEqual(dial["number"], SHORT)
+        told = await events.until("dialing")
+        self.assertEqual((told["number"], told["held_by"]), (SHORT, "you"))
 
 
 class Never(Dialing):

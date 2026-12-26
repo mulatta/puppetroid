@@ -183,7 +183,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
-| `number` | body | `string` | yes | at least 1 character | The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. |
+| `number` | body | `string` | yes | at least 1 character | The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. A number that has no country code and starts with no `0`, such as `1588-0000`, is dialed as it is written, and only for a client that dials allowed numbers only. |
 | `client_key` | body | `string` | yes | at least 1 character | The key that your client gives this one call, of at most `client_key_characters`. A repeated `client_key` with the same number, however it is written, returns the dial that exists and dials nothing. The same `client_key` with another number is refused with `idempotency_conflict`. Another client may use the same key. |
 
 Answers 200 with [`dial`](#shape-dial).
@@ -258,7 +258,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | yes |  | The name of the dial in `GET /v1/dials/{id}`. The service makes it up. |
-| `number` | `string` | yes |  | The number that the service dials, with its country code as in `+821000000001`, however the request wrote it. |
+| `number` | `string` | yes |  | The number that the service dials, with its country code as in `+821000000001`, however the request wrote it. A number that has no country code, such as `15880000`, is here without one. |
 | `state` | [`dial_state`](#values-of-dial_state) | yes |  | What became of the dial. |
 | `call` | `string` or `null` | yes |  | The `id` of the call in the state `placed`, and null in every other state. |
 | `reason` | [`dial_reason`](#values-of-dial_reason) or `null` | yes |  | Why no call was placed in the state `failed`, and null in every other state. |
@@ -458,7 +458,7 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `invalid_request` | 400 | The body of the request is not the JSON object that the route takes, or a field is missing, empty or too long. Correct the client. |
 | `unauthorized` | 401 | The request has no token, or one that the service does not know. The answer has the header `WWW-Authenticate: Bearer`, and the connection closes. Do not repeat the request with the same token. |
 | `dial_not_allowed` | 403 | The operator did not let your client place calls. Nothing was dialed. |
-| `number_not_allowed` | 403 | The service does not dial this number for your client, for one of these reasons. The operator blocked the number. The operator lets no client dial the numbers that start as it does. Your client dials allowed numbers only, and the operator did not allow this one. The number is not one of the operator's country. Nothing was dialed. The error does not say which reason it is. |
+| `number_not_allowed` | 403 | The service does not dial this number for your client, for one of these reasons. The operator blocked the number. The operator lets no client dial the numbers that start as it does. Your client dials allowed numbers only, and the operator did not allow this one. The number has the code of another country than the operator's. The number has no country code, and your client is not one that dials allowed numbers only. Nothing was dialed. The error does not say which reason it is. |
 | `not_found` | 404 | There is no such route, no dial of this `id` that your client sent, or no call of this `id` that you may see. The service forgets old calls. After a restart it does not know a call that was `active` before, and it knows a call that still rings only from the moment an event shows it. You may answer that call then. |
 | `method_not_allowed` | 405 | The path has no such method. |
 | `held_by_another` | 409 | Another client holds the call or is taking it. [`another`](#values-of-held_by) says what you can do. With `take=true`, the operator did not let your client take calls, the service is older than `take`, or one more client took the call while yours opened. Do not repeat that request. |

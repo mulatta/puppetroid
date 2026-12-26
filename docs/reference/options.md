@@ -486,9 +486,10 @@ attribute set of (submodule)
 
 
 Whether this client may place calls\. With ` listed `, it
-calls each number that ` allow ` allowed\. With ` any `, it
-calls each number of ` calls.country ` that is not
-blocked\. Neither calls a number that
+calls each number that ` allow ` allowed, when it is one of
+` calls.country ` or has no country code\. With
+` any `, it calls each number of ` calls.country `
+that is not blocked\. Neither calls a number that
 ` calls.neverDial ` names\. A value other than
 ` none ` needs ` calls.country `, or evaluation
 fails, and the device needs

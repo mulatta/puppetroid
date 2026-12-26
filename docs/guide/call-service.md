@@ -275,15 +275,18 @@ puppetroid.adapters.calls.calls = {
 ```
 
 `dial` is `"none"` by default. With `"listed"`, the client dials each number that
-`puppetroid-calls allow` allowed. With `"any"`, it dials each number of `country`
-that is not blocked. The service decides whom a client may call. The owner and the
-phone refuse only what is no number, and the phone refuses emergency numbers.
+`puppetroid-calls allow` allowed, when it is a number of `country` or has no country
+code. With `"any"`, it dials each number of `country` that is not blocked. The
+service decides whom a client may call. The owner and the phone refuse only what is
+no number, and the phone refuses emergency numbers.
 
 - The service turns the number into the one form with the country code, and then
   looks it up and dials it. So `010-0000-0001` and `+82 10 0000 0001` are the same
   number. Evaluation fails for a client with `dial` when `country` is not set.
-- No client dials a blocked number, a number of another country, or a number without
-  a country code such as `15880000`.
+- No client dials a blocked number or a number with the code of another country.
+- A number without a country code, such as `15880000`, is dialed as it is written.
+  Only a client with `"listed"` dials it, and only when `allow` allowed it. A client
+  with `"any"` dials none.
 - `neverDial` lists how the numbers start that no client dials, also when `allow`
   allowed them. An entry is a `+`, the country code and the digits after it, without
   the `0` that the national form has there. `"+8260"` keeps each client from 060 in
