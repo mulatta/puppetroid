@@ -789,6 +789,16 @@ class Dialing(Scripted):
         self.assertEqual(call.standing, Ended("client"))
         self.assertEqual(self.service.times("answer"), [])
 
+    async def test_the_same_key_names_the_same_call(self):
+        first = await self.placed()
+        async with first.hold() as call:
+            await anext(call.audio)
+            again = await self.placed()
+            with self.assertRaises(NotHeld):
+                await self.enterAsyncContext(again.hold())
+            await asyncio.sleep(1)
+        self.assertEqual(len(self.service.times("audio")), 1)
+
     async def test_a_call_that_was_answered_is_not_one_that_was_placed(self):
         self.assertFalse((await self.answered()).placed)
 
@@ -902,6 +912,19 @@ class Found(Scripted):
             await anext(call.audio)
         self.assertEqual(self.service.times("answer"), [])
 
+    async def test_a_call_that_the_client_holds_and_that_is_active_is_left_alone(self):
+        self.service.call = told("active", "you")
+        self.line_ = await self.line()
+        await self.nothing_found()
+
+    async def test_a_found_call_that_ended_before_it_was_taken_up_is_not_handed_over(
+        self,
+    ):
+        await self.started_again()
+        await self.until("events")
+        await self.service.tell("ended", "you", why="remote")
+        await self.nothing_found()
+
     async def test_a_refused_stream_ends_the_handing_over_too(self):
         self.service.token = "another"
         self.line_ = await self.line()
@@ -944,6 +967,18 @@ class Found(Scripted):
         await self.found()
         self.assertGreaterEqual(self.now() - began, 3)
         self.assertEqual(await dialing, Refusal(409, "busy"))
+
+    async def test_a_dial_that_the_program_gives_up_leaves_its_call_to_be_found(self):
+        async def silent(request: web.Request) -> web.StreamResponse:
+            await self.service.tell("dialing", "you")
+            return await never(request)
+
+        self.service.dials.append(silent)
+        self.line_ = await self.line()
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(2):
+                await self.line_.dial(NUMBER, "k1")
+        self.assertEqual((await self.found()).id, "c7")
 
     async def test_a_found_call_that_is_no_longer_the_clients_holds_nothing(self):
         for state, held_by, why, standing in (
