@@ -5,7 +5,8 @@ allowed, or answers one that comes in. It then talks over a WebSocket, or lets
 the service play a recording. See [the roadmap](roadmap.md) for the place of
 this plan among the others.
 
-K5 is built and waits for its calls on the phone. [Run the call service](../guide/call-service.md) describes
+K5 is built, and calls were answered on the phone with it. The boxes of
+[K5](#k5-the-calls-on-the-phone) are not ticked off yet. [Run the call service](../guide/call-service.md) describes
 what a client gets, and nothing else in this plan is built.
 
 Agents that are built with several SDKs will use this API. One of them is a Hermes

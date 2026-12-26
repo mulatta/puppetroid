@@ -9,8 +9,8 @@
    operation on the phone starts on the host and travels over USB. Call
    audio alone travels over a Bluetooth link that the owner holds, declares
    and audits, and no operation is sent over it. That link, the audio link,
-   is described in [The audio link](audio-link.md). It is built, and its checks
-   run in VMs. It has not run on a real phone yet.
+   is described in [The audio link](audio-link.md). Its checks run in VMs, and it has
+   carried calls on one real phone.
 3. There is no fallback path. A fallback acts when nobody expects it to, so
    a path that fails stays failed until the host is repaired. The trust
    boundary is what the host does to the phone.

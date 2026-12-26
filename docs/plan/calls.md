@@ -33,7 +33,8 @@ K0, K1 and K4a are built, and K2 is built and deployed with three live checks
 left. K3 is closed. Its first call carried the audio both ways over Bluetooth, see
 [What the first call showed](../design/call-trials.md#what-the-first-call-showed). K4b is designed in
 [The audio link](../design/audio-link.md). Its units U1 to U6 are built and checked in VMs.
-U7, on the real phone, is next.
+U7, on the real phone, has begun: calls were answered there through the audio
+link, and the operator heard them. Its boxes below are not ticked off yet.
 
 [The audit](../design/audit.md#the-audit) records every op, so the first call an agent
 answers is already audited. The adapter is [the call service](../guide/call-service.md), with its
