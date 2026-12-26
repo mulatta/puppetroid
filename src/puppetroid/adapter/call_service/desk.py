@@ -2,8 +2,10 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,6 +19,8 @@ log = logging.getLogger(__name__)
 RETRY_S = 1.0
 REOPEN_S = 5.0
 LONGEST_S = 180
+LONGEST_TAKEN_S = 3600
+ENDING_S = 5.0
 BUSY_S = 0.05
 BUSY_TRIES = 20
 KEPT = 100
@@ -33,6 +37,8 @@ type Error = Literal[
     "held_by_another",
     "not_held",
     "not_ringing",
+    "not_active",
+    "ending",
     "ended",
     "busy",
     "no_audio_link",
@@ -62,6 +68,10 @@ async def _turn_away(connection: Connection, id: str) -> calls.Outcome:
     return await calls.end(connection, id, ref="not_allowed")
 
 
+def _by(client: str | None) -> str | None:
+    return None if client is None else f"client:{client}"
+
+
 class Declined(Exception):
     def __init__(self, error: Error) -> None:
         super().__init__(error)
@@ -82,6 +92,7 @@ class Seen:
 class Seat:
     replaced: asyncio.Event = field(default_factory=asyncio.Event)
     left: asyncio.Event = field(default_factory=asyncio.Event)
+    taken: bool = False
 
 
 @dataclass(eq=False)
@@ -93,7 +104,9 @@ class Call:
     why: Why | None = None
     cause: Cause | None = None
     answering: asyncio.Task[None] | None = None
+    answered: float = 0.0
     ending: bool = False
+    ends: int = 0
     seat: Seat | None = None
     vacant: asyncio.TimerHandle | None = None
     longest: asyncio.TimerHandle | None = None
@@ -119,6 +132,8 @@ class Desk:
         adapter: str = "calls",
         socket: Path = SOCKET,
         others: Others = "ring",
+        takers: AbstractSet[str] = frozenset(),
+        longest_taken_s: float = LONGEST_TAKEN_S,
     ) -> None:
         self._numbers = numbers
         self._country = country
@@ -126,6 +141,8 @@ class Desk:
         self._adapter = adapter
         self._socket = socket
         self._others: Others = others
+        self._takers = takers
+        self._longest_taken_s = max(longest_s, longest_taken_s)
         self._owner: Connection | None = None
         self._failure: str | None = None
         self._calls: dict[str, Call] = {}
@@ -341,7 +358,9 @@ class Desk:
     async def _answer(self, call: Call) -> None:
         error: Error | None = None
         try:
-            outcome = await self._ask(calls.answer, call.id)
+            outcome = await self._ask(
+                partial(calls.answer, ref=_by(call.holder)), call.id
+            )
             error = _error(outcome)
         except Declined as e:
             error = e.error
@@ -352,14 +371,20 @@ class Desk:
             raise Declined(error)
         if call.state == "ended":
             raise Declined("ended")
-        call.longest = asyncio.get_running_loop().call_later(
-            self._longest_s, self._hang_up, call, "time_limit"
-        )
+        call.answered = asyncio.get_running_loop().time()
+        self._limit(call, self._longest_s)
         if call.seat is None:
             self._vacate(call)
         self._publish(call)
         if error is not None:
             raise Declined(error)
+
+    def _limit(self, call: Call, longest_s: float) -> None:
+        if call.longest is not None:
+            call.longest.cancel()
+        call.longest = asyncio.get_running_loop().call_at(
+            call.answered + longest_s, self._hang_up, call, "time_limit"
+        )
 
     def _vacate(self, call: Call) -> None:
         call.vacant = asyncio.get_running_loop().call_later(
@@ -377,11 +402,24 @@ class Desk:
             self._check(client, call)
         if not call.ending:
             call.cause = "client"
-        op = _hang_up if call.holder == client else calls.end
-        error = _error(await self._ask(op, id))
+        op = partial(calls.end, ref=_by(client), held=call.holder == client)
+        error: Error | None = "rejected"
+        call.ends += 1
+        try:
+            error = _error(await self._ask(op, id))
+        finally:
+            if error in (None, "unknown"):
+                asyncio.get_running_loop().call_later(
+                    ENDING_S, self._end_is_spent, call
+                )
+            else:
+                self._end_is_spent(call)
         if error is not None:
             raise Declined(error)
         return self._seen(call)
+
+    def _end_is_spent(self, call: Call) -> None:
+        call.ends -= 1
 
     def seconds_left(self, call: Call) -> int:
         if call.ending or call.over.is_set():
@@ -405,7 +443,10 @@ class Desk:
             await asyncio.wait({call.answering})
         if call.holder != holder:
             call.ending, call.cause = False, None
-        elif await self._end_until(call.id, call.over, _hang_up) == "not_holder":
+            return
+        client = holder if call.cause == "client" else None
+        op = partial(calls.end, ref=_by(client), held=True)
+        if await self._end_until(call.id, call.over, op) == "not_holder":
             self._let_go(call)
 
     async def _end_orphan(
@@ -438,11 +479,26 @@ class Desk:
                 await asyncio.wait_for(over.wait(), RETRY_S)
         return None
 
+    def _take(self, client: str, call: Call) -> None:
+        if call.state != "active" or call.longest is None:
+            raise Declined("not_active")
+        if call.ending or call.ends:
+            raise Declined("ending")
+        call.holder = client
+        if call.seat is not None:
+            call.seat.taken = True
+        self._limit(call, self._longest_taken_s)
+        log.info("client %s took call %s", client, call.id)
+        self._publish(call)
+
     @asynccontextmanager
     async def attend(
-        self, client: str, id: str
+        self, client: str, id: str, take: bool = False
     ) -> AsyncGenerator[tuple[Call, Seat, CallAudio]]:
         call = self._find(id)
+        others = call.state != "ended" and call.holder not in (None, client)
+        if take and others and client in self._takers:
+            self._take(client, call)
         self._check(client, call)
         while call.seat is not None:
             call.seat.replaced.set()
@@ -450,11 +506,13 @@ class Desk:
         self._check(client, call)
         seat = call.seat = Seat()
         try:
-            audio = await self._open(call)
-            if call.vacant is not None:
-                call.vacant.cancel()
-                call.vacant = None
+            audio = await self._open(call, client)
             try:
+                if seat.taken:
+                    self._check(client, call)
+                if call.vacant is not None:
+                    call.vacant.cancel()
+                    call.vacant = None
                 yield call, seat, audio
             finally:
                 await audio.close()
@@ -464,10 +522,10 @@ class Desk:
             if call.state != "ended" and call.longest and call.vacant is None:
                 self._vacate(call)
 
-    async def _open(self, call: Call) -> CallAudio:
+    async def _open(self, call: Call, client: str) -> CallAudio:
         tries = BUSY_TRIES
         while True:
-            opened = await self._ask(calls.audio, call.id)
+            opened = await self._ask(partial(calls.audio, ref=_by(client)), call.id)
             if isinstance(opened, CallAudio):
                 return opened
             tries -= 1

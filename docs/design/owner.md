@@ -52,6 +52,8 @@ copies into the request's [audit record](audit.md#the-audit). A caller
 puts there the ID of the item in its own store that the request concerns, such as `outbox:57`. Any other `ref` is an
 error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
+[The call service](call-service.md) sends `client:<name>`, the client of its API that
+asked, with `call.answer`, `call.audio` and `call.end`.
 [`puppetroid run`](cli.md#run) sends `run:<id>`, the id of the record that holds
 its script.
 

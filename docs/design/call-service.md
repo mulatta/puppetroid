@@ -12,7 +12,8 @@ No call goes on without someone who attends it:
 | --- | --- | --- |
 | The client never opens the WebSocket, or it closes | The service | 5 seconds |
 | The client's network vanishes | The service | At most 7.5 seconds until the missed ping, then 5 seconds |
-| The client talks on | The service | `longestCall`, counted from the answer |
+| The client talks on | The service | `longestCall`, counted from the answer. After a take it is `longestTaken`, also counted from the answer, if that is longer |
+| A client takes the call and opens no audio | The service | 5 seconds after the last WebSocket closed |
 | The service dies | The owner, `unattended` in its audit | 10 seconds without an audio connection |
 | The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin |
 | The owner dies | The companion on the phone | 30 seconds |
@@ -28,6 +29,17 @@ know who answered it, and the owner ends the call.
 An `end` waits for an `answer` of the same client that is still on its way. The
 phone may refuse the answer, for example because a person picked up first. The
 client then holds nothing and gets `not_held`. The call goes on or rings on.
+
+A client with the right [takes a call](../guide/call-service.md#taking-a-call-over)
+only while nobody is ending it. An `end` that travels to the phone would otherwise end
+the call of the new holder. The service cannot call it back, so it refuses the take:
+
+| The `end` | A take is refused |
+| --- | --- |
+| Is on its way | Until it has an answer |
+| Failed, and the phone did nothing | No longer |
+| Brought a 200 or `unknown`, and the call goes on | For 5 more seconds, the time that the owner waits after a 200 before it sends the phone another `end` |
+| Came over the WebSocket, or from the service itself | Until the call is over, because the service asks again until then. When the owner says that a person has the call, no client holds it |
 
 These rules leave four cases open:
 
@@ -64,6 +76,11 @@ A call moves only forward, from `ringing` to `active` to `ended`, and either of 
 first two may end. Beside its state it has a holder or none, and a held call has a
 WebSocket or a timer that ends it.
 
+A take changes the holder at once and in one step, and then closes the WebSocket of
+the client that had the call. The owner gives a call one audio connection, so the new
+one opens after the old one closed. The take looks at the state of the call and not at
+the `answer` that began it, because a call can have a holder without one.
+
 ### Android versions
 
 The default `companion` check runs the full suite on API 34. To test the
@@ -94,19 +111,26 @@ API 31.
 
 ### The model
 
-[`spec/call_service.qnt`](../../spec/call_service.qnt) models two clients, one call,
+[`spec/call_service.qnt`](../../spec/call_service.qnt) models three clients, one call,
 the owner and the phone. A client answers, opens a WebSocket, opens a second one
-that takes the place of the first, declines, and hangs up. The answer and the
+that takes the place of the first, declines, and hangs up. Two of the clients have
+the right to take the call from its holder. The answer and the
 decline travel while a person picks up, the phone says later who answered, the
 owner connection breaks and comes back or stays away, the service dies and may
-start again, and the operator denies the number during the call. TLC checks in 11350 states, in 2 seconds, that:
+start again, and the operator denies the number during the call. TLC checks in 37050 states, in 2 seconds, that:
 
-- one client holds the call, and no other client hears or ends it;
+- one client holds the call, and no other client ends it, also not with an `end`
+  that it sent before it lost the call;
+- no other client hears the call, but for the moment in which the WebSocket of a
+  client that lost the call closes;
+- only a client with the right takes a call, and only from a client that holds it;
+- a take without audio does not stop the timer of a call without a WebSocket;
+- no `end` keeps a call from being taken for good;
 - the service ends no call that a person answered;
 - a held call without a WebSocket has the timer that ends it;
 - an answered call gets an audio connection or ends;
 - every answered call ends, also when the service or the owner connection is gone
-  for good.
+  for good, and also when clients take it from each other without a pause.
 
 `spec/call_service_test.qnt` shows the trace that breaks one of them for each rule
 that is left out. The model takes the rules of the owner from
@@ -146,6 +170,37 @@ for the next chunk of the link takes the time, up to 20 milliseconds, because
 silence in the ear of the other party also has what the helper, the Bluetooth link
 and the phone hold, and that is not measured yet.
 
+### The gap of a take
+
+`tests/adapter/call_service/take_performance.py` compares every sample at both ends
+while two clients take a call from each other 100 times. Each holder and the other
+party have a signal of their own, and each holder is half a second ahead with its
+audio, so an old sample would show. On the machine above, in 5 runs with a chunk every
+20 milliseconds, with the clients, the service, the owner and a stand-in for the helper
+in one process:
+
+| What | Median of each run | Longest of 500 |
+| --- | --- | --- |
+| Silence at the phone between the two holders | 20 ms | 40 ms |
+| Audio of the other party that no client got | 20 ms | 20 ms |
+| Time from the last chunk at the old holder to the first at the new one | 39 ms | 42 ms |
+
+No sample of the old holder reached the phone after the first one of the new holder,
+and no client got a sample twice. A client that opens its own WebSocket again has the
+same gap, also before the service could take calls. The chunk of the link sets the
+number: with chunks of 7.5 milliseconds the longest silence was 22.5, and with 40 it was
+80. The numbers leave out Bluetooth and the network. The new holder sends its first
+audio after `start`, so the phone is silent for one more round trip to the client.
+
+A slow disk makes the gap longer. The new audio connection waits until the audit has
+two records on the disk, its `hello` and its `call.audio`. With 40 milliseconds more
+for each write to the disk, the median silence was 100 milliseconds. In the VM check
+`calls`, where each part is a process of its own beside an emulator, ten takes left 2
+to 5 chunks of silence, and the longest was the one whose records took the longest.
+
+`test_continuity.py` checks the same in the unit tests, where the time of the computer
+does not count, with a limit of 100 milliseconds.
+
 ### The library
 
 The service serves HTTP, an event stream and WebSockets with `aiohttp`. Only it and
@@ -176,6 +231,12 @@ the owner connection to a thread and back. The token check is shared, in
   service declines it, as [the host chose](../guide/call-service.md#calls-of-others). The
   service never answers it. What the service does with a forwarded call is
   decided once U7 has shown what number such a call has.
+- **The host says who may take a call, and no client is asked.** The client that has
+  the call may be a program that hangs, and the person who takes over cannot wait for
+  it. The right belongs to a client and not to a call, as every right of an adapter
+  does.
+- **A take that is refused for want of the right says `held_by_another`.** A service
+  that is older than `take` says the same, so a client needs one rule for both.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.

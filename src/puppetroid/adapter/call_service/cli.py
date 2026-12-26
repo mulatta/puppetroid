@@ -10,11 +10,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from puppetroid.adapter import COMMAND_FD, SOCKET
-from puppetroid.adapter.clients import declared_client, listen_address
+from puppetroid.adapter.clients import client_name, declared_client, listen_address
 from puppetroid.adapter.stderr import STDERR
 
 from .api import Api, listening
-from .desk import LONGEST_S, Desk
+from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk
 from .numbers import COUNTRY, Numbers, Standing, written
 
 NAME = "calls"
@@ -58,6 +58,24 @@ def parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="the time after its answer at which a call is ended"
         " (default: %(default)s)",
+    )
+    serve.add_argument(
+        "--take",
+        action="append",
+        type=client_name,
+        default=[],
+        dest="takers",
+        metavar="NAME",
+        help="a client that may take a call from the client that holds it, while the"
+        " other party stays connected. Give it once for each such client",
+    )
+    serve.add_argument(
+        "--longest-taken",
+        type=_seconds,
+        default=LONGEST_TAKEN_S,
+        metavar="SECONDS",
+        help="the time after its answer at which a call that was taken is ended,"
+        " unless --longest-call is longer (default: %(default)s)",
     )
     serve.add_argument(
         "--country",
@@ -109,6 +127,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error("--client names one client twice")
         if len(set(hashes)) < len(hashes):
             root.error("--client gives two clients the same token")
+        if not set(args.takers) <= set(names):
+            root.error("--take names no --client")
         if args.others == "serve" and args.country is None:
             root.error(
                 "--others serve needs --country, or it shows a blocked number that"
@@ -155,6 +175,8 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
         args.adapter,
         args.socket,
         args.others,
+        frozenset(args.takers),
+        args.longest_taken,
     )
     async with listening(Api(desk, dict(args.clients)), args.listen) as port:
         log.info("the API listens on port %d", port)

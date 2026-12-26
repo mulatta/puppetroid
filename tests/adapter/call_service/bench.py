@@ -20,7 +20,7 @@ from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.numbers import Numbers
 
 STRANGER = "+15550100199"
-TOKENS = {"first": "token-of-first", "second": "token-of-second"}
+TOKENS = {name: f"token-of-{name}" for name in ("first", "second", "third")}
 CLIENTS = {
     name: hashlib.sha256(token.encode()).digest() for name, token in TOKENS.items()
 }
@@ -46,8 +46,12 @@ class Client:
     async def calls(self) -> Any:
         return (await self.get("/v1/calls"))[1]["calls"]
 
-    async def talk(self, call: str = "c7") -> ClientWebSocketResponse:
-        return await self.session.ws_connect(f"{self.url}/v1/calls/{call}/audio")
+    async def talk(self, call: str = "c7", query: str = "") -> ClientWebSocketResponse:
+        url = f"{self.url}/v1/calls/{call}/audio{query}"
+        return await self.session.ws_connect(url)
+
+    async def take(self) -> ClientWebSocketResponse:
+        return await self.talk(query="?take=true")
 
 
 class Events:
@@ -71,6 +75,8 @@ class Events:
 class Service(Linked):
     loop_factory = None
     longest_s: float = 60
+    longest_taken_s: float = 600
+    takers: frozenset[str] = frozenset()
     reopen_s: float = 30
     others: desk_module.Others = "ring"
 
@@ -90,6 +96,8 @@ class Service(Linked):
             "agent",
             self.socket,
             self.others,
+            self.takers,
+            self.longest_taken_s,
         )
         self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
         port = await self.enterAsyncContext(
@@ -98,6 +106,7 @@ class Service(Linked):
         self.url = f"http://127.0.0.1:{port}"
         self.first = await self.client("first")
         self.second = await self.client("second")
+        self.third = await self.client("third")
 
     async def client(self, name: str) -> Client:
         session = ClientSession(headers={"Authorization": f"Bearer {TOKENS[name]}"})

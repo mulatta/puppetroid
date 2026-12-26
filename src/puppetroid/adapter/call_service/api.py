@@ -22,6 +22,8 @@ STATUS: dict[Error, HTTPStatus] = {
     "held_by_another": HTTPStatus.CONFLICT,
     "not_held": HTTPStatus.CONFLICT,
     "not_ringing": HTTPStatus.CONFLICT,
+    "not_active": HTTPStatus.CONFLICT,
+    "ending": HTTPStatus.CONFLICT,
     "ended": HTTPStatus.CONFLICT,
     "busy": HTTPStatus.CONFLICT,
     "no_audio_link": HTTPStatus.SERVICE_UNAVAILABLE,

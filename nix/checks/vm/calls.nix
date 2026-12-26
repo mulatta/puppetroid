@@ -20,6 +20,8 @@ let
   testPackage = "puppetroid.testapp";
   rounds = 5;
   token = "a test token";
+  secondToken = "another test token";
+  takes = 10;
 
   emulator = callPackage ./emulator.nix { };
 
@@ -57,7 +59,14 @@ let
         device = "phone";
         calls = {
           enable = true;
-          clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+          clients.first = {
+            tokenHash = "sha256:${builtins.hashString "sha256" token}";
+            take = true;
+          };
+          clients.second = {
+            tokenHash = "sha256:${builtins.hashString "sha256" secondToken}";
+            take = true;
+          };
         };
       };
     };
@@ -65,6 +74,12 @@ let
 
   client = writers.writeBash "calls-client" ''
     exec ${python3.withPackages (ps: [ ps.aiohttp ])}/bin/python3 ${../../../docs/guide/calls-client.py}
+  '';
+
+  takers = writers.writeBash "take-clients" ''
+    exec ${
+      python3.withPackages (ps: [ ps.aiohttp ])
+    }/bin/python3 ${./helpers/take-clients.py} ${toString takes}
   '';
 in
 testers.runNixOSTest {
@@ -509,11 +524,11 @@ testers.runNixOSTest {
         assert found == [r for r in calls if r not in dialed] and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
         assert [r["event"] for r in dialed] == ["dialed", "answered", "ended"], dialed
 
-    def helper(until):
+    def helper(until, mode=""):
         machine.execute("systemctl stop helper")
         links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
         address = machine.succeed(f"{owned} shell settings get secure bluetooth_address").strip().upper()
-        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until} ${controller} {address}")
+        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until} ${controller} {address} {mode}")
         machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
 
     def client(name):
@@ -630,6 +645,39 @@ testers.runNixOSTest {
         ended = last_call()
         assert "peer" not in ended and ended["why"] in ("unattended", "audio_link"), ended
         machine.succeed("systemctl start puppetroid-calls")
+
+    with subtest("two clients take one call from each other, and the phone keeps it"):
+        machine.wait_for_open_port(7443)
+        helper(100000, "voices")
+        machine.execute("systemctl stop left")
+        machine.succeed(
+            "systemd-run --collect --unit=takers -p DynamicUser=yes -p StandardOutput=file:/run/takers.txt"
+            " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' ${takers}"
+        )
+        machine.wait_until_succeeds("grep -q listening /run/takers.txt", timeout=30)
+        ring()
+        machine.wait_until_succeeds("grep -q 'took ${toString takes} times' /run/takers.txt", timeout=90)
+        assert telecom_calls() == ["ACTIVE"], telecom_calls()
+        assert call_state() == off_hook
+        call = last_call()["call"]
+        assert [r["event"] for r in recorded(call)] == ["ringing", "answered"], recorded(call)
+        machine.succeed("touch /run/takers-end")
+        machine.wait_until_succeeds("grep -q \"'why': 'client'\" /run/takers.txt", timeout=30)
+        wait_for_call_state(idle)
+        printed = machine.succeed("cat /run/takers.txt")
+        print(printed)
+        turns = [json.loads(line) for line in printed.splitlines() if line.startswith("{\"")]
+        assert len(turns) == ${toString takes}, turns
+        for turn in turns:
+            assert (turn["closed"], turn["end"]) == ([4005, "taken"], [409, "held_by_another"]), turn
+        assert "the other party" in turns[0]["heard"], turns[0]
+        assert all(turn["heard"] == ["the other party"] for turn in turns[1:]), turns
+        voices = [line.split() for line in machine.succeed("journalctl -u helper -o cat | grep '^voice '").splitlines()]
+        print(f"silent chunks of 20 ms at the phone before each new holder: {[int(v[3]) for v in voices[1:]]}")
+        assert [v[1] for v in voices] == [("1111", "2222")[n % 2] for n in range(${toString takes} + 1)], voices
+        ended = last_call()
+        assert (ended["call"], ended["peer"], ended["why"]) == (call, "adapter:calls", "adapter"), ended
+        helper(100000)
 
     with subtest("a call of a number that is not allowed rings on and reaches no client"):
         machine.wait_for_open_port(7443)

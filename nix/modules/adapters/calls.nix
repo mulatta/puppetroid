@@ -48,6 +48,20 @@ in
               default = 180;
               description = ''
                 The seconds after its answer at which the service ends a call.
+                For a call that a client took, {option}`calls.longestTaken` is
+                the limit when it is longer.
+              '';
+            };
+            longestTaken = mkOption {
+              type = types.ints.positive;
+              default = 3600;
+              description = ''
+                The seconds after its answer at which the service ends a call
+                that a client took from another one. It counts from the answer
+                and not from the take, so a later take adds nothing. A value
+                below {option}`calls.longestCall` has no effect, because a take
+                shortens no call. It matters only when a client has
+                {option}`calls.clients.<name>.take`.
               '';
             };
             country = mkOption {
@@ -86,15 +100,28 @@ in
             clients = mkOption {
               type = types.attrsOf (
                 types.submodule {
-                  options.tokenHash = mkOption {
-                    type = types.strMatching "sha256:[0-9a-f]{64}";
-                    example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-                    description = ''
-                      The SHA-256 hash of the client's bearer token, made as for
-                      {option}`chat.clients`, as
-                      [the chat API](../design/chat.md#api) has it. Two clients
-                      do not share a hash, or evaluation fails.
-                    '';
+                  options = {
+                    tokenHash = mkOption {
+                      type = types.strMatching "sha256:[0-9a-f]{64}";
+                      example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+                      description = ''
+                        The SHA-256 hash of the client's bearer token, made as for
+                        {option}`chat.clients`, as
+                        [the chat API](../design/chat.md#api) has it. Two clients
+                        do not share a hash, or evaluation fails.
+                      '';
+                    };
+                    take = mkOption {
+                      type = types.bool;
+                      default = false;
+                      description = ''
+                        Whether this client may take a call from the client that
+                        holds it, while the other party stays connected. It may
+                        take each call that a client answered, also from a client
+                        that has the same right. See
+                        [Taking a call over](../guide/call-service.md#taking-a-call-over).
+                      '';
+                    };
                   };
                 }
               );
@@ -103,7 +130,8 @@ in
                 The clients of the API, by name. Each one sees the calls of the
                 allowed numbers, and with {option}`calls.others` set to `serve`
                 those of strangers, and may answer them. The one that answers a call
-                has it alone. At least one client is declared, and a name
+                has it alone, until a client with
+                {option}`calls.clients.<name>.take` takes it. At least one client is declared, and a name
                 matches `[a-z][a-z0-9-]{0,31}`, or evaluation fails.
               '';
             };
@@ -161,6 +189,8 @@ in
               a.calls.listen
               "--longest-call"
               (toString a.calls.longestCall)
+              "--longest-taken"
+              (toString a.calls.longestTaken)
             ]
             ++ lib.optionals (a.calls.country != null) [
               "--country"
@@ -171,10 +201,17 @@ in
               a.calls.others
             ]
             ++ lib.concatLists (
-              lib.mapAttrsToList (client: c: [
-                "--client"
-                "${client}=${c.tokenHash}"
-              ]) a.calls.clients
+              lib.mapAttrsToList (
+                client: c:
+                [
+                  "--client"
+                  "${client}=${c.tokenHash}"
+                ]
+                ++ lib.optionals c.take [
+                  "--take"
+                  client
+                ]
+              ) a.calls.clients
             )
           );
           User = a.user;

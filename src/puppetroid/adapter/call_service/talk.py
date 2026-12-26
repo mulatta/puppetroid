@@ -33,6 +33,7 @@ REPLACED = Close(4001, "replaced")
 TOO_MUCH = Close(4002, "too_much_audio")
 AUDIO_LOST = Close(4003, "audio_lost")
 TOO_SLOW = Close(4004, "too_slow")
+TAKEN = Close(4005, "taken")
 
 
 class Invalid(Exception):
@@ -47,7 +48,8 @@ async def carry(
     )
     if not ws.can_prepare(request):
         raise web.HTTPUpgradeRequired
-    async with desk.attend(client, id) as (call, seat, audio):
+    take = request.query.get("take") == "true"
+    async with desk.attend(client, id, take) as (call, seat, audio):
         await ws.prepare(request)
         close = await Talk(desk, client, call, audio, ws).run(seat)
     if close is not None:
@@ -80,7 +82,8 @@ class Talk:
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             works = (hearing, speaking, outliving)
-            close = next((work.result() for work in works if work.done()), REPLACED)
+            gone = TAKEN if seat.taken else REPLACED
+            close = next((work.result() for work in works if work.done()), gone)
         finally:
             for task in tasks:
                 task.cancel()

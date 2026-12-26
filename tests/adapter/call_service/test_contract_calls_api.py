@@ -151,6 +151,7 @@ class File(unittest.TestCase):
             LIMITS,
             {
                 "reopen_seconds": desk.REOPEN_S,
+                "ending_seconds": desk.ENDING_S,
                 "mark_name_bytes": frames.MAX_MARK,
                 "waiting_marks": audio.MAX_MARKS,
                 "message_bytes": talk.MAX_MESSAGE,
@@ -193,6 +194,7 @@ class File(unittest.TestCase):
             CONTRACT["limits"],
             ROUTES,
             *(route.get("params", {}) for route in ROUTES.values()),
+            *(route.get("query", {}) for route in ROUTES.values()),
             CLOSES,
             *MESSAGES.values(),
             *objects,
@@ -207,6 +209,8 @@ class File(unittest.TestCase):
 
 
 class Contracted(Service):
+    takers = frozenset({"second"})
+
     async def answers(self, method: str, path: str, id: str = "c7") -> Any:
         response = ROUTES[method, path]["response"]
         status, data = await self.first.ask(method, path.replace("{id}", id))
@@ -405,10 +409,22 @@ class Errors(Contracted):
         await events.until("ringing")
         await refused("upgrade_required", "GET", "/v1/calls/c7/audio")
         await refused("not_held", "GET", "/v1/calls/c7/audio", UPGRADE)
+        take = ("GET", "/v1/calls/c8/audio?take=true", UPGRADE, "second")
         await meanwhile("rejected", "/v1/calls/c7/answer", "answer", outcome="failed")
         with mock.patch.object(companion, "REPLY_TIMEOUT", 0.05):
             await meanwhile("unknown", "/v1/calls/c7/end", "end")
-        await self.holding(phone, "c8")
+        phone.call("c8", "ringing", NUMBER)
+        await self.rung("c8")
+        answering = asyncio.create_task(self.first.post("/v1/calls/c8/answer"))
+        await self.executes(phone, "answer", "c8")
+        await answering
+        await refused("not_active", *take)
+        phone.call("c8", "active", NUMBER)
+        await events.until("active")
+        ending = asyncio.create_task(self.first.post("/v1/calls/c8/end"))
+        await self.executes(phone, "end", "c8")
+        await ending
+        await refused("ending", *take)
         await refused("held_by_another", "POST", "/v1/calls/c8/end", client="second")
         await refused("no_audio_link", "GET", "/v1/calls/c8/audio", UPGRADE)
         await refused("busy", "POST", "/v1/calls/c7/answer")
@@ -515,6 +531,15 @@ class Exceptions(Contracted):
             await self.first.talk()
         self.assertEqual(refused.exception.status, 503)
         self.assertEqual(await self.closing(ws), (4001, "replaced"))
+
+    async def test_a_take_that_was_refused_may_have_taken_the_call(self):
+        _, _, _, ws = await self.conversing()
+        self.socket.unlink()
+        with self.assertRaises(WSServerHandshakeError) as refused:
+            await self.second.take()
+        self.assertEqual(refused.exception.status, 503)
+        self.assertEqual(await self.closing(ws), (4005, "taken"))
+        self.assertEqual(await self.call(), ("active", "another"))
 
     async def test_a_call_may_look_held_after_the_phone_gave_it_to_nobody(self):
         await self.sounding()
@@ -623,6 +648,11 @@ class Closes(Contracted):
                     await asyncio.sleep(0.002)
             connection.transport.resume_reading()
             ws = await closed(ws)
+        old, ws = ws, await self.second.take()
+        self.addAsyncCleanup(ws.close)
+        code, reason = await self.closing(old)
+        seen[str(code)] = reason
+        await self.starts(link, ws)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
         code, reason = await self.closing(ws)
         seen[str(code)] = reason
