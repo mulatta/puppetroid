@@ -134,20 +134,36 @@ class Dialer(Program):
     def __init__(self, url: str, name: str = "first") -> None:
         super().__init__(url, name)
         self.outcomes: list[Outcome] = []
+        self.found: list[Placed] = []
 
     async def run(self) -> None:
         async with self.line:
-            outcome = await self.line.dial(NUMBER, "k1")
-            self.outcomes.append(outcome)
-            if isinstance(outcome, Placed):
-                await self.talk(self.holding(outcome))
-            self.done.set()
+            finding = asyncio.create_task(self.find())
+            try:
+                outcome = await self.line.dial(NUMBER, "k1")
+                self.outcomes.append(outcome)
+                if isinstance(outcome, Placed):
+                    await self.talk(self.holding(outcome))
+                self.done.set()
+            finally:
+                finding.cancel()
+
+    async def find(self) -> None:
+        async for placed in self.line.placed():
+            self.found.append(placed)
 
     @asynccontextmanager
     async def holding(self, placed: Placed) -> AsyncGenerator[Call]:
         async with placed.hold() as call:
             self.calls.append(call)
             yield call
+
+
+class Finder(Dialer):
+    async def run(self) -> None:
+        async with self.line, asyncio.TaskGroup() as talks:
+            async for placed in self.line.placed():
+                talks.create_task(self.talk(self.holding(placed)))
 
 
 class Taker(Program):
@@ -548,6 +564,7 @@ class Taken(Scene):
 class Dials(Scene):
     config = DIALS
     dialers = MappingProxyType({"first": "listed"})
+    takers = frozenset({"second"})
     rings_there = True
 
     async def handset(self, phone: Phone) -> None:
@@ -594,6 +611,7 @@ class Dials(Scene):
         await self.hangs_up(program)
         self.assertEqual(len(self.front.handshakes), 1)
         self.assertEqual(self.asked_for, ["dial", "end"])
+        self.assertEqual(program.found, [])
 
     async def test_a_call_that_nobody_picks_up_ends_with_the_time_limit(self):
         await self.begin()
@@ -618,6 +636,33 @@ class Dials(Scene):
         await asyncio.sleep(2)
         self.assertEqual([call.id for call in program.calls], ["c9"])
         self.assertEqual((len(self.front.dials), self.asked_for), (2, ["dial"]))
+        self.assertEqual(program.found, [])
+
+    async def test_a_program_that_starts_again_gets_the_call_that_it_placed(self):
+        await self.begin()
+        self.assertEqual((await self.first.dial(NUMBER))[1]["state"], "placed")
+        program = Finder(self.url)
+        self.keep(program.run())
+        await asyncio.sleep(2 * self.reopen_s)
+        self.assertEqual((len(self.front.handshakes), program.starts), (1, []))
+        self.shows("active")
+        await asyncio.wait_for(program.greeted.wait(), 15)
+        self.assertTrue(program.calls[0].placed)
+        await self.goes_on(program, 6)
+        await self.hangs_up(program)
+        self.assertEqual(self.asked_for, ["dial", "end"])
+
+    async def test_another_line_takes_a_placed_call_once_it_was_picked_up(self):
+        await self.begin()
+        taker = await self.taker()
+        program = await self.dialer()
+        await asyncio.sleep(3)
+        self.assertEqual(self.front.takes, [False])
+        self.shows("active")
+        await asyncio.wait_for(taker.greeted.wait(), 15)
+        await self.over(program, Lost("taken"))
+        self.assertEqual(self.front.takes, [False, True])
+        self.assertEqual(self.played.count(b"\x02\x00"), RATE)
 
     async def test_a_dial_beside_a_ringing_call_is_sent_again_with_its_key(self):
         await self.begin()

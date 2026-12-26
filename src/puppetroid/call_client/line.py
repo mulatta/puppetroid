@@ -71,6 +71,10 @@ class Told:
     def elsewhere(self) -> bool:
         return self.state == "active" and self.held_by == "another"
 
+    @property
+    def placed(self) -> bool:
+        return self.state == "dialing" and self.held_by == "you"
+
 
 class Stage(Enum):
     OFFERED = auto()
@@ -161,7 +165,7 @@ def step(standing: Standing, fact: Fact) -> Standing:
             return standing
         case _, Told(held_by=None):
             return Lost("not_held")
-        case ((Stage.HELD | Stage.HANGING_UP), Told(state="active")):
+        case ((Stage.PLACED | Stage.HELD | Stage.HANGING_UP), Told(state="active")):
             return Lost("taken")
         case _, Told():
             return Lost("another")
@@ -538,6 +542,9 @@ class Line:
         self._calls: dict[str, Call] = {}
         self._elsewhere: dict[str, Call] = {}
         self._more = asyncio.Event()
+        self._found: dict[str, Call] = {}
+        self._finds = asyncio.Event()
+        self._dialing = 0
         self._tasks: set[asyncio.Task[Any]] = set()
 
     async def __aenter__(self) -> Self:
@@ -573,8 +580,24 @@ class Line:
         if not self._following.cancelled():
             self._following.result()
 
+    async def placed(self) -> AsyncIterator[Placed]:
+        while not self._following.done():
+            await self._finds.wait()
+            self._finds.clear()
+            while self._found and not self._dialing:
+                yield Placed(self._found.popitem()[1])
+        if not self._following.cancelled():
+            self._following.result()
+
     async def dial(self, number: str, key: str) -> Outcome:
-        asked = {"number": number, "client_key": key}
+        self._dialing += 1
+        try:
+            return await self._dial({"number": number, "client_key": key})
+        finally:
+            self._dialing -= 1
+            self._finds.set()
+
+    async def _dial(self, asked: dict[str, str]) -> Outcome:
         while True:
             status, dial = await self._request("POST", "/v1/dials", POST_S, asked)
             error = dial.get("error")
@@ -593,6 +616,7 @@ class Line:
                     await asyncio.sleep(PAUSE_S)
 
     async def _own(self, id: str, number: str) -> Call:
+        self._found.pop(id, None)
         call = self._calls.get(id)
         if call is None or call.over:
             first = Told(id, number, "dialing", "you", None, None)
@@ -636,6 +660,7 @@ class Line:
         finally:
             self._offers._close()
             self._more.set()
+            self._finds.set()
 
     async def _stream(self) -> None:
         limit = ClientTimeout(total=None, sock_read=SILENT_STREAM_S)
@@ -672,7 +697,16 @@ class Line:
             call = Call(self, fact, Stage.ELSEWHERE)
             self._calls[fact.id] = self._elsewhere[fact.id] = call
             self._more.set()
+        if fact.placed and (known is None or known.over):
+            call = Call(self, fact, Stage.PLACED)
+            self._calls[fact.id] = self._found[fact.id] = call
+            self._finds.set()
         self._calls = {id: call for id, call in self._calls.items() if not call.over}
+        self._found = {
+            id: call
+            for id, call in self._found.items()
+            if call.standing is Stage.PLACED
+        }
         self._elsewhere = {
             id: call
             for id, call in self._elsewhere.items()

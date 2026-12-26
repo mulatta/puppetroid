@@ -873,6 +873,111 @@ class Dialing(Scripted):
         self.assertEqual(self.service.times("audio"), [])
 
 
+class Found(Scripted):
+    async def found(self) -> Placed:
+        async with asyncio.timeout(5):
+            return await anext(self.line_.placed())
+
+    async def nothing_found(self) -> None:
+        with self.assertRaises(TimeoutError):
+            await self.found()
+
+    async def started_again(self, held_by: str = "you") -> None:
+        self.service.call = told("dialing", held_by)
+        self.line_ = await self.line()
+
+    async def test_a_call_that_the_client_placed_before_is_handed_over(self):
+        await self.started_again()
+        placed = await self.found()
+        self.assertEqual(
+            (placed.id, placed.number, placed.caller), ("c7", NUMBER, "listed")
+        )
+        await self.nothing_found()
+        with self.assertRaises(TimeoutError):
+            await self.next()
+        self.assertEqual(self.service.times("audio"), [])
+        await self.service.tell("active", "you")
+        async with placed.hold() as call:
+            self.assertTrue(call.placed)
+            await anext(call.audio)
+        self.assertEqual(self.service.times("answer"), [])
+
+    async def test_a_refused_stream_ends_the_handing_over_too(self):
+        self.service.token = "another"
+        self.line_ = await self.line()
+        with self.assertRaises(Refused) as refused:
+            await self.found()
+        self.assertEqual(refused.exception.status, 401)
+
+    async def test_the_call_of_a_dial_is_not_handed_over_beside_it(self):
+        async def event_first(request: web.Request) -> web.StreamResponse:
+            await self.service.tell("dialing", "you")
+            await asyncio.sleep(1)
+            return await dialed("placed", call="c7")(request)
+
+        async def reply_first(request: web.Request) -> web.StreamResponse:
+            self.service.call = told("dialing", "you")
+            return await dialed("placed", call="c7")(request)
+
+        for order in (event_first, reply_first):
+            with self.subTest(order):
+                self.service.__init__()
+                self.service.dials.append(order)
+                self.line_ = await self.line()
+                finding = asyncio.create_task(self.found())
+                placed = await self.placed()
+                await self.service.tell("dialing", "you")
+                with self.assertRaises(TimeoutError):
+                    await finding
+                await self.enterAsyncContext(placed.hold())
+
+    async def test_a_call_that_is_not_the_one_of_the_dial_waits_for_its_reply(self):
+        async def busy(request: web.Request) -> web.StreamResponse:
+            await self.service.tell("dialing", "you")
+            await asyncio.sleep(3)
+            return await error(409, "busy")(request)
+
+        self.service.dials.append(busy)
+        dialing = asyncio.create_task(self.dial())
+        await self.until("dial")
+        began = self.now()
+        await self.found()
+        self.assertGreaterEqual(self.now() - began, 3)
+        self.assertEqual(await dialing, Refusal(409, "busy"))
+
+    async def test_a_found_call_that_is_no_longer_the_clients_holds_nothing(self):
+        for state, held_by, why, standing in (
+            ("ended", "you", "time_limit", Ended("time_limit")),
+            ("active", None, None, Lost("not_held")),
+            ("active", "another", None, Lost("taken")),
+        ):
+            with self.subTest(standing):
+                self.service.__init__()
+                await self.started_again()
+                placed = await self.found()
+                await self.service.tell(state, held_by, why=why)
+                await asyncio.sleep(0.1)
+                with self.assertRaises(NotHeld) as failed:
+                    await self.enterAsyncContext(placed.hold())
+                self.assertEqual(failed.exception.standing, standing)
+        self.assertEqual(self.service.times("audio"), [])
+        async with asyncio.timeout(5):
+            await anext(self.line_.elsewhere())
+
+    async def test_a_call_that_another_client_placed_is_taken_once_it_is_active(self):
+        await self.started_again("another")
+        await self.nothing_found()
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(5):
+                await anext(self.line_.elsewhere())
+        await self.service.tell("active", "another")
+        async with asyncio.timeout(5):
+            elsewhere = await anext(self.line_.elsewhere())
+        await self.nothing_found()
+        async with elsewhere.take() as call:
+            self.assertFalse(call.placed)
+
+
 class Following(Scripted):
     async def nothing_new(self) -> None:
         with self.assertRaises(TimeoutError):
