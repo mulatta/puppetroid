@@ -364,7 +364,7 @@ the WebSocket with 1008, so that a client with a fault learns of it.
 | Key | Holds |
 | --- | --- |
 | `steps` | what a client does, in order |
-| `rules` | how the API may grow, and what a client does with what it does not know |
+| `rules` | how the API may grow, what a client does with what it does not know, and how long it waits before it repeats a request |
 | `errors` | each error with its `status` and a `description` |
 | `values` | the strings that a field may be, each with what it means |
 | `shapes` | each shape with its fields, in [the words that say what a value means](#how-a-contract-says-what-a-value-means) |

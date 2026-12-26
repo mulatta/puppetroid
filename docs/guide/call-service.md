@@ -326,8 +326,7 @@ fields. These rules say how a client uses them:
   else.
 - `longestCall` counts from the answer, and so does
   [`longestTaken`](#taking-a-call-over). A WebSocket that is opened again gets in
-  `seconds_left` what is left then, or 0 once the service hangs up. An agent uses it
-  to say goodbye before the service ends the call.
+  `seconds_left` what is left then, or 0 once the service hangs up.
 - A client may send audio faster than it is spoken, up to 50 seconds ahead. The
   service closes the WebSocket of one that sends more. A client sends `mark` after
   a sentence to learn when it has left for the phone, and `clear` when the other
