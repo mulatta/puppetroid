@@ -15,7 +15,7 @@ from puppetroid.adapter.stderr import STDERR
 
 from .api import Api, listening
 from .desk import LONGEST_S, Desk
-from .numbers import COUNTRY, Allowed, written
+from .numbers import COUNTRY, Numbers, Standing, written
 
 NAME = "calls"
 
@@ -28,7 +28,7 @@ def parser() -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         default=Path(f"/var/lib/puppetroid-{NAME}"),
-        help="the directory of the list of numbers (default: %(default)s)",
+        help="the directory of the numbers (default: %(default)s)",
     )
     commands = root.add_subparsers(dest="command", required=True)
     serve = commands.add_parser(
@@ -67,10 +67,12 @@ def parser() -> argparse.ArgumentParser:
         " single leading 0, such as +82",
     )
     serve.add_argument(
-        "--decline-others",
-        action="store_true",
-        help="decline each ringing call whose number is not allowed, is hidden, or"
-        " cannot be read (default: let it ring)",
+        "--others",
+        choices=("ring", "decline", "serve"),
+        default="ring",
+        help="what happens to a call whose number is neither allowed nor blocked, is"
+        " hidden, or cannot be read: it rings on and no client sees it, it is"
+        " declined, or clients see it and may answer it (default: %(default)s)",
     )
     serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
@@ -78,8 +80,10 @@ def parser() -> argparse.ArgumentParser:
         ("allow", "let clients see and answer the calls of this number from now on"),
         (
             "deny",
-            "keep the calls of this number from every client, also one that rings now",
+            "take this number off the list, also for a call that rings now",
         ),
+        ("block", "decline the calls of this number, and take it off the list"),
+        ("unblock", "decline the calls of this number no more, and allow none"),
     ):
         commands.add_parser(command, help=does).add_argument(
             "number",
@@ -87,7 +91,10 @@ def parser() -> argparse.ArgumentParser:
             help="the number with its country code, such as +82 10 0000 0001, or a"
             " number that has none, such as 15880000",
         )
-    commands.add_parser("list", help="print each allowed number")
+    listing = commands.add_parser("list", help="print each allowed number")
+    listing.add_argument(
+        "--blocked", action="store_true", help="print each blocked number instead"
+    )
     return root
 
 
@@ -102,7 +109,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error("--client names one client twice")
         if len(set(hashes)) < len(hashes):
             root.error("--client gives two clients the same token")
-    with contextlib.closing(Allowed(args.state_dir / "state.db")) as allowed:
+        if args.others == "serve" and args.country is None:
+            root.error(
+                "--others serve needs --country, or it shows a blocked number that"
+                " the phone writes in the national form"
+            )
+    with contextlib.closing(Numbers(args.state_dir / "state.db")) as numbers:
         match args.command:
             case "serve":
                 logging.basicConfig(
@@ -111,31 +123,38 @@ def main(argv: Sequence[str] | None = None) -> int:
                     stream=STDERR,
                 )
                 with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-                    asyncio.run(_serve(args, allowed))
+                    asyncio.run(_serve(args, numbers))
                 log.info("stopped")
             case "allow":
-                allowed.allow(args.number)
+                numbers.allow(args.number)
             case "deny":
-                if not allowed.deny(args.number):
+                if not numbers.deny(args.number):
                     print("this number was not allowed", file=sys.stderr)
                     return 1
+            case "block":
+                numbers.block(args.number)
+            case "unblock":
+                if not numbers.unblock(args.number):
+                    print("this number was not blocked", file=sys.stderr)
+                    return 1
             case "list":
-                for number in allowed.numbers():
+                standing = Standing.BLOCKED if args.blocked else Standing.LISTED
+                for number in numbers.numbers(standing):
                     print(number)
     return 0
 
 
-async def _serve(args: argparse.Namespace, allowed: Allowed) -> None:
+async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
     desk = Desk(
-        allowed,
+        numbers,
         args.country,
         args.longest_call,
         args.adapter,
         args.socket,
-        args.decline_others,
+        args.others,
     )
     async with listening(Api(desk, dict(args.clients)), args.listen) as port:
         log.info("the API listens on port %d", port)

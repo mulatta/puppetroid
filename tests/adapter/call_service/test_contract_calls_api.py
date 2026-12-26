@@ -36,6 +36,7 @@ UPGRADE = {
 RINGS = {
     "id": "c7",
     "number": NUMBER,
+    "caller": "listed",
     "state": "ringing",
     "held_by": None,
     "why": None,
@@ -114,6 +115,7 @@ class File(unittest.TestCase):
     def test_the_values_are_the_ones_that_the_service_has(self):
         self.assertCountEqual(VALUES["state"], words(desk.Shown))
         self.assertCountEqual(VALUES["why"], words(desk.Why))
+        self.assertCountEqual(VALUES["caller"], words(desk.Caller))
 
     def test_the_errors_are_the_ones_that_the_service_has(self):
         self.assertCountEqual(words(desk.Error), api.STATUS)
@@ -347,10 +349,15 @@ class Values(Contracted):
 
         phone.call("denied", "ringing", NUMBER)
         await until("denied", "ringing")
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         phone.call("denied", "active", NUMBER)
         await until("denied", "withdrawn")
-        self.allowed.allow(NUMBER)
+        self.numbers.allow(NUMBER)
+
+        with mock.patch.object(self.desk, "_others", "serve"):
+            phone.call("stranger", "ringing", None)
+            phone.call("stranger", "ended", None, cause="remote", ms=None)
+            await until("stranger", "ended")
 
         phone.call("lost", "ringing", NUMBER)
         await until("lost", "ringing")
@@ -358,6 +365,7 @@ class Values(Contracted):
         self.assertEqual(await until("lost", "ended"), "owner")
 
         self.assertEqual(seen["state"], VALUES["state"].keys())
+        self.assertEqual(seen["caller"], VALUES["caller"].keys() | {None})
         self.assertEqual(seen["held_by"], VALUES["held_by"].keys() | {None})
         self.assertEqual(seen["why"], VALUES["why"].keys() | {None})
 
@@ -465,7 +473,7 @@ class Exceptions(Contracted):
         await self.executes(phone, "answer", "c7")
         await answering
 
-    async def test_no_event_says_that_the_phone_refused_another_client(self):
+    async def test_an_event_says_that_the_phone_refused_another_client(self):
         phone, _ = await self.ringing()
         answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
         request = await self.asked(phone, "answer", "c7")
@@ -473,17 +481,18 @@ class Exceptions(Contracted):
         self.assertEqual((await events.next())["held_by"], "another")
         phone.send(type="result", id=request["id"], outcome="failed")
         self.assertEqual((await answering)[0], 502)
-        self.assertEqual(await self.call(), ("ringing", None))
-        phone.call("c7", "active", NUMBER)
-        self.assertEqual((await events.next())["state"], "active")
+        self.assertEqual(await events.next(), RINGS)
+        answering = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/answer"))
+        await self.executes(phone, "answer", "c7")
+        await answering
 
     async def test_a_withdrawn_call_comes_back_with_its_number(self):
         phone, events = await self.ringing()
-        self.allowed.deny(NUMBER)
+        self.numbers.deny(NUMBER)
         phone.call("c7", "active", NUMBER)
         self.assertEqual((await events.next())["state"], "withdrawn")
         self.assertEqual((await self.first.get("/v1/calls/c7"))[0], 404)
-        self.allowed.allow(NUMBER)
+        self.numbers.allow(NUMBER)
         self.assertEqual(await self.call(), ("active", None))
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
         self.assertEqual((await events.next())["state"], "ended")
@@ -538,7 +547,7 @@ class Exceptions(Contracted):
         for id in ("c1", "c2", "c3"):
             phone.call(id, "ringing", NUMBER)
             await self.rung(id)
-        with mock.patch.object(desk, "MAX_NEWS", 1), self.desk.watch() as news:
+        with mock.patch.object(desk, "MAX_NEWS", 1), self.desk.watch("first") as news:
             told = [news.get_nowait() for _ in range(news.qsize())]
         self.assertEqual([one and one.id for one in told], ["c1", "c2", "c3"])
 

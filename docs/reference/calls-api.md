@@ -15,10 +15,10 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 ## How the API may grow
 
 - The version of the API is `/v1` in each path.
-- The service may get new routes, fields, events, message types, errors, close codes, and values of `state`, `held_by` and `why` under `/v1`. A limit changes under `/v1` only so that a client that keeps to this page still works. A removed or renamed name, another meaning, or a new demand on a request comes under `/v2`.
+- The service may get new routes, fields, events, message types, errors, close codes, and values of `state`, `held_by`, `why` and `caller` under `/v1`. A limit changes under `/v1` only so that a client that keeps to this page still works. A removed or renamed name, another meaning, or a new demand on a request comes under `/v2`.
 - Ignore a field, an event and a message type that you do not know.
 - A call in a `state` that you do not know is not ringing, and you cannot answer it. It is not over either. Wait for its next event.
-- Take a `held_by` that you do not know for `another`, and a `why` that you do not know for `other`.
+- Take a `held_by` that you do not know for `another`, a `why` that you do not know for `other`, and a `caller` that you do not know for `stranger`.
 - Take an error that you do not know by its status. After a status below 500, do not repeat the request unchanged. After 500 or above, the phone may have acted, so read the call with `GET /v1/calls/{id}` before you go on. Do the same with a failed answer, one with a status of 400 or more, that has no JSON body. A refused WebSocket and a close code that you do not know have [a rule of their own](#when-to-open-it-again).
 - The service ignores a field that it does not know in a message that it knows. A service that is older than your copy of this page refuses the rest. It closes the WebSocket with 1008 for a newer message, and answers `not_found` or `method_not_allowed` for a newer route.
 
@@ -35,7 +35,7 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 
 ### `GET /v1/events`
 
-Streams the calls as server-sent events and stays open. Read the name of an event before its data. A `call` event carries the whole call, and comes when something in the call changed. It can repeat what you know, so act on a change, and keep one WebSocket for a call. A new stream begins with a `call` event for every call that you may see and that is not over. It does not repeat what you missed, and it reads no `Last-Event-ID`, so read each call that you still follow with `GET /v1/calls/{id}`. In a new stream, a ringing call that nobody holds counts as a change, even when it looks as it did before.
+Streams the calls as server-sent events and stays open. Read the name of an event before its data. A `call` event carries the whole call, and comes when something in the call changed. It can repeat what you know, so act on a change, and keep one WebSocket for a call. A new stream begins with a `call` event for every call that you may see and that is not over. It does not repeat what you missed, and it reads no `Last-Event-ID`, so read each call that you still follow with `GET /v1/calls/{id}`. In a new stream, a ringing call that nobody holds counts as a change, even when it looks as it did before. So does the event of a ringing call that comes because the phone refused the `answer` of another client. When your own `answer` for the call failed before, wait after that event as you do after the error. Two clients would otherwise answer in turn without a pause.
 
 The request needs `Authorization: Bearer <token>`.
 
@@ -51,6 +51,7 @@ The `data` of the event `call`, for example:
 {
   "id": "c7",
   "number": "+821000000001",
+  "caller": "listed",
   "state": "ringing",
   "held_by": null,
   "why": null
@@ -73,6 +74,7 @@ For example:
     {
       "id": "c7",
       "number": "+821000000001",
+      "caller": "listed",
       "state": "active",
       "held_by": "another",
       "why": null
@@ -99,6 +101,7 @@ For example:
 {
   "id": "c7",
   "number": "+821000000001",
+  "caller": "listed",
   "state": "ended",
   "held_by": "you",
   "why": "remote"
@@ -123,6 +126,7 @@ For example:
 {
   "id": "c7",
   "number": "+821000000001",
+  "caller": "listed",
   "state": "ringing",
   "held_by": "you",
   "why": null
@@ -147,6 +151,7 @@ For example:
 {
   "id": "c7",
   "number": "+821000000001",
+  "caller": "listed",
   "state": "active",
   "held_by": "you",
   "why": null
@@ -183,6 +188,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | --- | --- | --- | --- | --- |
 | `id` | `string` | yes |  | The name of the call in every request. No other call gets it. |
 | `number` | `string` or `null` | yes |  | The number of the other party, with its country code as in `+821000000001`, or a number that has none, such as `15880000`. It is null in the state `withdrawn`, and may be null in any state when the phone shows no number that the service can read. A caller can forge a number, so it does not prove who speaks. |
+| `caller` | [`caller`](#values-of-caller) or `null` | yes |  | Whether the operator allowed the number, as of now. It is null in the state `withdrawn`. An older service does not send it, and shows only calls of allowed numbers. |
 | `state` | [`state`](#values-of-state) | yes |  | Where the call is now. |
 | `held_by` | [`held_by`](#values-of-held_by) or `null` | yes |  | Which client holds the call now, or null when no client does. The holder can change. When it is no longer `you`, stop, and end nothing. On a call that ended, it says who held it at the end, and gives no right. After a restart of the service, no client holds the calls from before. One that you held can show up again with null. It is not yours, and it is ended soon. |
 | `why` | [`why`](#values-of-why) or `null` | yes |  | What ended the call. It is null until the call ended. |
@@ -199,6 +205,13 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | --- | --- | --- | --- | --- |
 | `error` | `string` | yes |  | The name of the error, one of [the errors](#errors). |
 
+### Values of `caller`
+
+| Value | Meaning |
+| --- | --- |
+| `listed` | The operator allowed the number of the other party. |
+| `stranger` | The operator did not allow the number, or took it off the list, or the service cannot read a number. You see such a call only where the operator lets clients have the calls of strangers, or when you hold it already. The call of a number that the operator blocked never rings for you. |
+
 ### Values of `state`
 
 | Value | Meaning |
@@ -206,14 +219,14 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `ringing` | The phone rings. The call can be answered when `held_by` is null. |
 | `active` | The two sides are connected. When `held_by` is null, no client has the call, such as when a person at the phone answered it. |
 | `ended` | The call is over, and `why` says what ended it. Only a call that ended with `owner` may ring again under the same `id`. |
-| `withdrawn` | You may no longer see the call, for example because the operator denied its number. This says nothing about the call or its holder. The event comes with the next change of the call, so requests can answer `not_found` before it. You may see the call again later, and no event has to say so. |
+| `withdrawn` | You may no longer see the call, for example because the operator denied or blocked its number. This says nothing about the call or its holder. The event comes with the next change of the call, so requests can answer `not_found` before it. You may see the call again later, and no event has to say so. |
 
 ### Values of `held_by`
 
 | Value | Meaning |
 | --- | --- |
 | `you` | The client of this token holds the call. It alone can hear and end the call. While you wait for `answer`, and after its error `unknown`, `you` can turn into null again, also when the call is `active`. You then do not hold the call. |
-| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. `held_by` is then null again, and no event has to say so. If you want the call, read it with `GET /v1/calls/{id}` every second while it rings. |
+| `another` | Another client holds the call or is taking it. While the call rings, the phone may still refuse that client. An event then shows `held_by` null, and you may answer the call. An older service sends no such event. |
 
 ### Values of `why`
 
@@ -362,7 +375,7 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `not_held` | 409 | No client holds the call, so there is nothing that you may end or hear. You did not answer it, the phone refused your answer, or a person at the phone was faster. `held_by` can still show `you` for some seconds. |
 | `not_ringing` | 409 | The call does not ring, so it cannot be answered. A person at the phone may have answered it. |
 | `ended` | 409 | The call is over. `GET /v1/calls/{id}` says why. |
-| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings. For the audio, an earlier connection for the call has not closed yet. |
+| `busy` | 409 | For `answer`, the phone is busy with a call, which may be one that no event tells you of. Try again every few seconds while this one rings, and no sooner when an event shows it. For the audio, an earlier connection for the call has not closed yet. |
 | `upgrade_required` | 426 | The request for the audio is no WebSocket handshake that the service can take. |
 | `rejected` | 502 | The phone, or the program that owns it, did not act on the request. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. After `end`, you may try again. |
 | `no_audio_link` | 503 | The audio of the phone does not reach the host. After `answer`, you do not hold the call, and you may try again while it rings and nobody holds it. |

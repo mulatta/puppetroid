@@ -43,6 +43,7 @@ def described(seen: Seen, client: str) -> dict[str, str | None]:
     return {
         "id": seen.id,
         "number": seen.number,
+        "caller": seen.caller,
         "state": seen.state,
         "held_by": "you" if seen.holder == client else held_by,
         "why": seen.why,
@@ -124,7 +125,7 @@ class Api:
         response = web.StreamResponse(
             headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
         )
-        with self.desk.watch() as news:
+        with self.desk.watch(request[CLIENT]) as news:
             await response.prepare(request)
             try:
                 while (seen := await _next(news)) is not None:

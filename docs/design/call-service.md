@@ -46,7 +46,7 @@ These rules leave four cases open:
   was tried on the Android 14 emulator.
 - Between a person's tap and the moment Android reports the call as active, the
   phone still takes the call for a ringing one. An `end` of a client, or the decline
-  of `others`, that arrives then declines the call that the person just answered.
+  by the service, that arrives then declines the call that the person just answered.
 
 ## How it is built
 
@@ -54,11 +54,11 @@ The code is in `puppetroid.adapter.call_service`:
 
 | Module | Holds |
 | --- | --- |
-| `numbers` | The list, and the one form of a number |
+| `numbers` | The allowed and the blocked numbers, and the one form of a number |
 | `desk` | The calls: their state, which client holds each, and the times after which one ends. It knows nothing of HTTP |
 | `talk` | One WebSocket and one `call.audio` connection, joined |
 | `api` | The routes, the tokens, and the errors |
-| `cli` | `serve`, `allow`, `deny` and `list` |
+| `cli` | `serve`, `allow`, `deny`, `block`, `unblock` and `list` |
 
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
@@ -114,8 +114,8 @@ that is left out. The model takes the rules of the owner from
 connection ends. It assumes that the phone hangs up at some point when it is asked
 without end, and that the device has an `audioLink`. It leaves out the audio, the
 length of each wait, a second call, the USB link, and the four cases above. It also
-leaves out the decline of `others`, which the owner and the phone treat as the
-decline of a client that the model has.
+leaves out the declines by the service, of a blocked number and of `others`, which
+the owner and the phone treat as the decline of a client that the model has.
 
 ### The audio
 
@@ -176,3 +176,6 @@ the owner connection to a thread and back. The token check is shared, in
   service declines it, as [the host chose](../guide/call-service.md#calls-of-others). The
   service never answers it. What the service does with a forwarded call is
   decided once U7 has shown what number such a call has.
+- **A number is allowed, blocked, or neither.** One table has one row for each number.
+  Two lists could both have a number, and each reader would have to know which one
+  wins.

@@ -418,9 +418,10 @@ module runs ` bin/puppetroid-‹name› serve ` from ` package `
 as the service ` puppetroid-‹name› `, makes its user, and puts a
 command of the same name on the PATH that runs the program as
 that user\. The service has a state directory of its own and the
-sandbox of a chat adapter\. It answers no call of a number that
-` puppetroid-‹name› allow <number> ` did not allow on this
-machine\. It needs the claim ` calls ` in ` claims `, and an
+sandbox of a chat adapter\. Clients get the calls of each number
+that ` puppetroid-‹name› allow <number> ` allowed on this
+machine, and ` calls.others ` says what happens to the
+rest\. It needs the claim ` calls ` in ` claims `, and an
 adapter sets one of ` chat `, ` screenMcp ` and
 ` calls `, or evaluation fails
 \.
@@ -456,7 +457,8 @@ true
 
 
 The clients of the API, by name\. Each one sees the calls of the
-allowed numbers and may answer them\. The one that answers a call
+allowed numbers, and with ` calls.others ` set to ` serve `
+those of strangers, and may answer them\. The one that answers a call
 has it alone\. At least one client is declared, and a name
 matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
 
@@ -604,19 +606,22 @@ positive integer, meaning >0
 
 
 
-What happens to a call whose number is not allowed, is hidden,
-or cannot be read as a number\. No client sees it\. With ` ring `,
-it rings on\. With ` decline `, the service declines it as soon as
-it hears of it, so nobody can reach a person at the phone
-without being on the list, emergency services that call back
-included\. ` decline ` needs ` calls.country `, or
+What happens to a call whose number is neither allowed nor
+blocked, is hidden, or cannot be read as a number\. With ` ring `,
+it rings on and no client sees it\. With ` decline `, the service
+declines it as soon as it hears of it, so nobody can reach a
+person at the phone without being on the list, emergency
+services that call back included\. With ` serve `, each client sees
+it with ` stranger ` as its ` caller ` and may answer it\. The call
+of a blocked number is declined with each of the three\.
+` decline ` and ` serve ` need ` calls.country `, or
 evaluation fails\. See
 [Calls of others](\.\./guide/call-service\.md\#calls-of-others)\.
 
 
 
 *Type:*
-one of “ring”, “decline”
+one of “ring”, “decline”, “serve”
 
 
 

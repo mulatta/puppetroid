@@ -43,6 +43,24 @@ class Numbers(unittest.TestCase):
             (1, "", "this number was not allowed\n"),
         )
 
+    def test_block_moves_a_number_off_the_list_and_unblock_does_not_move_it_back(self):
+        self.run_cli("allow", "+82 10-0000-0001")
+        self.assertEqual(self.run_cli("block", "+82 (10) 0000.0001"), (0, "", ""))
+        self.assertEqual(self.run_cli("list"), (0, "", ""))
+        self.assertEqual(self.run_cli("list", "--blocked"), (0, "+821000000001\n", ""))
+        self.assertEqual(
+            self.run_cli("deny", "+821000000001"),
+            (1, "", "this number was not allowed\n"),
+        )
+        self.assertEqual(self.run_cli("unblock", "+821000000001"), (0, "", ""))
+        self.assertEqual(self.run_cli("list", "--blocked"), (0, "", ""))
+        self.assertEqual(self.run_cli("list"), (0, "", ""))
+        self.assertEqual(
+            self.run_cli("unblock", "+821000000001"),
+            (1, "", "this number was not blocked\n"),
+        )
+        self.assertEqual(self.run_cli("block", "010-0000-0001")[0], 2)
+
     def test_a_number_that_could_be_two_is_refused_and_not_repeated(self):
         for number in ("010-0000-0001", "0082100000", "mine", "+0123456789", "12", ""):
             with self.subTest(number=number):
@@ -66,6 +84,16 @@ class Numbers(unittest.TestCase):
         for clients in ((f"a={one}", f"a={two}"), (f"a={one}", f"b={one}")):
             flags = [f"--client={client}" for client in clients]
             self.assertEqual(self.run_cli(*listen, *flags)[0], 2)
+
+    def test_serve_takes_no_strangers_without_the_country(self):
+        status, _, error = self.run_cli(
+            "serve",
+            "--listen=127.0.0.1:0",
+            f"--client=a=sha256:{'1' * 64}",
+            "--others=serve",
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("--country", error)
 
 
 class Process(Service):
