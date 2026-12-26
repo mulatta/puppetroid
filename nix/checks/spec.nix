@@ -55,13 +55,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
     quint test stream_test.qnt --main $m
   done
   quint verify stream.qnt --main stream_code --backend tlc --invariants nothingSkipped --temporal everythingTold
-  for m in no_holder_check no_check_on_reload holder_after_a_refusal lost_answer_counts list_cuts_off_an_answer answer_dies_with_its_adapter silent_list silence_at_the_start_only one_end_ever grace_skips_an_end two_ends late_decline end_takes_any_call end_overtakes_the_answer second_call_is_carried dialing_goes_unsaid second_call_counts_as_silence second_call_in_a_break_is_carried a_hold_counts_as_audio a_drop_ends_a_paused_call lost_link_keeps_the_audio as_coded; do
+  for m in no_holder_check no_check_on_reload holder_after_a_refusal lost_answer_counts list_cuts_off_an_answer answer_dies_with_its_adapter silent_list silence_at_the_start_only one_end_ever grace_skips_an_end two_ends late_decline end_takes_any_call end_overtakes_the_answer second_call_is_carried dialing_goes_unsaid second_call_counts_as_silence second_call_in_a_break_is_carried a_hold_counts_as_audio a_drop_ends_a_paused_call lost_link_keeps_the_audio any_dialed_call_is_ours owner_dials_again dial_beside_a_call phone_dials_beside_a_call dial_without_the_link dialing_is_said_as_active list_skips_a_dialed_call grace_spares_a_dialed_call a_ring_without_end as_coded; do
     quint test call_test.qnt --main $m
   done
   reached call.qnt call_as_coded
   quint verify call.qnt --main call_as_coded --backend tlc \
-    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder aReservationLeavesTheCallRinging oneEndAtATime noConnectionWithoutAudio \
-    --temporal noCallWithoutALink,noCallIsLeftOnHold,noCallWithoutAnAdapter,noConnectionWithoutThePhone
+    --invariants onlyTheHolderHears onlyTheClaimantSpeaks aPersonsCallIsLeftAlone aSecondCallIsPrivate aHeldCallOutlivesASecondOne anAnswerHasItsHolder aReservationLeavesTheCallRinging oneEndAtATime noConnectionWithoutAudio oneDialForOneRequest aDialHasTheLink noDialIsSentBesideACall activeIsNotSaidEarly theAdapterKnowsItsCall \
+    --temporal noCallWithoutALink,noCallIsLeftOnHold,noCallWithoutAnAdapter,noConnectionWithoutThePhone,noRingWithoutAnEnd
   for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio late_decline owner_ends_any_call anyone_takes take_from_nobody take_beside_an_end old_websocket_stays take_starts_the_wait_anew each_take_adds_time sent_end_stays as_coded; do
     quint test call_service_test.qnt --main $m
   done
@@ -75,12 +75,12 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   if grep -q 'no trace reached' reached; then
     exit 1
   fi
-  for m in up_for_a_call_only up_in_a_persons_call radio_stays_on both_sides_open waits_for_good answers_at_once keeps_the_last_wish no_word_of_a_dialed_call no_word_of_an_apps_call the_wish_lasts ends_the_held_call pairs_at_any_time waits_for_a_drop a_hold_counts_as_audio the_mode_explains_a_hold nobody_looks refuses_without_the_host forgets_the_bond designed; do
+  for m in up_for_a_call_only up_in_a_persons_call radio_stays_on both_sides_open waits_for_good answers_at_once keeps_the_last_wish no_word_of_a_dialed_call no_word_of_an_apps_call the_wish_lasts ends_the_held_call pairs_at_any_time waits_for_a_drop a_hold_counts_as_audio the_mode_explains_a_hold nobody_looks refuses_without_the_host forgets_the_bond dials_at_once takes_its_own_call_for_a_persons designed; do
     quint test audio_link_test.qnt --main $m
   done
   reached audio_link.qnt audio_link_designed
   quint verify audio_link.qnt --main audio_link_designed --backend tlc \
-    --invariants theLinkComesUpOnlyWhenWanted noAnswerWithoutTheLink aHeldCallOutlivesAPersonsCall noPairingStartsInACall noAnswerIsRefusedInHaste
+    --invariants theLinkComesUpOnlyWhenWanted noAnswerWithoutTheLink noDialWithoutTheLink aHeldCallOutlivesAPersonsCall noPairingStartsInACall noAnswerIsRefusedInHaste
   for t in aPersonGetsTheCall anAnsweredCallHasAudioOrEnds theHostIsReadyAgain theLinkIsUpUnlessAPersonCalls aFaultIsFound; do
     quint verify audio_link.qnt --main audio_link_designed --backend tlc --temporal $t
   done

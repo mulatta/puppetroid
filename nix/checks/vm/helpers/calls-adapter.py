@@ -8,10 +8,13 @@ from pathlib import Path
 from puppetroid.adapter import Refused, connect
 from puppetroid.adapter.calls import (
     CallAudio,
+    Dialed,
     answer,
+    any_event,
     audio,
+    dial,
     end,
-    event,
+    new_request,
     subscribe,
 )
 
@@ -32,7 +35,7 @@ async def main():
     call = ""
     for step, *args in json.loads(sys.argv[1]):
         if step == "expect":
-            told = await event(connection)
+            told = await any_event(connection)
             kind = type(told).__name__.lower()
             show(event=kind, **dataclasses.asdict(told))
             if kind != args[0]:
@@ -52,7 +55,12 @@ async def main():
         else:
             sent = time.time()
             try:
-                outcome = await OPS[step](connection, call)
+                if step == "dial":
+                    outcome = await dial(connection, args[0], new_request())
+                    if isinstance(outcome, Dialed):
+                        call = outcome.call
+                else:
+                    outcome = await OPS[step](connection, call)
             except Refused as e:
                 show(op=f"call.{step}", sent=sent, refused=str(e))
                 continue

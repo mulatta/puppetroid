@@ -34,6 +34,8 @@ LONG_TEXT = "가나다라마바사아자차" * 20
 EVERYTHING = {"sms": 0, "mms": 0}
 CALLER = "5550111"
 DIALED = "5550333"
+REQUEST = "0123456789abcdef0123456789abcdef"
+MARKED = {"number": DIALED, "dialed": True, "app": False, "request": REQUEST}
 OWN = {"dialed": False, "app": False}
 APPS = {"number": None, "dialed": False, "app": True}
 SETTLED = 2
@@ -551,6 +553,110 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     voip("stop")
     told(peer, "ended", call=unlisted)
     return peer
+
+
+def place(peer: "Peer", id: str) -> tuple[dict, float]:
+    started = time.monotonic()
+    peer.write({"id": id, "type": "dial", "number": DIALED, "request": REQUEST})
+    result, dialing, took = None, None, 0.0
+    while result is None or dialing is None:
+        message = peer.read()
+        assert message is not None, (result, dialing)
+        if message["type"] == "result" and message["id"] == id:
+            result = message
+        elif call_line("dialing")(message):
+            dialing, took = message, time.monotonic() - started
+    assert result == {"type": "result", "id": id, "outcome": "executed"}, result
+    assert MARKED.items() <= dialing.items(), dialing
+    return dialing, took
+
+
+def refused(peer: "Peer", id: str, reason: str, **given: str) -> None:
+    asked = {"number": DIALED, "request": REQUEST} | given
+    result = peer.run(id, type="dial", **asked)
+    assert (result["outcome"], result["reason"]) == ("failed", reason), result
+
+
+def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
+    print("the companion dials no emergency number and no code of the carrier")
+    refused(peer, "d1", "emergency number", number="112")
+    refused(peer, "d2", "emergency number", number="911")
+    refused(peer, "d3", "not a number", number="*21*5550100#")
+    refused(peer, "d4", "not a number", number="#31#5550100")
+    refused(peer, "d5", "not a request", request="table-1")
+    assert telecom_calls() == [], telecom_calls()
+
+    print("the companion dials nothing beside a call")
+    ring(peer)
+    refused(peer, "d6", "busy")
+    adb("emu", "gsm", "cancel", CALLER)
+    peer.until(call_line("ended"))
+    wait_for_call_state(IDLE)
+
+    print("a call that the companion dials carries the request in each of its lines")
+    took = []
+    for id in ("d7", "d8", "d9", "d10", "d11"):
+        dialing, after = place(peer, id)
+        took.append(after)
+        assert telecom_calls() in (["CONNECTING"], ["DIALING"], ["ACTIVE"])
+        result = peer.run(f"{id}e", type="end", call=dialing["call"])
+        assert result["outcome"] == "executed", result
+        ended = told_of(peer, dialing["call"], "ended")
+        assert MARKED.items() <= ended.items() and ended["cause"] == "host", ended
+        wait_for_call_state(IDLE)
+        time.sleep(SETTLED + 1)
+    shown = ", ".join(f"{t:.3f}" for t in took)
+    print(
+        f"the call was told {sorted(took)[2]:.3f} s after the dial, median of 5 ({shown})"
+    )
+
+    dialing, _ = place(peer, "d12")
+    active = told_of(peer, dialing["call"], "active")
+    assert MARKED.items() <= active.items(), active
+    console = adb("emu", "gsm", "list").replace("\r", "").strip()
+    print(f"Telecom has {telecom_calls()}, and the console lists: {console!r}")
+
+    print("a new link lists the dialed call with its request")
+    peer, _ = host.connect()
+    listed = peer.until(lambda m: m["type"] == "calls")["calls"]
+    assert listed == [
+        {"call": dialing["call"], "state": "active", "answered": False} | MARKED
+    ], listed
+
+    print("a call that a person dials beside it has no request")
+    shell(f"input keyevent {ENDCALL}")
+    told_of(peer, dialing["call"], "ended")
+    wait_for_call_state(IDLE)
+    time.sleep(SETTLED + 1)
+    shell(f"am start -a android.intent.action.CALL -d tel:{DIALED}")
+    theirs = told(peer, "dialing", number=DIALED, dialed=True, app=False)
+    assert "request" not in theirs, theirs
+    refused(peer, "d13", "busy")
+    time.sleep(SETTLED + 1)
+    lines = [m for m in peer.drain(1) if m["type"] == "call"]
+    assert all("request" not in m for m in lines), lines
+    assert telecom_calls() == ["ACTIVE"], telecom_calls()
+    shell(f"input keyevent {ENDCALL}")
+    told_of(peer, theirs["call"], "ended")
+    wait_for_call_state(IDLE)
+    time.sleep(SETTLED + 1)
+
+    print("a dialed call ends once the link was down for the grace time")
+    dialing, _ = place(peer, "d14")
+    wait_for_call_state(OFF_HOOK)
+    peer.close()
+    took = wait_for_call_state(IDLE, GRACE + 15)
+    print(f"the companion ended the dialed call {took:.1f} s after the link closed")
+    assert GRACE - 2 <= took <= GRACE + 5, took
+    peer, _ = host.connect()
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"]) == (dialing["call"], "link"), ended
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    return peer
+
+
+def told_of(peer: "Peer", call: str, state: str) -> dict:
+    return peer.until(lambda m: call_line(state)(m) and m["call"] == call)
 
 
 def a_call_beside_files(peer: "Peer") -> None:
@@ -1311,6 +1417,7 @@ def main() -> None:
 
     peer = calls_beside_an_answered_one(host, peer)
     a_call_beside_files(peer)
+    peer = a_dialed_call(host, peer)
 
     print("a link that returns within the grace time keeps an answered call")
     call = ring(peer)
@@ -1338,6 +1445,11 @@ def main() -> None:
     print("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:
         peer.write(message)
+    placed = peer.until(call_line("dialing"))
+    assert placed["number"] == example("owner", "dial")["number"], placed
+    peer.run("c0", type="end", call=placed["call"])
+    told_of(peer, placed["call"], "ended")
+    wait_for_call_state(IDLE)
     peer.run("c1", type="act", key="0|none", action=0)
 
     print("a line of the size in the contract arrives, and a longer one closes")

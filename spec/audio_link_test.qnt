@@ -321,6 +321,35 @@ module forgets_the_bond {
       .expect(not(noAnswerIsRefusedInHaste))
 }
 
+module dials_at_once {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_dial_waits")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run aDialedCallHasNoAudioTest =
+    bonded
+      .then(adapterDials("a"))
+      .expect(and { not(noDialWithoutTheLink), s.calls.get("a") == "placed" })
+}
+
+module takes_its_own_call_for_a_persons {
+  import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set("a_marked_call_is_the_owners")).* from "./audio_link"
+
+  run bonded = init.then(ownerPairs)
+
+  run theOwnerLetsGoOfTheLinkOfItsOwnCallTest =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(adapterDials("a"))
+      .then(ownerDials("a"))
+      .expect(not(wants(s)))
+      .then(ownerNotices)
+      .then(helperLetsGo)
+      .then(dialedCallIsAnswered("a"))
+      .expect(not(heard(s)))
+}
+
 module designed {
   import audio_link(MAX_BREAKS = 2, LEFT_OUT = Set()).* from "./audio_link"
 
@@ -601,4 +630,90 @@ module designed {
       .then(helperConnects)
       .then(aRunFindsTheLink)
       .expect(not(s.finding))
+
+  run aDialedCall =
+    bonded
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(adapterDials("a"))
+      .then(ownerDials("a"))
+
+  run aDialWaitsForTheLinkTest =
+    bonded
+      .then(adapterDials("a"))
+      .expect(and { s.dial == DialWaits, noCall(s) })
+      .then(ownerDials("a"))
+      .fail()
+
+  run aDialGoesOutOnceTheLinkIsUpTest =
+    bonded
+      .then(adapterDials("a"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerDials("a"))
+      .expect(and { s.calls.get("a") == "placed", noDialWithoutTheLink })
+
+  run theLinkStaysUpForACallThatTheOwnerDialedTest =
+    aDialedCall
+      .expect(wants(s))
+      .then(ownerNotices)
+      .fail()
+
+  run aDialedCallCarriesAudioOnceItIsAnsweredTest =
+    aDialedCall
+      .expect(not(heard(s)))
+      .then(placedCallIsAnswered("a"))
+      .expect(heard(s))
+
+  run aRingWithdrawsADialTest =
+    bonded
+      .then(adapterDials("a"))
+      .then(rings("b"))
+      .then(ownerNotices)
+      .then(helperConnects)
+      .then(ownerDials("a"))
+      .fail()
+
+  run aDialBesideARingIsRefusedTest =
+    bonded
+      .then(adapterDials("a"))
+      .then(rings("b"))
+      .then(ownerRefusesTheDial)
+      .expect(and { s.dial == NoDial, s.calls.get("a") == "none", noAnswerIsRefusedInHaste })
+
+  run noDialBesideACallTest =
+    bonded
+      .then(rings("b"))
+      .then(adapterDials("a"))
+      .fail()
+
+  run noAnswerBesideACallThatTheOwnerDialedTest =
+    aDialedCall
+      .then(rings("b"))
+      .then(adapterAsks("b"))
+      .fail()
+
+  run aDialWithoutABondIsRefusedTest =
+    init
+      .then(adapterDials("a"))
+      .then(ownerRefusesTheDial)
+      .expect(and { s.dial == NoDial, noCall(s) })
+
+  run aDialDoesNotOutliveUsbTest =
+    aDialedCall
+      .then(usbBreaks)
+      .then(graceIsOver("a"))
+      .expect(s.calls.get("a") == "none")
+
+  run aDialThatWaitsIsLostWithUsbTest =
+    bonded
+      .then(adapterDials("a"))
+      .then(usbBreaks)
+      .expect(s.dial == NoDial)
+
+  run noPairingWhileADialWaitsTest =
+    init
+      .then(adapterDials("a"))
+      .then(ownerPairs)
+      .fail()
 }

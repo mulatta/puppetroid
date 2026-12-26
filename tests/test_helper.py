@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import subprocess
 import unittest
@@ -42,6 +43,8 @@ from puppetroid.tell import (
 from puppetroid.turn import Lease
 
 OWN = 990
+DIALED = "5550100"
+REQUEST = "0123456789abcdef0123456789abcdef"
 UIDS = {
     "root": 0,
     "puppetroid": OWN,
@@ -528,6 +531,62 @@ class Socket(Linked):
         await self.settle(phone, "answer", "failed")
         self.assertEqual(await again, Failed("rejected"))
         await self.stays_wanted(connected)
+
+    async def dial_waiting(
+        self,
+    ) -> tuple[Connection, Phone, FakeHelper, asyncio.Task[Any]]:
+        dials = copy.deepcopy(LINKED)
+        dials["devices"]["phone"]["dial"] = {}
+        self.path.write_text(json.dumps(dials))
+        self.assertTrue(self.owner.load())
+        connected = await self.bonded()
+        phone = await self.up()
+        phone.calls()
+        self.assertEqual(await connected.told(), Want.UP)
+        agent = await self.agent()
+        dialing = asyncio.create_task(calls.dial(agent, DIALED, REQUEST))
+        await self.reserved()
+        return agent, phone, connected, dialing
+
+    async def test_a_dial_waits_for_the_link_and_goes_out_at_idle(self):
+        _, phone, connected, dialing = await self.dial_waiting()
+        connected.tell(Moved(LinkState.HANDSHAKE))
+        await self.quiet(phone)
+        connected.tell(Moved(LinkState.IDLE))
+        asked = await phone.receive()
+        assert asked is not None
+        self.assertEqual(
+            (asked["type"], asked["number"], asked["request"]),
+            ("dial", DIALED, REQUEST),
+        )
+        phone.call("c9", "dialing", DIALED, dialed=True, request=REQUEST)
+        self.assertEqual(await dialing, calls.Dialed("c9"))
+        await self.stays_wanted(connected)
+
+    async def test_a_call_that_rings_withdraws_a_dial_that_waits(self):
+        _, phone, connected, dialing = await self.dial_waiting()
+        phone.call("c1", "ringing")
+        self.assertEqual(await dialing, Failed("busy"))
+        connected.tell(Moved(LinkState.IDLE))
+        await self.quiet(phone)
+
+    async def test_a_dial_waits_at_most_ten_seconds_and_dials_nothing_then(self):
+        with mock.patch.object(companion_module, "LINK_WAIT", 0.1):
+            _, phone, connected, dialing = await self.dial_waiting()
+            self.assertEqual(await dialing, Failed("no_audio_link"))
+        connected.tell(Moved(LinkState.IDLE))
+        await self.quiet(phone)
+
+    async def test_a_dial_whose_adapter_leaves_while_it_waits_is_not_sent(self):
+        agent, phone, connected, dialing = await self.dial_waiting()
+        dialing.cancel()
+        await agent.close()
+        companion = self.owner.companions["phone"]
+        async with asyncio.timeout(WAIT):
+            while companion.pending is not None:
+                await asyncio.sleep(0.001)
+        connected.tell(Moved(LinkState.IDLE))
+        await self.quiet(phone)
 
     async def test_idle_from_before_a_persons_call_does_not_answer_the_next_one(self):
         agent, phone, connected = await self.ringing()

@@ -508,7 +508,7 @@ reads. A longer line closes the link.
 `period`, and either side closes a link that brought no line for `silence`.
 
 `call_grace` is a number of seconds. The companion ends a call that an
-adapter answered once its link to the owner has been down that long.
+adapter answered or placed once its link to the owner has been down that long.
 
 A `call` line and an entry of `calls` describe a call with the same fields:
 
@@ -522,6 +522,10 @@ A `call` line and an entry of `calls` describe a call with the same fields:
   time it changes.
 - `answered` is there in an entry of `calls`. It is true when the companion took an
   `answer` for the call.
+- `request` is there when the companion placed the call for a `dial` of the owner.
+  It is the `request` of that `dial`, which Android handed back with the call. A call
+  that a person dials has none, and the owner takes a dialed call for its own only
+  by this field.
 
 `dialing`, `held`, `dialed`, `app` and `explained` came with link version 10 and
 versionCode 15 of the companion. An owner of version 9 closes the link at a state
@@ -530,13 +534,22 @@ versions get no link. The owner of version 10 installs its companion at the next
 reconcile run. One of version 9 beside this companion stays without a link until it
 is new again, because Android refuses a lower versionCode.
 
+`dial` and `request` came with link version 11 and versionCode 17. A companion of
+version 10 closes the link at a `dial`, so the version rose again.
+
+A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
+with one `result`. `executed` says that Android took the request and not that a
+call exists, so the owner waits for a `call` line with the `request`. A `failed`
+result has one of the reasons `not a number`, `not a request`, `no permission`,
+`emergency number`, `cannot check the number`, `busy`, or `refused by Android`.
+
 `decline` in an `end` is there, and true, when the owner wants to decline a call
 that rings and that no adapter answered. The companion then refuses the `end` of any
 other call with the reason `not ringing`. It refuses the `answer` and the `end` of an
 app's call with `call of an app`.
 
 The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
-`answer` or an `end` in their order, and ahead of every other line that waits. So
+`answer`, a `dial` or an `end` in their order, and ahead of every other line that waits. So
 they may come between two `piece` lines, and before a `posted` line that is older.
 
 `owner` and `companion` hold example lines, one for each variant of each type

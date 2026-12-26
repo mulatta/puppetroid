@@ -99,8 +99,8 @@ The fields of a `call` record:
   `audit.find` computes. A call without a number has none. The number in
   clear reaches neither the files nor the journal, and the owner logs no
   line that holds it.
-- `peer` is the adapter whose `call.answer` holds the call. A call that
-  nobody answered through the owner has none, and neither does an
+- `peer` is the adapter whose `call.answer` or `call.dial` holds the call. A call that
+  nobody answered or placed through the owner has none, and neither does an
   `answered` record of a call that a person answered on the phone. When a
   person picks up while an adapter's answer is on its way, `answered` names the
   adapter, its `call.answer` is recorded as refused, and `ended` names nobody.
@@ -117,7 +117,9 @@ The fields of a `call` record:
   call that no adapter held while it was active. No record and no log line
   holds audio.
 - `call.answer`, `call.end` and `call.audio` are ops, so each also leaves an
-  `op` record, whose `args` hold the `call` in plain.
+  `op` record, whose `args` hold the `call` in plain. The record of a
+  `call.dial` holds the `number` as its keyed hash, as `sms.send` holds its
+  `address`, and the `request` in plain.
 
 The fields of an `adb` record:
 
@@ -256,7 +258,7 @@ screen, or acts on a channel:
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
-| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.end`, `call.audio` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The

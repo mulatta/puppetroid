@@ -297,7 +297,7 @@ class Notifications(Claims):
         at = key(MSG, 1)
         phone = await self.companion.phone()
         self.addCleanup(phone.close)
-        phone.send(type="hello", token=phone.token, session="s1", version=10, dropped=0)
+        phone.send(type="hello", token=phone.token, session="s1", version=11, dropped=0)
         phone.state_keys({key(MSG, 2): MSG}, last=False)
         with self.assertRaises(TimeoutError):
             await asyncio.wait_for(phone.reader.readline(), 0.1)

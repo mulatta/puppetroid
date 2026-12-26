@@ -14,7 +14,7 @@ from fakecompanion import FakeCompanion, Phone
 
 from puppetroid import companion
 from puppetroid.adb import TimedOut
-from puppetroid.config import MediaLimits
+from puppetroid.config import DialLimits, MediaLimits
 from puppetroid.reconcile import CommandFailed
 
 CONTRACT = json.loads(
@@ -118,6 +118,19 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         sent.append(request)
         phone.send(type="sent", id=request["id"], outcome="executed")
         await sending
+        self.owner.dial_limits = DialLimits()
+        self.owner.carry_audio(mock.Mock(ready=True))
+        phone.send(type="calls", calls=[])
+        await self.barrier(phone)
+        (dial,) = (m for m in CONTRACT["owner"] if m["type"] == "dial")
+        dialing = asyncio.create_task(
+            self.owner.dial_call("agent", dial["number"], dial["request"])
+        )
+        request = await received(phone)
+        sent.append(request)
+        phone.send(type="result", id=request["id"], outcome="failed", reason="busy")
+        await dialing
+        self.owner.carry_audio(None)
         (ringing, *_) = examples("call")
         phone.send(**ringing)
         await self.barrier(phone)

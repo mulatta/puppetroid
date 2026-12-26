@@ -64,6 +64,7 @@ REFUSED = {
     "notifications.act",
     "sms.send",
     "call.answer",
+    "call.dial",
     "call.end",
     "call.audio",
 }

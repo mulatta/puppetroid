@@ -400,6 +400,44 @@ let
     };
   };
 
+  dialModule = {
+    options.dial = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          `true` lets the adapter that claims `calls` place a call with
+          [`call.dial`](../design/calls.md#dialing). The companion places it,
+          so no screen shows, and a call costs what the carrier charges. The
+          owner checks the shape of the number and that the phone has no
+          other call. It knows no list of numbers and counts no calls, so
+          the adapter decides whom it calls and how often. It needs
+          {option}`audioLink.enable`, because a call without audio reaches
+          a person who hears nothing. Evaluation fails otherwise. An
+          adapter's `requires` cannot set it. With `false` the owner
+          refuses each `call.dial` with `not_declared`.
+        '';
+      };
+      ring = mkOption {
+        type = types.ints.between 1 86400;
+        default = 60;
+        description = ''
+          The longest time in seconds that a call that the owner dialed may
+          stay `dialing`. The owner then ends it with the reason `limit`.
+        '';
+      };
+      longest = mkOption {
+        type = types.ints.between 1 86400;
+        default = 3600;
+        description = ''
+          The longest time in seconds that a call that the owner dialed may
+          last from the moment Android reports it `active`. The owner then
+          ends it with the reason `limit`.
+        '';
+      };
+    };
+  };
+
   leaseModule = {
     options.leaseTimeout = mkOption {
       type = types.ints.between 1 86400;
@@ -585,6 +623,7 @@ let
       deviceModule
       serialModule
       audioModule
+      dialModule
       leaseModule
       mediaModule
       keepModule

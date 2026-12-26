@@ -7,6 +7,7 @@ module no_holder_check {
 
   run anotherAdapterHearsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -28,6 +29,7 @@ module no_check_on_reload {
 
   run queuedAudioOutlivesTheClaimTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -51,6 +53,7 @@ module holder_after_a_refusal {
 
   run adapterHearsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(linkSounds)
@@ -61,6 +64,7 @@ module holder_after_a_refusal {
 
   run ownerEndsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -81,6 +85,7 @@ module lost_answer_counts {
 
   run ownerEndsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -101,6 +106,7 @@ module list_cuts_off_an_answer {
 
   run answerLosesItsHolderTest =
     init
+      .then(rings)
       .then(usbDrops)
       .then(usbUp)
       .then(answerWithoutAudio("agent"))
@@ -118,6 +124,7 @@ module answer_dies_with_its_adapter {
 
   run nobodyEndsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(adapterDies)
@@ -138,6 +145,7 @@ module silent_list {
 
   run nobodyEndsTheCallOfTheLastOwnerTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -160,6 +168,7 @@ module silence_at_the_start_only {
 
   run nobodyEndsACallThatFellSilentTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -183,6 +192,7 @@ module one_end_ever {
 
   run nobodyAsksAgainTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -205,6 +215,7 @@ module grace_skips_an_end {
 
   run nobodyEndsACallWhoseEndHadNoEffectTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -228,6 +239,7 @@ module two_ends {
 
   run linkDropsAfterTheAdapterEndedTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -251,6 +263,7 @@ module late_decline {
 
   run declineEndsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(adapterEnds)
       .then(becomesActive)
       .then(endWorks)
@@ -266,6 +279,7 @@ module end_takes_any_call {
 
   run adapterEndsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(becomesActive)
       .then(adapterEnds)
       .then(endWorks)
@@ -281,6 +295,7 @@ module end_overtakes_the_answer {
 
   run adapterEndsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -290,6 +305,7 @@ module end_overtakes_the_answer {
 
   run adapterEndsItBeforeTheListTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -309,6 +325,7 @@ module second_call_is_carried {
 
   run holderHearsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -330,6 +347,7 @@ module dialing_goes_unsaid {
 
   run holderHearsTheRingingToneTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -351,6 +369,7 @@ module second_call_counts_as_silence {
 
   run heldCallEndsForTheSilenceOfAnotherTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -370,6 +389,7 @@ module second_call_in_a_break_is_carried {
 
   run holderHearsTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -385,6 +405,7 @@ module second_call_in_a_break_is_carried {
 
   run holderHearsItUntilTheListTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -409,6 +430,7 @@ module a_hold_counts_as_audio {
 
   run nobodyEndsACallLeftOnHoldTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -433,6 +455,7 @@ module a_drop_ends_a_paused_call {
 
   run linkThatGoesDownForAPersonEndsTheHeldCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -455,6 +478,7 @@ module lost_link_keeps_the_audio {
 
   run nobodyTellsTheAdapterTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -462,6 +486,157 @@ module lost_link_keeps_the_audio {
       .then(usbDrops)
       .expect(and { s.connected == "agent", not(held(s)) })
       .then(linkStaysAway)
+      .fail()
+}
+
+module any_dialed_call_is_ours {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("the_mark_tells_ours"),
+  ).* from "./call"
+
+  run adapterHearsTheCallThatAPersonDialedTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(personDials)
+      .then(phoneDropsTheDial)
+      .then(markShows)
+      .then(becomesActive)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module owner_dials_again {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("never_dials_again"),
+  ).* from "./call"
+
+  run oneRequestIsSentTwiceTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(dialTimeIsUp)
+      .then(ownerDialsAgain)
+      .expect(not(oneDialForOneRequest))
+}
+
+module dial_beside_a_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("one_call_at_a_time"),
+  ).* from "./call"
+
+  run dialReachesThePhoneBesideTheCallOfAPersonTest =
+    init
+      .then(personPicksUpASecondCall)
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .expect(not(noDialIsSentBesideACall))
+}
+
+module phone_dials_beside_a_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("the_phone_dials_beside_no_call"),
+  ).* from "./call"
+
+  run dialPutsTheCallOfAPersonOnHoldTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(personPicksUpASecondCall)
+      .then(phonePlaces)
+      .expect(not(aPersonsCallIsLeftAlone))
+}
+
+module dial_without_the_link {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("a_dial_waits_for_the_link"),
+  ).* from "./call"
+
+  run phoneDialsWhileNoAudioCanComeTest =
+    init
+      .then(dial("agent"))
+      .expect(not(aDialHasTheLink))
+}
+
+module dialing_is_said_as_active {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("dialing_is_said_apart"),
+  ).* from "./call"
+
+  run adapterTakesTheRingForAnAnswerTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phonePlaces)
+      .then(markShows)
+      .expect(not(activeIsNotSaidEarly))
+}
+
+module list_skips_a_dialed_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("a_dialed_call_is_listed"),
+  ).* from "./call"
+
+  run adapterThatSubscribesAgainMissesItsCallTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phonePlaces)
+      .then(markShows)
+      .then(adapterSubscribesAgain)
+      .expect(not(theAdapterKnowsItsCall))
+}
+
+module grace_spares_a_dialed_call {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("grace_ends_a_dialed_call"),
+  ).* from "./call"
+
+  run nobodyEndsADialedCallWithoutUsbTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phonePlaces)
+      .then(markShows)
+      .then(usbDrops)
+      .expect(s.phase == "dialing" and s.taken)
+      .then(graceIsOver)
+      .fail()
+}
+
+module a_ring_without_end {
+  import call(
+    ADAPTERS = Set("agent", "reader"),
+    MAX_CUTS = 2,
+    LEFT_OUT = Set("a_dialed_call_has_limits"),
+  ).* from "./call"
+
+  run nobodyEndsARingTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phonePlaces)
+      .then(markShows)
+      .expect(s.ringsThere())
+      .then(limitIsOver)
       .fail()
 }
 
@@ -474,6 +649,7 @@ module as_coded {
 
   run answerWaitsForIdleTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .expect(and { s.phase == "ringing", s.holder == NOBODY, s.request == "none" })
       .then(linkIdle)
@@ -481,6 +657,7 @@ module as_coded {
 
   run onlyOneAnswerWaitsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(reload("reader"))
       .then(answer("reader"))
@@ -488,6 +665,7 @@ module as_coded {
 
   run failedWaitLeavesTheCallRingingTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkWaitFails)
       .expect(and { s.phase == "ringing", s.holder == NOBODY, s.request == "none" })
@@ -498,6 +676,7 @@ module as_coded {
 
   run personPicksUpWhileTheAdapterWaitsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(becomesActive)
       .expect(and { s.holder == NOBODY, s.isAPersons() })
@@ -506,6 +685,7 @@ module as_coded {
 
   run callerGivesUpWhileTheAdapterWaitsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(otherPartyEnds)
       .then(linkIdle)
@@ -513,6 +693,7 @@ module as_coded {
 
   run secondCallCancelsTheWaitTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(personDialsASecondCall)
       .then(secondCallEnds)
@@ -521,6 +702,7 @@ module as_coded {
 
   run lostUsbCancelsTheWaitTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(usbDrops)
       .then(usbUp)
@@ -530,6 +712,7 @@ module as_coded {
 
   run noWaitBeforeTheListTest =
     init
+      .then(rings)
       .then(usbDrops)
       .then(usbUp)
       .then(answer("agent"))
@@ -537,6 +720,7 @@ module as_coded {
 
   run waitDiesWithItsAdapterTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(adapterDies)
       .then(linkIdle)
@@ -544,6 +728,7 @@ module as_coded {
 
   run endIfHeldWithdrawsWithoutDecliningTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(adapterEndsIfHeld)
       .expect(and { s.phase == "ringing", s.ends == 0 })
@@ -552,6 +737,7 @@ module as_coded {
 
   run endWithdrawsAndDeclinesTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(adapterEnds)
       .expect(and { s.declining, s.request == "none", s.holder == NOBODY })
@@ -560,12 +746,14 @@ module as_coded {
 
   run phoneGetsNoAnswerBeforeIdleTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(phoneDecides)
       .fail()
 
   run anotherAdapterGetsNoAudioTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -578,6 +766,7 @@ module as_coded {
 
   run adapterThatLostTheClaimLosesItsAudioTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -597,6 +786,7 @@ module as_coded {
 
   run linkThatDropsEndsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -613,6 +803,7 @@ module as_coded {
 
   run linkThatFallsSilentEndsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -630,6 +821,7 @@ module as_coded {
 
   run linkDropsAfterTheAdapterEndedTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -645,6 +837,7 @@ module as_coded {
 
   run endThatFailedIsAskedAgainTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -661,6 +854,7 @@ module as_coded {
 
   run callThatAPersonAnsweredOutlivesTheLinkTest =
     init
+      .then(rings)
       .then(becomesActive)
       .then(linkUp)
       .then(linkDrops)
@@ -670,6 +864,7 @@ module as_coded {
 
   run callThatNobodyAttendsEndsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -686,6 +881,7 @@ module as_coded {
 
   run callWithAnAudioConnectionIsAttendedTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -698,6 +894,7 @@ module as_coded {
 
   run callThatAPersonAnsweredNeedsNoAdapterTest =
     init
+      .then(rings)
       .then(becomesActive)
       .then(linkUp)
       .then(unattendedIsOver)
@@ -705,6 +902,7 @@ module as_coded {
 
   run personWhoWasFasterKeepsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(linkSounds)
@@ -718,6 +916,7 @@ module as_coded {
 
   run lostAnswerWaitsForTheListTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -730,6 +929,7 @@ module as_coded {
 
   run lostAnswerOfAPersonsCallIsForgottenTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -740,6 +940,7 @@ module as_coded {
 
   run answerOutlivesItsAdapterTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(adapterDies)
@@ -753,6 +954,7 @@ module as_coded {
 
   run callOfTheLastOwnerEndsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -768,6 +970,7 @@ module as_coded {
 
   run endThatWasLostGoesOverTheNextLinkTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -783,6 +986,7 @@ module as_coded {
 
   run personWhoPicksUpDuringADeclineKeepsTheCallTest =
     init
+      .then(rings)
       .then(adapterEnds)
       .then(becomesActive)
       .then(declineComesTooLate)
@@ -792,6 +996,7 @@ module as_coded {
 
   run endAfterALateDeclineHangsUpTest =
     init
+      .then(rings)
       .then(adapterEnds)
       .then(answer("agent"))
       .then(linkIdle)
@@ -804,6 +1009,7 @@ module as_coded {
 
   run heldCallGoesOnAfterTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -822,6 +1028,7 @@ module as_coded {
 
   run breakOfTheLinkStopsTheAudioTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -836,6 +1043,7 @@ module as_coded {
 
   run listOfTheNextLinkStartsTheAudioAgainTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -852,6 +1060,7 @@ module as_coded {
 
   run listTellsOfTheSecondCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -869,6 +1078,7 @@ module as_coded {
 
   run linkThatStaysAwayEndsTheCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -888,6 +1098,7 @@ module as_coded {
 
   run linkThatStaysAwaySparesTheCallOfAPersonTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(becomesActive)
@@ -902,6 +1113,7 @@ module as_coded {
 
   run aSecondCallIsNoSilenceTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -913,6 +1125,7 @@ module as_coded {
 
   run aDialedCallIsPrivateTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -927,6 +1140,7 @@ module as_coded {
 
   run heldCallWaitsForTheLinkAfterADialedCallTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -947,6 +1161,7 @@ module as_coded {
 
   run callLeftOnHoldEndsThoughItsLinkSoundsTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -964,6 +1179,7 @@ module as_coded {
 
   run noClockRunsWhileAPersonTalksTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -978,6 +1194,7 @@ module as_coded {
 
   run listOfTheNextLinkSaysThatACallIsLeftOnHoldTest =
     init
+      .then(rings)
       .then(answer("agent"))
       .then(linkIdle)
       .then(phoneDecides)
@@ -994,4 +1211,287 @@ module as_coded {
       .expect(s.leftOnHold())
       .then(waitIsOver)
       .expect(s.audio == "ended")
+
+  run dialed =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phonePlaces)
+      .then(markShows)
+
+  run dialWaitsForIdleTest =
+    init
+      .then(dial("agent"))
+      .expect(and { s.dial == Waits("agent"), s.sends == 0, not(s.phoneHasTheDial) })
+      .then(linkIdleForTheDial)
+      .expect(and { s.dial == Sent("agent"), s.sends == 1, aDialHasTheLink })
+
+  run onlyOneDialWaitsTest =
+    init
+      .then(dial("agent"))
+      .then(dial("agent"))
+      .fail()
+
+  run onlyTheClaimantDialsTest =
+    init
+      .then(dial("reader"))
+      .fail()
+
+  run noDialBesideARingTest =
+    init
+      .then(rings)
+      .then(dial("agent"))
+      .fail()
+
+  run noDialBesideTheCallOfAPersonTest =
+    init
+      .then(personPicksUpASecondCall)
+      .then(dial("agent"))
+      .fail()
+
+  run noDialBeforeTheListTest =
+    init
+      .then(usbDrops)
+      .then(usbUp)
+      .then(dial("agent"))
+      .fail()
+
+  run ringWithdrawsADialThatWaitsTest =
+    init
+      .then(dial("agent"))
+      .then(rings)
+      .expect(and { s.dial == NotAsked, s.sends == 0 })
+      .then(linkIdleForTheDial)
+      .fail()
+
+  run failedWaitDialsNothingTest =
+    init
+      .then(dial("agent"))
+      .then(dialWaitFails)
+      .expect(and { s.dial == NotAsked, s.sends == 0, s.phase == "none" })
+
+  run dialWaitDiesWithItsAdapterTest =
+    init
+      .then(dial("agent"))
+      .then(adapterDies)
+      .expect(and { s.dial == NotAsked, s.sends == 0 })
+
+  run noAnswerWhileADialIsOnItsWayTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(rings)
+      .then(answer("agent"))
+      .fail()
+
+  run dialedCallIsSaidAsDialingThenActiveTest =
+    dialed
+      .expect(and { s.holder == "agent", s.said == SaidDialing, s.dial == Showed("agent") })
+      .then(becomesActive)
+      .expect(s.said == SaidActive)
+
+  run dialedCallCarriesNoAudioBeforeItIsActiveTest =
+    dialed
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .fail()
+
+  run dialedCallCarriesAudioOnceItIsActiveTest =
+    dialed
+      .then(becomesActive)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .expect(and { s.audio == "carrying", onlyTheHolderHears, aPersonsCallIsLeftAlone })
+
+  run noClockRunsWhileADialedCallRingsTest =
+    dialed
+      .then(unattendedIsOver)
+      .fail()
+
+  run dialedCallThatNobodyAttendsEndsTest =
+    dialed
+      .then(becomesActive)
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run adapterEndsADialedCallThatRingsTest =
+    dialed
+      .then(adapterEnds)
+      .expect(not(s.declining))
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run limitEndsARingTest =
+    dialed
+      .then(limitIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run limitEndsALongCallTest =
+    dialed
+      .then(becomesActive)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(limitIsOver)
+      .expect(s.connected == NOBODY)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run dialWithoutAMarkInTimeIsUnknownTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phoneDropsTheDial)
+      .then(dialTimeIsUp)
+      .expect(and { s.dial == Lost("agent"), s.phase == "none" })
+      .then(ownerDialsAgain)
+      .fail()
+
+  run dialWhoseLinkBrokeIsUnknownTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(usbDrops)
+      .expect(s.dial == Lost("agent"))
+      .then(usbUp)
+      .then(listArrives)
+      .then(ownerDialsAgain)
+      .fail()
+
+  run callThatShowsAfterAnUnknownDialIsStillOursTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(dialTimeIsUp)
+      .then(phonePlaces)
+      .then(markShows)
+      .expect(and { s.holder == "agent", s.said == SaidDialing, oneDialForOneRequest })
+
+  run callThatWasPlacedBehindABrokenLinkIsInTheListTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(usbDrops)
+      .then(phonePlaces)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(and { s.holder == "agent", s.counted, s.said == SaidDialing })
+
+  run personWhoPickedUpFirstKeepsHisCallTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(personPicksUpASecondCall)
+      .then(phonePlaces)
+      .fail()
+
+  run personWhoDialedFirstKeepsHisCallTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(personDials)
+      .then(phonePlaces)
+      .fail()
+
+  run callThatAPersonDialedIsNotTakenForOursTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(personDials)
+      .then(phoneDropsTheDial)
+      .then(markShows)
+      .fail()
+
+  run refusedDialPlacesNoCallTest =
+    init
+      .then(dial("agent"))
+      .then(linkIdleForTheDial)
+      .then(phoneRefusesTheDial)
+      .expect(and { s.dial == Refused, s.phase == "none" })
+      .then(phonePlaces)
+      .fail()
+
+  run adapterThatSubscribesAgainLearnsOfItsCallTest =
+    dialed
+      .then(adapterSubscribesAgain)
+      .expect(s.said == SaidDialing)
+      .then(becomesActive)
+      .then(adapterSubscribesAgain)
+      .expect(s.said == SaidActive)
+
+  run lostUsbEndsADialedCallTest =
+    dialed
+      .then(usbDrops)
+      .then(graceIsOver)
+      .expect(s.phase == "ended")
+
+  run dialedCallOfTheLastOwnerEndsTest =
+    dialed
+      .then(becomesActive)
+      .then(ownerRestarts)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(and { s.counted, s.holder == NOBODY, s.said == SaidActive })
+      .then(open("agent"))
+      .fail()
+
+  run ringOfTheLastOwnerEndsAtItsLimitTest =
+    dialed
+      .then(ownerRestarts)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(and { s.ringsThere(), s.holder == NOBODY })
+      .then(limitIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
+
+  run callThatTheCompanionLostGoesOnTest =
+    dialed
+      .then(becomesActive)
+      .then(companionDiesInADialedCall)
+      .then(graceIsOver)
+      .fail()
+
+  run ownerCannotEndACallThatTheCompanionLostTest =
+    dialed
+      .then(becomesActive)
+      .then(linkSounds)
+      .then(open("agent"))
+      .then(chunk)
+      .then(companionDiesInADialedCall)
+      .then(usbUp)
+      .then(listArrives)
+      .expect(and { s.phase == "active", s.holder == NOBODY, not(s.counted), s.connected == NOBODY })
+      .then(limitIsOver)
+      .fail()
+
+  run adapterCannotEndACallThatTheCompanionLostTest =
+    dialed
+      .then(becomesActive)
+      .then(companionDiesInADialedCall)
+      .then(usbUp)
+      .then(listArrives)
+      .then(adapterEnds)
+      .fail()
+
+  run callThatTelecomHandsBackIsOursAgainTest =
+    dialed
+      .then(becomesActive)
+      .then(companionDiesInADialedCall)
+      .then(usbUp)
+      .then(listArrives)
+      .then(telecomHandsTheCallBack)
+      .expect(and { s.holder == "agent", s.counted, s.said == SaidActive })
+      .then(unattendedIsOver)
+      .then(ownerEnds)
+      .then(endWorks)
+      .expect(s.phase == "ended")
 }

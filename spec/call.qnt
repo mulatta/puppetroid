@@ -8,6 +8,18 @@ module call {
 
   pure val NOBODY: Adapter = "nobody"
 
+  type Dial =
+    | NotAsked
+    | Waits(Adapter)
+    | Sent(Adapter)
+    | Lost(Adapter)
+    | Showed(Adapter)
+    | Refused
+
+  type Said = SaidNothing | SaidDialing | SaidActive
+
+  type Companion = Remembers | Forgot | GotItBack
+
   type World = {
     phase: str,
     taken: bool,
@@ -38,6 +50,14 @@ module call {
     toldHold: str,
     overheard: bool,
     cut: bool,
+    dial: Dial,
+    sends: int,
+    deaf: bool,
+    beside: bool,
+    phoneHasTheDial: bool,
+    mark: bool,
+    said: Said,
+    companion: Companion,
   }
 
   var s: World
@@ -96,8 +116,62 @@ module call {
 
   pure def spared(w: World): bool = w.declining and (w.phase == "active" or w.taken)
 
+  pure def asker(d: Dial): Adapter = match d {
+    | Waits(a) => a
+    | Sent(a) => a
+    | Lost(a) => a
+    | Showed(a) => a
+    | _ => NOBODY
+  }
+
+  pure def waits(d: Dial): bool = match d {
+    | Waits(_) => true
+    | _ => false
+  }
+
+  pure def isSent(d: Dial): bool = match d {
+    | Sent(_) => true
+    | _ => false
+  }
+
+  pure def isLost(d: Dial): bool = match d {
+    | Lost(_) => true
+    | _ => false
+  }
+
+  pure def withdrawn(d: Dial): Dial = if (d.waits()) NotAsked else d
+
+  pure def unanswerable(d: Dial): Dial = match d {
+    | Waits(_) => NotAsked
+    | Sent(a) => Lost(a)
+    | _ => d
+  }
+
+  pure def orphan(w: World): bool = w.companion == Forgot
+
+  pure def isOn(w: World): bool = not(Set("none", "ended").contains(w.phase))
+
+  pure def ringsThere(w: World): bool = w.phase == "dialing" and w.mark and w.counted
+
+  pure def saysNow(w: World): World = {
+    ...w,
+    said: if (w.phase == "dialing" and rule("dialing_is_said_apart")) SaidDialing
+      else if (w.isOn()) SaidActive
+      else w.said,
+  }
+
+  pure def recognized(w: World): World = {
+    val a = w.dial.asker()
+    {
+      ...w,
+      counted: true,
+      holder: if (a != NOBODY) a else w.holder,
+      dial: if (a != NOBODY) Showed(a) else w.dial,
+    }.saysNow()
+  }
+
   action init = s' = {
-    phase: "ringing",
+    phase: "none",
     taken: false,
     pending: NOBODY,
     request: "none",
@@ -126,6 +200,149 @@ module call {
     toldHold: "no",
     overheard: false,
     cut: false,
+    dial: NotAsked,
+    sends: 0,
+    deaf: false,
+    beside: false,
+    phoneHasTheDial: false,
+    mark: false,
+    said: SaidNothing,
+    companion: Remembers,
+  }
+
+  action rings: bool = all {
+    s.phase == "none",
+    s' = { ...s, phase: "ringing", dial: s.dial.withdrawn() },
+  }
+
+  action personDials: bool = all {
+    s.phase == "none",
+    s' = { ...s, phase: "dialing", dial: s.dial.withdrawn() },
+  }
+
+  def canDial(a: Adapter): bool = and {
+    s.phase == "none",
+    a == s.claimant,
+    s.seen(),
+    s.dial == NotAsked,
+    s.sends == 0,
+    not(s.aPersonTalks()) or not(rule("one_call_at_a_time")),
+  }
+
+  pure def sentToThePhone(w: World, a: Adapter): World = {
+    ...w,
+    dial: Sent(a),
+    sends: w.sends + 1,
+    deaf: w.deaf or w.link == "down",
+    beside: w.beside or w.aPersonTalks(),
+    phoneHasTheDial: true,
+  }
+
+  action dial(a: Adapter): bool = all {
+    canDial(a),
+    s' = if (rule("a_dial_waits_for_the_link")) { ...s, dial: Waits(a) } else s.sentToThePhone(a),
+  }
+
+  action linkIdleForTheDial: bool = all {
+    s.dial.waits(),
+    s' = { ...s, link: "silent" }.sentToThePhone(s.dial.asker()),
+  }
+
+  action dialWaitFails: bool = all {
+    s.dial.waits(),
+    s' = { ...s, dial: NotAsked },
+  }
+
+  action phonePlaces: bool = all {
+    s.phoneHasTheDial,
+    s.phase == "none",
+    not(s.aPersonTalks()) or not(rule("the_phone_dials_beside_no_call")),
+    s' = {
+      ...s,
+      phoneHasTheDial: false,
+      phase: "dialing",
+      taken: true,
+      mark: true,
+      intruded: s.intruded or s.aPersonTalks(),
+    },
+  }
+
+  action phoneDropsTheDial: bool = all {
+    s.phoneHasTheDial,
+    s' = { ...s, phoneHasTheDial: false },
+  }
+
+  action phoneRefusesTheDial: bool = all {
+    s.phoneHasTheDial,
+    s' = {
+      ...s,
+      phoneHasTheDial: false,
+      dial: if (s.seen() and s.dial.isSent()) Refused else s.dial,
+    },
+  }
+
+  action markShows: bool = all {
+    s.seen(),
+    s.isOn(),
+    not(s.orphan()),
+    not(s.counted),
+    if (rule("the_mark_tells_ours")) s.mark
+      else s.phase == "dialing" and (s.dial.isSent() or s.dial.isLost()),
+    s' = s.recognized(),
+  }
+
+  action dialTimeIsUp: bool = all {
+    s.dial.isSent(),
+    s' = { ...s, dial: s.dial.unanswerable() },
+  }
+
+  action ownerDialsAgain: bool = all {
+    not(rule("never_dials_again")),
+    s.dial.isLost(),
+    s.seen(),
+    s' = s.sentToThePhone(s.dial.asker()),
+  }
+
+  action adapterSubscribesAgain: bool = all {
+    s.claimant != NOBODY,
+    s' = if (s.mark and s.counted and rule("a_dialed_call_is_listed")) s.saysNow()
+      else { ...s, said: SaidNothing },
+  }
+
+  action limitIsOver: bool = all {
+    rule("a_dialed_call_has_limits"),
+    s.mark,
+    s.counted,
+    s.isOn(),
+    s.audio != "ended",
+    s' = s.lost(),
+  }
+
+  action companionDiesInADialedCall: bool = all {
+    s.mark,
+    s.isOn(),
+    s.companion == Remembers,
+    s.cuts < MAX_CUTS,
+    s' = {
+      ...s,
+      companion: Forgot,
+      usb: false,
+      pending: NOBODY,
+      listing: "none",
+      cuts: s.cuts + 1,
+      request: "none",
+      dial: s.dial.unanswerable(),
+      ends: 0,
+      declining: false,
+      asked: false,
+    },
+  }
+
+  action telecomHandsTheCallBack: bool = all {
+    s.orphan(),
+    s.isOn(),
+    s.seen(),
+    s' = { ...s, companion: GotItBack }.recognized(),
   }
 
   def canAnswer(a: Adapter): bool = and {
@@ -136,6 +353,7 @@ module call {
     s.pending == NOBODY,
     s.request == "none",
     not(s.aPersonTalks()),
+    not(s.dial.isSent()),
   }
 
   pure def sent(w: World, a: Adapter): World =
@@ -185,18 +403,20 @@ module call {
   }
 
   action adapterDies: bool = all {
-    s.pending != NOBODY or s.request != "none",
-    s' = if (s.pending != NOBODY) { ...s, pending: NOBODY }
+    s.pending != NOBODY or s.request != "none" or s.dial.waits(),
+    s' = if (s.dial.waits()) { ...s, dial: NotAsked }
+      else if (s.pending != NOBODY) { ...s, pending: NOBODY }
       else if (rule("answer_outlives_its_adapter")) s else { ...s, heard: false },
   }
 
   action becomesActive: bool = all {
-    s.phase == "ringing",
-    s' = { ...s, phase: "active", pending: NOBODY },
+    Set("ringing", "dialing").contains(s.phase),
+    val w = { ...s, phase: "active", pending: NOBODY }
+    s' = if (s.ringsThere() and s.seen()) w.saysNow() else w,
   }
 
   action open(a: Adapter): bool = all {
-    s.phase != "ended",
+    s.isOn(),
     a == s.claimant,
     a == s.holder or not(rule("holder_only")),
     s.connected == NOBODY,
@@ -248,7 +468,7 @@ module call {
   action personTalksInASecondCall(by: str): bool = all {
     s.phase != "ended",
     s.second == "none",
-    s' = { ...s, hold: s.phase == "active", pending: NOBODY }.secondIs(by),
+    s' = { ...s, hold: s.phase == "active", pending: NOBODY, dial: s.dial.withdrawn() }.secondIs(by),
   }
 
   action personPicksUpASecondCall: bool = personTalksInASecondCall("on")
@@ -314,7 +534,7 @@ module call {
   }
 
   action sendEnd(declines: bool): bool = all {
-    s.phase != "ended",
+    s.isOn(),
     s.usb,
     s.ends == 0 or not(rule("ends_are_shared")),
     s' = {
@@ -327,7 +547,7 @@ module call {
   }
 
   action ownerEnds: bool = all {
-    s.held(),
+    s.held() or s.ringsThere(),
     s.audio == "ended",
     not(s.asked),
     sendEnd(false),
@@ -349,6 +569,7 @@ module call {
 
   action endWorks: bool = all {
     s.ends > 0,
+    not(s.orphan()),
     not(s.spared()),
     s' = {
       ...s.ended(),
@@ -374,7 +595,7 @@ module call {
   }
 
   action otherPartyEnds: bool = all {
-    s.phase != "ended",
+    s.isOn(),
     s' = s.ended(),
   }
 
@@ -389,6 +610,7 @@ module call {
       listing: "none",
       cuts: s.cuts + 1,
       request: "none",
+      dial: s.dial.unanswerable(),
       counted: s.counted or not(waits),
       ends: 0,
       declining: false,
@@ -405,6 +627,7 @@ module call {
       listing: "none",
       cuts: s.cuts + 1,
       request: "none",
+      dial: NotAsked,
       link: "down",
       told: "none",
       toldHold: "no",
@@ -416,14 +639,20 @@ module call {
 
   action usbUp: bool = all {
     not(s.usb),
-    s' = { ...s, usb: true, listing: if (s.taken) "taken" else "not taken" },
+    s' = {
+      ...s,
+      usb: true,
+      listing: if (s.orphan()) "not listed" else if (s.taken) "taken" else "not taken",
+    },
   }
 
   action listArrives: bool = all {
     s.listing != "none",
     val w = { ...s, listing: "none" }.tellsAll()
-    s' = if (not(rule("list_says_who_answered"))) w
-      else if (s.listing == "taken") { ...w, counted: true, unsure: false }
+    s' = if (s.listing == "not listed") w.disowned()
+      else if (not(rule("list_says_who_answered"))) w
+      else if (s.listing == "taken")
+        if (s.mark) { ...w, unsure: false }.recognized() else { ...w, counted: true, unsure: false }
       else if (s.request != "none" and rule("list_is_older_than_an_answer")) w
       else w.disowned(),
   }
@@ -431,6 +660,8 @@ module call {
   action graceIsOver: bool = all {
     not(s.usb),
     s.taken,
+    not(s.orphan()),
+    not(s.mark) or rule("grace_ends_a_dialed_call"),
     not(s.marked),
     s' = s.ended(),
   }
@@ -439,6 +670,13 @@ module call {
     nondet a = ADAPTERS.oneOf()
     any {
       any {
+        dial(a),
+        linkIdleForTheDial,
+        phonePlaces,
+        markShows,
+      },
+      any {
+        rings,
         answer(a),
         answerWithoutAudio(a),
         linkIdle,
@@ -450,6 +688,16 @@ module call {
         chunk,
       },
       any {
+        personDials,
+        dialWaitFails,
+        phoneDropsTheDial,
+        phoneRefusesTheDial,
+        dialTimeIsUp,
+        ownerDialsAgain,
+        adapterSubscribesAgain,
+        limitIsOver,
+        companionDiesInADialedCall,
+        telecomHandsTheCallBack,
         linkWaitFails,
         resultNeverComes,
         adapterDies,
@@ -500,6 +748,12 @@ module call {
     s.request == "none",
   }
   val noConnectionWithoutAudio: bool = s.audio == "ended" implies s.connected == NOBODY
+  val oneDialForOneRequest: bool = s.sends <= 1
+  val aDialHasTheLink: bool = not(s.deaf)
+  val noDialIsSentBesideACall: bool = not(s.beside)
+  val activeIsNotSaidEarly: bool = s.said == SaidActive implies s.phase != "dialing"
+  val theAdapterKnowsItsCall: bool =
+    (s.mark and s.counted and s.isOn()) implies s.said != SaidNothing
 
   temporal ownerAndPhoneGoOn = and {
     weakFair(phoneDecides, s),
@@ -513,21 +767,27 @@ module call {
     weakFair(secondCallEnds, s),
     weakFair(listArrives, s),
     weakFair(graceIsOver, s),
+    weakFair(markShows, s),
+    weakFair(limitIsOver, s),
   }
 
   val answered: bool = s.phase == "active" and s.taken
 
   temporal noCallWithoutALink = ownerAndPhoneGoOn implies
     always((answered and s.link != "sounding") implies
-      eventually(s.link == "sounding" or s.phase == "ended"))
+      eventually(s.link == "sounding" or s.phase == "ended" or s.orphan()))
 
   temporal noCallIsLeftOnHold = ownerAndPhoneGoOn implies
     always((answered and s.hold and not(s.aPersonTalks())) implies
-      eventually(not(s.hold) or s.phase == "ended"))
+      eventually(not(s.hold) or s.phase == "ended" or s.orphan()))
 
   temporal noCallWithoutAnAdapter = ownerAndPhoneGoOn implies
     always((answered and s.connected == NOBODY) implies
-      eventually(s.connected != NOBODY or s.phase == "ended"))
+      eventually(s.connected != NOBODY or s.phase == "ended" or s.orphan()))
+
+  temporal noRingWithoutAnEnd = ownerAndPhoneGoOn implies
+    always((s.phase == "dialing" and s.mark) implies
+      eventually(s.phase != "dialing" or s.orphan()))
 
   temporal noConnectionWithoutThePhone = ownerAndPhoneGoOn implies
     always((not(s.seen()) and s.connected != NOBODY) implies
@@ -549,6 +809,19 @@ module call {
   val reachedCallLeftOnHold: bool = held(s) and s.leftOnHold() and s.link == "sounding"
   val reachedSecondCallInABreak: bool = held(s) and s.second == "on" and s.told != "on"
   val reachedListDuringAnAnswer: bool = s.listing == "not taken" and s.request == "taken"
+  val reachedDialThatWaits: bool = s.dial.waits() and s.link == "down"
+  val reachedDialedCallThatRings: bool = s.ringsThere() and s.said == SaidDialing
+  val reachedDialedConversation: bool =
+    s.mark and s.link == "sounding" and held(s) and s.connected != NOBODY
+  val reachedRefusedDial: bool = s.dial == Refused
+  val reachedUnknownDial: bool = s.dial.isLost() and s.phase == "none" and not(s.phoneHasTheDial)
+  val reachedCallAfterAnUnknownDial: bool = s.dial.isLost() and s.mark and s.isOn() and s.seen()
+  val reachedPersonWhoDialedFirst: bool = s.dial.isSent() and s.phase == "dialing" and not(s.mark)
+  val reachedDialedCallOfTheLastOwner: bool = s.mark and s.counted and s.isOn() and s.dial == NotAsked
+  val reachedListOfADialedCall: bool = s.ringsThere() and s.cuts > 0 and s.said == SaidDialing
+  val reachedRingThatTheOwnerEnds: bool = s.ringsThere() and s.audio == "ended" and s.ends > 0
+  val reachedCallThatTheCompanionLost: bool = s.orphan() and s.seen() and s.phase == "active"
+  val reachedCallThatCameBack: bool = s.companion == GotItBack and held(s) and s.holder != NOBODY
 }
 
 module call_as_coded {

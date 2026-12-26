@@ -14,7 +14,7 @@ MAX_UNSENT = 60
 MAX_MARKS = 1000
 
 type Refusal = Literal["busy", "no_audio_link"]
-type Cause = Literal["audio_link", "unattended", "link"]
+type Cause = Literal["audio_link", "unattended", "link", "limit"]
 type HangUp = Callable[[Cause, str], None]
 
 

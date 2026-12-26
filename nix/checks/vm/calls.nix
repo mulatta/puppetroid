@@ -17,6 +17,8 @@ let
   stranger = "5550222";
   dialed = "5550333";
   blocked = "5550444";
+  placed = "5550444";
+  longest = 25;
   testPackage = "puppetroid.testapp";
   rounds = 5;
   token = "a test token";
@@ -36,8 +38,7 @@ let
     builtins.readFile ./helpers/audio-helper.py
   );
 
-  service = {
-    imports = [ callsModule ];
+  linked = {
     systemd.services.puppetroid-audio.wantedBy = lib.mkForce [ ];
     puppetroid = {
       devices.phone.audioLink.enable = true;
@@ -54,6 +55,15 @@ let
           '';
         };
       };
+    };
+  };
+
+  service = {
+    imports = [
+      callsModule
+      linked
+    ];
+    puppetroid = {
       adapters.agent.claims = lib.mkForce [ ];
       adapters.calls = {
         device = "phone";
@@ -125,6 +135,14 @@ testers.runNixOSTest {
       };
 
       specialisation.service.configuration = service;
+
+      specialisation.dialing.configuration = {
+        imports = [ linked ];
+        puppetroid.devices.phone.dial = {
+          enable = true;
+          inherit longest;
+        };
+      };
 
       specialisation.declining.configuration = {
         imports = [ service ];
@@ -292,8 +310,8 @@ testers.runNixOSTest {
     def hang_up_by_hand():
         machine.succeed(f"{owned} shell input keyevent KEYCODE_ENDCALL")
 
-    def telecom_calls():
-        dumped = machine.succeed(f"{owned} shell dumpsys telecom | grep -oE 'TC@[0-9]+, state=[A-Z_]+' | sort -u || true")
+    def telecom_calls(adb=owned):
+        dumped = machine.succeed(f"{adb} shell dumpsys telecom | grep -oE 'TC@[0-9]+, state=[A-Z_]+' | sort -u || true")
         return sorted(line.split("state=")[1] for line in dumped.split() if "state=" in line)
 
     machine.wait_for_unit("multi-user.target")
@@ -538,8 +556,112 @@ testers.runNixOSTest {
         )
         machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
 
+    with subtest("a device that declares no dial dials nothing"):
+        start("undeclared", ["dial", "${placed}"])
+        (refused,) = said("undeclared", 1)
+        assert (refused["outcome"], refused["reason"]) == ("failed", "not_declared"), refused
+        assert telecom_calls() == [], telecom_calls()
+
+    with subtest("an adapter dials, sees the call dialing and active under its request, and ends it"):
+        ups = "journalctl -u puppetroid -o cat | grep -c 'phone: companion link up'"
+        before = int(machine.succeed(ups))
+        machine.succeed("/run/current-system/specialisation/dialing/bin/switch-to-configuration test")
+        machine.wait_until_succeeds(f"[ $({ups}) -gt {before} ]", timeout=180)
+        helper(100000)
+        machine.wait_until_succeeds("puppetroid apply phone", timeout=90)
+        granted = machine.succeed(f"{owned} shell dumpsys package puppetroid.companion | grep -m1 'CALL_PHONE: granted'").strip()
+        print(f"the role gave the companion: {granted}")
+        assert "granted=true" in granted, granted
+        to_dialing, to_active = [], []
+        for n in range(${toString rounds}):
+            start(f"dial{n}", ["dial", "${placed}"], ["expect", "dialing"], ["expect", "dialedactive"], ["end"], ["expect", "dialedended"])
+            asked, dialing, active, hung_up, ended = said(f"dial{n}", 5)
+            assert (asked["outcome"], hung_up["outcome"]) == ("dialed", "executed"), (asked, hung_up)
+            calls = {asked["call"], dialing["call"], active["call"], ended["call"]}
+            assert len(calls) == 1 and ended["why"] == "adapter", (asked, dialing, active, ended)
+            assert dialing["request"] == active["request"] and len(dialing["request"]) == 32, (dialing, active)
+            to_dialing.append(dialing["time"] - asked["sent"])
+            to_active.append(active["time"] - dialing["time"])
+            wait_for_call_state(idle)
+            machine.sleep(3)
+        began, picked_up, over = recorded(asked["call"])
+        mine = {"peer": "adapter:agent"}
+        assert (began, picked_up) == ({"event": "dialed"} | mine, {"event": "answered"} | mine), (began, picked_up)
+        assert over.pop("ms") >= 0 and over.pop("audio_in") >= 0 and over.pop("audio_out") >= 0, over
+        assert over == {"event": "ended", "why": "adapter"} | mine, over
+        for name, took in (("call.dial to dialing", to_dialing), ("dialing to active, which the emulator sends by itself", to_active)):
+            shown = ", ".join(f"{t:.3f}" for t in took)
+            print(f"{name}: median {statistics.median(took):.3f} s of ${toString rounds} ({shown})")
+        assert max(to_dialing) <= 2, to_dialing
+
+    with subtest("the phone has the call that the adapter dialed, and the number is in no record and no log line"):
+        start("shown", ["dial", "${placed}"], ["expect", "dialing"], ["expect", "dialedactive"], ["until", "/run/shown"], ["end"], ["expect", "dialedended"])
+        said("shown", 3)
+        assert telecom_calls() == ["ACTIVE"] and call_state() == off_hook, telecom_calls()
+        print("the console lists:", repr(machine.succeed(f"{owned} emu gsm list").replace("\r", "").strip()))
+        machine.succeed("touch /run/shown")
+        said("shown", 5)
+        wait_for_call_state(idle)
+        machine.sleep(3)
+        assert "${placed}" not in machine.succeed("journalctl -u puppetroid -o cat")
+        assert "${placed}" not in "".join(ledger(machine))
+        found = [json.loads(line) for line in machine.succeed("printf %s ${placed} | puppetroid audit find").splitlines()]
+        dials = [r["result"] for r in found if r.get("op") == "call.dial"]
+        assert dials == ["failed: not_declared"] + (${toString rounds} + 1) * ["executed"], dials
+        assert len([r for r in found if r["kind"] == "call"]) == 3 * (${toString rounds} + 1), found
+
+    with subtest("a code of the carrier and an emergency number reach no call"):
+        start("refused", ["dial", "*21*${placed}#"], ["dial", "#31#${placed}"], ["dial", "112"], ["dial", "911"])
+        star, hash_, *emergency = said("refused", 4)
+        for refused in (star, hash_):
+            assert refused["refused"] == "number is not digits after at most one +", refused
+        for refused in emergency:
+            assert (refused["outcome"], refused["reason"], refused["detail"]) == ("failed", "rejected", "emergency number"), refused
+        assert telecom_calls() == [] and call_state() == idle, telecom_calls()
+        ops = [r for r in records() if r.get("op") == "call.dial"][-4:]
+        assert [r["result"] for r in ops] == 2 * ["error: number is not digits after at most one +"] + 2 * ["failed: rejected"], ops
+
+    with subtest("no dial beside a call that rings"):
+        start("beside-ring", ["expect", "ringing"], ["dial", "${placed}"], ["end"], ["expect", "ended"])
+        ring()
+        _, busy, _, _ = said("beside-ring", 4)
+        assert (busy["outcome"], busy["reason"]) == ("failed", "busy"), busy
+        wait_for_call_state(idle)
+
+    with subtest("the owner ends a dialed call that lasts longer than the device allows"):
+        start("long", ["dial", "${placed}"], ["expect", "dialing"], ["expect", "dialedactive"], ["listen"], ["expect", "dialedended"])
+        active = said("long", 3)[2]
+        *_, ended = said("long", 5)
+        took = ended["time"] - active["time"]
+        print(f"the call ended {took:.1f} s after it was active, and the device allows ${toString longest} s")
+        assert ended["why"] == "limit" and ${toString longest} - 1 <= took <= ${toString longest} + 10, (ended, took)
+        wait_for_call_state(idle)
+        machine.sleep(3)
+
+    with subtest("a dialed call ends once the link was down for the grace time"):
+        start("dial-cut", ["dial", "${placed}"], ["expect", "dialing"])
+        _, dialing = said("dial-cut", 2)
+        stopping = now()
+        machine.succeed("systemctl stop puppetroid")
+        machine.succeed(f"{alone} wait-for-device")
+        print(f"at the cut Telecom had {telecom_calls(alone)}")
+        assert call_state(alone) == off_hook
+        wait_for_call_state(idle, alone, grace + 30)
+        took = now() - stopping
+        print(f"the dialed call ended {took:.1f} s after the owner began to stop")
+        assert grace - 1 <= took <= grace + 20, took
+        machine.succeed("adb kill-server")
+        machine.succeed("systemctl start puppetroid")
+        machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
+        for _ in range(60):
+            if recorded(dialing["call"])[-1]["event"] == "ended":
+                break
+            machine.sleep(1)
+        *_, cut = recorded(dialing["call"])
+        assert cut["event"] == "ended" and cut["why"] == "link", cut
+
     with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
-        machine.succeed("/run/current-system/specialisation/service/bin/switch-to-configuration test")
+        machine.succeed("/run/booted-system/specialisation/service/bin/switch-to-configuration test")
         machine.wait_for_unit("puppetroid-calls.service")
         machine.wait_for_open_port(7443)
         machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)

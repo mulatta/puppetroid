@@ -41,7 +41,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](messages.md#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
-| Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Calls of a person](calls.md#calls-of-a-person) |
+| Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` when the companion placed the call for the owner, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Calls of a person](calls.md#calls-of-a-person) |
 | Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that the companion kept while the link was down |
 | Phone to host | `pong` | None. The answer to each `ping` |
 | Host to phone | `ack` | `seq` |
@@ -52,6 +52,7 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `part` | `id`, `part`, `offset`, as `sms.media` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
 | Host to phone | `answer`, `end` | `id`, `call`, and on an `end` that must only decline, `decline` as `true`. The companion answers each with one `result` |
+| Host to phone | `dial` | `id`, `number`, `request`. The companion answers with one `result`, which says only whether Android took the request. See [Dialing](calls.md#dialing) |
 | Host to phone | `ping` | None. Every 2 seconds |
 | Host to phone | `piece`, `share` | See [Files and shares](../plan/not-built.md#files-and-shares). Not built yet |
 
@@ -92,7 +93,7 @@ short for a file:
 - The pieces of a stream arrive in order. Other messages, and the pieces of
   another stream, may come between them.
 - The companion has one queue for the link and one ahead of it, for `hello`, `keys`,
-  `calls`, `call`, and the `result` of an `answer` or an `end`. It empties the one
+  `calls`, `call`, and the `result` of an `answer`, a `dial` or an `end`. It empties the one
   ahead before each line, so news of a call waits for one line at most and not for
   the files.
 - A stream means nothing alone. A later message names it and says what the

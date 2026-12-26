@@ -90,6 +90,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`sms.send`](#smssend) | `sms` | `sms` | `none` |
 | [`call.subscribe`](#callsubscribe) | `calls` |  | `none` |
 | [`call.answer`](#callanswer) | `calls` | `calls` | `none` |
+| [`call.dial`](#calldial) | `calls` | `calls` | `none` |
 | [`call.end`](#callend) | `calls` | `calls` | `none` |
 | [`call.audio`](#callaudio) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
@@ -350,7 +351,7 @@ The result is a JSON object of these fields:
 
 ### `call.subscribe`
 
-Follows the phone's calls. The result is followed by an event each time a call rings, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. The calls that are on when the adapter subscribes come first, each as its current state.
+Follows the phone's calls. The result is followed by an event each time a call rings, is dialed for an adapter, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. A `dialing` event carries the call's ID and the `request` of the `call.dial` that placed it, and so do the `active` and the `ended` event of that call. The calls that are on when the adapter subscribes come first, each as its current state.
 
 - Peers: `calls`
 - Claim: none
@@ -380,9 +381,31 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 
+### `call.dial`
+
+Places a call. The adapter then holds the call. The owner refuses a number that holds anything but digits after at most one `+`, so no `*` and no `#`, and the companion refuses an emergency number. See [Dialing](../design/calls.md#dialing).
+
+- Peers: `calls`
+- Claim: `calls`
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `number` | `string` | yes |  | `private` | The number to call: up to 32 digits, after one `+` or none. |
+| `request` | `string` | yes |  | `plain` | An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The phone marks the call with it, and the events of the call carry it. It must say nothing about the call, because it reaches the phone's radio software. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when the phone reported a call with the mark of the request, `failed` with a `reason` when no call was placed, or `unknown` when the link broke, or 10 seconds passed, before such a call showed. After `unknown` the phone may still place the call, and the owner does not dial again. |
+| `call` | `string` | no |  | With `executed`, the ID of the call. |
+| `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Dialing](../design/calls.md#dialing). |
+| `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
+
 ### `call.end`
 
-Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.
+Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered or dialed it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.
 
 - Peers: `calls`
 - Claim: `calls`
