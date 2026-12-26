@@ -328,6 +328,29 @@ milliseconds. `tests/adapter/call_service/dial_performance.py` measures it and f
 above 50 milliseconds. The phone's host has a slower disk, and that is not measured
 yet.
 
+Recording adds less than a tenth of a millisecond. On the same machine, in one
+process with the owner and a fake link, a chunk of 20 milliseconds went each
+way, and three kinds of call took turns five times, 20 seconds each: one that
+is not recorded, one with the client's side, one with both sides.
+
+| A chunk from the link to the client, 5000 chunks each | Median | 99th percentile | Medians of the five calls |
+| --- | --- | --- | --- |
+| Not recorded | 0.92 ms | 1.24 ms | 0.90 to 0.93 ms |
+| The client's side | 0.98 ms | 1.42 ms | 0.76 to 1.00 ms |
+| Both sides | 1.00 ms | 1.43 ms | 0.90 to 1.01 ms |
+
+Each tick of the 20 milliseconds was 1.3 to 1.4 milliseconds behind its time in
+the median and 2.6 at the 99th percentile, with and without recording. The
+calls that the recorder makes in the event loop for one chunk take 3
+microseconds for one side and 6 for both, in the median of 2000. The rest of
+the 0.06 to 0.08 milliseconds is not measured apart. The thread that feeds the
+encoder wakes for each chunk and takes its turn at the interpreter, which
+would explain it. A take's gap did not change: 40 milliseconds at most in 100
+takes with both sides recorded, as without.
+`tests/adapter/call_service/record_performance.py` measures the table and
+fails when recording adds more than 5 milliseconds to the median or 20 to the
+99th percentile. The phone's host is slower, and that is not measured yet.
+
 ### The gap of a take
 
 `tests/adapter/call_service/take_performance.py` compares every sample at both ends
