@@ -818,9 +818,16 @@ BREAKAGES = [
     Breakage(
         "a file of another program that has a run is taken for a store",
         "store.py",
-        '{"service", "numbers", "dials", "holds"} <= tables.keys()',
-        '"service" in tables',
+        "return needed <= tables.keys()",
+        'return "service" in tables',
         "test_store.Opening.test_the_file_of_another_program_is_refused_and_left_as_it_was",
+    ),
+    Breakage(
+        "a store that lacks its recordings is opened",
+        "store.py",
+        'needed.add("recordings")',
+        "pass",
+        "test_store.Opening.test_a_store_that_lacks_the_table_of_its_version_is_refused",
     ),
     Breakage(
         "a store that a later service changed meanwhile gets a lower version",
@@ -1044,6 +1051,13 @@ BREAKAGES = [
         "state, call, reason, at FROM former_dials;",
         "state, call, reason, at FROM former_dials WHERE state != 'unknown';",
         "test_store.Migration.test_a_store_of_the_service_before_keeps_its_numbers_and_dials",
+    ),
+    Breakage(
+        "a store from before the recordings gets no table for them",
+        "store.py",
+        "UPGRADES = {0: TO_1, 1: RECORDINGS}",
+        'UPGRADES = {0: TO_1, 1: ""}',
+        "test_store.Migration.test_a_migrated_store_is_as_a_new_one",
     ),
 ]
 
