@@ -130,6 +130,30 @@ class Read(ServedCase):
         )
         self.assertEqual(self.lines("messages", LONG, "-q", "no such text"), [])
 
+    def test_time_finer_than_a_millisecond_keeps_the_side_of_each_message(self):
+        first, second = "2027-01-15T08:00:00.000Z", "2027-01-15T08:00:00.001Z"
+        for between in (
+            "2027-01-15T08:00:00.0005Z",
+            "2027-01-15T08:00:00,000000500+00:00",
+            "2027-01-15T08:00:00.0009999999Z",
+        ):
+            for words, expected in (
+                (("--until", between), ["invented 0"]),
+                (
+                    ("--since", between, "--until", "2027-01-15T08:00:00.002Z"),
+                    ["invented 1"],
+                ),
+                (("--until", first), []),
+                (("--since", first, "--until", second), ["invented 0"]),
+                (
+                    ("--since", second, "--until", "2027-01-15T08:00:00.0011Z"),
+                    ["invented 1"],
+                ),
+            ):
+                with self.subTest(words=words):
+                    lines = self.lines("messages", LONG, *words)
+                    self.assertEqual([line.split("\t")[3] for line in lines], expected)
+
     def test_words_that_cannot_be_read_end_with_2(self):
         for words in (
             ("messages",),
