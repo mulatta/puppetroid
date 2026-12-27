@@ -18,13 +18,28 @@ with Kakao. KakaoTalk is a trademark of Kakao Corp. You follow Kakao's terms and
 policies for the account that you use. Kakao can restrict an account that it
 finds automated.
 
+## What the phone needs
+
+The adapter reads only what a notification of KakaoTalk shows. Before you turn the
+adapter on, make sure of the notifications and of the account:
+
+- **KakaoTalk's notifications and the message preview in them are on.** A
+  message that posts no notification never reaches the adapter. Without the
+  preview a notification does not show what the message says, and the adapter has
+  no other source for the text.
+- **The account is one that you made for the adapter.** KakaoTalk signs an
+  account in on one phone at a time. An account that you move to this phone is
+  signed out of the phone that it was on. Kakao can also
+  [restrict an account](#this-adapter-is-unofficial) that it finds automated.
+
 ## Turn it on
 
 First [set up the host and the phone](../../../../docs/guide/host-and-phone.md).
 The adapter gets the notifications through the companion, an app that puppetroid
 installs on the phone. The host therefore needs
 [a key that signs the companion](../../../../docs/guide/host-and-phone.md#the-companions-signing-key).
-Then install KakaoTalk on the phone and log in by hand.
+Then install KakaoTalk on the phone and log in by hand with
+[that account](#what-the-phone-needs).
 
 1. Make a token for the program that will use the adapter, and print the hash of
    the token:
