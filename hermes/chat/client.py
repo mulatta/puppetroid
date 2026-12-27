@@ -27,11 +27,15 @@ OWNER = "me"
 LINE_END = re.compile(rb"\r\n|\r|\n")
 
 
-class Unreachable(Exception):
+class Unsent(Exception):
+    stored = 0
+
+
+class Unreachable(Unsent):
     pass
 
 
-class Refused(Exception):
+class Refused(Unsent):
     def __init__(self, status: int, error: str) -> None:
         super().__init__(f"{status} {error}")
         self.status = status
@@ -220,9 +224,15 @@ async def finish[Result](work: Awaitable[Result]) -> Result:
 
 
 class Outbound:
-    def __init__(self, client: Client, markers: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        client: Client,
+        markers: Sequence[str] = (),
+        cut: Callable[[str], Sequence[str]] = lambda text: [text],
+    ) -> None:
         self.client = client
         self._markers = tuple(markers)
+        self._cut = cut
         self._unanswered: dict[tuple[str, str], str] = {}
 
     async def deliver(self, chat_id: str, text: str) -> Item:
@@ -232,7 +242,7 @@ class Outbound:
         else:
             text, client_key = unanswered, self._unanswered.pop((chat_id, unanswered))
         try:
-            return await self._ask(chat_id, text, client_key)
+            return await self._store(chat_id, text, client_key)
         except Unreachable:
             self._unanswered[chat_id, text] = client_key
             while len(self._unanswered) > UNANSWERED:
@@ -245,6 +255,16 @@ class Outbound:
             if original != text and (chat_id, original) in self._unanswered:
                 return original
         return None
+
+    async def _store(self, chat_id: str, text: str, client_key: str) -> Item:
+        items: list[Item] = []
+        try:
+            for place, piece in enumerate(self._cut(text)):
+                items.append(await self._ask(chat_id, piece, f"{client_key}-{place}"))
+        except Unsent as e:
+            e.stored = len(items)
+            raise
+        return items[-1]
 
     async def _ask(self, chat_id: str, text: str, client_key: str) -> Item:
         for _ in range(ATTEMPTS - 1):

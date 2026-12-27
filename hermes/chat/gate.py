@@ -38,6 +38,20 @@ def read_gate(
     )
 
 
+def read_length(setting: object, default: int | None) -> int | None:
+    if setting is None:
+        return default
+    said = str(setting).strip().lower()
+    if said in NO:
+        return None
+    if said.isdecimal() and int(said) > 1:
+        return int(said)
+    log.warning(
+        "max_message_length is neither a number above 1 nor off, and is left out"
+    )
+    return default
+
+
 def _items(raw: object, separator: str) -> Sequence[object]:
     if raw is None:
         return []

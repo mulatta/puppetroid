@@ -32,7 +32,8 @@ from puppetroid.adapter.chat.model import Missing, NotKept
 from puppetroid.adapter.chat.outbox import clock_ms
 
 try:
-    from gateway.config import PlatformConfig
+    from gateway.config import GatewayConfig, PlatformConfig
+    from gateway.delivery import DeliveryRouter, DeliveryTarget
     from gateway.delivery_ledger import (
         FLOOD_MARKER,
         RECONNECTED_MARKER,
@@ -185,6 +186,46 @@ class SmsRegistration(SmsCase):
         self.assertEqual(self.configured({"url": self.url}), (True, True))
 
 
+class SmsSend(SmsCase):
+    async def test_long_reply_leaves_whole_without_a_length(self):
+        for settings in ({}, {"max_message_length": "off"}):
+            with self.subTest(settings=settings):
+                result = await self.adapter(**settings).send(NUMBER, "piece " * 200)
+                self.assertTrue(result.success)
+                self.assertEqual(self.outbox()[-1], (NUMBER, "piece " * 200))
+        self.assertEqual(len(self.outbox()), 2)
+
+    async def test_long_reply_leaves_in_pieces_with_a_length(self):
+        adapter = self.adapter(max_message_length=70)
+        result = await adapter.send(NUMBER, f"{'가' * 60}\n\n{'나' * 60}")
+        self.assertTrue(result.success)
+        self.assertEqual(self.outbox(), [(NUMBER, "가" * 60), (NUMBER, "나" * 60)])
+
+    async def test_length_of_the_environment_wins(self):
+        os.environ["PUPPETROID_SMS_MAX_MESSAGE_LENGTH"] = "5"
+        self.addCleanup(os.environ.pop, "PUPPETROID_SMS_MAX_MESSAGE_LENGTH")
+        await self.adapter(max_message_length="off").send(NUMBER, "first secon")
+        self.assertEqual(self.outbox(), [(NUMBER, "first"), (NUMBER, "secon")])
+
+
+class KakaotalkSend(HermesCase):
+    channel = "puppetroid-kakaotalk"
+
+    async def test_long_reply_leaves_in_pieces_unless_the_operator_turns_it_off(self):
+        first, second = "가" * 400, "나" * 400
+        for settings, texts in (
+            ({}, [first, second]),
+            ({"max_message_length": 1000}, [f"{first}\n\n{second}"]),
+            ({"max_message_length": "off"}, [f"{first}\n\n{second}"]),
+        ):
+            with self.subTest(settings=settings):
+                self.store.db.execute("DELETE FROM outbox")
+                adapter = self.adapter(**settings)
+                result = await adapter.send(ALLOWED, f"{first}\n\n{second}")
+                self.assertTrue(result.success)
+                self.assertEqual(self.outbox(), [(ALLOWED, text) for text in texts])
+
+
 class SmsReceive(SmsCase):
     async def test_sms_that_the_phone_sent_reaches_no_handler(self):
         self.post(NUMBER, text="invented question", sender_key=NUMBER, sender=NUMBER)
@@ -238,6 +279,7 @@ class Manifests(unittest.TestCase):
     def test_manifest_declares_every_variable_that_its_platform_reads(self):
         read = ["URL", "TOKEN", "ALLOW_ALL_USERS", "ALLOWED_USERS"]
         read += ["REQUIRE_MENTION", "MENTION_PATTERNS", "FREE_RESPONSE_CHATS"]
+        read += ["MAX_MESSAGE_LENGTH"]
         for channel in MANIFESTS:
             prefix = channel.upper().replace("-", "_")
             with self.subTest(channel=channel):
@@ -288,6 +330,76 @@ class Send(HermesCase):
                 )
                 self.assertTrue(again.success)
                 self.assertEqual(self.outbox()[number:], [(ALLOWED, answer)])
+
+    async def test_reply_that_was_stored_in_part_is_sent_again_in_no_other_way(self):
+        adapter = self.adapter(max_message_length=5)
+        send = adapter._client.send
+
+        async def deny(chat_id, text, client_key):
+            if text == "secon":
+                self.store.deny(ALLOWED)
+            return await send(chat_id, text, client_key)
+
+        adapter._client.send = deny
+        result = await adapter._send_with_retry(ALLOWED, "first secon third")
+        self.assertFalse(result.success)
+        self.assertEqual(self.outbox(), [(ALLOWED, "first")])
+
+    def held(self, adapter, text, error=None):
+        send = adapter._client.send
+        reached, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(chat_id, piece, client_key):
+            if piece == text:
+                reached.set()
+                await release.wait()
+                if error is not None:
+                    raise error
+            return await send(chat_id, piece, client_key)
+
+        adapter._client.send = hold
+        return reached, release
+
+    async def test_reply_waits_for_the_last_piece_of_another_in_its_chat_only(self):
+        self.allow(DENIED)
+        adapter = self.adapter(max_message_length=5)
+        reached, release = self.held(adapter, "secon")
+        sending = [asyncio.create_task(adapter.send(ALLOWED, "first secon third"))]
+        await reached.wait()
+        sending.append(asyncio.create_task(adapter.send(ALLOWED, "other reply")))
+        self.assertTrue((await adapter.send(DENIED, "else")).success)
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.outbox(), [(ALLOWED, "first"), (DENIED, "else")])
+        release.set()
+        await asyncio.gather(*sending)
+        self.assertEqual(
+            [text for _, text in self.outbox()],
+            ["first", "else", "secon", "third", "other", "reply"],
+        )
+
+    async def test_reply_that_fails_or_is_cancelled_holds_up_no_other(self):
+        for error in (load_plugin().adapter.Unreachable("invented"), None):
+            with self.subTest(error=error):
+                adapter = self.adapter(max_message_length=5)
+                reached, release = self.held(adapter, "secon", error)
+                sending = asyncio.create_task(adapter.send(ALLOWED, "first secon"))
+                await reached.wait()
+                if error is None:
+                    sending.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await sending
+                release.set()
+                async with asyncio.timeout(WAIT):
+                    self.assertTrue((await adapter.send(ALLOWED, "after")).success)
+                self.assertEqual(self.outbox()[-1], (ALLOWED, "after"))
+
+    async def test_long_output_of_a_job_reaches_the_chat_whole(self):
+        adapter = self.adapter()
+        router = DeliveryRouter(GatewayConfig(), {adapter.platform: adapter})
+        target = DeliveryTarget(platform=adapter.platform, chat_id=ALLOWED)
+        text = "invented " * 600 + "end"
+        await router._deliver_to_platform(target, text, {"job_id": "invented"})
+        self.assertEqual(self.outbox(), [(ALLOWED, text)])
 
     async def test_refused_message_fails_and_stores_nothing(self):
         adapter = self.adapter()

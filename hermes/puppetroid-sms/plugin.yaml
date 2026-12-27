@@ -35,3 +35,7 @@ optional_env:
     description: "Comma-separated group chats where every message is answered, each named by its alias or, without one, by its ID"
     prompt: "Group chats answered without a pattern (comma-separated)"
     password: false
+  - name: PUPPETROID_SMS_MAX_MESSAGE_LENGTH
+    description: "The length above which a reply leaves as several messages, a number or off (default off)"
+    prompt: "Longest message (number or off)"
+    password: false
