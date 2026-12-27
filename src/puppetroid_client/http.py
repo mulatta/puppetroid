@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
@@ -30,6 +30,7 @@ class Unreachable(Failure):
             f"cannot reach the service: {why}. Check its url, that it runs, and that"
             " this machine may connect to it"
         )
+        self.why = why
 
 
 class Refused(Failure):
@@ -56,6 +57,14 @@ class Reply:
             raise NotTheApi
         return value.replace(self._token, HIDDEN)
 
+    def lines(self) -> Iterator[bytes]:
+        while True:
+            with _network():
+                line = self._response.readline()
+            if not line:
+                return
+            yield line
+
     def body(self) -> Body:
         with _network():
             given = self._response.read()
@@ -79,7 +88,10 @@ class Api:
 
     @contextmanager
     def get(
-        self, path: str, query: Mapping[str, str | int] | None = None
+        self,
+        path: str,
+        query: Mapping[str, str | int] | None = None,
+        read_s: float = TIMEOUT_S,
     ) -> Generator[Reply]:
         if query:
             path += "?" + urlencode(query, errors="surrogateescape")
@@ -90,6 +102,7 @@ class Api:
         try:
             with _network():
                 connection.connect()
+                connection.sock.settimeout(read_s)
                 connection.request("GET", address.path + path, headers=headers)
                 response = connection.getresponse()
                 refused = response.status != 200

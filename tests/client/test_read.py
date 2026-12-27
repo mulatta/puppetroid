@@ -90,7 +90,7 @@ class Read(ServedCase):
         self.assertEqual((found["chat_id"], found["alias"]), (FAMILY, "family"))
 
     def test_chat_that_is_not_allowed_answers_as_one_that_does_not_exist(self):
-        for command in ("show", "messages"):
+        for command in ("show", "messages", "watch"):
             said = set()
             for chat in (DENIED, OF_ANOTHER, UNKNOWN, "no-such-alias", "../health", ""):
                 out, err = self.run_client("talk", command, chat, code=1)

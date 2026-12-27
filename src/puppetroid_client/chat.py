@@ -1,15 +1,27 @@
 import argparse
+import sys
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from urllib.parse import quote
 
 from .command import Command, table
 from .failure import Exit, Failure
+from .feed import Place, follow, generation, newest, place, placed
 from .http import Api, Body, Refused, as_body, part
+from .output import note
 from .show import as_json, as_time, row
 
 PAGE = 500
 SHOWN = 50
+WATCHING = """\
+The columns are those of messages. A lost connection is opened again, and no
+message is left out or repeated.
+
+watch prints the place where it starts, and --json gives the place of each
+message as place. With --after, watch also waits for a service that cannot be
+reached at the start. Without --after it ends with 1 then, because it has no
+place to start from. After the place of a store that the service has replaced
+since, it starts at the first message and says so."""
 
 
 def _chats(api: Api, args: argparse.Namespace) -> Exit:
@@ -31,6 +43,24 @@ def _messages(api: Api, args: argparse.Namespace) -> Exit:
     }
     history = _history(api, query, None if args.all else args.limit)
     _say(reversed(history), args.json, _message_row)
+    return Exit.DONE
+
+
+def _watch(api: Api, args: argparse.Namespace) -> Exit:
+    named = args.chat
+
+    def chat() -> dict[str, str]:
+        nonlocal named
+        if named is None:
+            return {}
+        named = part(_chat(api, named), "chat_id", str)
+        return {"chat": named}
+
+    after = args.after or newest(api, chat())
+    note(f"watching for messages after {after}")
+    for message in follow(api, chat, after):
+        _say([message], args.json, _message_row)
+        sys.stdout.flush()
     return Exit.DONE
 
 
@@ -63,7 +93,7 @@ def _history(api: Api, query: dict[str, str | int], limit: int | None) -> list[B
     while limit is None or len(found) < limit:
         size = PAGE if limit is None else min(PAGE, limit - len(found))
         with api.get("/v1/messages", query | {"limit": size}) as reply:
-            read_from = reply.header("Store-Generation")
+            read_from = generation(reply)
             body = reply.body()
         if store not in (None, read_from):
             raise Failure(
@@ -71,7 +101,9 @@ def _history(api: Api, query: dict[str, str | int], limit: int | None) -> list[B
                 " command again"
             )
         store = read_from
-        found += map(as_body, part(body, "messages", list))
+        found += [
+            placed(as_body(message), store) for message in part(body, "messages", list)
+        ]
         if body.get("next") is None:
             break
         query = query | {"cursor": part(body, "next", str)}
@@ -190,6 +222,32 @@ def _filters(parser: argparse.ArgumentParser) -> None:
     many.add_argument("--all", action="store_true", help="print every message")
 
 
+def _watched(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "chat",
+        nargs="?",
+        metavar="CHAT",
+        help="the ID or the alias of a chat (default: every chat of the token)",
+    )
+    parser.add_argument(
+        "--after",
+        type=_place,
+        metavar="PLACE",
+        help="start after this place, such as 12@STORE, or at the first message with"
+        " 0 (default: start with the next message)",
+    )
+
+
+def _place(value: str) -> Place:
+    found = place(value)
+    if found is None:
+        raise argparse.ArgumentTypeError(
+            "a place is 0, or a number and its store, such as 12@STORE. A number alone"
+            " does not say which store of the service it counts in"
+        )
+    return found
+
+
 def _time(value: str) -> int:
     try:
         time_ms = int(datetime.fromisoformat(value).astimezone().timestamp() * 1000)
@@ -239,5 +297,12 @@ COMMANDS = (
             "columns: the time, the chat, the sender, the text, the files",
             "example:\n  puppetroid NAME messages CHAT --since 2026-12-01 -q invoice",
         ),
+    ),
+    Command(
+        "watch",
+        "print each message as it comes, until interrupted",
+        _watch,
+        _watched,
+        (WATCHING,),
     ),
 )
