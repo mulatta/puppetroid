@@ -27,6 +27,8 @@ CODES = (
     ("0", "done"),
     ("1", "not done"),
     ("2", "the command or the configuration cannot be read"),
+    ("3", "send, outbox: nobody knows whether it was sent. Look before you repeat"),
+    ("4", "send, outbox: it still waits"),
 )
 CONFIGURATION = f"""\
 configuration:
@@ -58,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _run(argv: Sequence[str] | None) -> int:
     root = new_parser(
         "puppetroid",
-        "Read the chats of a phone through its services, with a token.",
+        "Read and answer the chats of a phone through its services, with a token.",
         *(
             table(f"commands of a {kind} service", _summaries(commands))
             for kind, commands in COMMANDS.items()
@@ -121,7 +123,7 @@ def _command(service: Service, words: Sequence[str]) -> int:
         return args.command.run(Api(service.address, service.token), args)
     except Failure as e:
         note(f"{service.name}: {e}")
-        return Exit.FAILED
+        return e.exit or args.command.failure
 
 
 def _listing(words: Sequence[str]) -> argparse.Namespace:

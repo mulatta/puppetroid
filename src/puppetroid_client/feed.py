@@ -44,6 +44,11 @@ def placed(message: Body, store: str) -> Body:
     return message | {"place": str(Place(part(message, "seq", int), store))}
 
 
+def store_name(api: Api) -> str:
+    with api.get("/v1/messages", {"limit": 1}) as reply:
+        return generation(reply)
+
+
 def newest(api: Api, chat: dict[str, str]) -> Place:
     with api.get("/v1/messages", chat | {"limit": 1}) as reply:
         seq = reply.header(POSITION)

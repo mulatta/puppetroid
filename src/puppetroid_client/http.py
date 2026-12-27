@@ -1,7 +1,7 @@
 import json
 import re
 from collections.abc import Generator, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from http.client import (
@@ -26,18 +26,22 @@ CODE = re.compile("[a-z][a-z0-9_]{0,63}")
 
 
 class Unreachable(Failure):
-    def __init__(self, why: str) -> None:
+    passing = True
+
+    def __init__(self, why: str, asked: bool) -> None:
         super().__init__(
             f"cannot reach the service: {why}. Check its url, that it runs, and that"
             " this machine may connect to it"
         )
         self.why = why
+        self.asked = asked
 
 
 class Refused(Failure):
     def __init__(self, status: int, code: str) -> None:
         super().__init__(f"the service answered {status} {code}".rstrip())
         self.status = status
+        self.passing = status >= 500
 
 
 class NotTheApi(Failure):
@@ -95,26 +99,47 @@ class Api:
     def token(self) -> str:
         return read_token(self.source)
 
-    @contextmanager
     def get(
         self,
         path: str,
         query: Mapping[str, str | int] | None = None,
         read_s: float = TIMEOUT_S,
-    ) -> Generator[Reply]:
+    ) -> AbstractContextManager[Reply]:
         if query:
             path += "?" + urlencode(query, errors="surrogateescape")
+        return self._ask("GET", path, None, 200, read_s)
+
+    def body(self, path: str, query: Mapping[str, str | int] | None = None) -> Body:
+        with self.get(path, query) as reply:
+            return reply.body()
+
+    def post(self, path: str, body: Body) -> Body:
+        given = json.dumps(body).encode()
+        with self._ask("POST", path, given, 202, TIMEOUT_S) as reply:
+            return reply.body()
+
+    @contextmanager
+    def _ask(
+        self, method: str, path: str, body: bytes | None, wanted: int, read_s: float
+    ) -> Generator[Reply]:
         address = self.address
         kind = HTTPSConnection if address.tls else HTTPConnection
         connection = kind(address.host, address.port, timeout=TIMEOUT_S)
+        whole = True
         headers = {"Authorization": f"Bearer {self.token}"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
         try:
-            with _network():
+            with _network(asked=False):
                 connection.connect()
                 connection.sock.settimeout(read_s)
-                connection.request("GET", address.path + path, headers=headers)
+                try:
+                    connection.request(method, address.path + path, body, headers)
+                except (BrokenPipeError, ConnectionResetError):
+                    whole = False
+            with _network(asked=whole):
                 response = connection.getresponse()
-                refused = response.status != 200
+                refused = response.status != wanted
                 refusal = self._refusal(response) if refused else None
             if refusal is not None:
                 raise refusal
@@ -123,11 +148,9 @@ class Api:
         finally:
             connection.close()
 
-    def body(self, path: str, query: Mapping[str, str | int] | None = None) -> Body:
-        with self.get(path, query) as reply:
-            return reply.body()
-
     def _refusal(self, response: HTTPResponse) -> Failure:
+        if response.status < 300:
+            return NotTheApi()
         if response.status == 401:
             return Failure(
                 "the service refused the token. Check that the configured token is the"
@@ -176,11 +199,11 @@ def _without(token: str, value: object) -> object:
 
 
 @contextmanager
-def _network() -> Generator[None]:
+def _network(asked: bool = True) -> Generator[None]:
     try:
         yield
     except TimeoutError:
-        raise Unreachable("it did not answer in time") from None
+        raise Unreachable("it did not answer in time", asked) from None
     except (OSError, HTTPException, UnicodeError) as e:
         why = e.strerror if isinstance(e, OSError) else None
-        raise Unreachable(why or type(e).__name__) from None
+        raise Unreachable(why or type(e).__name__, asked) from None

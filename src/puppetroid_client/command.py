@@ -32,3 +32,4 @@ class Command:
     run: Callable[[Api, argparse.Namespace], Exit]
     arguments: Callable[[argparse.ArgumentParser], None]
     about: tuple[str, ...] = ()
+    failure: Exit = Exit.FAILED
