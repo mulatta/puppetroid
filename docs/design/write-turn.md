@@ -231,7 +231,10 @@ nix run .#quint -- verify call.qnt --main call_as_coded --backend tlc \
 ```
 
 `spec/call_service.qnt` models [the call service](call-service.md#the-model) on top of
-these rules.
+these rules. `spec/call_order.qnt`, `spec/call_identity.qnt` and
+`spec/call_handover.qnt` model [what its API promises a
+program](call-service.md#the-models-of-the-contract) about order, holds and a
+take.
 
 `spec/audio_link.qnt` models when the audio link is up, and
 `spec/pairing.qnt` how its bond is made.
