@@ -33,6 +33,10 @@
     name = "calls-breakages";
     arguments = "tests/adapter/call_service/breakages.py";
   };
+  calls-line-breakages = pkgs.callPackage ./calls-unit.nix {
+    name = "calls-line-breakages";
+    arguments = "tests/adapter/call_service/line_breakages.py";
+  };
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
