@@ -516,20 +516,34 @@ class Send(McpCase):
         self.assertIn("store is missing", called["content"][0]["text"])
         self.assertEqual(self.outbox(), 0)
 
-    def test_newer_messages_come_with_their_store(self):
+    def test_newer_messages_come_with_their_chat_and_their_store(self):
         self.notify(text="invented correction")
-        self.assertEqual(self.stale(**self.asked)["store"], self.store.generation())
+        newer = self.stale(**self.asked)
+        self.assertEqual(
+            (newer["chat"], newer["store"]), ("2002", self.store.generation())
+        )
 
     def test_a_repeated_call_names_the_same_item(self):
-        self.store.set_alias("2002", "family")
         queued = self.use("send", **self.asked)
         self.deliver()
-        for chat in ("2002", "family"):
-            with self.subTest(chat=chat):
-                self.assertEqual(
-                    self.use("send", **self.asked | {"chat": chat}),
-                    queued | {"state": "executed"},
-                )
+        self.assertEqual(self.use("send", **self.asked), queued | {"state": "executed"})
+        self.assertEqual(self.outbox(), 1)
+
+    def test_a_call_repeated_after_its_alias_moved_reaches_no_other_chat(self):
+        self.notify("2003", text="invented elsewhere")
+        self.store.set_alias("2002", "family")
+        read = self.use("messages", chat="family")
+        self.assertEqual(read["chat"], "2002")
+        every = self.use("messages")
+        self.assertIsNone(every["chat"])
+        asked = self.asked | {"chat": read["chat"], "after": every["position"]}
+        self.assertIn("alias", self.refused("send", **asked | {"chat": "family"}))
+        self.assertEqual(self.outbox(), 0)
+        queued = self.use("send", **asked)
+        self.store.set_alias("2002", None)
+        self.store.set_alias("2003", "family")
+        self.assertIn("alias", self.refused("send", **asked | {"chat": "family"}))
+        self.assertEqual(self.use("send", **asked), queued)
         self.assertEqual(self.outbox(), 1)
 
     def test_a_repeated_call_after_a_new_message_gives_the_state_of_the_item(self):

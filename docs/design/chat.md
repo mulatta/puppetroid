@@ -751,6 +751,11 @@ The chat, the text and `after` make the item's `client_key`. A second call with
 the same three returns the item in its present state and sends nothing. It does
 so also after a newer message came or the chat was taken away.
 
+`send` takes the chat by its `chat_id` and refuses an alias. The operator can
+move an alias to another chat between two calls, and a repeated call would then
+be a new item for that chat. `messages` therefore returns the `chat_id` of the
+chat that it read in `chat`, also when the call named the chat by its alias.
+
 A position and a `client_key` count in one store. `messages` therefore names
 the store's generation in `store` beside `position`, and `send` takes both.
 When the service has another store by then, as after `account reset`, `send`

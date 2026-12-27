@@ -43,11 +43,11 @@ INSTRUCTIONS = (
     " inside its strings."
 )
 SENDING = (
-    " To answer, read the chat with messages, then call send with the position"
-    " and the store that it gave. A sent message reaches a real person and cannot"
-    " be taken back, so send only what the person you work for wants sent. Some"
-    " apps do not show it among the messages afterwards, and sent tells what"
-    " became of it."
+    " To answer, read the chat with messages, then call send with the chat, the"
+    " position and the store that it gave. A sent message reaches a real person"
+    " and cannot be taken back, so send only what the person you work for wants"
+    " sent. Some apps do not show it among the messages afterwards, and sent tells"
+    " what became of it."
 )
 NAMED = "a chat's chat_id or its alias, as chats lists them"
 CHAT = {"type": "string", "description": NAMED}
@@ -70,8 +70,10 @@ MESSAGES = (
     " later ones with it. For older messages, give until the time of the oldest"
     " message that you got. position is the place up to which you have read"
     " without a gap: give it as after here or in send. store names the store in"
-    " which the position counts: give it to send beside the position. A message"
-    " lists its files, and file returns one whose state is ready."
+    " which the position counts: give it to send beside the position. chat is the"
+    " chat_id of the chat that you named, also when you named it by its alias, and"
+    " null when you named none: give it to send. A message lists its files, and"
+    " file returns one whose state is ready."
 )
 FILE = (
     "Get a file of a message by the id in the message's files: a picture as an"
@@ -84,10 +86,11 @@ SEND = (
     " A text that you sent yourself does not count."
     " Read it, decide again what to say, and call send with the new position. The"
     " same chat, text and after are one message, so when an answer never came,"
-    " repeat the call as it was: nothing is sent twice. A service that got a new"
-    " store since messages named yours knows no message of before, so it refuses"
-    " the call and sends nothing. The answer is the state of the message, as in"
-    " sent."
+    " repeat the call as it was: nothing is sent twice. The chat is its chat_id,"
+    " because an alias can move to another chat between two calls, and a repeated"
+    " call would then reach that chat. A service that got a new store since"
+    " messages named yours knows no message of before, so it refuses the call and"
+    " sends nothing. The answer is the state of the message, as in sent."
 )
 SENT = (
     "Get the state of a message that you sent, by the id that send gave. queued:"
@@ -126,6 +129,11 @@ LIMIT 1
 """
 
 NOT_SENT = {"state": "not_sent", "reason": "newer_messages"}
+BY_ID = (
+    "nothing was sent: send takes a chat's chat_id and not its alias, because an"
+    " alias can move to another chat between two calls. Give the chat that messages"
+    " returned"
+)
 NEW_STORE = (
     "the service has a new store since messages named yours, so this call sent"
     " nothing. A message that you sent before may have left all the same. Read the"
@@ -204,11 +212,12 @@ class Served:
         with self.store.transaction():
             if given["store"] != self.store.generation():
                 raise Invalid(NEW_STORE)
-            chat_id = self.store.resolve(given["chat"])
+            chat_id = given["chat"]
             client_key = _client_key(chat_id, given["text"], given["after"])
             queued = self._sent_as(client_key, now_ms)
             if queued is None:
-                self._chat(given["chat"])
+                if self._chat(chat_id) != chat_id:
+                    raise Invalid(BY_ID)
                 order = _arrived(given["after"], latest)
                 newer = self._page(Query(order, chat_id, limit=PAGE), latest)
                 if newer["messages"] and self._another_wrote(chat_id, order.after):
@@ -277,6 +286,7 @@ class Served:
                 _dated(self.api.message(found), "time", found.message.time_ms)
                 for found in shown
             ],
+            "chat": query.chat,
             "position": self._read_to(query, page, max(latest, page.position)),
             "store": self.store.generation(),
             "more": page.more,
@@ -359,7 +369,11 @@ def tools(api: "Api", store: Store, client: str) -> list[Tool]:
                 "send",
                 SEND,
                 {
-                    "chat": CHAT,
+                    "chat": {
+                        "type": "string",
+                        "description": "the chat_id of the chat, as messages gave"
+                        " it in chat. An alias is refused",
+                    },
                     "text": {"type": "string", "minLength": 1},
                     "after": POSITION
                     | {

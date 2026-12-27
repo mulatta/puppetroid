@@ -249,10 +249,11 @@ Update the service before the programs that send through it.
   newer service refuses a request whose store was replaced between that read
   and the request.
 - The MCP tool `send` is called in another way than before. It needs `store`,
-  which `messages` returns beside `position`. The tools have no version. An
-  agent that lists the tools when it starts gets the new call from the list. A
-  program that calls `send` with fixed arguments is refused with a sentence
-  that names what to change, and sends nothing until then.
+  which `messages` returns beside `position`, and it takes the chat by the
+  `chat_id` that `messages` returns in `chat`, and no alias. The tools have no
+  version. An agent that lists the tools when it starts gets the new call from
+  the list. A program that calls `send` with fixed arguments is refused with a
+  sentence that names what to change, and sends nothing until then.
 - The [Hermes plugin](../../hermes/README.md) sends as before, without the
   store.
 
