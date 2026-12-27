@@ -165,6 +165,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--dial needs --country, or the service cannot tell which numbers"
                 " are at home"
             )
+        if args.others == "decline" and args.country is None:
+            root.error(
+                "--others decline needs --country, or it declines an allowed number"
+                " that the phone writes in the national form"
+            )
         if args.others == "serve" and args.country is None:
             root.error(
                 "--others serve needs --country, or it shows a blocked number that"

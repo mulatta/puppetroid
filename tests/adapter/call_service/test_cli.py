@@ -136,6 +136,17 @@ class Numbers(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("--country", error)
 
+    def test_serve_declines_no_strangers_without_the_country(self):
+        with mock.patch.object(cli, "_serve", mock.AsyncMock()):
+            status, _, error = self.run_cli(
+                "serve",
+                "--listen=127.0.0.1:0",
+                f"--client=a=sha256:{'1' * 64}",
+                "--others=decline",
+            )
+        self.assertEqual(status, 2)
+        self.assertIn("--country", error)
+
 
 class Process(Service):
     async def serving(self, *flags: str) -> asyncio.subprocess.Process:
