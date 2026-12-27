@@ -40,6 +40,7 @@ END_AGAIN = 5
 CALL_GRACE = 30
 LINK_WAIT = 10
 DIAL_WAIT = 10
+DIAL_SHOWS = 60
 REPEATED_ENDS = 16
 LIMIT = 500
 CONNECTED = ("active", "held")
@@ -194,6 +195,19 @@ class Dial:
     def settle(self, call: str | None) -> None:
         if not self.call.done():
             self.call.set_result(call)
+
+
+@dataclass
+class Installs:
+    running: bool = False
+    held_until: float = 0
+
+    def start(self) -> bool:
+        self.running = asyncio.get_running_loop().time() >= self.held_until
+        return self.running
+
+    def stop(self) -> None:
+        self.running = False
 
 
 @dataclass
@@ -420,6 +434,7 @@ class Companion:
         log: Callable[[str], None],
         changed: Callable[[], None] = lambda: None,
         audit: Audit | None = None,
+        installs: Installs | None = None,
     ):
         self.name = name
         self.log = log
@@ -436,9 +451,11 @@ class Companion:
         self.line: Line | None = None
         self.audio_link: AudioLink | None = None
         self.listed: Up | None = None
+        self.knows_calls = asyncio.Event()
         self.pending: Reservation | None = None
         self.dial_limits: DialLimits | None = None
         self.placing: Dial | None = None
+        self.installs = installs or Installs()
         self.over: deque[str] = deque(maxlen=REPEATED_ENDS)
         self.unlisted: asyncio.TimerHandle | None = None
         self.tasks: set[asyncio.Task[Any]] = set()
@@ -645,6 +662,7 @@ class Companion:
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
                 self.listed = up
+                self.knows_calls.set()
                 up.listed.set()
                 if self.unlisted is not None:
                     self.unlisted.cancel()
@@ -1016,7 +1034,7 @@ class Companion:
             return BUSY
         if call.state != "ringing":
             return NOT_RINGING
-        return BUSY if call.holder is not None else None
+        return BUSY if call.holder is not None or self.installs.running else None
 
     async def _link_is_ready(
         self, audio: "AudioLink", pending: Reservation
@@ -1047,11 +1065,15 @@ class Companion:
             return NOT_DECLARED
         if not isinstance(self.link, Up) or self.listed is None:
             return NOT_CONNECTED
-        return BUSY if self.calls else None
+        return BUSY if self.calls or self.installs.running else None
 
     def declare_dial(self, limits: DialLimits | None) -> None:
         self.dial_limits = limits
         self.refresh_link()
+
+    @property
+    def has_a_call(self) -> bool:
+        return bool(self.calls) or self.pending is not None
 
     async def dial_call(
         self, adapter: str, number: str, request: str, allowed: Callable[[], bool]
@@ -1071,6 +1093,7 @@ class Companion:
         loop = asyncio.get_running_loop()
         shown: asyncio.Future[str | None] = loop.create_future()
         self.placing = dial = Dial(request, number, adapter, shown)
+        self.installs.held_until = loop.time() + DIAL_SHOWS
         asked = {"type": "dial", "number": number, "request": request}
         answer = asyncio.ensure_future(_ask(link, asked, "result", DIAL_WAIT))
         waiting = loop.call_later(DIAL_WAIT, dial.settle, None)

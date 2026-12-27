@@ -2,18 +2,25 @@ import asyncio
 import copy
 import json
 import unittest
+from collections.abc import Awaitable, Callable
+from functools import partial
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from audio_helper.clock import Clock
 from fakecompanion import WAIT, Adapter, Phone, described
 from fakelink import FakeLink
+from fakephone import FakeApp, FakePhone
 from test_call_audio import LINKED, Linked
 from test_call_ops import CONFIG, EXECUTED, NUMBER, OwnerSocket, failed
 
-from puppetroid import companion
+from puppetroid import companion, owner
 from puppetroid.adapter import Connection, calls
 from puppetroid.adapter.frames import Audio, Start
 from puppetroid.audio import UNATTENDED
+from puppetroid.model import COMPANION, Apk, AppSpec, Desired
+from puppetroid.reconcile import IN_CALL, Outcome, reconcile_run
 
 REQUEST = "0123456789abcdef0123456789abcdef"
 OTHER = "fedcba9876543210fedcba9876543210"
@@ -538,6 +545,227 @@ class Dialing(Dials):
         written = json.dumps(self.recorded.records()) + self.stderr.getvalue()
         self.assertNotIn(NUMBER, written)
         self.assertNotIn(NUMBER.lstrip("+"), written)
+
+
+class Installing(Dials):
+    apk = Path("/apk/companion.apk")
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.device = FakePhone(
+            apps={COMPANION: FakeApp(19)}, apks={self.apk: (COMPANION, FakeApp(20))}
+        )
+        self.new: Desired | None = None
+        self.during: Callable[[], None] = lambda: None
+        install = self.device.install
+
+        def installed(apk: Path) -> None:
+            self.during()
+            install(apk)
+
+        self.device.install = installed
+
+    def run_device(self, name: str, desired: Desired, hold: frozenset[str]) -> Outcome:
+        if self.new is None:
+            return Outcome([])
+        return Outcome(
+            reconcile_run(self.device, self.new, hold).findings, observed=False
+        )
+
+    async def reconciled(self) -> list[str | None]:
+        self.new = Desired(apps={COMPANION: AppSpec("installed", Apk(self.apk, 20))})
+        _, findings = await self.owner.reconcile_now("phone")
+        return [finding.detail for finding in findings]
+
+    async def held_back(self) -> None:
+        self.assertEqual(await self.reconciled(), [IN_CALL])
+        self.assertEqual(self.device.apps[COMPANION].version, 19)
+
+    async def installs(self) -> None:
+        self.assertEqual(await self.reconciled(), [])
+        self.assertEqual(self.device.apps[COMPANION].version, 20)
+
+    async def test_a_dial_holds_an_install_for_a_minute_whatever_came_of_it(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        await dialing
+        phone.send(type="call", **dialed("c9", "ended"), cause="other", ms=None)
+        await self.passes(phone, 59)
+        await self.held_back()
+        await self.passes(phone, 1)
+        await self.installs()
+
+    async def test_a_dial_that_a_broken_link_took_along_holds_an_install(self):
+        agent, phone = await self.ready()
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        await self.again(phone)
+        self.assertEqual(await dialing, UNKNOWN)
+        await self.held_back()
+
+    async def test_a_call_holds_an_install_until_it_is_over(self):
+        _, phone = await self.rings_there()
+        link = await self.sounding()
+        phone.send(type="call", **dialed("c9", "active"))
+        await self.opened(await self.agent(), "c9")
+        await self.passes(phone, 61, link)
+        await self.held_back()
+        phone.send(type="call", **dialed("c9", "ended"), cause="remote", ms=None)
+        await self.passes(phone, 1)
+        await self.installs()
+
+    async def test_no_companion_is_installed_beside_the_call_of_an_app(self):
+        _, phone = await self.ready()
+        phone.send(type="call", **described("c4", "active", None, app=True))
+        await self.passes(phone, 1)
+        await self.held_back()
+
+    def while_the_owner_looks(self, does: Callable[[], Awaitable[None]]) -> Any:
+        shell, loop = self.device.shell, asyncio.get_running_loop()
+
+        def looked(*command: str) -> str:
+            out = shell(*command)
+            if command == ("dumpsys", "telephony.registry"):
+                asyncio.run_coroutine_threadsafe(does(), loop).result(WAIT)
+            return out
+
+        return mock.patch.object(self.device, "shell", looked)
+
+    async def test_a_call_that_is_reported_while_the_owner_looks_holds_the_install(
+        self,
+    ):
+        _, phone = await self.ready()
+
+        async def reported(call: dict[str, Any]) -> None:
+            phone.send(type="call", **call)
+            while not self.owner.companions["phone"].has_a_call:
+                await asyncio.sleep(0)
+
+        for id, state, number, app in (
+            ("c4", "active", None, True),
+            ("c1", "ringing", NUMBER, False),
+        ):
+            with self.subTest(call=id):
+                call = described(id, state, number, app=app)
+                with self.while_the_owner_looks(partial(reported, call)):
+                    await self.held_back()
+                over = described(id, "ended", number, app=app)
+                phone.send(type="call", **over, cause="remote", ms=None)
+                await self.passes(phone, 1)
+        await self.installs()
+
+    async def test_a_companion_that_a_reload_made_while_the_owner_looks_is_asked(
+        self,
+    ):
+        await self.ready()
+        looks = 0
+
+        async def reloaded() -> None:
+            nonlocal looks
+            looks += 1
+            if looks == 1:
+                self.reloaded()
+                phone = await OwnerSocket.up(self)
+                phone.calls(described("c4", "active", None, app=True))
+
+        with self.while_the_owner_looks(reloaded):
+            await self.held_back()
+        self.assertEqual(looks, 2)
+
+    async def test_an_install_that_is_held_back_blocks_no_dial(self):
+        agent, phone = await self.ready()
+        await self.unknown(agent, phone)
+        await self.held_back()
+        dialing = self.dial(agent, OTHER)
+        await self.sent(phone, OTHER)
+        dialing.cancel()
+
+    async def test_an_owner_that_just_started_reads_the_calls_before_it_installs(self):
+        installing = asyncio.create_task(self.reconciled())
+        phone = await OwnerSocket.up(self)
+        phone.calls(dialed("c9", "dialing"))
+        self.assertEqual(await installing, [IN_CALL])
+        self.assertEqual(self.device.apps[COMPANION].version, 19)
+
+    async def test_a_companion_that_lists_no_calls_is_installed_after_the_limit(self):
+        with mock.patch.object(owner, "LIST_WAIT", 0):
+            await self.installs()
+
+    async def meanwhile(self, asks: Callable[[], Awaitable[Any]]) -> Any:
+        loop = asyncio.get_running_loop()
+        answers: list[Any] = []
+
+        async def asked() -> Any:
+            return await asks()
+
+        def during() -> None:
+            answers.append(asyncio.run_coroutine_threadsafe(asked(), loop).result(WAIT))
+
+        self.during = during
+        await self.installs()
+        return answers[0]
+
+    async def test_the_owner_dials_nothing_while_a_companion_installs(self):
+        agent, phone = await self.ready()
+        self.assertEqual(await self.meanwhile(lambda: self.dial(agent)), failed("busy"))
+        await self.quiet(phone)
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        dialing.cancel()
+
+    async def test_the_owner_answers_nothing_while_a_companion_installs(self):
+        agent, phone = await self.ready()
+
+        async def answer() -> Any:
+            phone.call("c1", "ringing", NUMBER)
+            await agent.event()
+            return await agent.call("call.answer", call="c1")
+
+        self.assertEqual(await self.meanwhile(answer), failed("busy"))
+        await self.quiet(phone)
+
+    def reloaded(self) -> None:
+        without = CONFIG | {"devices": {"phone": {}}, "adapters": {}}
+        self.path.write_text(json.dumps(without))
+        self.assertTrue(self.owner.load())
+        self.assertNotIn("phone", self.owner.companions)
+        self.path.write_text(json.dumps(CONFIG))
+        self.assertTrue(self.owner.load())
+
+    async def test_a_reload_lets_no_answer_out_while_a_companion_installs(self):
+        await self.ready()
+
+        async def answer() -> Any:
+            self.reloaded()
+            phone = await self.up()
+            phone.calls()
+            agent = await self.subscribed()
+            phone.call("c1", "ringing", NUMBER)
+            await agent.event()
+            return await agent.call("call.answer", call="c1")
+
+        self.assertEqual(await self.meanwhile(answer), failed("busy"))
+
+    async def test_an_install_asks_the_companion_that_a_reload_made_meanwhile(self):
+        async def reloads_and_expires() -> bool:
+            self.reloaded()
+            phone = await OwnerSocket.up(self)
+            phone.calls(described("c4", "active", None, app=True))
+            raise TimeoutError
+
+        await OwnerSocket.up(self)
+        waited = self.owner.companions["phone"].knows_calls
+        with mock.patch.object(waited, "wait", reloads_and_expires):
+            await self.held_back()
+
+    async def test_a_reload_forgets_no_dial_that_holds_an_install(self):
+        agent, phone = await self.ready()
+        await self.unknown(agent, phone)
+        self.reloaded()
+        (await self.up()).calls()
+        await self.held_back()
 
 
 class LibraryDials(Dials):

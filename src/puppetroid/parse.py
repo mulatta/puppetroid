@@ -31,6 +31,13 @@ def parse_role_holders(text: str) -> frozenset[Package]:
     return frozenset(Package(holder) for holder in text.strip().split(";") if holder)
 
 
+def parse_in_call(text: str) -> bool:
+    states = re.findall(r"\bmCallState=(\d+)", text)
+    if not states:
+        raise ValueError("dumpsys telephony.registry names no call state")
+    return any(state != "0" for state in states)
+
+
 def parse_panel(text: str) -> PanelState:
     modes = [
         line.strip().removeprefix("powerMode=")

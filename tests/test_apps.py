@@ -1,10 +1,14 @@
+import contextlib
 import tempfile
 import unittest
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 from axml import write_apk
 from fakephone import FakeApp, FakePhone
 
+import puppetroid.reconcile
 from puppetroid.config import ConfigError, parse_config
 from puppetroid.model import (
     COMPANION,
@@ -23,7 +27,7 @@ from puppetroid.model import (
     diff,
 )
 from puppetroid.parse import parse_package_names, parse_package_versions
-from puppetroid.reconcile import reconcile
+from puppetroid.reconcile import IN_CALL, CommandFailed, reconcile
 
 APP = Package("org.example.app")
 OTHER = Package("org.example.other")
@@ -393,6 +397,124 @@ class Reconcile(unittest.TestCase):
             [("apps.org.example.app", Reason.COMMAND_FAILED, "absent")],
         )
         self.assertEqual(phone.writes, [("install", str(apk))])
+
+
+class NewCompanion(unittest.TestCase):
+    apk = Path("/apk/companion.apk")
+
+    def phone(self, installed: int | None, call_states: str) -> FakePhone:
+        apps = {} if installed is None else {COMPANION: FakeApp(installed)}
+        apks = {self.apk: (COMPANION, FakeApp(20))}
+        return FakePhone(apps=apps, apks=apks, call_states=call_states)
+
+    def run_once(self, phone: FakePhone, package: Package = COMPANION) -> list:
+        desired = Desired(apps={package: AppSpec("installed", Apk(self.apk, 20))})
+        return [
+            (f.path, f.reason, f.current, f.desired, f.detail)
+            for f in reconcile(phone, desired)
+        ]
+
+    def test_a_new_companion_is_not_installed_while_the_phone_has_a_call(self):
+        for states in (
+            "mCallState=2\n",
+            "mCallState=1\n",
+            "mCallState=0\n mCallState=2\n",
+        ):
+            with self.subTest(states=states):
+                phone = self.phone(19, states)
+                self.assertEqual(
+                    self.run_once(phone),
+                    [
+                        (
+                            "apps.puppetroid.companion",
+                            Reason.COMMAND_FAILED,
+                            "19",
+                            "20",
+                            "the phone has a call, and a new companion would lose it",
+                        )
+                    ],
+                )
+                self.assertEqual(phone.apps[COMPANION].version, 19)
+                self.assertNotIn(("install", str(self.apk)), phone.writes)
+
+    def test_the_next_run_installs_the_companion_once_the_call_is_over(self):
+        phone = self.phone(19, "mCallState=2\n")
+        self.run_once(phone)
+        self.assertEqual(phone.apps[COMPANION].version, 19)
+        phone.call_states = "mCallState=0\n"
+        self.assertEqual(self.run_once(phone), [])
+        self.assertEqual(phone.apps[COMPANION].version, 20)
+
+    def test_a_new_companion_is_not_installed_when_the_phone_names_no_call_state(self):
+        phone = self.phone(19, "\n")
+        ((path, reason, *_, detail),) = self.run_once(phone)
+        self.assertEqual(
+            (path, reason), ("apps.puppetroid.companion", Reason.COMMAND_FAILED)
+        )
+        self.assertEqual(detail, "dumpsys telephony.registry names no call state")
+        self.assertEqual(phone.apps[COMPANION].version, 19)
+
+    def test_the_first_companion_is_not_installed_while_the_phone_has_a_call(self):
+        phone = self.phone(None, "mCallState=2\n")
+        ((path, reason, *_, detail),) = self.run_once(phone)
+        self.assertEqual(
+            (path, reason, detail),
+            ("apps.puppetroid.companion", Reason.COMMAND_FAILED, IN_CALL),
+        )
+        self.assertNotIn(COMPANION, phone.apps)
+        phone.call_states = "mCallState=0\n"
+        self.assertEqual(self.run_once(phone), [])
+        self.assertEqual(phone.apps[COMPANION].version, 20)
+
+    def test_the_owner_gets_the_look_at_the_phone_and_holds_the_install(self):
+        phone = self.phone(19, "mCallState=0\n")
+        seen: list[tuple[str, ...]] = []
+
+        @contextlib.contextmanager
+        def without_calls(in_call: Callable[[], bool]) -> Generator[None]:
+            before = len(phone.reads)
+            self.assertFalse(in_call())
+            seen.extend(phone.reads[before:])
+            seen.append(("held",))
+            before = len(phone.writes)
+            yield
+            seen.extend(phone.writes[before:])
+            seen.append(("released",))
+
+        token = puppetroid.reconcile.WITHOUT_CALLS.set(without_calls)
+        self.addCleanup(puppetroid.reconcile.WITHOUT_CALLS.reset, token)
+        self.assertEqual(self.run_once(phone), [])
+        self.assertEqual(
+            seen,
+            [
+                ("dumpsys", "telephony.registry"),
+                ("held",),
+                ("install", str(self.apk)),
+                ("released",),
+            ],
+        )
+
+    def test_a_companion_is_not_installed_while_the_owner_has_a_call(self):
+        phone = self.phone(19, "mCallState=0\n")
+
+        def without_calls(in_call: Callable[[], bool]) -> AbstractContextManager[None]:
+            raise CommandFailed(IN_CALL)
+
+        token = puppetroid.reconcile.WITHOUT_CALLS.set(without_calls)
+        self.addCleanup(puppetroid.reconcile.WITHOUT_CALLS.reset, token)
+        ((*_, detail),) = self.run_once(phone)
+        self.assertEqual(detail, IN_CALL)
+        self.assertEqual(phone.apps[COMPANION].version, 19)
+        self.assertNotIn(("install", str(self.apk)), phone.writes)
+
+    def test_another_app_is_installed_beside_a_call(self):
+        phone = FakePhone(
+            apps={APP: FakeApp(1)},
+            apks={self.apk: (APP, FakeApp(20))},
+            call_states="mCallState=2\n",
+        )
+        self.assertEqual(self.run_once(phone, APP), [])
+        self.assertEqual(phone.apps[APP].version, 20)
 
 
 if __name__ == "__main__":

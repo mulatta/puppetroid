@@ -1,7 +1,11 @@
+import contextlib
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Generator, Iterable
 from collections.abc import Set as AbstractSet
+from contextlib import AbstractContextManager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, assert_never
 
@@ -55,6 +59,7 @@ from .parse import (
     PackagePermissions,
     parse_admins,
     parse_appop,
+    parse_in_call,
     parse_listeners,
     parse_package_names,
     parse_package_versions,
@@ -76,10 +81,22 @@ LISTENER_SAVE = 0.5
 ADMIN_REMOVAL = 5.0
 ADMIN_POLL = 0.2
 DEACTIVATE = f"{COMPANION}/.DeactivateReceiver"
+IN_CALL = "the phone has a call, and a new companion would lose it"
 
 
 class CommandFailed(Exception):
     pass
+
+
+@contextlib.contextmanager
+def _idle(in_call: Callable[[], bool]) -> Generator[None]:
+    if in_call():
+        raise CommandFailed(IN_CALL)
+    yield
+
+
+type Guard = Callable[[Callable[[], bool]], AbstractContextManager[None]]
+WITHOUT_CALLS: ContextVar[Guard] = ContextVar("WITHOUT_CALLS", default=_idle)
 
 
 class RunFailed(CommandFailed):
@@ -164,6 +181,10 @@ def read_dialers(phone: Phone) -> frozenset[Package]:
             raise ValueError(f"Telecom returned no dialer package: {dialer!r}")
         return frozenset({Package(dialer)})
     return parse_role_holders(holders)
+
+
+def read_in_call(phone: Phone) -> bool:
+    return parse_in_call(phone.shell("dumpsys", "telephony.registry"))
 
 
 def read_panel(phone: Phone) -> PanelState:
@@ -320,7 +341,10 @@ def plan(
 
 def apply(phone: Phone, action: Action) -> None:
     match action:
-        case Install(apk=apk):
+        case Install(package, apk) if package == COMPANION:
+            with WITHOUT_CALLS.get()(partial(read_in_call, phone)):
+                phone.install(apk.path)
+        case Install(_, apk):
             phone.install(apk.path)
         case Uninstall(package):
             phone.shell("pm", "uninstall", "--user", USER, package)
