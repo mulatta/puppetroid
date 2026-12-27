@@ -242,6 +242,20 @@ def _described(call: Message) -> tuple[str, Call]:
     return id, Call(number, _flag(call, "dialed"), _flag(call, "app"), request)
 
 
+def _form(number: str) -> str:
+    digits = sum(c.isdecimal() for c in number)
+    plus = "a" if number.startswith("+") else "no"
+    return f"{len(number)} characters, {digits} digits, {plus} + in front"
+
+
+def _difference(shown: str | None, asked: str) -> str:
+    if shown is None:
+        return "no number"
+    ends = ["".join(filter(str.isdecimal, n))[::-1] for n in (shown, asked)]
+    same = len(os.path.commonprefix(ends))
+    return f"{_form(shown)}, for {_form(asked)}. The last {same} digits are the same"
+
+
 def _call_state(call: Message) -> tuple[CallState, bool]:
     state = call.get("state")
     if state == "held":
@@ -711,10 +725,23 @@ class Companion:
         self.calls[id] = described
         dial, asked = self.placing, described.request
         described.request = None
+        if described.app:
+            self.log(
+                f"{self.name}: call {id} counts as the call of an app, "
+                "so no adapter hears of it"
+            )
+        if asked is None:
+            return described
         if dial is None or dial.call.done() or dial.request != asked:
+            self.log(
+                f"{self.name}: call {id} went out for a dial that does not wait any more"
+            )
             return described
         if dial.number != described.number:
-            self.log(f"{self.name}: call {id} went out after a dial of another number")
+            self.log(
+                f"{self.name}: call {id} went out after a dial of another number: "
+                f"{_difference(described.number, dial.number)}"
+            )
             return described
         described.request, described.holder = asked, dial.adapter
         dial.settle(id)

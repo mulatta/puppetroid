@@ -219,8 +219,14 @@ call is the text of the `tel` address that `placeCall` got: Telecom makes the ca
 it, and the telephony service puts the same digits back. Neither one adds a country
 prefix, separators or the digits after a pause. A maker's build that shows another form
 of the number would leave each dial `unknown`, and each of its calls would end after 10
-seconds. The owner then logs `went out after a dial of another number`. This is not
-checked on a real phone.
+seconds. This is not checked on a real phone. The log of the owner tells why a call got no
+name, without a number:
+
+| Line | Meaning |
+| --- | --- |
+| `went out after a dial of another number` | The call showed in time with another number. The line gives the length of both numbers, their count of digits, whether each begins with `+`, and how many digits at the end are the same |
+| `went out for a dial that does not wait any more` | The call showed after its dial had become `unknown`, or after the owner started again |
+| `counts as the call of an app` | The companion took the call for the call of an app, as [What the companion reports](#what-the-companion-reports) says |
 
 | Outcome of `call.dial` | Meaning |
 | --- | --- |
