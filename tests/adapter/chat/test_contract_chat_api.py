@@ -19,6 +19,7 @@ SHAPES = CONTRACT["shapes"]
 PARAM = re.compile(r"\{(\w+)\}")
 PARTS = ("params", "query", "headers", "body")
 SAMPLES = {"integer": "7", "chat_or_alias": "invented-alias", "string": "invented"}
+KINDS = (*SAMPLES, {"array": "string"})
 JPEG = b"\xff\xd8\xff\xe0invented"
 REFUSED = (400, {"error": "invalid_request"})
 
@@ -99,7 +100,7 @@ class Fields(unittest.TestCase):
     def test_each_field_of_a_request_has_a_kind_and_says_what_it_means(self):
         for route, part, name, field in fields(*PARTS):
             with self.subTest(path=route["path"], part=part, field=name):
-                self.assertIn(field["kind"], SAMPLES)
+                self.assertIn(field["kind"], KINDS)
                 self.assertTrue(field.get("description"))
 
 
@@ -131,9 +132,10 @@ class Answers(ApiCase):
         self.body = {
             "chat_id": "invented-alias",
             "text": "invented answer",
+            "texts": ["invented answer"],
             "client_key": "key-1",
         }
-        self.item_id = self.send(**self.body)[1]["id"]
+        self.item_id = self.request("POST", "/v1/outbox", self.body)[1]["id"]
         self.paths = {
             "/v1/outbox/{id}": f"/v1/outbox/{self.item_id}",
             "/v1/files/{id}": f"/v1/files/{self.file_id}",

@@ -41,7 +41,7 @@ from puppetroid.adapter.chat.outbox import (
     changed_after,
     clock_ms,
     counts,
-    enqueue,
+    enqueue_pieces,
     expire,
     item,
 )
@@ -95,6 +95,7 @@ class Api:
             "client_key": found.client_key,
             "state": found.state.value,
             "reason": found.reason,
+            "predecessor_id": found.predecessor_id,
         }
 
     def announce(self, queued: Item) -> None:
@@ -329,28 +330,45 @@ def find_messages(handler: Handler) -> None:
 
 
 def queue_item(handler: Handler) -> None:
+    body = _reply(handler)
+    (queued,) = _queue(handler, body, [body.get("text")])
+    handler.send_json(HTTPStatus.ACCEPTED, handler.api.item(queued))
+
+
+def queue_pieces(handler: Handler) -> None:
+    body = _reply(handler)
+    queued = _queue(handler, body, body.get("texts"))
+    handler.send_json(
+        HTTPStatus.ACCEPTED, {"items": [handler.api.item(piece) for piece in queued]}
+    )
+
+
+def _reply(handler: Handler) -> Body:
     try:
         body = json.loads(handler.body)
     except ValueError:
         raise INVALID from None
     if not isinstance(body, dict):
         raise INVALID
-    chat, text, client_key = (
-        body.get(name) for name in ("chat_id", "text", "client_key")
-    )
+    return body
+
+
+def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
+    chat, client_key = body.get("chat_id"), body.get("client_key")
     if (
         not isinstance(chat, str)
-        or not isinstance(text, str)
         or not isinstance(client_key, str)
-        or not (chat and text and client_key)
+        or not isinstance(texts, list)
+        or not (chat and client_key and texts)
+        or not all(isinstance(text, str) and text for text in texts)
     ):
         raise INVALID
     api = handler.api
-    queued = enqueue(
+    queued = enqueue_pieces(
         handler.store,
         handler.client,
         chat,
-        text,
+        texts,
         client_key,
         api.now_ms(),
         api.lifetime_ms,
@@ -359,8 +377,8 @@ def queue_item(handler: Handler) -> None:
         raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
     if isinstance(queued, ReusedKey):
         raise Refusal(HTTPStatus.CONFLICT, "idempotency_conflict")
-    api.announce(queued)
-    handler.send_json(HTTPStatus.ACCEPTED, api.item(queued))
+    api.announce(queued[-1])
+    return queued
 
 
 def show_item(handler: Handler, item_id: str) -> None:
@@ -482,6 +500,7 @@ ROUTES: list[Route] = [
     ("GET", re.compile(r"/v1/events"), stream_events),
     ("GET", re.compile(r"/v1/messages"), find_messages),
     ("POST", re.compile(r"/v1/outbox"), queue_item),
+    ("POST", re.compile(r"/v1/replies"), queue_pieces),
     ("GET", re.compile(r"/v1/outbox/(\d{1,18})"), show_item),
     ("GET", re.compile(r"/v1/files/(\d{1,18})"), send_file),
     ("GET", re.compile(r"/v1/chats"), list_chats),

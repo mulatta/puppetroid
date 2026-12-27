@@ -172,7 +172,8 @@ An answer of the shape `item`:
   "chat_id": "2002",
   "client_key": "key",
   "state": "queued",
-  "reason": null
+  "reason": null,
+  "predecessor_id": null
 }
 ```
 
@@ -244,7 +245,8 @@ An answer of the shape `item`:
   "chat_id": "2002",
   "client_key": "key",
   "state": "queued",
-  "reason": null
+  "reason": null,
+  "predecessor_id": null
 }
 ```
 

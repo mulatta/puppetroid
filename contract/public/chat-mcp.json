@@ -257,7 +257,8 @@
       "chat_id": "2002",
       "client_key": "key",
       "state": "queued",
-      "reason": null
+      "reason": null,
+      "predecessor_id": null
     }
   },
   "tools": [

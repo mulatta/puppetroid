@@ -487,6 +487,23 @@ class Paced(LiveCase):
             ["invented first", "invented third"],
         )
 
+    async def test_later_piece_of_a_reply_has_the_lifetime_of_the_option(self):
+        body = {
+            "chat_id": "2002",
+            "texts": ["invented first", "invented second"],
+            "client_key": "key-1",
+        }
+        async with asyncio.timeout(WAIT):
+            self.owner.post(posted(1, 3001))
+            await self.serving("1", times=1)
+            queued = await asyncio.to_thread(self.request, "POST", "/v1/replies", body)
+            first, second = queued["items"]
+            self.assertEqual(await self.settled(first), ("executed", None))
+            self.assertEqual(await self.settled(second), ("failed", "expired"))
+        self.assertEqual(
+            [reply["text"] for reply in self.owner.replies], ["invented first"]
+        )
+
 
 class Results(LiveCase):
     async def told(self, until):
