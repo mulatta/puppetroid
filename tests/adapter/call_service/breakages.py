@@ -1191,6 +1191,13 @@ BREAKAGES = [
         "DELETE FROM recordings WHERE id = ?",
         "test_recorded_calls.Kept.test_the_sweep_keeps_the_hashes_that_the_owner_did_not_take_yet",
     ),
+    Breakage(
+        "a service that stops leaves its recording open",
+        "cli.py",
+        "                        await desk.rest()\n",
+        "                        pass\n",
+        "test_cli.Process.test_a_service_that_is_stopped_closes_its_recording_first",
+    ),
 ]
 
 

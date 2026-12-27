@@ -1,9 +1,11 @@
 import argparse
 import asyncio
+import base64
 import contextlib
 import logging
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import sys
@@ -11,7 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from puppetroid.adapter import COMMAND_FD, SOCKET
+from puppetroid.adapter import COMMAND_FD, SOCKET, Refused, connect
 from puppetroid.adapter.clients import client_name, declared_client, listen_address
 from puppetroid.adapter.state import alone
 from puppetroid.adapter.stderr import STDERR
@@ -19,13 +21,24 @@ from puppetroid.adapter.stderr import STDERR
 from . import store
 from .api import Api, bound
 from .call import Client, Right
-from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk
-from .dials import PER_DAY, Dials
+from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk, tell
+from .dials import DAY_S, PER_DAY, Dials
 from .holds import Holds, Past
 from .numbers import COUNTRY, Numbers, Standing, start, written
+from .recordings import (
+    CLOSE_S,
+    ENCODER,
+    KEEP_DAYS,
+    PIECE,
+    Record,
+    Recording,
+    Recordings,
+    seconds,
+)
 from .store import NotAStore, Store, UnknownVersion
 
 NAME = "calls"
+FILES = "recordings"
 
 log = logging.getLogger(__name__)
 
@@ -128,6 +141,25 @@ def parser() -> argparse.ArgumentParser:
         " hidden, or cannot be read: it rings on and no client sees it, it is"
         " declined, or clients see it and may answer it (default: %(default)s)",
     )
+    serve.add_argument(
+        "--record",
+        action="append",
+        type=_recorded,
+        default=[],
+        dest="records",
+        metavar="NAME=sent|both|off",
+        help="what the service records of a call while this client holds it: the"
+        " audio that the client sent, both sides, or nothing. Give it once for each"
+        " client that is not recorded as sent (default: sent)",
+    )
+    serve.add_argument(
+        "--keep-recordings",
+        type=_days,
+        default=KEEP_DAYS,
+        metavar="DAYS",
+        help="the days after its end at which the service deletes a recording"
+        " (default: %(default)s)",
+    )
     serve.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
     serve.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     for command, does in (
@@ -170,6 +202,33 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--blocked", action="store_true", help="print each blocked number instead"
     )
+    kept = commands.add_parser(
+        "recordings", help="read the recordings that the service keeps of calls"
+    ).add_subparsers(dest="action", required=True)
+    kept.add_parser(
+        "list",
+        help="print each recording's ID, call, client, sides, start in UTC, seconds"
+        " (? until the file is measured), seconds that were dropped, seconds that the"
+        " phone got and the file lacks (? when that is not known), state, and whether"
+        " the audit holds its hashes",
+    ).add_argument("--call", help="print only the recordings of this call")
+    kept.add_parser(
+        "verify",
+        help="hash the file of each recording, and the audio it decodes to, and"
+        " compare both with the hashes of its row. Says what a recording lacks that"
+        " is not whole, also when its file is ok",
+    ).add_argument(
+        "ids", nargs="*", type=int, metavar="ID", help="a recording (default: all)"
+    )
+    export = kept.add_parser(
+        "export",
+        help="print the FLAC file of a recording in base64, after the owner wrote"
+        " the export into its audit. Pipe it into `base64 -d`. Says on standard error"
+        " what a recording lacks that is not whole",
+    )
+    export.add_argument("id", type=int, metavar="ID", help="the recording")
+    export.add_argument("--adapter", default=NAME, help=argparse.SUPPRESS)
+    export.add_argument("--socket", type=Path, default=SOCKET, help=argparse.SUPPRESS)
     return root
 
 
@@ -177,7 +236,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = parser()
     args = root.parse_args(argv)
     if COMMAND_FD in os.environ:
-        os.write(int(os.environ[COMMAND_FD]), args.command.encode())
+        words = (args.command, getattr(args, "action", None))
+        os.write(int(os.environ[COMMAND_FD]), " ".join(filter(None, words)).encode())
     if args.command == "serve":
         names, hashes = zip(*args.clients, strict=True)
         if len(set(names)) < len(names):
@@ -192,6 +252,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             root.error(
                 "--dial needs --country, or the service cannot tell which numbers"
                 " are at home"
+            )
+        if not {name for name, _ in args.records} <= set(names):
+            root.error("--record names no --client")
+        records = dict.fromkeys(names, "sent") | dict(args.records)
+        if set(records.values()) != {"off"} and shutil.which(ENCODER) is None:
+            root.error(
+                f"the service records calls with {ENCODER}, which is not on the PATH."
+                " Install it, or set --record NAME=off for each client"
             )
         if args.others == "decline" and args.country is None:
             root.error(
@@ -258,6 +326,8 @@ def _run(args: argparse.Namespace, kept: Store) -> int:
         case "holds":
             for past in Holds(kept).find(args.client, args.since, args.until):
                 print(_told(past))
+        case "recordings":
+            return _recordings(args, Recordings(kept, args.state_dir / FILES))
     return 0
 
 
@@ -265,13 +335,20 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
-    rights = dict(args.dialers)
+    rights, records = dict(args.dialers), dict(args.records)
     clients = [
-        Client(name, name in args.takers, rights.get(name, "none"))
+        Client(
+            name,
+            name in args.takers,
+            rights.get(name, "none"),
+            records.get(name, "sent"),
+        )
         for name, _ in args.clients
     ]
+    files = args.state_dir / FILES
     async with bound(args.listen) as listener:
         with contextlib.closing(Store(path)) as kept:
+            files.mkdir(mode=0o700, exist_ok=True)
             desk = Desk(
                 Numbers(kept),
                 args.country,
@@ -286,10 +363,120 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
                 holds=Holds(kept),
                 dials_per_day=args.dials_per_day,
                 never_dial=args.never_dial,
+                recordings=Recordings(kept, files),
+                keep_s=args.keep_recordings * DAY_S,
             )
-            async with listener.serving(Api(desk, dict(args.clients))) as port:
-                log.info("the API listens on port %d", port)
-                await desk.run()
+            try:
+                async with listener.serving(Api(desk, dict(args.clients))) as port:
+                    log.info("the API listens on port %d", port)
+                    await desk.run()
+            finally:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(3 * CLOSE_S):
+                        await desk.rest()
+
+
+def _recordings(args: argparse.Namespace, kept: Recordings) -> int:
+    match args.action:
+        case "list":
+            for recording in kept.all(args.call):
+                print(_listed(recording))
+        case "verify":
+            chosen = [
+                recording
+                for recording in kept.all()
+                if not args.ids or recording.id in args.ids
+            ]
+            missing = set(args.ids) - {recording.id for recording in chosen}
+            for id in sorted(missing):
+                print(f"{id} unknown")
+            good = not missing
+            for recording in chosen:
+                if recording.sha is None:
+                    print(f"{recording.id} {recording.state}")
+                    good = good and not args.ids
+                    continue
+                verdict = kept.verify(recording)
+                lacks = "" if recording.whole else f", {recording.condition}"
+                print(f"{recording.id} {verdict}{lacks}")
+                good = good and verdict == "ok"
+            return 0 if good else 1
+        case "export":
+            named = (args.adapter, args.socket) != (NAME, SOCKET)
+            if named and COMMAND_FD in os.environ:
+                print(
+                    "the owner of the service records the export of an operator, so"
+                    " --adapter and --socket are not taken",
+                    file=sys.stderr,
+                )
+                return 1
+            recording = kept.get(args.id)
+            if recording is None or recording.pcm is None or recording.sha is None:
+                print("the service keeps no file of this recording", file=sys.stderr)
+                return 1
+            if not recording.whole:
+                print(
+                    f"recording {recording.id} is not whole: {recording.condition}",
+                    file=sys.stderr,
+                )
+            with contextlib.ExitStack() as held:
+                try:
+                    file = held.enter_context(kept.held(recording.id))
+                except OSError:
+                    file, verdict = None, "not checked"
+                else:
+                    verdict = "missing"
+                    if file is not None:
+                        verdict = kept.compared(recording, file)
+                if file is None or verdict != "ok":
+                    print(
+                        "the recording did not verify, so nothing is printed:"
+                        f" {verdict}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                try:
+                    asyncio.run(_exported(args, recording))
+                except (OSError, Refused) as e:
+                    print(
+                        "the owner did not record the export, so nothing is"
+                        f" printed: {e}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                at, most = 0, PIECE - PIECE % 57
+                while piece := os.pread(file, most, at):
+                    sys.stdout.write(base64.encodebytes(piece).decode())
+                    at += len(piece)
+    return 0
+
+
+async def _exported(args: argparse.Namespace, recording: Recording) -> None:
+    owner = await connect(args.adapter, args.socket)
+    try:
+        await tell(owner, recording, "exported")
+    finally:
+        await owner.close()
+
+
+def _listed(recording: Recording) -> str:
+    started = datetime.fromtimestamp(recording.started, UTC)
+    length = seconds(recording.frames or 0, recording.rate)
+    missing = recording.missing
+    return " ".join(
+        (
+            str(recording.id),
+            recording.call,
+            recording.client,
+            recording.sides,
+            started.isoformat(timespec="seconds"),
+            "?" if recording.state == "open" else length,
+            seconds(recording.dropped, recording.rate),
+            "?" if missing is None else seconds(missing, recording.rate),
+            recording.state,
+            "noted" if recording.noted else "waiting" if recording.sha else "-",
+        )
+    )
 
 
 def _told(past: Past) -> str:
@@ -320,10 +507,24 @@ def _seconds(value: str) -> int:
     return int(value)
 
 
+def _days(value: str) -> int:
+    if not value.isascii() or not value.isdigit() or int(value) == 0:
+        raise argparse.ArgumentTypeError("that is no whole number of days")
+    return int(value)
+
+
 def _count(value: str) -> int:
     if not value.isascii() or not value.isdigit():
         raise argparse.ArgumentTypeError("that is no count")
     return int(value)
+
+
+def _recorded(value: str) -> tuple[str, Record]:
+    name, _, record = value.partition("=")
+    match record:
+        case "sent" | "both" | "off":
+            return client_name(name), record
+    raise argparse.ArgumentTypeError("a record is NAME=sent, NAME=both or NAME=off")
 
 
 def _dialer(value: str) -> tuple[str, Right]:
