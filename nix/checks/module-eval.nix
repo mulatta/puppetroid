@@ -146,6 +146,7 @@ let
     longestCall = 60;
     longestTaken = 1200;
     country = "+82";
+    nationalPrefix = "0";
     others = "decline";
     dialsPerDay = 5;
     keepRecordings = 7;
@@ -1059,6 +1060,8 @@ assert expect "the call service's unit"
       "7"
       "--country"
       "+82"
+      "--national-prefix"
+      "0"
       "--others"
       "decline"
       "--never-dial"
@@ -1085,18 +1088,22 @@ assert expect "the call service's unit"
     CapabilityBoundingSet = "";
   };
 assert expect
-  "the longest calls, the country, the calls of others, the dials of a day, the numbers that are never dialed, the days that a recording is kept, the rights to take and to dial and what is recorded, unless the host sets them"
+  "the longest calls, the country, its national prefix, the calls of others, the dials of a day, the numbers that are never dialed, the days that a recording is kept, the rights to take and to dial and what is recorded, unless the host sets them"
   {
     inherit ((calls { }).puppetroid.adapters.calls.calls)
       longestCall
       longestTaken
       country
+      nationalPrefix
       others
       dialsPerDay
       neverDial
       keepRecordings
       ;
     args = lib.elem "--never-dial" (
+      lib.splitString "\"" (calls { }).systemd.services.puppetroid-calls.serviceConfig.ExecStart
+    );
+    prefixed = lib.elem "--national-prefix" (
       lib.splitString "\"" (calls { }).systemd.services.puppetroid-calls.serviceConfig.ExecStart
     );
     recorded = lib.elem "--record" (
@@ -1116,6 +1123,8 @@ assert expect
     longestCall = 180;
     longestTaken = 3600;
     country = null;
+    nationalPrefix = null;
+    prefixed = false;
     others = "ring";
   };
 assert expect "a call service that declines others without knowing its country"
@@ -1138,6 +1147,65 @@ assert expect "a call service whose client dials, with and without its country"
     [
       "puppetroid.adapters.calls.calls: a client with dial calls only numbers of one country, so set country, such as \"+82\"."
     ]
+  ];
+assert expect "a call service whose country has no national prefix" (lib.hasInfix
+  ''"--country" "+39" "--national-prefix" ""''
+  (calls {
+    country = "+39";
+    nationalPrefix = "";
+  }).systemd.services.puppetroid-calls.serviceConfig.ExecStart
+) true;
+assert expect "a call service with a national prefix, with and without its country"
+  (map failed [
+    (calls {
+      country = "+1";
+      nationalPrefix = "1";
+    })
+    (calls { nationalPrefix = "0"; })
+    (calls { nationalPrefix = ""; })
+  ])
+  [
+    [ ]
+    [
+      "puppetroid.adapters.calls.calls: nationalPrefix is the prefix of the numbers of one country, so set country, such as \"+82\"."
+    ]
+    [
+      "puppetroid.adapters.calls.calls: nationalPrefix is the prefix of the numbers of one country, so set country, such as \"+82\"."
+    ]
+  ];
+assert expect "a call service whose national prefix is no 0 to 3 digits"
+  (map
+    (
+      nationalPrefix:
+      (builtins.tryEval (
+        builtins.deepSeq
+          (calls {
+            country = "+82";
+            inherit nationalPrefix;
+          }).puppetroid.adapters.calls.calls.nationalPrefix
+          true
+      )).success
+    )
+    [
+      ""
+      "0"
+      "06"
+      "810"
+      "0000"
+      "x"
+      "+0"
+      "0 "
+    ]
+  )
+  [
+    true
+    true
+    true
+    true
+    false
+    false
+    false
+    false
   ];
 assert expect "a call service that never dials what is no start of numbers with a country code"
   (map

@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from enum import Enum
 
 from .store import Store
@@ -6,6 +7,8 @@ from .store import Store
 COUNTRY = re.compile(r"\+[1-9][0-9]{0,3}")
 INTERNATIONAL = re.compile(r"\+[1-9][0-9]{6,14}")
 NATIONAL = re.compile(r"0[1-9][0-9]{5,13}")
+SIGNIFICANT = re.compile(r"[1-9][0-9]{5,13}")
+PREFIX = re.compile(r"[0-9]{0,3}")
 # From libphonenumber 9.0.37: national prefix 0, and no number starts with 01 to 09.
 PREFIX_0 = (
     "20|27|3[1-3]|4[013469]|5[134578]|6[0-46]|8[1246]|9[0-58]|21[1-38]|23[1-4]|24[39]"
@@ -17,6 +20,26 @@ START = re.compile(r"\+[1-9][0-9]{0,14}")
 START_0 = re.compile(rf"\+(?:{PREFIX_0})0[0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
 SEPARATORS = str.maketrans("", "", " -.()")
+
+
+@dataclass(frozen=True, slots=True)
+class Home:
+    country: str
+    prefix: str
+
+    @classmethod
+    def of(cls, country: str, prefix: str | None = None) -> "Home":
+        if prefix is None:
+            prefix = "0" if re.fullmatch(PREFIX_0, country[1:]) else ""
+        return cls(country, prefix)
+
+
+def _tabled(plain: str, home: Home | None) -> bool:
+    return home is None or home.prefix == "0" or not plain.startswith(home.country)
+
+
+def prefixed(plain: str, home: Home | None = None) -> bool:
+    return PREFIXED.fullmatch(plain) is not None and _tabled(plain, home)
 
 
 def written(number: str) -> str:
@@ -36,19 +59,21 @@ def written(number: str) -> str:
     raise ValueError("that is no phone number")
 
 
-def shown(number: str | None, country: str | None) -> str | None:
+def shown(number: str | None, home: Home | None) -> str | None:
     if number is None:
         return None
     plain = number.translate(SEPARATORS)
-    if country is not None and NATIONAL.fullmatch(plain):
-        plain = country + plain[1:]
+    if home is not None and home.prefix and plain.startswith(home.prefix):
+        rest = plain.removeprefix(home.prefix)
+        if SIGNIFICANT.fullmatch(rest):
+            plain = home.country + rest
     if INTERNATIONAL.fullmatch(plain) or LOCAL.fullmatch(plain):
         return plain
     return None
 
 
-def start(value: str) -> str:
-    if START_0.fullmatch(value):
+def start(value: str, home: Home | None = None) -> str:
+    if START_0.fullmatch(value) and _tabled(value, home):
         raise ValueError(
             "leave out the 0 after the country code, such as +8260 for +82060"
         )

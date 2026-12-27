@@ -156,6 +156,33 @@ class Numbers(Commands):
                 self.assertEqual(status, 2)
                 self.assertIn(named, error)
 
+    def test_serve_takes_the_start_that_the_host_says_its_numbers_have(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        status, _, error = self.run_cli(
+            *serve,
+            "--country=+82",
+            "--national-prefix=",
+            "--never-dial=+82060",
+            "--record=b=off",
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("--record names no --client", error)
+
+    def test_serve_refuses_what_is_no_national_prefix(self):
+        serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
+        for flags, named in (
+            (("--country=+82", "--national-prefix=x"), "at most 3 digits"),
+            (("--country=+82", "--national-prefix=+0"), "at most 3 digits"),
+            (("--country=+82", "--national-prefix=0000"), "at most 3 digits"),
+            (("--country=+82", "--national-prefix=\u0660"), "at most 3 digits"),
+            (("--national-prefix=0",), "--national-prefix needs --country"),
+            (("--national-prefix=",), "--national-prefix needs --country"),
+        ):
+            with self.subTest(flags=flags):
+                status, _, error = self.run_cli(*serve, *flags)
+                self.assertEqual(status, 2)
+                self.assertIn(named, error)
+
     def test_serve_refuses_a_record_that_names_no_client_or_no_kind(self):
         serve = ("serve", "--listen=127.0.0.1:0", f"--client=a=sha256:{'1' * 64}")
         for flag, named in (
@@ -391,7 +418,7 @@ class Process(Service):
         with contextlib.closing(store.Store(Path(self.home) / store.NAME)) as opened:
             opened.db.execute(
                 "INSERT INTO dials VALUES"
-                " ('d1', 'first', 'k1', ?, '+1', 'sent', NULL, NULL, 1.0)",
+                " ('d1', 'first', 'k1', ?, '+1', 'sent', NULL, NULL, 1.0, '1')",
                 (NUMBER,),
             )
             told = await self.stopped(await self.launched(self.home, self.free_port()))
@@ -559,6 +586,17 @@ class Process(Service):
         asked = await phone.receive()
         assert asked is not None
         self.assertEqual((asked["type"], asked["number"]), ("dial", "+12025550100"))
+        placing.cancel()
+
+    async def test_the_national_prefix_that_the_host_names_is_taken_off(self):
+        self.path.write_text(json.dumps(DIALS))
+        self.assertTrue(self.owner.load())
+        phone = await self.up()
+        await self.serving("--dial=first=any", "--country=+1", "--national-prefix=1")
+        placing = asyncio.create_task(self.first.dial("1 (555) 010-0123"))
+        asked = await phone.receive()
+        assert asked is not None
+        self.assertEqual((asked["type"], asked["number"]), ("dial", NUMBER))
         placing.cancel()
 
     async def read(self, process: asyncio.subprocess.Process, text: bytes) -> bytes:

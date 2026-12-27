@@ -609,8 +609,8 @@ string matching the pattern sha256:\[0-9a-f]{64}
 
 
 The calling code of the country whose numbers the phone shows
-in the national form, with a single leading ` 0 `\. The service
-puts it in place of that ` 0 ` before it looks the number up\.
+in the national form\. The service puts it in place of
+` calls.nationalPrefix ` before it looks the number up\.
 With ` null `, a call that shows such a number reaches no client\.
 It is also the one country whose numbers a client with
 ` calls.clients.<name>.dial ` may call\.
@@ -785,20 +785,64 @@ positive integer, meaning >0
 
 
 
+## puppetroid\.adapters\.\<name>\.calls\.nationalPrefix
+
+
+
+The digits that a number of ` calls.country ` starts
+with in the national form, in place of the country code\. The
+service takes them off a number that has no ` + `, and puts
+` calls.country ` there\. With ` "" `, the country has no
+such digits, and the service gives the country code to no
+number\. With ` null `, the service uses ` 0 ` for the 102 calling
+codes of which it knows that their numbers have it, and ` "" `
+for each other one\. A value that is not 0 to 3 digits fails
+evaluation, and so does a value without
+` calls.country `\.
+See [Numbers](\.\./guide/call-service\.md\#numbers)\.
+
+
+
+*Type:*
+null or string matching the pattern \[0-9]{0,3}
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"1"
+```
+
+*Declared by:*
+ - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.calls\.neverDial
 
 
 
 How the numbers start that no client dials: a ` + `, the country
-code and the digits after it, without the ` 0 ` that the national
-form has there\. With ` +8260 `, no client dials 060 in South
-Korea\. A number that starts with an entry is refused for each
+code and the digits after it, without
+` calls.nationalPrefix `\. With ` +8260 `, no client dials
+060 in South Korea\. A number that starts with an entry is
+refused for each
 client with ` calls.clients.<name>.dial `, also when
 ` allow ` allowed it\. The list is empty by default, so the service
 keeps no number of ` calls.country ` from a client by
 itself\. An entry that is not a ` + ` and 1 to 15 digits fails
 evaluation, and the service does not start with an entry that
-keeps the ` 0 `, such as ` +82060 `\. See
+keeps a ` 0 ` that no number has after its calling code, such as
+` +82060 `\. See
 [Placing a call](\.\./guide/call-service\.md\#placing-a-call)\.
 
 
@@ -3153,8 +3197,6 @@ integer between 0 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.settings\.global
 
-
-
 Settings in the ` global ` namespace by key, each a string
 value\. ` global.zen_mode ` fails evaluation and parsing, because it
 never converges\. Android writes its own ` zen_mode ` back over
@@ -3180,6 +3222,8 @@ attribute set of string
 
 
 ## puppetroid\.devices\.\<name>\.settings\.secure
+
+
 
 Settings in the ` secure ` namespace by key, each a string
 value\. See [Types](\.\./design/reconcile\.md\#types)\.

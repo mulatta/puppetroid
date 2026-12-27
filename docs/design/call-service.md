@@ -1013,6 +1013,14 @@ the owner connection to a thread and back. The token check is shared, in
   ways to write a number cannot have two answers. A client with `any` dials only
   numbers of `country`. A client with `listed` dials also an allowed number that has
   no country code, because the operator named that very number.
+- **The national prefix of `country` is a setting.** `nationalPrefix` names the
+  digits that the service takes off a number without a `+`. Without the setting, the
+  service uses a table from libphonenumber of the calling codes whose prefix is `0`
+  and whose numbers never start with `0`. For every other code it changes no number,
+  because a `0` that is right for one country is part of the number in another.
+  The service refuses a `0` after the country code only for a code of that table. A
+  prefix that the host names proves no such thing: `8` is the prefix of `+7`, and
+  numbers of `+7` start with 8.
 - **Which numbers of a country no client dials is a setting, and it is empty by
   default.** `neverDial` lists how such numbers start, in the form with the country
   code. The code holds no table of the numbers that a country charges by the minute:
@@ -1032,10 +1040,13 @@ the owner connection to a thread and back. The token check is shared, in
   the service decides itself answers at once and writes nothing. What the owner or the
   phone refuses comes after the dial was written, so it is a dial that `failed`.
 - **A repeated dial is compared in the country of the first one.** The row has the
-  `country` that was set when the dial was written. The service would otherwise read the
-  same national number as another one after the operator changed `country`, and refuse
-  the client the result of its own dial. A row from before the column existed has none,
-  and is compared in the country that is set now.
+  `country` and the national prefix that were set when the dial was written. The service
+  would otherwise read the same national number as another one after the operator changed
+  one of them, and refuse the client the result of its own dial. A row from before the
+  columns existed has none, and is compared in the country that is set now. That can read
+  the number of the row itself as another one, so the number as the API shows it is
+  always the one of the dial. A row that has a country and is from before the prefix was
+  a setting gets `0`, which the service took off for every country then.
 - **A result that the disk refuses is still the result.** The phone has placed the call,
   whatever the disk says. The service answers each later request with what it knows, and
   [tries the disk again](#writing-to-the-disk). A service that is killed before the disk took it finds the

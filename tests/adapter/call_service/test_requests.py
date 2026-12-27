@@ -23,6 +23,7 @@ from puppetroid import companion
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.call import Answer
 from puppetroid.adapter.call_service.call import Client as Rights
+from puppetroid.adapter.call_service.numbers import Home
 
 NOT_HELD = (409, error("not_held"))
 NOT_FOUND = (404, error("not_found", call=None))
@@ -530,15 +531,25 @@ class Dials(Requests):
     async def test_a_number_is_read_with_the_country_that_the_dial_had(self):
         phone, _ = await self.started()
         dial = await self.dialing(phone)
-        self.desk._country = "+44"
+        self.desk._home = Home.of("+44")
         self.assertEqual(await self.first.dial("0555 010 0123"), (200, dial))
         self.assertEqual(await self.first.dial(NUMBER), (200, dial))
         self.assertEqual(
             await self.first.dial("0555 010 0124"),
             (409, error("idempotency_conflict")),
         )
-        self.desk._country = None
+        self.desk._home = None
         self.assertEqual(await self.first.dial("0555 010 0123"), (200, dial))
+
+    async def test_a_number_is_read_with_the_prefix_that_the_dial_had(self):
+        phone, _ = await self.started()
+        dial = await self.dialing(phone)
+        self.desk._home = Home("+1", "1")
+        self.assertEqual(await self.first.dial("0555 010 0123"), (200, dial))
+        self.assertEqual(
+            await self.first.dial("1 555 010 0123"),
+            (409, error("idempotency_conflict")),
+        )
 
     async def test_a_dial_from_before_its_country_was_kept_is_read_with_the_one_now(
         self,
@@ -546,12 +557,12 @@ class Dials(Requests):
         await self.started()
         self.store.db.execute(
             "INSERT INTO dials VALUES"
-            " ('d', 'first', 'old', ?, NULL, 'placed', 'c1', NULL, 1.0)",
+            " ('d', 'first', 'old', ?, NULL, 'placed', 'c1', NULL, 1.0, NULL)",
             (NUMBER,),
         )
         status, dial = await self.first.dial("0555 010 0123", "old")
         self.assertEqual((status, dial["id"]), (200, "d"))
-        self.desk._country = "+44"
+        self.desk._home = Home.of("+44")
         self.assertEqual(
             await self.first.dial("0555 010 0123", "old"),
             (409, error("idempotency_conflict")),

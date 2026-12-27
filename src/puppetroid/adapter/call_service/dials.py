@@ -2,6 +2,7 @@ import json
 from dataclasses import astuple, dataclass, field
 from typing import Literal
 
+from .numbers import Home
 from .store import Store
 
 DAY_S = 86400
@@ -12,7 +13,7 @@ type Reason = Literal[
     "busy", "not_connected", "no_audio_link", "not_enabled", "rejected"
 ]
 
-DIAL = "id, client, client_key, number, country, state, call, reason"
+DIAL = "id, client, client_key, number, country, state, call, reason, prefix"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,13 @@ class Dial:
     state: State
     call: str | None = None
     reason: Reason | None = None
+    prefix: str | None = None
+
+    @property
+    def home(self) -> Home | None:
+        if self.country is None or self.prefix is None:
+            return None
+        return Home(self.country, self.prefix)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +79,7 @@ class Dials:
         row = (*astuple(dial), at)
         self._store.do(
             lambda db: db.execute(
-                f"INSERT INTO dials ({DIAL}, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO dials ({DIAL}, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row,
             )
         )

@@ -12,7 +12,7 @@ from queue import Empty, SimpleQueue
 from typing import Any
 
 NAME = "state.db"
-VERSION = 2
+VERSION = 3
 RETRY_S = 1.0
 BUSY_S = 5.0
 
@@ -76,6 +76,11 @@ CREATE TABLE recordings (
 ) STRICT;
 """
 
+PREFIX = """
+ALTER TABLE dials ADD COLUMN prefix TEXT;
+UPDATE dials SET prefix = '0' WHERE country IS NOT NULL;
+"""
+
 TO_1 = f"""
 CREATE TABLE IF NOT EXISTS allowed (number TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS numbers (
@@ -98,7 +103,7 @@ DROP TABLE former_numbers;
 DROP TABLE former_dials;
 """
 
-UPGRADES = {0: TO_1, 1: RECORDINGS}
+UPGRADES = {0: TO_1, 1: RECORDINGS, 2: PREFIX}
 
 type Tables = Mapping[str, tuple[str, ...]]
 type Job[T] = Callable[[sqlite3.Connection], T]

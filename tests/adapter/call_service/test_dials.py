@@ -29,6 +29,7 @@ from puppetroid import companion
 from puppetroid.adapter import calls
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.dials import DAY_S
+from puppetroid.adapter.call_service.numbers import Home
 from puppetroid.adapter.call_service.store import Store
 from puppetroid.adapter.frames import Audio, Frame
 
@@ -341,8 +342,91 @@ class Never(Dialing):
         await self.dialing(self.third, "+15550200123")
 
 
+class Prefixes(Dialing):
+    async def reaches(self, number: str, dialed: str) -> None:
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.third.dial(number))
+        await self.sent(phone, dialed)
+        placing.cancel()
+
+    async def invalid(self, number: str) -> None:
+        phone, _ = await self.started()
+        self.assertEqual(await self.third.dial(number), (422, error("invalid_number")))
+        await self.quiet(phone)
+        self.assertEqual(self.count(), 0)
+
+
+class Tabled(Prefixes):
+    home = Home.of("+82")
+
+    async def test_the_national_form_is_dialed_with_the_country_code(self):
+        await self.reaches("010-0000-0001", "+821000000001")
+
+    async def test_the_0_after_the_country_code_is_refused(self):
+        await self.invalid("+82 010 0000 0001")
+
+
+class Kept(Prefixes):
+    home = Home.of("+39")
+
+    async def test_a_0_after_the_country_code_is_dialed(self):
+        await self.reaches("+39 06 0000 0001", "+390600000001")
+
+    async def test_no_number_without_a_plus_is_a_number_of_the_country(self):
+        await self.invalid("06 0000 0001")
+
+
+class Unset(Prefixes):
+    home = Home("+82", "")
+
+    async def test_the_host_knows_its_country_better_than_the_table(self):
+        await self.reaches("+82 010 0000 0001", "+8201000000001")
+
+    async def test_the_national_form_is_no_number(self):
+        await self.invalid("010-0000-0001")
+
+
+class Other(Prefixes):
+    home = Home("+1", "1")
+
+    async def test_the_prefix_gives_way_to_the_country_code(self):
+        await self.reaches("1 555 010 0199", STRANGER)
+
+    async def test_a_0_is_no_prefix(self):
+        await self.invalid("0555 010 0199")
+
+    async def test_a_dial_from_before_the_country_was_kept_is_the_same_by_its_number(
+        self,
+    ):
+        self.store.do(
+            lambda db: db.execute(
+                "INSERT INTO dials (id, client, client_key, number, state, call, at)"
+                " VALUES ('d1', 'third', 'old', '15550100199', 'placed', 'c1', 1.0)"
+            )
+        )
+        phone, _ = await self.started()
+        _, kept = await self.third.get("/v1/dials?client_key=old")
+        self.assertEqual(kept["number"], "15550100199")
+        self.assertEqual(await self.third.dial(kept["number"], "old"), (200, kept))
+        self.assertEqual(
+            await self.third.dial("15550100198", "old"),
+            (409, error("idempotency_conflict")),
+        )
+        await self.quiet(phone)
+
+
+class Repeated(Prefixes):
+    home = Home("+7", "8")
+
+    async def test_a_number_that_starts_as_the_prefix_does_is_dialed(self):
+        await self.reaches("8 (812) 000-00-01", "+78120000001")
+
+    async def test_such_a_number_is_dialed_with_its_country_code_too(self):
+        await self.reaches("+7 812 000 00 01", "+78120000001")
+
+
 class Long(Dialing):
-    country = "+82"
+    home = Home.of("+82")
 
     async def test_no_number_of_the_country_is_refused_by_default(self):
         await self.dialing(self.third, "+82601234567")
