@@ -65,10 +65,12 @@ puppetroid.adapters.example.chat.sendsPerMinute = 20;
   the reason `expired`. `chat.replyLifetime` sets the lifetime of a client's
   reply, and its default is 600 seconds. A message of the operator's `send`
   always has 600 seconds, whatever the option says.
-- With a limit of N messages a minute and a lifetime of L seconds, about
-  N × L / 60 messages can wait at a time. With the lifetime of 600 seconds,
-  that is 100 messages at 10 a minute and 300 at 30. Without a limit, the
-  service holds no message back for its pace.
+- With a limit of N messages a minute, the service sends at most N in any
+  60 seconds. So of the messages that expire at the same moment, at most N
+  leave for each minute of their lifetime that has begun, possibly fewer when the
+  minute before was already used, and the rest expire. With the lifetime of
+  600 seconds, that is at most 100 messages at 10 a minute and 300 at 30.
+  Without a limit, the service holds no message back for its pace.
 - Among the messages that can leave, the service sends the oldest first. A
   message can leave when its chat can take a send, which a chat without a
   reply target cannot, and no earlier message of the same client waits for
@@ -76,6 +78,15 @@ puppetroid.adapters.example.chat.sendsPerMinute = 20;
   of another chat, so a later message can leave before an earlier one. When
   every message can leave and all expire at the same moment, the last
   messages of a backlog that is larger than the limit lets through expire.
+- A client can store a long reply as several messages in one request. Each
+  of them counts toward the limit. A later one leaves only after the one
+  before it, and its lifetime starts when that one is sent, so a reply can
+  hold more messages than leave within one lifetime. When one of them fails
+  or expires, the later ones of that reply that still wait fail with the
+  reason `predecessor_not_executed`. So the service sends the messages of a reply in
+  their order, and after one that fails it sends no later one of that reply.
+  The service knows that the phone's app took a message. It does not know
+  that the other person received it.
 - A new number applies when the service starts again, also to the messages
   that wait. The sends of the minute before the restart still count.
 

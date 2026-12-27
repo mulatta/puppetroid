@@ -50,7 +50,9 @@ in
               description = ''
                 The seconds that a queued reply may wait. A reply that the
                 adapter could not hand to the phone within that time is not
-                sent. It ends as `failed` with the reason `expired`.
+                sent. It ends as `failed` with the reason `expired`. For a
+                reply in several pieces, the time of each later piece counts
+                from the send of the piece before it.
               '';
             };
             sendsPerMinute = mkOption {
@@ -66,9 +68,14 @@ in
                 host that wants to slow the service sets a number from 1 to
                 60000, as `serve --sends-per-minute` takes it. A reply of a
                 client that waits longer than {option}`chat.replyLifetime`
-                is not sent, so with a number about
-                `sendsPerMinute * replyLifetime / 60` replies can wait at a
-                time. An item of the operator's `send` does not read
+                is not sent. With a number, the service sends at most
+                that many messages in any 60 seconds, so of the replies that
+                start to wait at the same moment no more than that are sent
+                for each minute of {option}`chat.replyLifetime` that has
+                begun. A later piece of a reply in several
+                pieces starts to wait when the piece before it is sent, so
+                the number does not bound one reply. An item of the
+                operator's `send` does not read
                 {option}`chat.replyLifetime`. It always waits up to 600
                 seconds.
               '';
