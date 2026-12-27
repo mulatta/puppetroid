@@ -18,12 +18,15 @@ module outbox {
   const EXPIRY_STORED: bool
   const KEYS_STATED: bool
   const GONE_KEY_WAITS: bool
+  const REST_FAILS: bool
+  const LIFETIME_FROM_THE_SEND: bool
 
   type Row = {
     client: Client,
     key: Key,
     chat: Chat,
     text: Text,
+    pred: int,
     state: str,
     reason: str,
     inWindow: bool,
@@ -42,7 +45,7 @@ module outbox {
 
   type Request = { id: int, chat: Chat, session: int }
 
-  type Ask = { client: Client, chat: Chat, key: Key, text: Text }
+  type Ask = { client: Client, chat: Chat, key: Key, texts: List[Text] }
 
   type World = {
     rows: int -> Row,
@@ -63,8 +66,11 @@ module outbox {
   var s: World
 
   pure val CHATS: Set[Chat] = FIRST_CLIENT.keys()
+  pure val ASKS: Set[List[Text]] =
+    TEXTS.map(t => [t]).union(tuples(TEXTS, TEXTS).map(pair => [pair._1, pair._2]))
   pure val NOBODY: Client = ""
   pure val NO_TARGET: int = -1
+  pure val NO_PRED: int = -1
   pure val IDLE: Sender =
     { phase: "idle", id: -1, target: NO_TARGET, result: "", reason: "", past: Set(), renewed: false }
 
@@ -111,28 +117,48 @@ module outbox {
     else row
   }
 
-  pure def dropUnserved(w: World): World = w.ids().fold(w, (acc, i) => {
-    val r = acc.rows.get(i)
-    if (r.state == "queued" and not(acc.serves(r.client, r.chat)))
-      acc.moved(i, { ...r, state: "failed", reason: "chat_not_allowed" })
-    else acc
-  })
+  pure def dropUnserved(w: World): World = {
+    val unserved = w.ids().filter(i => {
+      val r = w.rows.get(i)
+      r.state == "queued" and not(w.serves(r.client, r.chat))
+    })
+    unserved.fold(w, (acc, i) => {
+      val r = acc.rows.get(i)
+      acc.moved(i, { ...r, state: "failed",
+        reason: if (REST_FAILS and unserved.contains(r.pred)) "predecessor_not_executed"
+          else "chat_not_allowed" })
+    })
+  }
 
   pure def past(w: World): Set[int] = w.ids().filter(i => w.rows.get(i).pastLifetime)
+
+  pure def before(w: World, r: Row): str =
+    if (r.pred == NO_PRED) "none" else w.rows.get(r.pred).state
+
+  pure def predExecuted(w: World, r: Row): bool = Set("none", "executed").contains(w.before(r))
+
+  pure def failRest(w: World): World =
+    if (not(REST_FAILS)) w
+    else range(0, w.count).foldl(w, (acc, i) => {
+      val r = acc.rows.get(i)
+      if (r.state == "queued" and Set("failed", "unknown").contains(acc.before(r)))
+        acc.moved(i, { ...r, state: "failed", reason: "predecessor_not_executed" })
+      else acc
+    })
 
   pure def expire(w: World, ended: Set[int]): World = w.ids().fold(w, (acc, i) => {
     val r = acc.rows.get(i)
     if (r.state == "queued" and ended.contains(i))
       acc.moved(i, { ...r, state: "failed", reason: "expired" })
     else acc
-  })
+  }).failRest()
 
   pure def expireAll(w: World): World = w.expire(w.past())
 
   pure def recover(w: World): World = w.ids().fold(w, (acc, i) => {
     val r = acc.rows.get(i)
     if (r.state == "sending") acc.moved(i, { ...r, state: "unknown", reason: "" }) else acc
-  })
+  }).failRest()
 
   pure def answer(w: World, result: str, reason: str): World =
     { ...w, sender: { ...w.sender, phase: "result", result: result, reason: reason } }
@@ -158,33 +184,37 @@ module outbox {
 
   pure val CONFLICT: int = -2
 
-  pure def answerTo(w: World, c: Client, ch: Chat, k: Key, t: Text): int = {
-    val keyed = w.ids().filter(i => w.rows.get(i).client == c and w.rows.get(i).key == k)
-    if (keyed == Set()) w.count
-    else keyed.fold(CONFLICT, (found, i) =>
-      if (w.rows.get(i).chat == ch and w.rows.get(i).text == t) i else found)
+  pure def answerTo(w: World, c: Client, ch: Chat, k: Key, ts: List[Text]): int = {
+    val keyed = range(0, w.count).select(i => w.rows.get(i).client == c and w.rows.get(i).key == k)
+    if (keyed.length() == 0) w.count
+    else if (keyed.foldl([], (held, i) => held.append(w.rows.get(i).text)) == ts
+        and w.rows.get(keyed[0]).chat == ch) keyed[0]
+    else CONFLICT
   }
 
-  action check(c: Client, ch: Chat, k: Key, t: Text): bool = all {
+  action check(c: Client, ch: Chat, k: Key, ts: List[Text]): bool = all {
     not(CHECK_WITH_INSERT),
     s.serves(c, ch),
-    s' = { ...s, checked: s.checked.union(Set({ client: c, chat: ch, key: k, text: t })) },
+    s' = { ...s, checked: s.checked.union(Set({ client: c, chat: ch, key: k, texts: ts })) },
   }
 
-  action post(c: Client, ch: Chat, k: Key, t: Text): bool = {
-    val ask = { client: c, chat: ch, key: k, text: t }
+  action post(c: Client, ch: Chat, k: Key, ts: List[Text]): bool = {
+    val ask = { client: c, chat: ch, key: k, texts: ts }
     val w = { ...if (EXPIRY_STORED) s.expireAll() else s, checked: s.checked.exclude(Set(ask)) }
     all {
+      ts.length() > 0,
       if (CHECK_WITH_INSERT) s.serves(c, ch) else s.checked.contains(ask),
-      if (s.answerTo(c, ch, k, t) != s.count) s' = w
+      if (s.answerTo(c, ch, k, ts) != s.count) s' = w
       else all {
-        s.count < MAX_ITEMS,
-        s' = { ...w.moved(s.count, {
-          client: c, key: k, chat: ch, text: t, state: "queued", reason: "",
+        s.count + ts.length() <= MAX_ITEMS,
+        s' = ts.foldl(w, (acc, t) => { ...acc.moved(acc.count, {
+          client: c, key: k, chat: ch, text: t,
+          pred: if (acc.count == s.count) NO_PRED else acc.count - 1,
+          state: "queued", reason: "",
           inWindow: false, pastLifetime: false, ran: 0, reachedPhone: false,
           toldFailed: false, toldExecuted: false, ranUnserved: false,
           heard: "",
-        }), count: s.count + 1 },
+        }), count: acc.count + 1 }),
       },
     }
   }
@@ -223,6 +253,7 @@ module outbox {
   action lifetimeEnds(i: int): bool = all {
     s.ids().contains(i),
     not(s.rows.get(i).pastLifetime),
+    not(LIFETIME_FROM_THE_SEND) or s.predExecuted(s.rows.get(i)),
     s' = s.setRow(i, { ...s.rows.get(i), pastLifetime: true }),
   }
 
@@ -312,7 +343,7 @@ module outbox {
     val reason = if (s.sender.reason == "unknown_key") "no_reply_target" else s.sender.reason
     val row = if (requeue) { ...r, state: "queued", reason: reason, inWindow: false }
       else { ...r, state: s.sender.result, reason: s.sender.reason }
-    val w = { ...s.moved(i, row), sender: IDLE }.dropUnserved()
+    val w = { ...s.moved(i, row), sender: IDLE }.failRest().dropUnserved()
     s' = if (s.sender.reason == "session_ended")
       { ...w, chats: CHATS.mapBy(ch => {
         val c = w.chats.get(ch)
@@ -391,8 +422,8 @@ module outbox {
     nondet c = CLIENTS.oneOf()
     nondet ch = CHATS.oneOf()
     nondet k = KEYS.oneOf()
-    nondet t = TEXTS.oneOf()
-    any { check(c, ch, k, t), post(c, ch, k, t) }
+    nondet ts = ASKS.oneOf()
+    any { check(c, ch, k, ts), post(c, ch, k, ts) }
   }
 
   action hear: bool = {
@@ -447,17 +478,48 @@ module outbox {
   }
 
   val oncePerClientKey: bool = s.ids().forall(i => s.ids().forall(j =>
-    (i != j) implies not(s.rows.get(i).client == s.rows.get(j).client and s.rows.get(i).key == s.rows.get(j).key)
+    (i != j and s.rows.get(i).pred == NO_PRED and s.rows.get(j).pred == NO_PRED) implies
+      not(s.rows.get(i).client == s.rows.get(j).client and s.rows.get(i).key == s.rows.get(j).key)
   ))
 
   val itemHoldsItsRequest: bool =
-    CLIENTS.forall(c => CHATS.forall(ch => KEYS.forall(k => TEXTS.forall(t => {
-      val i = s.answerTo(c, ch, k, t)
-      s.ids().contains(i) implies {
-        val r = s.rows.get(i)
-        and { r.client == c, r.key == k, r.chat == ch, r.text == t }
-      }
+    CLIENTS.forall(c => CHATS.forall(ch => KEYS.forall(k => ASKS.forall(ts => {
+      val i = s.answerTo(c, ch, k, ts)
+      s.ids().contains(i) implies ts.indices().forall(n => {
+        val r = s.rows.get(i + n)
+        and {
+          r.client == c, r.key == k, r.chat == ch, r.text == ts[n],
+          r.pred == (if (n == 0) NO_PRED else i + n - 1),
+        }
+      })
     }))))
+
+  val restFailsAfterAFailure: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    Set("failed", "unknown").contains(s.before(r)) implies r.state == "failed"
+  })
+
+  val lostChatNamesTheFirstPieceThatWaits: bool = CHATS.forall(ch => {
+    val w = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: false }) }.dropUnserved()
+    s.ids().forall(i => {
+      val r = s.rows.get(i)
+      (r.state == "queued" and r.chat == ch) implies and {
+        w.rows.get(i).state == "failed",
+        w.rows.get(i).reason ==
+          (if (s.before(r) == "queued") "predecessor_not_executed" else "chat_not_allowed"),
+      }
+    })
+  })
+
+  val noPieceWithoutTheOneBefore: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    if (r.pred == NO_PRED) true else r.reachedPhone implies s.rows.get(r.pred).ran == 1
+  })
+
+  val noPieceExpiresBeforeItsTurn: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    (r.state == "failed" and r.reason == "expired") implies s.predExecuted(r)
+  })
 
   val handedAtMostOnce: bool = s.ids().forall(i => s.rows.get(i).ran <= 1)
 
@@ -542,6 +604,10 @@ module outbox {
   val safety: bool = and {
     oncePerClientKey,
     itemHoldsItsRequest,
+    restFailsAfterAFailure,
+    lostChatNamesTheFirstPieceThatWaits,
+    noPieceWithoutTheOneBefore,
+    noPieceExpiresBeforeItsTurn,
     handedAtMostOnce,
     outcomeMatchesPhone,
     toldTruth,
@@ -590,6 +656,8 @@ module outbox_code {
     EXPIRY_STORED = true,
     KEYS_STATED = true,
     GONE_KEY_WAITS = true,
+    REST_FAILS = true,
+    LIFETIME_FROM_THE_SEND = true,
   ).*
 }
 
@@ -609,6 +677,8 @@ module outbox_tlc {
     EXPIRY_STORED = true,
     KEYS_STATED = true,
     GONE_KEY_WAITS = true,
+    REST_FAILS = true,
+    LIFETIME_FROM_THE_SEND = true,
   ).*
 }
 
@@ -618,7 +688,7 @@ module outbox_settles {
     CLIENTS = Set("c1"),
     KEYS = Set("k1"),
     TEXTS = Set("t1"),
-    MAX_ITEMS = 1,
+    MAX_ITEMS = 2,
     MAX_SESSION = 1,
     SENDS_PER_WINDOW = 1,
     CLOCK_STEPS_BACK = false,
@@ -628,5 +698,7 @@ module outbox_settles {
     EXPIRY_STORED = true,
     KEYS_STATED = true,
     GONE_KEY_WAITS = true,
+    REST_FAILS = true,
+    LIFETIME_FROM_THE_SEND = true,
   ).*
 }
