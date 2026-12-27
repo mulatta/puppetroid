@@ -73,6 +73,7 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | `mention_patterns` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MENTION_PATTERNS` | The regular expressions that call the bot in a group, such as `["^bot,", "@invented bot"]`. The default is none, and then no group gets an answer |
 | `free_response_chats` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_FREE_RESPONSE_CHATS` | The groups that get an answer to every message, each named as Hermes knows it: by its alias, or by its chat ID when it has none. The default is none |
 | `strip_markdown` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_STRIP_MARKDOWN` | The default is `true`: the plugin takes [Markdown](#markdown) out of a reply. `false`, `0`, `no` and `off` send the text as the model wrote it |
+| `platform_hints.<platform>.append` | `config.yaml`, at the top level | What you want the model to know on this platform, such as how long a reply may be. Hermes adds it after the plugin's hint. The plugin splits a long reply and never shortens it |
 
 Under a gateway that serves several profiles, Hermes reads some of these
 lines from another profile than the one that holds the platform. See
