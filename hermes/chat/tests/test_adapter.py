@@ -280,6 +280,7 @@ class Manifests(unittest.TestCase):
         read = ["URL", "TOKEN", "ALLOW_ALL_USERS", "ALLOWED_USERS"]
         read += ["REQUIRE_MENTION", "MENTION_PATTERNS", "FREE_RESPONSE_CHATS"]
         read += ["MAX_MESSAGE_LENGTH"]
+        read += ["STRIP_MARKDOWN"]
         for channel in MANIFESTS:
             prefix = channel.upper().replace("-", "_")
             with self.subTest(channel=channel):
@@ -344,6 +345,29 @@ class Send(HermesCase):
         result = await adapter._send_with_retry(ALLOWED, "first secon third")
         self.assertFalse(result.success)
         self.assertEqual(self.outbox(), [(ALLOWED, "first")])
+
+    async def test_markdown_is_taken_out_of_a_reply(self):
+        adapter = self.adapter()
+        answer = "## Title\n**bold** `code` [guide](https://example.com/a_b)"
+        result = await adapter._send_with_retry(ALLOWED, answer)
+        self.assertTrue(result.success)
+        self.assertEqual(
+            self.outbox(),
+            [(ALLOWED, "Title\nbold `code` guide (https://example.com/a_b)")],
+        )
+
+    async def test_reply_is_cut_after_its_markdown_is_gone(self):
+        adapter = self.adapter(max_message_length=11)
+        await adapter.send(ALLOWED, "**first** **one**\n\n**second**")
+        self.assertEqual(self.outbox(), [(ALLOWED, "first one"), (ALLOWED, "second")])
+
+    async def test_markdown_stays_when_the_operator_wants_it(self):
+        for off in (False, "false", "off"):
+            with self.subTest(off=off):
+                adapter = self.adapter(strip_markdown=off)
+                result = await adapter.send(ALLOWED, f"**bold** {off!r}")
+                self.assertTrue(result.success)
+                self.assertEqual(self.outbox()[-1], (ALLOWED, f"**bold** {off!r}"))
 
     def held(self, adapter, text, error=None):
         send = adapter._client.send

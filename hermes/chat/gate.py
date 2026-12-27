@@ -32,10 +32,14 @@ def read_gate(
     require_mention: object, mention_patterns: object, free_response_chats: object
 ) -> Gate:
     return Gate(
-        str(require_mention).strip().lower() not in NO,
+        is_on(require_mention),
         tuple(_compiled(_items(mention_patterns, "\n"))),
         frozenset(str(chat).strip() for chat in _items(free_response_chats, ",")),
     )
+
+
+def is_on(setting: object) -> bool:
+    return str(setting).strip().lower() not in NO
 
 
 def read_length(setting: object, default: int | None) -> int | None:
