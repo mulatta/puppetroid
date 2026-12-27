@@ -15,12 +15,16 @@
     puppetroid-sms
     puppetroid-kakaotalk
     puppetroid-calls
+    puppetroid-client
     puppetroid-sms-hermes
     puppetroid-kakaotalk-hermes
     puppetroid-audio
     ;
   devshell-default = devshell;
   hermes-unit = packages.puppetroid-sms-hermes.overrideAttrs { doCheck = true; };
+  client-unit = pkgs.callPackage ./client-unit.nix {
+    inherit (packages) puppetroid-adapter puppetroid-client;
+  };
   calls-unit = pkgs.callPackage ./calls-unit.nix { };
   calls-replay = pkgs.callPackage ./calls-replay.nix {
     inherit (packages) quint;

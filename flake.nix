@@ -52,6 +52,7 @@
           puppetroid-kakaotalk = pkgsFor.${system}.callPackage ./nix/packages/kakaotalk.nix {
             inherit puppetroid-adapter;
           };
+          puppetroid-client = pkgsFor.${system}.callPackage ./nix/packages/client.nix { };
           puppetroid-calls = pkgsFor.${system}.callPackage ./nix/packages/calls.nix { };
           puppetroid-sms-hermes = pkgsFor.${system}.callPackage ./nix/packages/hermes-chat.nix {
             inherit puppetroid-adapter;
