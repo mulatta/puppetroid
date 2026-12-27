@@ -608,8 +608,8 @@ BREAKAGES = [
     Breakage(
         "an earlier hold still hears the call",
         "talk.py",
-        "                if not self._hears():\n                    return None\n                async",
-        "                async",
+        "                if not self._hears():\n                    return None\n                if idle",
+        "                if idle",
         "test_talk.Gone.test_no_audio_and_no_mark_reaches_the_client_after_its_hold",
     ),
     Breakage(
@@ -618,6 +618,27 @@ BREAKAGES = [
         "            if self.seat.held.gone is not None:\n                continue\n            try:",
         "            try:",
         "test_talk.Gone.test_no_message_of_the_client_reaches_the_phone_after_its_hold",
+    ),
+    Breakage(
+        "the audio of a call goes on after the owner is lost",
+        "desk.py",
+        "        for seat in self._seats:\n            seat.lose()\n",
+        "",
+        "test_recorded_calls.Lost.test_what_the_other_party_says_after_the_owner_is_lost_reaches_nobody",
+    ),
+    Breakage(
+        "a call that left the list of ended calls keeps its audio without the owner",
+        "desk.py",
+        "        for seat in self._seats:\n",
+        "        for seat in [one.seat for one in self._calls.values() if one.seat]:\n",
+        "test_recorded_calls.Forsaken.test_a_call_that_left_the_list_of_ended_calls_ends_with_the_owner_too",
+    ),
+    Breakage(
+        "a reader that outlived its WebSocket keeps its audio without the owner",
+        "desk.py",
+        "            if seat.hearing is None or seat.hearing.done():\n                self._seats.discard(seat)\n            else:\n                seat.hearing.add_done_callback(lambda _: self._seats.discard(seat))\n",
+        "            self._seats.discard(seat)\n",
+        "test_recorded_calls.Forsaken.test_a_reader_that_outlived_its_websocket_ends_with_the_owner_too",
     ),
     Breakage(
         "a WebSocket reads on for the end of its call after the owner is lost",
@@ -632,6 +653,13 @@ BREAKAGES = [
         "return not self.seat.lost and self.seat.held.gone in HEARS",
         "return self.seat.held.gone in HEARS",
         "test_talk.Gone.test_what_waited_for_the_client_is_dropped_once_the_owner_is_lost",
+    ),
+    Breakage(
+        "a count that was read before the owner was lost closes the recording",
+        "talk.py",
+        "self.told = told if final and not self.seat.lost else None",
+        "self.told = told if final else None",
+        "test_talk.Reading.test_a_count_that_was_read_before_the_owner_was_lost_is_no_count",
     ),
     Breakage(
         "no line says how much audio arrived after the end of a call",
@@ -650,8 +678,8 @@ BREAKAGES = [
     Breakage(
         "a start that waited for the client is not told after the end of the call",
         "talk.py",
-        "                        case Start(rate=rate):\n                            self.rate = rate\n",
-        "                        case Start() if self.seat.held.gone is not None:\n                            return None\n                        case Start(rate=rate):\n                            self.rate = rate\n",
+        "                    case Start(rate=rate):\n                        if not self._records():\n",
+        "                    case Start() if self.seat.held.gone is not None:\n                        return None\n                    case Start(rate=rate):\n                        if not self._records():\n",
         "test_talk.Gone.test_a_start_that_comes_after_the_end_of_the_call_reaches_the_client",
     ),
     Breakage(
@@ -671,8 +699,8 @@ BREAKAGES = [
     Breakage(
         "no message says which hold a WebSocket has",
         "talk.py",
-        '                await self._tell(type="held", call=asdict(held))\n',
-        "                pass\n",
+        '            await self._tell(type="held", call=asdict(held))\n',
+        "            pass\n",
         "test_take.Take.test_the_same_take_sent_again_opens_the_websocket_of_its_hold",
     ),
     Breakage(
@@ -1060,6 +1088,59 @@ BREAKAGES = [
         "test_store.Migration.test_a_migrated_store_is_as_a_new_one",
     ),
     Breakage(
+        "the owner is not asked which samples left",
+        "desk.py",
+        "ref=_by(client), given=given)",
+        "ref=_by(client), given=False)",
+        "test_recorded_calls.Sent.test_what_the_client_sent_is_a_file_whose_hashes_the_audit_holds",
+    ),
+    Breakage(
+        "what the phone got just before a take is not recorded",
+        "talk.py",
+        "            while (frame := await self.audio.read()) is not None:\n",
+        "            while (frame := await self.audio.read()) and not self.seat.held.gone:\n",
+        "test_recorded_calls.Tail.test_what_the_phone_got_just_before_a_take_is_in_the_file",
+    ),
+    Breakage(
+        "a recording starts after its hold",
+        "talk.py",
+        "return not self.seat.lost and self.seat.held.gone in HEARS",
+        "return not self.seat.lost",
+        "test_talk.Reading.test_a_start_that_comes_after_another_end_of_the_hold_is_not_recorded",
+    ),
+    Breakage(
+        "the first sound of a call is not recorded when it meets the end",
+        "talk.py",
+        "return not self.leaving and self._hears()",
+        "return not self.leaving and self.seat.held.gone is None",
+        "test_recorded_calls.Short.test_a_call_that_ends_as_its_first_sound_comes_is_recorded_and_heard",
+    ),
+    Breakage(
+        "a recording begins before its client is told the start",
+        "talk.py",
+        "                            self.frames.put_nowait((frame, arrived))\n"
+        "                            await self._told_start()\n",
+        "                            self.tape = self.desk.record(\n"
+        "                                self.live, self.seat.held, rate\n"
+        "                            )\n"
+        "                            self.frames.put_nowait((frame, arrived))\n"
+        "                            await self._told_start()\n",
+        "test_recorded_calls.Untold.test_a_start_that_was_not_told_before_the_owner_was_lost_is_no_recording",
+    ),
+    Breakage(
+        "a recording begins behind the start that its client was told",
+        "talk.py",
+        "                        self.tape = self.desk.record(self.live, self.seat.held, rate)\n"
+        "                        self.starts += 1\n"
+        "                        self.taken.set()\n"
+        '                        await self._tell(type="start", rate=rate, seconds_left=left)\n',
+        '                        await self._tell(type="start", rate=rate, seconds_left=left)\n'
+        "                        self.tape = self.desk.record(self.live, self.seat.held, rate)\n"
+        "                        self.starts += 1\n"
+        "                        self.taken.set()\n",
+        "test_recorded_calls.Told.test_a_start_that_was_told_has_its_recording_when_the_owner_is_lost_then",
+    ),
+    Breakage(
         "the audio waits until the disk took the count",
         "recordings.py",
         "            self._store.keep(\n"
@@ -1102,6 +1183,13 @@ BREAKAGES = [
         "if tape is not None and not tape.ended:",
         "if tape is not None and tape.end is None:",
         "test_recordings.Restart.test_a_recovery_leaves_the_row_of_a_recording_that_still_ends",
+    ),
+    Breakage(
+        "the retention deletes hashes that the owner did not take",
+        "recordings.py",
+        "DELETE FROM recordings WHERE id = ? AND (sha IS NULL OR noted IS NOT NULL)",
+        "DELETE FROM recordings WHERE id = ?",
+        "test_recorded_calls.Kept.test_the_sweep_keeps_the_hashes_that_the_owner_did_not_take_yet",
     ),
 ]
 

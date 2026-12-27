@@ -15,6 +15,8 @@ from puppetroid import audio, companion
 from puppetroid.adapter import Connection, calls
 from puppetroid.adapter.call_service import desk, talk
 from puppetroid.adapter.call_service.call import Open
+from puppetroid.adapter.frames import Frame
+from puppetroid.socket import Wire
 
 TONE = b"\x11\x22" * RATE
 CHUNK = 320
@@ -323,6 +325,25 @@ class Leave(Service):
         await asyncio.sleep(self.reopen_s + 0.1)
         await self.quiet(phone)
 
+    async def test_an_owner_that_stopped_reading_does_not_hold_up_the_next_one(self):
+        self.enterContext(mock.patch.object(talk, "LEAVE_S", 0.2))
+        _, _, link, ws = await self.conversing()
+        line = self.owner.companions["phone"].line
+        assert line is not None and line.live is not None
+        speaking = line.live.call.talk
+        assert speaking is not None and isinstance(speaking.end, Wire)
+        peer = speaking.end.writer.transport
+        assert isinstance(peer, asyncio.Transport)
+        peer.pause_reading()
+        await ws.send_bytes(bytes(780000))
+        await asyncio.sleep(0.1)
+        again = asyncio.create_task(self.first.talk())
+        self.addCleanup(again.cancel)
+        self.assertEqual(await self.closing(ws), (4001, "replaced"))
+        await link.exchange(bytes(CHUNK))
+        self.addAsyncCleanup((await asyncio.wait_for(again, WAIT)).close)
+        await self.starts(link, await again)
+
     async def test_a_client_that_vanished_is_noticed(self):
         self.enterContext(mock.patch.object(talk, "HEARTBEAT_S", 0.2))
         phone, events, _, _ = await self.conversing()
@@ -505,6 +526,111 @@ class Limits(Service):
                 await asyncio.sleep(0.002)
         await self.starts(link, await self.first.talk())
         await self.quiet(phone)
+
+    async def test_a_client_that_falls_ever_further_behind_loses_the_websocket(self):
+        self.enterContext(mock.patch.object(talk, "SLOW_S", 0.2))
+        _, _, link, ws = await self.conversing()
+        send = web.WebSocketResponse.send_bytes
+
+        async def send_slowly(self: web.WebSocketResponse, samples: bytes) -> None:
+            await asyncio.sleep(0.15)
+            await send(self, samples)
+
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", send_slowly):
+            for _ in range(5):
+                await link.exchange(bytes(CHUNK))
+            self.assertEqual(await self.closing(ws), (4004, "too_slow"))
+
+    async def test_a_wait_inside_the_service_is_not_the_wait_of_the_client(self):
+        self.enterContext(mock.patch.object(talk, "SLOW_S", 0.2))
+        _, _, link, ws = await self.conversing()
+        read = calls.CallAudio.read
+        send = web.WebSocketResponse.send_bytes
+        stood: list[float] = []
+
+        def stand_still() -> None:
+            stood.append(0.3)
+            time.sleep(0.3)
+
+        async def stands_still_once(audio: calls.CallAudio) -> Frame | None:
+            if not stood:
+                stand_still()
+            return await read(audio)
+
+        async def send_soon(self: web.WebSocketResponse, samples: bytes) -> None:
+            await asyncio.sleep(0.001)
+            await send(self, samples)
+
+        with (
+            mock.patch.object(calls.CallAudio, "read", stands_still_once),
+            mock.patch.object(web.WebSocketResponse, "send_bytes", send_soon),
+        ):
+            for seed in range(3):
+                chunk = bytes([seed + 1]) * CHUNK
+                await link.exchange(chunk)
+                self.assertEqual(await self.told(ws), chunk)
+        self.assertEqual(stood, [0.3])
+
+    async def test_a_service_that_stood_still_while_it_wrote_keeps_the_client(self):
+        self.enterContext(mock.patch.object(talk, "SLOW_S", 0.2))
+        _, _, link, ws = await self.conversing()
+        send = web.WebSocketResponse.send_bytes
+        writing, release = asyncio.Event(), asyncio.Event()
+        sent: list[bytes] = []
+
+        def stand_still() -> None:
+            time.sleep(0.3)
+
+        async def yields(self: web.WebSocketResponse, samples: bytes) -> None:
+            sent.append(samples)
+            await send(self, samples)
+            if len(sent) == 1:
+                writing.set()
+                await release.wait()
+            else:
+                await asyncio.sleep(0.001)
+
+        chunks = [bytes([seed + 1]) * CHUNK for seed in range(3)]
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", yields):
+            await link.exchange(chunks[0])
+            await writing.wait()
+            for chunk in chunks[1:]:
+                await link.exchange(chunk)
+            await asyncio.sleep(0.01)
+            release.set()
+            stand_still()
+            self.assertEqual([await self.told(ws) for _ in chunks], chunks)
+
+    async def test_the_service_holds_little_for_a_client_that_does_not_read(self):
+        _, _, link, _ = await self.conversing()
+        reads = asyncio.Event()
+        self.addCleanup(reads.set)
+
+        async def waits(self: web.WebSocketResponse, samples: bytes) -> None:
+            await reads.wait()
+
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", waits):
+            for _ in range(100):
+                await link.exchange(bytes(32000))
+            await self.logged("bytes of frames unread")
+
+    async def test_a_burst_of_the_owner_waits_for_the_client_and_arrives_whole(self):
+        _, _, link, ws = await self.conversing()
+        send = web.WebSocketResponse.send_bytes
+        reads = asyncio.Event()
+
+        async def waits(self: web.WebSocketResponse, samples: bytes) -> None:
+            await reads.wait()
+            await send(self, samples)
+
+        second = RATE * 2
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", waits):
+            for seed in range(12):
+                await link.exchange(bytes([seed + 1]) * second)
+            await asyncio.sleep(0.05)
+            reads.set()
+            for seed in range(12):
+                self.assertEqual(await self.told(ws), bytes([seed + 1]) * second)
 
     async def test_a_message_that_breaks_the_table_closes_the_websocket(self):
         _, _, link, ws = await self.conversing()

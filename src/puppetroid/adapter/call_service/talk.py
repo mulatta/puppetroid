@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -10,15 +10,20 @@ from aiohttp import WSMsgType, web
 from puppetroid.adapter.calls import CallAudio
 from puppetroid.adapter.frames import (
     MAX_MARK,
+    MAX_RATE,
     MAX_SAMPLES,
     SAMPLE,
     Audio,
+    Carried,
+    Frame,
+    Given,
     Mark,
     Start,
 )
 
 from .call import Open, Take, View
 from .desk import Desk, Live, Seat
+from .recordings import Tape
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +31,10 @@ HEARTBEAT_S = 5
 SLOW_S = 3
 OVER_S = 2
 CLOSE_S = 1
+LEAVE_S = 2
 MAX_MESSAGE = 1 << 20
 MAX_UNSENT_S = 50
+MAX_MARKS = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,13 +97,27 @@ class Talk:
     ws: web.WebSocketResponse
     rate: int | None = None
     unsent: int = 0
+    tape: Tape | None = None
+    told: int | None = None
+    leaving: bool = False
+    frames: asyncio.Queue[tuple[Frame | None, float]] = field(
+        default_factory=asyncio.Queue
+    )
+    waiting: int = 0
+    marks: int = 0
+    starts: int = 0
+    taken: asyncio.Event = field(default_factory=asyncio.Event)
+    stood: float = 0.0
+    since: float | None = None
 
     async def run(self, held: View) -> Close | None:
-        hearing = asyncio.create_task(self._hear(held))
+        reading = self.seat.hearing = self.desk.hears(self._read())
+        hearing = asyncio.create_task(self._hear(held, reading))
         speaking = asyncio.create_task(self._speak())
         outliving = asyncio.create_task(self._outlive())
+        watching = asyncio.create_task(self._watch())
         shut = asyncio.create_task(self.seat.shut.wait())
-        works = (hearing, speaking, outliving)
+        works = (hearing, speaking, outliving, watching)
         try:
             await asyncio.wait((*works, shut), return_when=asyncio.FIRST_COMPLETED)
             done = [work.result() for work in works if work.done()]
@@ -107,6 +128,7 @@ class Talk:
         finally:
             for task in (*works, shut):
                 task.cancel()
+            self._leave(reading)
             await asyncio.gather(*works, shut, return_exceptions=True)
         if close is OVER:
             with contextlib.suppress(ConnectionError, TimeoutError):
@@ -114,37 +136,136 @@ class Talk:
                     await self._tell(type="ended", why=self.live.call.why)
         return close
 
+    def _leave(self, reading: asyncio.Task[None]) -> None:
+        self.leaving = True
+        self.taken.set()
+        self.audio.finish()
+        late = asyncio.get_running_loop().call_later(LEAVE_S, self._give_up, reading)
+        reading.add_done_callback(lambda _: late.cancel())
+
+    def _give_up(self, reading: asyncio.Task[None]) -> None:
+        self.audio.abort()
+        reading.cancel()
+
     def _hears(self) -> bool:
         return not self.seat.lost and self.seat.held.gone in HEARS
+
+    def _records(self) -> bool:
+        return not self.leaving and self._hears()
+
+    async def _told_start(self) -> None:
+        before = self.starts
+        while self._records() and self.starts == before:
+            await self._room()
+
+    def _shelve(self) -> None:
+        if self.tape is not None:
+            self.desk.recorded(self.tape, self.told)
+            self.tape = None
 
     async def _tell(self, **message: Any) -> None:
         await self.ws.send_json(message)
 
-    async def _hear(self, held: View) -> Close | None:
+    def _awake(self) -> float:
+        return asyncio.get_running_loop().time() - self.stood
+
+    async def _watch(self) -> Close:
+        now = asyncio.get_running_loop().time
+        step = SLOW_S / 20
+        seen = now()
+        while True:
+            await asyncio.sleep(step)
+            self.stood += max(0.0, now() - seen - step)
+            seen = now()
+            if self.since is not None and self._awake() - self.since > SLOW_S:
+                return TOO_SLOW
+
+    async def _read(self) -> None:
+        given, rate = b"", MAX_RATE
+        told, begun, final = None, False, True
         try:
-            async with asyncio.timeout(SLOW_S):
-                await self._tell(type="held", call=asdict(held))
             while (frame := await self.audio.read()) is not None:
+                arrived = self._awake()
+                if told is not None or (begun and isinstance(frame, Start)):
+                    final = False
+                match frame:
+                    case Given(samples=given):
+                        continue
+                    case Carried(samples=told):
+                        continue
+                    case Start(rate=rate):
+                        begun = True
+                        if self._records():
+                            self._shelve()
+                            self.frames.put_nowait((frame, arrived))
+                            await self._told_start()
+                            given = b""
+                            continue
+                    case Audio(samples=samples):
+                        if self.live.call.over:
+                            self.live.sound.late += len(samples) // SAMPLE
+                        if self.tape is not None:
+                            self.tape.exchanged(given, samples)
+                        most = max(0, SLOW_S * rate * SAMPLE - len(samples))
+                        while not self.leaving and self.waiting > most:
+                            await self._room()
+                        self.waiting += len(samples)
+                    case Mark():
+                        while not self.leaving and self.marks >= MAX_MARKS:
+                            await self._room()
+                        self.marks += 1
+                given = b""
+                if not self.leaving:
+                    self.frames.put_nowait((frame, arrived))
+            self.told = told if final and not self.seat.lost else None
+        finally:
+            self.frames.put_nowait((None, 0))
+            self._shelve()
+            await self.audio.close()
+
+    async def _room(self) -> None:
+        self.taken.clear()
+        await self.taken.wait()
+
+    async def _hear(self, held: View, reading: asyncio.Task[None]) -> Close | None:
+        self.since = self._awake()
+        try:
+            await self._tell(type="held", call=asdict(held))
+            busy = self._awake()
+            while True:
+                idle = self.frames.empty()
+                self.since = None
+                frame, arrived = await self.frames.get()
+                if frame is None:
+                    break
                 if not self._hears():
                     return None
-                async with asyncio.timeout(SLOW_S):
-                    match frame:
-                        case Start(rate=rate):
-                            self.rate = rate
-                            left = self.desk.seconds_left(self.live)
-                            await self._tell(type="start", rate=rate, seconds_left=left)
-                        case Audio(samples=samples):
-                            if self.live.call.over:
-                                self.live.sound.late += len(samples) // SAMPLE
-                            self.unsent = max(0, self.unsent - len(samples))
-                            self.seat.held.samples_in += len(samples) // SAMPLE
-                            await self.ws.send_bytes(samples)
-                        case Mark(name=name):
-                            await self._tell(type="mark", name=name)
-        except TimeoutError:
-            return TOO_SLOW
+                if idle:
+                    busy = self._awake()
+                self.since = max(arrived, busy)
+                match frame:
+                    case Start(rate=rate):
+                        if not self._records():
+                            return None
+                        self.rate = rate
+                        left = self.desk.seconds_left(self.live)
+                        self.tape = self.desk.record(self.live, self.seat.held, rate)
+                        self.starts += 1
+                        self.taken.set()
+                        await self._tell(type="start", rate=rate, seconds_left=left)
+                    case Audio(samples=samples):
+                        self.waiting -= len(samples)
+                        self.taken.set()
+                        self.unsent = max(0, self.unsent - len(samples))
+                        self.seat.held.samples_in += len(samples) // SAMPLE
+                        await self.ws.send_bytes(samples)
+                    case Mark(name=name):
+                        self.marks -= 1
+                        self.taken.set()
+                        await self._tell(type="mark", name=name)
         except ConnectionError:
             return None
+        await asyncio.shield(reading)
         try:
             await asyncio.wait_for(self.seat.held.over.wait(), OVER_S)
         except TimeoutError:

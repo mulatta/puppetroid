@@ -9,9 +9,11 @@ from itertools import pairwise
 from types import MappingProxyType
 
 from aiohttp import ClientWebSocketResponse
-from bench import DIALS, NUMBER, error
-from continuity import Talking
+from bench import DIALS, NUMBER, RATE, error
+from continuity import Record, Talking
+from test_recordings import decoded
 
+from puppetroid.adapter.call_service.recordings import QUEUE_S
 from puppetroid.adapter.call_service.store import NAME
 
 LOCKED_S = float(os.environ.get("LOCKED_S", "1.5"))
@@ -22,6 +24,7 @@ class Locked(Talking):
     config = DIALS
     takers = frozenset({"second"})
     dialers = MappingProxyType({"first": "listed"})
+    records = MappingProxyType({"first": "sent", "second": "both"})
 
     def locks(self) -> None:
         taken = threading.Event()
@@ -39,12 +42,7 @@ class Locked(Talking):
         self.addCleanup(locking.join)
         taken.wait()
 
-    async def test_a_store_that_another_locks_stops_no_audio(self):
-        async def take() -> ClientWebSocketResponse:
-            self.locks()
-            return await self.second.take()
-
-        record = await self.handed_over([self.first.talk, take], LOCKED_S + 0.5)
+    def went_on(self, record: Record) -> None:
         came = sorted(at for turn in record.turns for at, _ in turn.came)
         longest = max(after - before for before, after in pairwise(came))
         print(
@@ -53,8 +51,35 @@ class Locked(Talking):
         self.assertLess(longest, LONGEST_S)
         self.assertGreater(came[-1] - came[0], LOCKED_S)
         self.assertEqual((record.phone.strange, record.clients.strange), (0, 0))
+
+    async def test_a_store_that_another_locks_stops_no_audio(self):
+        async def take() -> ClientWebSocketResponse:
+            self.locks()
+            return await self.second.take()
+
+        record = await self.handed_over([self.first.talk, take], LOCKED_S + 0.5)
+        self.went_on(record)
         (past,) = self.past()
         self.assertEqual((past.client, past.why), ("first", "taken"))
+
+    async def test_a_recording_waits_for_a_locked_store_and_the_audio_does_not(self):
+        async def talk() -> ClientWebSocketResponse:
+            self.locks()
+            return await self.first.talk()
+
+        record = await self.handed_over([talk, self.second.take], LOCKED_S + 0.5)
+        self.went_on(record)
+        await self.desk.rest()
+        assert self.recordings is not None
+        rows = self.recordings.all()
+        self.assertEqual([row.client for row in rows], ["first", "second"])
+        for row in rows:
+            self.assertEqual((row.state, row.missing), ("closed", 0))
+        if LOCKED_S < QUEUE_S:
+            self.assertEqual([row.gaps for row in rows], [(), ()])
+            said = decoded(self.recordings.file(1)).strip(b"\0")
+            self.assertGreater(len(said), LOCKED_S * RATE)
+            self.assertIn(said, b"".join(record.line))
 
     async def test_a_dial_waits_for_a_locked_store_and_nothing_else_does(self):
         phone, _ = await self.started()

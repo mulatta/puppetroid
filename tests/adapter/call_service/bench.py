@@ -38,6 +38,7 @@ from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.holds import Holds, Past
 from puppetroid.adapter.call_service.numbers import Numbers
+from puppetroid.adapter.call_service.recordings import Record, Recordings
 from puppetroid.adapter.call_service.store import NAME, Store
 
 STRANGER = "+15550100199"
@@ -108,7 +109,12 @@ WITHDRAWN = Like(
 SPILLS = "CREATE TABLE spilled (data BLOB);" + "".join(
     f"CREATE TEMP TRIGGER {what}_{table} AFTER {what} ON {table}"
     " BEGIN INSERT INTO spilled VALUES (zeroblob(100000)); END;"
-    for what, table in (("INSERT", "dials"), ("UPDATE", "dials"), ("INSERT", "holds"))
+    for what, table in (
+        ("INSERT", "dials"),
+        ("UPDATE", "dials"),
+        ("INSERT", "holds"),
+        ("INSERT", "recordings"),
+    )
 )
 
 
@@ -300,6 +306,8 @@ class Service(Linked):
     country = "+1"
     dials_per_day: int = PER_DAY
     never_dial: tuple[str, ...] = ()
+    records: Mapping[str, Record] | None = None
+    keep_s: float = 30 * 86400
     reopen_s: float = 30
     others: desk_module.Others = "ring"
 
@@ -368,6 +376,13 @@ class Service(Linked):
     async def listen(self) -> None:
         self.run = self.store.start(lambda: self.today)
         self.dials = Dials(self.store)
+        records = self.records or {}
+        self.recordings = None
+        if self.records is not None:
+            files = self.state / "recordings"
+            files.mkdir(exist_ok=True)
+            self.recordings = Recordings(self.store, files)
+            self.addAsyncCleanup(self.rested)
         self.desk = Desk(
             self.numbers,
             self.country,
@@ -376,7 +391,12 @@ class Service(Linked):
             self.socket,
             self.others,
             [
-                Rights(name, name in self.takers, self.dialers.get(name, "none"))
+                Rights(
+                    name,
+                    name in self.takers,
+                    self.dialers.get(name, "none"),
+                    records.get(name, "off"),
+                )
                 for name in TOKENS
             ],
             self.longest_taken_s,
@@ -385,6 +405,8 @@ class Service(Linked):
             holds=Holds(self.store),
             dials_per_day=self.dials_per_day,
             never_dial=self.never_dial,
+            recordings=self.recordings,
+            keep_s=self.keep_s,
             clock=lambda: self.today,
         )
         self.door = contextlib.AsyncExitStack()
@@ -393,6 +415,10 @@ class Service(Linked):
             listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
         )
         self.url = f"http://127.0.0.1:{port}"
+
+    async def rested(self) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.desk.rest(), WAIT)
 
     async def client(self, name: str) -> Client:
         session = ClientSession(headers={"Authorization": f"Bearer {TOKENS[name]}"})

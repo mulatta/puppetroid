@@ -5,6 +5,7 @@ from hmac import compare_digest
 from typing import Literal
 
 from .holds import Began
+from .recordings import Record
 
 type State = Literal["dialing", "ringing", "active", "ended"]
 type Shown = State | Literal["withdrawn"]
@@ -40,6 +41,7 @@ class Client:
     name: str
     take: bool = False
     dial: Right = "none"
+    record: Record = "sent"
 
 
 @dataclass(frozen=True, slots=True)
