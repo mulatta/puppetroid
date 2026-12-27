@@ -1,18 +1,22 @@
 import argparse
+import re
 import sys
 from collections.abc import Callable, Iterable
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote
 
 from .command import Command, table
 from .failure import Exit, Failure
 from .feed import Place, follow, generation, newest, place, placed
-from .http import Api, Body, Refused, as_body, part
+from .http import Api, Body, NotTheApi, Refused, as_body, part
 from .output import note
+from .save import check_place, save
 from .show import as_json, as_time, row
 
 PAGE = 500
 SHOWN = 50
+ID = re.compile("0{0,17}[1-9][0-9]{0,17}")
 WATCHING = """\
 The columns are those of messages. A lost connection is opened again, and no
 message is left out or repeated.
@@ -61,6 +65,27 @@ def _watch(api: Api, args: argparse.Namespace) -> Exit:
     for message in follow(api, chat, after):
         _say([message], args.json, _message_row)
         sys.stdout.flush()
+    return Exit.DONE
+
+
+def _file(api: Api, args: argparse.Namespace) -> Exit:
+    check_place(args.output, args.force)
+    try:
+        with api.get(f"/v1/files/{args.file}") as reply:
+            size = reply.header("Content-Length")
+            if not size.isdecimal():
+                raise NotTheApi
+            mime = reply.header("Content-Type")
+            save(reply.pieces(), int(size), args.output, args.force)
+    except Refused as e:
+        if e.status != 404:
+            raise
+        raise Failure(
+            "there is no such file, the service no longer keeps it, or this token does"
+            " not read its chat"
+        ) from None
+    written = {"path": str(args.output), "mime": mime, "size": int(size)}
+    _say([written], args.json, lambda body: row(*body.values()))
     return Exit.DONE
 
 
@@ -238,6 +263,23 @@ def _watched(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _wanted_file(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "file", type=_number, metavar="ID", help="the ID that messages prints"
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        metavar="FILE",
+        help="the file to write",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="replace FILE if it exists"
+    )
+
+
 def _place(value: str) -> Place:
     found = place(value)
     if found is None:
@@ -246,6 +288,12 @@ def _place(value: str) -> Place:
             " does not say which store of the service it counts in"
         )
     return found
+
+
+def _number(value: str) -> int:
+    if not ID.fullmatch(value):
+        raise argparse.ArgumentTypeError("an ID is a whole number above 0")
+    return int(value)
 
 
 def _time(value: str) -> int:
@@ -304,5 +352,12 @@ COMMANDS = (
         _watch,
         _watched,
         (WATCHING,),
+    ),
+    Command(
+        "file",
+        "write a file of a message to disk",
+        _file,
+        _wanted_file,
+        ("example:\n  puppetroid NAME file 7 -o picture.jpg",),
     ),
 )

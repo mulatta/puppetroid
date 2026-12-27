@@ -234,6 +234,13 @@ class ClientCase(unittest.TestCase):
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         return server
 
+    def patch_python(self, source):
+        directory = self.home / "patched"
+        directory.mkdir()
+        (directory / "sitecustomize.py").write_text(source)
+        paths = [str(directory), self.environment.get("PYTHONPATH", "")]
+        self.environment["PYTHONPATH"] = os.pathsep.join(filter(None, paths))
+
     def run_client(self, *words, code=0):
         done = subprocess.run(
             [*COMMAND, *words],

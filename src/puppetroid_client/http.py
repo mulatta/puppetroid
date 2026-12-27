@@ -19,6 +19,7 @@ from .services import Address, TokenSource, read_token
 type Body = dict[str, Any]
 
 TIMEOUT_S = 10.0
+PIECE = 65536
 MAX_ERROR = 65536
 HIDDEN = "[token]"
 CODE = re.compile("[a-z][a-z0-9_]{0,63}")
@@ -64,6 +65,14 @@ class Reply:
             if not line:
                 return
             yield line
+
+    def pieces(self) -> Iterator[bytes]:
+        while True:
+            with _network():
+                piece = self._response.read(PIECE)
+            if not piece:
+                return
+            yield piece
 
     def body(self) -> Body:
         with _network():

@@ -216,14 +216,21 @@ class Origin(ClientCase):
         for token in (TOKEN, 'invented"token\\4711'):
             self.token_file.write_text(token)
             chat = {"chat_id": "1", "name": f"<{token}>", token: [token]}
-            echo = self.canned({"/v1/chats": (200, {}, {"chats": [chat]})})
+            echo = self.canned(
+                {
+                    "/v1/chats": (200, {}, {"chats": [chat]}),
+                    "/v1/files/4": (200, {"Content-Type": f"image/{token}"}, b"x"),
+                }
+            )
             self.configure(talk=self.chat_service(echo.url))
-            for form in ((), ("--json",)):
-                with self.subTest(token=token, form=form):
-                    out, _ = self.run_client("talk", "chats", *form)
-                    self.assertIn("[token]", out)
-                    for shown in (token, *map(json.dumps, (token,))):
-                        self.assertNotIn(shown.strip('"'), out)
+            to = str(self.home / f"to-{len(token)}")
+            for words in (("chats",), ("file", "4", "-o", to, "--force")):
+                for form in ((), ("--json",)):
+                    with self.subTest(token=token, words=words, form=form):
+                        out, _ = self.run_client("talk", *words, *form)
+                        self.assertIn("[token]", out)
+                        for shown in (token, *map(json.dumps, (token,))):
+                            self.assertNotIn(shown.strip('"'), out)
 
     def test_url_may_have_a_path(self):
         service = self.canned({"/talk/v1/chats": (200, {}, {"chats": []})})
