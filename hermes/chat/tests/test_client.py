@@ -2,6 +2,7 @@ import asyncio
 import json
 import socket
 import threading
+import unittest
 
 from client import (
     Client,
@@ -13,6 +14,7 @@ from client import (
     Refused,
     Unreachable,
     follow,
+    lines_of,
 )
 from support import (
     ALLOWED,
@@ -52,6 +54,31 @@ class ClientCase(AdapterCase):
 
     def client(self, url=None, token=TOKEN, timeout_s=WAIT):
         return Client(url or self.url, token, timeout_s)
+
+
+class Lines(unittest.IsolatedAsyncioTestCase):
+    async def read(self, *chunks):
+        async def arriving():
+            for chunk in chunks:
+                yield chunk
+
+        return [line async for line in lines_of(arriving())]
+
+    async def test_lines_end_as_the_event_stream_says_wherever_a_chunk_ends(self):
+        lines = ["data: 가\u2028나", "", "id: 1\x85\x0b", ""]
+        for ends in ("\n" * 4, "\r" * 4, ["\r\n"] * 4, ["\r\n", "\n", "\r", "\r"]):
+            sent = "".join(map(str.__add__, lines, ends)).encode()
+            cuts = [[sent[:at], sent[at:]] for at in range(len(sent) + 1)]
+            for chunks in [*cuts, [sent[at : at + 1] for at in range(len(sent))]]:
+                with self.subTest(chunks=chunks):
+                    self.assertEqual(await self.read(*chunks), lines)
+
+    async def test_line_is_read_before_the_next_chunk_arrives(self):
+        async def arriving():
+            yield b"id: 1\r"
+            self.fail("the line was held back")
+
+        self.assertEqual(await anext(lines_of(arriving())), "id: 1")
 
 
 class Follow(ClientCase):
@@ -269,6 +296,23 @@ class Follow(ClientCase):
         self.follow()
         self.assertEqual(await self.seqs(3), [first, third, fifth])
         await self.stored(fifth)
+
+    async def test_line_separator_in_a_text_does_not_stop_the_stream(self):
+        first = self.post(text="invented question")
+        task = self.follow()
+        await self.seqs(1)
+        await self.stored(first)
+        await self.stop(task)
+
+        texts = [f"one{mark}two" for mark in "\u2028\u2029\x85\x0b\x0c\x1c\x1d\x1e\r\n"]
+        for text in [*texts, "invented question"]:
+            self.post(text=text)
+        self.follow()
+        await self.seqs(2 + len(texts))
+        self.assertEqual(
+            [message.text for message in self.accepted[1:]],
+            [*texts, "invented question"],
+        )
 
     async def test_message_older_than_ten_minutes_is_skipped(self):
         self.post(age_ms=10 * MINUTE_MS + 1)
