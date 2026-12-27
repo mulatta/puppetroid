@@ -4,7 +4,7 @@ import signal
 import sys
 import uuid
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -20,6 +20,9 @@ from .show import as_json, as_time, row
 PAGE = 500
 SHOWN = 50
 ID = re.compile("0{0,17}[1-9][0-9]{0,17}")
+EPOCH = datetime.fromtimestamp(0, UTC)
+MICROSECOND = timedelta(microseconds=1)
+FINER_THAN_A_MICROSECOND = re.compile(r"[.,][0-9]{6}([0-9]+)")
 WATCHING = """\
 The columns are those of messages. A lost connection is opened again, and no
 message is left out or repeated.
@@ -522,15 +525,17 @@ def _number(value: str) -> int:
 
 def _time(value: str) -> int:
     try:
-        time_ms = int(datetime.fromisoformat(value).astimezone().timestamp() * 1000)
+        since_1970 = datetime.fromisoformat(value).astimezone() - EPOCH
     except (ValueError, OverflowError, OSError):
         raise argparse.ArgumentTypeError(
             "a time is a date, or a date and a time, such as 2026-12-01 or"
             " 2026-12-01T09:00"
         ) from None
-    if time_ms < 0:
+    if since_1970 < timedelta(0):
         raise argparse.ArgumentTypeError("a time is in 1970 or later")
-    return time_ms
+    finer = FINER_THAN_A_MICROSECOND.search(value)
+    microseconds = since_1970 // MICROSECOND + bool(finer and finer[1].strip("0"))
+    return -(-microseconds // 1000)
 
 
 def _count(value: str) -> int:
