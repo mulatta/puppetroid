@@ -228,6 +228,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
+| `Store-Generation` | header | `string` | no |  | The store that the reply is for, as `Store-Generation` of an answer or `store.generation` of `GET /v1/health` named it. When the service has another store by now, the request is refused with `store_replaced` and nothing is kept. A new store knows no `client_key` of the old one, so without the header a repeated request can send its text a second time. |
 | `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
 | `text` | body | `string` | yes | at least 1 character | The text of the reply. |
 | `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` takes its keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
@@ -255,6 +256,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
+| `Store-Generation` | header | `string` | no |  | The store that the reply is for, as `POST /v1/outbox` takes it. When the service has another store by now, the request is refused with `store_replaced` and no piece is kept. |
 | `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
 | `texts` | body | list of `string` | yes |  | The texts of the pieces, in the order in which they leave. The list holds at least one text, and each text has at least one character. A list with a text that is not valid is refused with `invalid_request` and stores nothing. |
 | `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` takes its keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
@@ -529,5 +531,6 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `not_found` | 404 |
 | `method_not_allowed` | 405 |
 | `idempotency_conflict` | 409 |
+| `store_replaced` | 412 |
 | `too_large` | 413 |
 | `unavailable` | 503 |

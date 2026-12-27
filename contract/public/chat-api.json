@@ -6,6 +6,7 @@
     "not_found": 404,
     "method_not_allowed": 405,
     "idempotency_conflict": 409,
+    "store_replaced": 412,
     "too_large": 413,
     "unavailable": 503
   },
@@ -343,6 +344,12 @@
           "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` takes its keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first."
         }
       },
+      "headers": {
+        "Store-Generation": {
+          "kind": "string",
+          "description": "The store that the reply is for, as `Store-Generation` of an answer or `store.generation` of `GET /v1/health` named it. When the service has another store by now, the request is refused with `store_replaced` and nothing is kept. A new store knows no `client_key` of the old one, so without the header a repeated request can send its text a second time."
+        }
+      },
       "response": {
         "status": 202,
         "body": "item",
@@ -378,6 +385,12 @@
           "required": true,
           "minLength": 1,
           "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` takes its keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first."
+        }
+      },
+      "headers": {
+        "Store-Generation": {
+          "kind": "string",
+          "description": "The store that the reply is for, as `POST /v1/outbox` takes it. When the service has another store by now, the request is refused with `store_replaced` and no piece is kept."
         }
       },
       "response": {

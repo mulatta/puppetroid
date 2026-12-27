@@ -513,6 +513,16 @@ text through `POST /v1/outbox` and a list of that one text through
 `POST /v1/replies`, with the same `client_key` and the same chat, are the
 same item, so the second request is a repeat of the first on either route.
 
+A `client_key` counts in one store. After `account reset`, or when the state
+directory was lost, the store knows no key of before, and a request that a
+client repeats would send its text a second time. A request to either route
+may therefore carry the header `Store-Generation` with the generation that the
+client saw. When the store has another one, the request is refused with
+`store_replaced` before anything is kept, so the refused request sends
+nothing. A client that repeats a request cannot tell any more whether the
+first one was sent, so it does not send the text again by itself. A request
+without the header is taken by the store that is there.
+
 Three rules keep the service from sending a later piece after an earlier one
 that was not executed:
 
@@ -655,7 +665,7 @@ A chat that is not allowed, or that the client does not read, looks like a
 chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
-`too_large` (413), and `unavailable` (503).
+`store_replaced` (412), `too_large` (413), and `unavailable` (503).
 
 ## MCP
 

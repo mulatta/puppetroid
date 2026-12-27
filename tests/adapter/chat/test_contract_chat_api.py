@@ -274,6 +274,7 @@ class Answers(ApiCase):
             "not_found": ("GET", "/v1/outbox/999", None, TOKEN),
             "method_not_allowed": ("POST", "/v1/health", None, TOKEN),
             "idempotency_conflict": ("POST", "/v1/outbox", conflict, TOKEN),
+            "store_replaced": ("POST", "/v1/outbox", self.body, TOKEN, "invented"),
             "too_large": (
                 "POST",
                 "/v1/outbox",
@@ -282,9 +283,11 @@ class Answers(ApiCase):
             ),
         }
         self.assertEqual(asked.keys() | {"unavailable"}, CONTRACT["errors"].keys())
-        for error, (method, path, body, token) in asked.items():
+        for error, (method, path, body, token, *generation) in asked.items():
             with self.subTest(error=error):
-                status, data = self.request(method, path, body, token=token)
+                status, data = self.request(
+                    method, path, body, token, None, *generation
+                )
                 self.assertEqual(status, CONTRACT["errors"][error])
                 self.assertEqual(data, {"error": error})
                 self.assertTrue(fits(data, "error"))

@@ -17,6 +17,7 @@ from puppetroid.adapter.chat.model import (
     TRANSITIONS,
     Item,
     NotServed,
+    OtherStore,
     ReusedKey,
     State,
 )
@@ -103,7 +104,7 @@ def enqueue(
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> Item | ReusedKey | NotServed:
+) -> Item | ReusedKey | NotServed | OtherStore:
     queued = enqueue_pieces(
         store, client, chat, [text], client_key, now_ms, lifetime_ms
     )
@@ -118,7 +119,8 @@ def enqueue_pieces(
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> tuple[Item, ...] | ReusedKey | NotServed:
+    generation: str | None = None,
+) -> tuple[Item, ...] | ReusedKey | NotServed | OtherStore:
     keyed = {
         "client": client,
         "client_key": client_key,
@@ -128,6 +130,8 @@ def enqueue_pieces(
         f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key ORDER BY o.id"
     )
     with store.transaction() as db:
+        if generation is not None and generation != store.generation():
+            return OtherStore()
         chat_id = store.resolve(chat)
         if client != OPERATOR and not store.may_send(client, chat_id):
             return NotServed()

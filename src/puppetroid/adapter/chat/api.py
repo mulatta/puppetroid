@@ -31,6 +31,7 @@ from puppetroid.adapter.chat.model import (
     Kept,
     Newest,
     NotServed,
+    OtherStore,
     Query,
     ReusedKey,
     StoredFile,
@@ -372,7 +373,10 @@ def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
         client_key,
         api.now_ms(),
         api.lifetime_ms,
+        handler.headers.get("Store-Generation"),
     )
+    if isinstance(queued, OtherStore):
+        raise Refusal(HTTPStatus.PRECONDITION_FAILED, "store_replaced")
     if isinstance(queued, NotServed):
         raise Refusal(HTTPStatus.FORBIDDEN, "chat_not_allowed")
     if isinstance(queued, ReusedKey):

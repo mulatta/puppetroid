@@ -125,9 +125,11 @@ class ApiCase(unittest.TestCase):
         self.addCleanup(connection.close)
         return connection
 
-    def request(self, method, path, body=None, token=TOKEN, raw=None):
+    def request(self, method, path, body=None, token=TOKEN, raw=None, generation=None):
         connection = self.connect()
         headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        if generation is not None:
+            headers["Store-Generation"] = generation
         payload = raw if body is None else json.dumps(body).encode()
         connection.request(method, path, body=payload, headers=headers)
         response = connection.getresponse()
@@ -146,10 +148,17 @@ class ApiCase(unittest.TestCase):
         return response.status, response.getheader("Content-Type"), response.read()
 
     def send(
-        self, chat_id="2002", text="invented answer", client_key="key-1", token=TOKEN
+        self,
+        chat_id="2002",
+        text="invented answer",
+        client_key="key-1",
+        token=TOKEN,
+        generation=None,
     ):
         body = {"chat_id": chat_id, "text": text, "client_key": client_key}
-        return self.request("POST", "/v1/outbox", body, token=token)
+        return self.request(
+            "POST", "/v1/outbox", body, token=token, generation=generation
+        )
 
     def stream(self, after, token=TOKEN, last_event_id=None, **filters):
         connection = self.connect()
@@ -163,9 +172,13 @@ class ApiCase(unittest.TestCase):
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
         return response
 
-    def send_pieces(self, texts, chat_id="2002", client_key="key-1", token=TOKEN):
+    def send_pieces(
+        self, texts, chat_id="2002", client_key="key-1", token=TOKEN, generation=None
+    ):
         body = {"chat_id": chat_id, "texts": texts, "client_key": client_key}
-        return self.request("POST", "/v1/replies", body, token=token)
+        return self.request(
+            "POST", "/v1/replies", body, token=token, generation=generation
+        )
 
     def outbox(self):
         return self.store.db.execute("SELECT count(*) FROM outbox").fetchone()[0]
@@ -676,6 +689,31 @@ class Messages(ApiCase):
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
 
+    def test_message_for_the_store_that_the_client_saw_is_queued_once(self):
+        self.notify()
+        seen = self.request("GET", "/v1/health")[1]["store"]["generation"]
+        status, queued = self.send(generation=seen)
+        self.assertEqual(status, 202)
+        self.assertEqual(self.send(generation=seen), (202, queued))
+        self.assertEqual(self.send(), (202, queued))
+        self.assertEqual(self.outbox(), 1)
+
+    def test_message_for_a_store_that_was_replaced_is_refused_and_not_kept(self):
+        self.notify()
+        seen = self.store.generation()
+        self.assertEqual(self.send(generation=seen)[0], 202)
+        self.store.reset()
+        for generation in (seen, "invented", ""):
+            with self.subTest(generation=generation):
+                self.assertEqual(
+                    self.send(generation=generation), (412, {"error": "store_replaced"})
+                )
+        self.store.assign("2002", CLIENT)
+        self.notify()
+        self.assertEqual(self.send(generation=seen), (412, {"error": "store_replaced"}))
+        self.assertEqual(self.outbox(), 0)
+        self.assertEqual(self.send(generation=self.store.generation())[0], 202)
+
     def test_client_key_with_other_content_is_a_conflict(self):
         self.notify("2002")
         self.notify("2003")
@@ -759,6 +797,26 @@ class Pieces(ApiCase):
     def shown(self, items):
         found = [self.request("GET", f"/v1/outbox/{item['id']}")[1] for item in items]
         return [(item["state"], item["reason"]) for item in found]
+
+    def test_pieces_for_a_store_that_was_replaced_are_refused_and_not_kept(self):
+        self.notify()
+        seen = self.store.generation()
+        status, queued = self.send_pieces([FIRST, SECOND], generation=seen)
+        self.assertEqual(status, 202)
+        self.assertEqual(
+            self.send_pieces([FIRST, SECOND], generation=seen), (202, queued)
+        )
+        self.store.reset()
+        self.store.assign("2002", CLIENT)
+        self.notify()
+        self.assertEqual(
+            self.send_pieces([FIRST, SECOND], generation=seen),
+            (412, {"error": "store_replaced"}),
+        )
+        self.assertEqual(self.outbox(), 0)
+        now = self.store.generation()
+        self.assertEqual(self.send_pieces([FIRST, SECOND], generation=now)[0], 202)
+        self.assertEqual(self.outbox(), 2)
 
     def test_pieces_are_queued_as_items_that_each_name_the_one_before(self):
         self.notify()

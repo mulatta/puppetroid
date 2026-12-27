@@ -214,7 +214,11 @@ type as `failed` with `unsupported_type`.
   Markdown also when the hint forbids it. See [Markdown](#markdown).
 - Each `send` makes one key. The `client_key` of a piece is that key and the place of
   the piece. When the adapter does not answer, the plugin repeats the request once with
-  the same `client_key`, so a lost response gives one item.
+  the same `client_key`, so a lost response gives one item while the adapter keeps its
+  store. A store that was replaced between the two requests, as after `account reset`,
+  knows no key of before and takes the repeat as a new item, so the person gets the
+  text twice. That holds until the plugin sends the store's generation with
+  [each request](../docs/reference/chat-api.md#post-v1outbox).
 - After two requests without an answer, `send` fails with a text that Hermes
   reads as a timeout. Hermes then neither repeats the call at once nor sends a
   plain-text copy.
@@ -232,9 +236,9 @@ type as `failed` with `unsupported_type`.
   stored its first request or not. A text without a notice is always a new reply.
 - That memory is in the gateway's process. After a restart of the gateway,
   the ledger sends a reply that it still owes as a new item with its notice.
-  A person gets a reply or its first pieces twice only when the gateway stopped after
-  the adapter stored a piece and before it had answered for the last one, or when both
-  responses were lost and the gateway restarted before a copy went through.
+  With one store, a person gets a reply or its first pieces twice only when the gateway
+  stopped after the adapter stored a piece and before it had answered for the last one,
+  or when both responses were lost and the gateway restarted before a copy went through.
   `gateway.delivery_ledger: false` removes that case, and a reply whose
   `send` failed is then lost.
 - A copy that arrives after the first item expired returns that item and is
