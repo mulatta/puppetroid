@@ -4,6 +4,8 @@ import fcntl
 import gc
 import hashlib
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +26,7 @@ from puppetroid.adapter.call_service.store import NAME, Store
 
 CHUNK = 320
 WAIT = 2
+GUIDE = Path(__file__).parents[3] / "docs" / "guide" / "call-service.md"
 
 
 def voice(size: int, start: int = 0) -> bytes:
@@ -161,6 +164,45 @@ class Restart(unittest.TestCase):
                 (started,),
             )
             db.commit()
+
+    def copied(self, step: str, there: Path) -> None:
+        if step == "cp -a":
+            files = self.state / "recordings"
+            shutil.copytree(files, there / files.name, dirs_exist_ok=True)
+            return
+        with (
+            contextlib.closing(sqlite3.connect(self.state / NAME)) as rows,
+            contextlib.closing(sqlite3.connect(there / NAME)) as copy,
+        ):
+            rows.backup(copy)
+
+    def test_a_copy_that_the_guide_makes_has_the_file_of_each_closed_row(self):
+        _, _, section = GUIDE.read_text().partition("\n### Copying the store\n")
+        steps = re.findall(r"(?m)^cp -a|\.backup(?= )", section.partition("\n#")[0])
+        for swept in range(len(steps) + 1):
+            with self.subTest(steps=steps, swept_before=swept):
+                self.setUp()
+                there = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                store = self.store()
+                old, new = (
+                    store.start("c7", "first", "sent", 8000, at) for at in (10.0, 90.0)
+                )
+                for tape in (old, new):
+                    tape.exchanged(voice(640), bytes(640))
+                store.end(old, 11.0, old.frames)
+                store.note(1, 12.0)
+                for at, step in enumerate([*steps, None]):
+                    if at == swept:
+                        self.assertEqual(store.sweep(50.0), 1)
+                    if step is not None:
+                        self.copied(step, there)
+                    if at == 0:
+                        store.end(new, 91.0, new.frames)
+                with contextlib.closing(Store(there / NAME)) as opened:
+                    copy = Recordings(opened, there / "recordings")
+                    closed = [row for row in copy.all() if row.state == "closed"]
+                    found = {row.id: copy.verify(row) for row in closed}
+                self.assertEqual(found, {1: "ok", 2: "ok"} if swept > 1 else {2: "ok"})
 
     def test_a_service_that_died_leaves_a_file_that_the_next_start_closes(self):
         died = subprocess.run(
