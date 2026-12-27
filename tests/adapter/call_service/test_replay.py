@@ -1,13 +1,18 @@
 import asyncio
+import json
+import tempfile
 import unittest
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
 from belief import Breach
+from breakages import Breakage
 from itf import Step, Unread, steps
 from plays import Replay
+from replay_breakages import noticed
 
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.api import Api
@@ -76,6 +81,33 @@ def slower(handler: Callable[..., Awaitable[Any]], seconds: float) -> Any:
         return await handler(self, request)
 
     return slow
+
+
+class Noticing(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        states = [{"did": it.did, "by": it.by, "s": it.state} for it in ANSWERED]
+        (self.folder / "answered.itf.json").write_text(json.dumps({"states": states}))
+
+    def notices(self, file: str, old: str, new: str) -> str | None:
+        return noticed(Breakage("", file, old, new, ""), [self.folder])
+
+    def test_a_service_that_breaks_a_rule_is_noticed(self):
+        self.assertIsNone(
+            self.notices(
+                "call.py", 'else "you" if mine else "another"', 'else "another"'
+            )
+        )
+
+    def test_a_service_that_is_whole_is_not_noticed_beside_too_few_traces(self):
+        same = "if isinstance(request, GiveUp):"
+        self.assertEqual(
+            self.notices("desk.py", same, same), "every trace plays to its end"
+        )
+
+    def test_a_service_that_only_crashes_is_not_noticed(self):
+        told = self.notices("call.py", "request.run != now.run", "request.nothing")
+        self.assertIn("ContentTypeError: 500", told or "noticed")
 
 
 class Following(Replay):

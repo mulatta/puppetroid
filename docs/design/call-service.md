@@ -459,6 +459,15 @@ the process and prints the step and the stack of each thread.
 The replay lets no difference between the service and the contract pass. An `end` counts
 once the fake phone received it.
 
+`tests/adapter/call_service/replay_breakages.py` breaks the service in 137 ways, and the
+runs must notice each: the 53 written ones first, and all of them when those do not. Only
+a difference from the contract counts, or a service that stands still. A run that breaks off
+with any other error, such as after a crash of the service, does not.
+It also makes 11 changes that the contract allows, such as a new field, an event that
+comes twice, or a reply that takes a moment, and the written runs must pass. The list
+`UNSEEN` in it names the breakages of `calls-breakages` that the replay cannot see, each
+with the reason.
+
 A sampled run may stop where the test cannot make the service follow the model:
 
 - The model has no clock. It may let a thing happen after another whose time came first.

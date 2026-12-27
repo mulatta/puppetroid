@@ -58,5 +58,6 @@ runCommand "calls-replay"
     test "$(find written -name '*.itf.json' | wc -l)" = ${toString written}
     replay=${src}/tests/adapter/call_service
     python3 $replay/model_replay.py written sampled
+    python3 $replay/replay_breakages.py written sampled
     touch $out
   ''
