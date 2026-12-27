@@ -108,6 +108,25 @@ Then install KakaoTalk on the phone and log in by hand with
 commands, such as a client that only reads and a chat that is open to chosen
 senders.
 
+## How many messages it sends
+
+By default the adapter has no limit on the messages that it sends in a
+minute. The phone takes one message at a time, so the pace is what the phone
+and KakaoTalk take. The adapter knows no limit of KakaoTalk. To slow the
+adapter for the account, set a number with `chat.sendsPerMinute`:
+
+```nix
+puppetroid.adapters.kakaotalk.chat.sendsPerMinute = 20;
+```
+
+The adapter then sends at most 20 messages a minute, for all chats and all
+programs together. An answer that waits for longer than its lifetime fails
+with the reason `expired`. The lifetime is 10 minutes by default, and
+`chat.replyLifetime` sets another one, so about 200 messages can wait at 20
+a minute and the default lifetime.
+[Setting how many messages the service sends](../../../../docs/guide/chat-service.md#setting-how-many-messages-the-service-sends)
+says how the two numbers work together.
+
 ## What it cannot do
 
 The adapter sees the notifications and nothing else of the chats. These limits

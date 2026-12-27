@@ -38,7 +38,13 @@ from puppetroid.adapter.chat.model import (
     Rules,
     StoredMessage,
 )
-from puppetroid.adapter.chat.outbox import LIFETIME_S, clock_ms, enqueue, held
+from puppetroid.adapter.chat.outbox import (
+    LIFETIME_S,
+    MAX_SENDS_PER_WINDOW,
+    clock_ms,
+    enqueue,
+    held,
+)
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
@@ -128,6 +134,14 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="how long a queued reply may wait before it fails as expired"
         " (default: %(default)s)",
+    )
+    serve.add_argument(
+        "--sends-per-minute",
+        type=_sends,
+        metavar="COUNT",
+        help="at most how many messages the service sends in a minute, for all"
+        f" chats and all clients together, from 1 to {MAX_SENDS_PER_WINDOW}"
+        " (default: no limit)",
     )
     serve.add_argument(
         "--max-file-bytes",
@@ -820,6 +834,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             board,
             kept,
             Limits(args.max_file_bytes, args.max_total_bytes),
+            args.sends_per_minute,
         )
         try:
             asyncio.run(_until_sigterm(service))
@@ -1066,6 +1081,20 @@ def _count(value: str) -> int:
         or int(value) == 0
     ):
         raise argparse.ArgumentTypeError("a limit is a whole number of messages")
+    return int(value)
+
+
+def _sends(value: str) -> int:
+    highest = str(MAX_SENDS_PER_WINDOW)
+    if (
+        not value.isascii()
+        or not value.isdigit()
+        or len(value.lstrip("0")) > len(highest)
+        or not 1 <= int(value) <= MAX_SENDS_PER_WINDOW
+    ):
+        raise argparse.ArgumentTypeError(
+            f"the sends of a minute are a whole number from 1 to {highest}"
+        )
     return int(value)
 
 

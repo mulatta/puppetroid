@@ -961,6 +961,26 @@ class Defaults(unittest.TestCase):
             ):
                 parser(APP).parse_args([*serve, "--reply-lifetime", value])
 
+    def test_serve_counts_no_sends_unless_it_is_told_how_many_a_minute(self):
+        serve = SERVE
+        self.assertIsNone(parser(APP).parse_args(serve).sends_per_minute)
+        told = parser(APP).parse_args([*serve, "--sends-per-minute", "45"])
+        self.assertEqual(told.sends_per_minute, 45)
+        for value in ("1", "60000", "0" * 9 + "1"):
+            with self.subTest(value=value):
+                told = parser(APP).parse_args([*serve, "--sends-per-minute", value])
+                self.assertEqual(told.sends_per_minute, int(value))
+        for value in ("0", "60001", "-5", "1.5", "invented", "9" * 19, "9" * 5000):
+            err = io.StringIO()
+            with (
+                self.subTest(value=value),
+                contextlib.redirect_stderr(err),
+                self.assertRaises(SystemExit) as exit,
+            ):
+                parser(APP).parse_args([*serve, "--sends-per-minute", value])
+            self.assertEqual(exit.exception.code, 2)
+            self.assertIn("from 1 to 60000", err.getvalue())
+
     def test_file_has_20_mib_and_all_files_100_unless_serve_is_told_otherwise(self):
         serve = SERVE
         args = parser(APP).parse_args(serve)

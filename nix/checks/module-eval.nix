@@ -94,6 +94,13 @@ let
 
   unit = served.systemd.services.puppetroid-invented;
 
+  paced =
+    sendsPerMinute:
+    (chat {
+      listen = "10.0.0.1:7441";
+      inherit sendsPerMinute;
+    }).systemd.services.puppetroid-invented.serviceConfig.ExecStart;
+
   mcp =
     settings:
     machine {
@@ -766,6 +773,42 @@ assert expect "a chat adapter's unit"
     Group = "puppetroid-invented";
     StateDirectory = "puppetroid-invented";
   };
+assert expect "the sends per minute that a host sets"
+  (chat {
+    listen = "10.0.0.1:7441";
+    clients.second = {
+      tokenHash = hash "1";
+      send = false;
+    };
+    sendsPerMinute = 45;
+  }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
+  ''${unit.serviceConfig.ExecStart} "--sends-per-minute" "45"'';
+assert lib.all
+  (
+    sendsPerMinute:
+    expect "the sends per minute at the edge ${toString sendsPerMinute}"
+      (lib.takeEnd 2 (lib.splitString " " (paced sendsPerMinute)))
+      [
+        "\"--sends-per-minute\""
+        "\"${toString sendsPerMinute}\""
+      ]
+  )
+  [
+    1
+    60000
+  ];
+assert lib.all
+  (
+    sendsPerMinute:
+    lib.assertMsg (
+      !(builtins.tryEval (paced sendsPerMinute)).success
+    ) "${toString sendsPerMinute} sends in a minute pass evaluation"
+  )
+  [
+    0
+    60001
+    1000000000000000000
+  ];
 assert expect "the uiautomator server of a machine without adapters, for puppetroid run"
   (plain.systemd.services.puppetroid.environment.PUPPETROID_UIAUTOMATOR_APK or null)
   "${plain.puppetroid.uiautomator.apk}";

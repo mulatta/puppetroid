@@ -26,7 +26,7 @@ from puppetroid.adapter.chat.store import (
     next_seq,
 )
 
-SENDS_PER_WINDOW = 10
+MAX_SENDS_PER_WINDOW = 60_000
 WINDOW_MS = 60_000
 LIFETIME_S = 600
 
@@ -57,7 +57,10 @@ WHERE o.state = :queued
             AND earlier.state IN (:queued, :sending)
     )
     AND NOT EXISTS (SELECT 1 FROM account WHERE mismatch)
-    AND (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start) < :limit
+    AND (
+        :limit IS NULL
+        OR (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start) < :limit
+    )
 ORDER BY o.id
 LIMIT 1
 """
@@ -176,9 +179,12 @@ def counts(
 
 
 class Sender:
-    def __init__(self, store: Store, channel: Sends) -> None:
+    def __init__(
+        self, store: Store, channel: Sends, sends_per_minute: int | None = None
+    ) -> None:
         self._store = store
         self._channel = channel
+        self._sends_per_minute = sends_per_minute
         with store.transaction() as db:
             interrupted = db.execute(
                 "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
@@ -196,7 +202,7 @@ class Sender:
                     "queued": State.QUEUED.value,
                     "sending": State.SENDING.value,
                     "window_start": now_ms - WINDOW_MS,
-                    "limit": SENDS_PER_WINDOW,
+                    "limit": self._sends_per_minute,
                 },
             ).fetchone()
             if row is None:

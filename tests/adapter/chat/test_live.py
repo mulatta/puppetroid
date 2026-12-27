@@ -439,6 +439,55 @@ class Expired(LiveCase):
         self.assertEqual(await self.shown(waiting), ("failed", "expired"))
 
 
+class Paced(LiveCase):
+    async def settled(self, queued):
+        while (shown := await self.shown(queued))[0] in ("queued", "sending"):
+            await asyncio.sleep(0.01)
+        return shown
+
+    async def serving(self, sends_per_minute, times):
+        adapter = await self.start_adapter(
+            *("--sends-per-minute", sends_per_minute, "--reply-lifetime", "2")
+        )
+        await self.subscribed(times)
+        return adapter
+
+    async def subscribed(self, times):
+        while self.owner.subscriptions < times:
+            await asyncio.sleep(0.01)
+
+    async def test_serve_without_the_option_holds_nothing_back(self):
+        async with asyncio.timeout(WAIT):
+            self.owner.post(posted(1, 3001))
+            await self.start_adapter()
+            await self.subscribed(1)
+            queued = [
+                await self.answer(f"invented {number}", f"key-{number}")
+                for number in range(25)
+            ]
+            for item in queued:
+                self.assertEqual(await self.settled(item), ("executed", None))
+        self.assertEqual(len(self.owner.replies), 25)
+
+    async def test_serve_sends_as_many_a_minute_as_its_option_says(self):
+        async with asyncio.timeout(WAIT):
+            self.owner.post(posted(1, 3001))
+            adapter = await self.serving("1", times=1)
+            first = await self.answer("invented first", "key-1")
+            second = await self.answer("invented second", "key-2")
+            self.assertEqual(await self.settled(first), ("executed", None))
+            self.assertEqual(await self.settled(second), ("failed", "expired"))
+            adapter.terminate()
+            await adapter.wait()
+            await self.serving("2", times=2)
+            third = await self.answer("invented third", "key-3")
+            self.assertEqual(await self.settled(third), ("executed", None))
+        self.assertEqual(
+            [reply["text"] for reply in self.owner.replies],
+            ["invented first", "invented third"],
+        )
+
+
 class Results(LiveCase):
     async def told(self, until):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)

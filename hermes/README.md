@@ -238,8 +238,8 @@ type as `failed` with `unsupported_type`.
   `gateway.delivery_ledger: false` removes that case, and a reply whose
   `send` failed is then lost.
 - A copy that arrives after the first item expired returns that item and is
-  not sent. A reply is so never sent more than ten minutes after the adapter
-  first stored it.
+  not sent. A reply is so never sent later than its lifetime after the
+  adapter first stored it, ten minutes by default.
 - Hermes answers to the chat ID that it was given, so to the alias of a chat
   that has one. The API finds the chat by either name. The `client_key` and
   the stored `seq` hold no name of a chat.
@@ -292,11 +292,13 @@ do not wait for it.
   next reply, and the pieces after it are never stored. Two replies that Hermes sends to
   one chat at the same time, one under its alias and one under its chat ID, do not wait
   for each other.
-- The adapter sends at most 10 messages a minute, for all its chats together and in the
-  order in which it got them. So a long reply delays the later replies to other chats. An
-  item that waits longer than [`chat.replyLifetime`](../docs/reference/options.md), 10
-  minutes by default, fails as `expired`, so of more than 100 messages at once the last
-  ones do not arrive.
+- Among the items that can leave, the adapter sends the one it got first, for all its
+  chats together. An item for a chat that cannot take a send does not hold back the
+  items of other chats. When
+  the host sets [`chat.sendsPerMinute`](../docs/reference/options.md), it sends no more
+  than that in a minute, so a long reply delays the later replies to other chats. An item
+  that waits longer than [`chat.replyLifetime`](../docs/reference/options.md), 10 minutes
+  by default, fails as `expired`.
 
 ## Markdown
 

@@ -53,6 +53,26 @@ in
                 sent. It ends as `failed` with the reason `expired`.
               '';
             };
+            sendsPerMinute = mkOption {
+              type = types.nullOr (types.ints.between 1 60000);
+              default = null;
+              example = 20;
+              description = ''
+                At most how many messages the service sends in a minute, for
+                all chats and all clients together, the operator's `send`
+                included. With `null`, the service has no limit. The phone
+                takes one message at a time, so the pace is what the phone
+                and the app take. The adapter knows no limit of the app. A
+                host that wants to slow the service sets a number from 1 to
+                60000, as `serve --sends-per-minute` takes it. A reply of a
+                client that waits longer than {option}`chat.replyLifetime`
+                is not sent, so with a number about
+                `sendsPerMinute * replyLifetime / 60` replies can wait at a
+                time. An item of the operator's `send` does not read
+                {option}`chat.replyLifetime`. It always waits up to 600
+                seconds.
+              '';
+            };
             maxFileBytes = mkOption {
               type = types.ints.positive;
               default = 20971520;
@@ -175,6 +195,10 @@ in
                 (toString a.chat.maxFileBytes)
                 "--max-total-bytes"
                 (toString a.chat.maxTotalBytes)
+              ]
+              ++ lib.optionals (a.chat.sendsPerMinute != null) [
+                "--sends-per-minute"
+                (toString a.chat.sendsPerMinute)
               ]
             );
             User = a.user;

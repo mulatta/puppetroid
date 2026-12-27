@@ -42,6 +42,43 @@ and `requires` and leaves the rest to the host. See
 [Adapter options](../design/adapters.md#adapter-options) and
 [the options reference](../reference/options.md).
 
+## Setting how many messages the service sends
+
+By default the service has no limit on the messages that it sends in a
+minute. The phone takes one message at a time, so the pace is what the phone
+and the app take. The service knows no limit of an app, and so none of
+KakaoTalk. To slow the service for an account, set a number with
+`chat.sendsPerMinute`:
+
+```nix
+puppetroid.adapters.example.chat.sendsPerMinute = 20;
+```
+
+- With a number, the service sends at most that many messages within any 60
+  seconds. One count covers all chats and all clients, and the operator's
+  [`send`](#reading-and-sending-on-the-host) counts too.
+- The number is from 1 to 60000, in the option and in
+  `serve --sends-per-minute`. The service keeps the time of a send in whole
+  milliseconds, and 60000 a minute is one send per millisecond, which is
+  more than a phone sends.
+- A message that waits longer than its lifetime is not sent and fails with
+  the reason `expired`. `chat.replyLifetime` sets the lifetime of a client's
+  reply, and its default is 600 seconds. A message of the operator's `send`
+  always has 600 seconds, whatever the option says.
+- With a limit of N messages a minute and a lifetime of L seconds, about
+  N × L / 60 messages can wait at a time. With the lifetime of 600 seconds,
+  that is 100 messages at 10 a minute and 300 at 30. Without a limit, the
+  service holds no message back for its pace.
+- Among the messages that can leave, the service sends the oldest first. A
+  message can leave when its chat can take a send, which a chat without a
+  reply target cannot, and no earlier message of the same client waits for
+  the same chat. A message that cannot leave does not hold back a message
+  of another chat, so a later message can leave before an earlier one. When
+  every message can leave and all expire at the same moment, the last
+  messages of a backlog that is larger than the limit lets through expire.
+- A new number applies when the service starts again, also to the messages
+  that wait. The sends of the minute before the restart still count.
+
 ## Chats, senders, aliases, and clients
 
 The `chats` command on the host decides what the API serves.
@@ -112,9 +149,10 @@ key changes no longer reaches the clients of a restricted chat, and nothing
 reports it. `chats senders` then shows a new line with the state `denied`.
 
 A token is the whole identity of a client. The clients of one service still share
-three things: the account of the app, the 10 sends per minute, and the bytes of
-the kept files. `seq` and the IDs of the items count for the whole store, so a
-client sees gaps in both.
+three things: the account of the app,
+[the sends of a minute](#setting-how-many-messages-the-service-sends) when
+the host limits them, and the bytes of the kept files. `seq` and the IDs of the items count for the
+whole store, so a client sees gaps in both.
 
 The rule binds clients only. `messages` and `watch` read every chat and all
 its history, and `send` reaches a chat that has no client and is not
@@ -205,8 +243,9 @@ store takes after it, in the order of the stream, until it is interrupted.
 It reads the store twice a second.
 
 `send` puts its text in the outbox, and the service sends it as it sends a
-client's reply: after the operator's earlier items for the chat, within the
-10 sends per minute, and with the `ref` `outbox:<id>` in the owner's
+client's reply: after the operator's earlier items for the chat, within
+[the sends of a minute](#setting-how-many-messages-the-service-sends) when
+the host limits them, and with the `ref` `outbox:<id>` in the owner's
 [audit record](../design/audit.md#the-audit).
 
 ```sh
