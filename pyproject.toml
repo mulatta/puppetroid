@@ -12,5 +12,9 @@ puppetroid = "puppetroid.cli:main"
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools.packages.find]
+where = ["src"]
+exclude = ["puppetroid_client*"]
+
 [tool.setuptools.package-data]
 puppetroid = ["owner.json"]
