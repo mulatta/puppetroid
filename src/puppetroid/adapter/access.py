@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -96,6 +96,7 @@ class Allowed:
 class Refused:
     error: str
     claim: str | None = None
+    kept: str | None = field(default=None, compare=False)
 
 
 def resource_id(app: str, name: str) -> str:
@@ -231,7 +232,10 @@ def _granted(
         if asked is None:
             return Refused(f"adapter {name!r} has to name a grant")
         if not isinstance(asked, str) or asked not in screen.macros:
-            return Refused(f"adapter {name!r} has no grant {asked!r}")
+            return Refused(
+                f"adapter {name!r} has no grant {asked!r}",
+                kept=f"adapter {name!r} has no grant of this name",
+            )
         return Allowed()
     if op == "lease.close":
         return Allowed()
@@ -252,5 +256,5 @@ def _granted(
             rule(macro.grant, arg, args.get(arg)) for arg, rule in rules.items()
         )
     except SelectorError as e:
-        return Refused(str(e))
+        return Refused(str(e), kept=e.kept)
     return Allowed() if allowed else ungranted

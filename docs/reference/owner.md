@@ -65,7 +65,7 @@ The audit rule of an argument says what the op's record keeps of it.
 
 | Rule | The record keeps |
 | --- | --- |
-| `plain` | the value as given |
+| `plain` | the value as given, and a keyed hash of a value of another kind or one that `enum` does not list |
 | `private` | a keyed hash of the value |
 | `text` | a keyed hash of the value, and its length in `<name>_len` |
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |

@@ -39,9 +39,10 @@ class Direction(StrEnum):
 
 
 class RequestError(Exception):
-    def __init__(self, error: str, reason: str | None = None):
+    def __init__(self, error: str, reason: str | None = None, kept: str | None = None):
         super().__init__(error)
         self.reason = reason
+        self.kept = error if kept is None else kept
 
 
 def arg[T](args: Message, name: str, kind: type[T]) -> T:
@@ -92,7 +93,7 @@ def selector(value: object, name: str) -> Selector:
     try:
         return parse_selector(value, name)
     except SelectorError as e:
-        raise RequestError(str(e)) from None
+        raise RequestError(str(e), kept=e.kept) from None
 
 
 def ref(request: Message) -> str | None:
@@ -100,8 +101,9 @@ def ref(request: Message) -> str | None:
     return given if isinstance(given, str) and 0 < len(given) <= MAX_REF else None
 
 
-def _unknown_protocol(spoken: object, protocol: int) -> str:
-    return f"protocol {spoken!r} is not known, the owner speaks {protocol}"
+def _unknown_protocol(spoken: object, protocol: int) -> RequestError:
+    speaks = f"is not known, the owner speaks {protocol}"
+    return RequestError(f"protocol {spoken!r} {speaks}", kept=f"the protocol {speaks}")
 
 
 def request_args(
@@ -109,9 +111,9 @@ def request_args(
 ) -> Message:
     spoken = request.get("protocol", first)
     if type(spoken) is not int or spoken != protocol:
-        raise RequestError(_unknown_protocol(spoken, protocol))
+        raise _unknown_protocol(spoken, protocol)
     if request.get("op") not in ops:
-        raise RequestError(f"unknown op {request.get('op')!r}")
+        raise RequestError(f"unknown op {request.get('op')!r}", kept="unknown op")
     if request.get("ref") is not None and ref(request) is None:
         raise RequestError(f"ref is not a string of 1 to {MAX_REF} characters")
     args = request.get("args", {})
@@ -124,9 +126,12 @@ def hello_name(args: Message, registered: Container[str], protocol: int) -> str:
     name = arg(args, "adapter", str)
     spoken = arg(args, "protocol", int)
     if spoken != protocol:
-        raise RequestError(_unknown_protocol(spoken, protocol))
+        raise _unknown_protocol(spoken, protocol)
     if name not in registered:
-        raise RequestError(f"no adapter {name!r} is registered")
+        raise RequestError(
+            f"no adapter {name!r} is registered",
+            kept="no adapter of this name is registered",
+        )
     return name
 
 

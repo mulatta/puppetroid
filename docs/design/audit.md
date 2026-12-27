@@ -41,9 +41,10 @@ The fields of an `op` record:
   owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
   operator entry left the config while its connection was open.
 - `device` is the device of the peer's adapter. For a CLI peer it is the
-  request's `device` argument, or the only device of the owner when an op that
-  needs one names none. Any other request without the argument has none. An op
-  inside [a lease of the CLI](owner.md#a-lease-of-the-cli) names the lease's device.
+  request's `device` argument, as a keyed hash when the owner declares no such
+  device, or the only device of the owner when an op that needs one names none.
+  Any other request without the argument has none. An op inside
+  [a lease of the CLI](owner.md#a-lease-of-the-cli) names the lease's device.
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
@@ -54,7 +55,7 @@ The fields of an `op` record:
 
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
-  | Plain | The value as given | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
+  | Plain | The value as given. A value of another kind than the argument's, or one that its `enum` does not list, is a keyed hash | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
@@ -71,7 +72,11 @@ The fields of an `op` record:
   `device.shell` gives `exit` and the status, `audit.verify` gives `intact` or
   `broken: id` and the ID, `audit.find` gives `found` or `not found`, and an op
   without an outcome gives `ok`. A refusal is `error:` and the error that the
-  caller got. A request whose connection closed before its answer is
+  caller got, without a value that the caller sent: an adapter that is not
+  registered reads `no adapter 'x' is registered`, and the record says `no
+  adapter of this name is registered`. When a command on the phone fails, the
+  error can repeat what the command got, so for an op that was given a private,
+  text or selector argument the record says `the command failed`. A request whose connection closed before its answer is
   `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`

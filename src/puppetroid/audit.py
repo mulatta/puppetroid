@@ -44,10 +44,19 @@ class Arg(Enum):
 PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, DIGEST, CALL, REQUEST, COMMAND, DEVICE = Arg
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 DIAL = re.compile(r"[0-9a-f]{32}")
+HASHED = frozenset({PRIVATE, TEXT, SELECTOR})
 
 ARGS: dict[str, dict[str, Arg]] = {
     op: {name: Arg(arg["audit"]) for name, arg in entry["args"].items()}
     for op, entry in OWNER["ops"].items()
+}
+KINDS: dict[str, type] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+    "point": dict,
 }
 
 type Rules = tuple[Arg, ...] | dict[str, Arg]
@@ -265,6 +274,10 @@ type Last = tuple[int, str | None]
 type Pending = tuple[int, str, float]
 
 
+def private(op: str, given: Mapping[str, Any]) -> bool:
+    return any(ARGS.get(op, {}).get(name) in HASHED for name in given)
+
+
 def chained(line: bytes) -> str:
     return "sha256:" + hashlib.sha256(line).hexdigest()
 
@@ -444,7 +457,8 @@ class Audit:
             value = given[name]
             match rule:
                 case Arg.PLAIN:
-                    kept[name] = value
+                    listed = _listed(OWNER["ops"][op]["args"][name], value)
+                    kept[name] = value if listed else self.hash(value)
                 case Arg.PRIVATE:
                     kept[name] = self.hash(value)
                 case Arg.TEXT:
@@ -608,6 +622,12 @@ def ran(
         scope.audit.fold(record)
     else:
         scope.ids.append(scope.audit.record(record))
+
+
+def _listed(arg: Mapping[str, Any], value: object) -> bool:
+    if value is None:
+        return True
+    return type(value) is KINDS[arg["kind"]] and value in arg.get("enum", (value,))
 
 
 def _month(at: float) -> str:

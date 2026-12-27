@@ -73,6 +73,14 @@ class Refused(Declared):
                 response = await self.ask(op, device="other", **args)
                 self.assertFalse(response["ok"])
                 self.assertIn("'other' is not declared", response["error"])
+                self.assertEqual(
+                    self.recorded.records("op")[-1]["result"],
+                    "error: the device is not declared",
+                )
+                self.assertEqual(
+                    self.recorded.records("op")[-1]["device"],
+                    self.recorded.audit.hash("other"),
+                )
         self.assertEqual(self.adb.ran, [])
 
     async def test_packages_that_are_not_a_list_of_names_are_refused(self):

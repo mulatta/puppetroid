@@ -270,6 +270,11 @@ class Decide(unittest.TestCase):
                     decide(RULES, MACROS, "lease.open", args, state(None)), decision
                 )
 
+    def test_the_audit_is_not_told_the_name_of_a_grant_that_there_is_not(self):
+        refused = decide(RULES, MACROS, "lease.open", {"grant": "fetch"}, state(None))
+        assert isinstance(refused, Refused)
+        self.assertEqual(refused.kept, "adapter 'macros' has no grant of this name")
+
     def test_who_has_the_whole_screen_names_no_grant(self):
         driver = access.Adapter("driver", screen=Whole())
         for who in (driver, access.Cli()):

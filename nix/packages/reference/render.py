@@ -124,7 +124,10 @@ PART_WORDS = {"kind", "description", "enum"}
 TEXT_WORDS = {"text", "description"}
 PLACE = re.compile(r"\{(\w+)\}")
 AUDITS = {
-    "plain": "the value as given",
+    "plain": (
+        "the value as given, and a keyed hash of a value of another kind or one that"
+        " `enum` does not list"
+    ),
     "private": "a keyed hash of the value",
     "text": "a keyed hash of the value, and its length in `<name>_len`",
     "selector": (

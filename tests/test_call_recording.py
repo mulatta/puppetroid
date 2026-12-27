@@ -138,6 +138,33 @@ class Recording(OwnerSocket):
             self.assertRegex(value, r"^h:[0-9a-f]{32}$")
         self.assertEqual(hashed[0], hashed[1])
 
+    async def test_what_no_call_and_no_event_is_named_is_not_written_into_the_audit(
+        self,
+    ):
+        agent = await self.recorder()
+        secret = "+12025550101"
+        for op, args, ok in (
+            ("call.recording", CLOSED | {"event": secret}, False),
+            ("call.recording", CLOSED | {"call": secret}, True),
+            ("call.answer", {"call": secret}, True),
+            ("call.end", {"call": secret, "held": secret}, False),
+            ("call.audio", {"call": secret}, False),
+            ("call.dial", {"number": secret, "request": secret}, False),
+        ):
+            with self.subTest(op=op, args=args):
+                answer = await agent.request(op, **args)
+                self.assertEqual(answer["ok"], ok, answer)
+                kept = self.recorded.records("op")[-1]
+                self.assertEqual(kept["op"], op)
+                for name, value in args.items():
+                    if value == secret:
+                        self.assertEqual(
+                            kept["args"][name], self.recorded.audit.hash(secret)
+                        )
+                    else:
+                        self.assertEqual(kept["args"][name], value)
+        self.assertNotIn(secret.encode(), self.written())
+
     async def test_an_event_that_the_owner_does_not_know_is_refused(self):
         agent = await self.adapter()
         answer = await agent.request("call.recording", **CLOSED | {"event": "erased"})

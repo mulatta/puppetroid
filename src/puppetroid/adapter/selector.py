@@ -24,7 +24,9 @@ type Selector = tuple[Step, ...]
 
 
 class SelectorError(Exception):
-    pass
+    def __init__(self, error: str, kept: str | None = None):
+        super().__init__(error)
+        self.kept = error if kept is None else kept
 
 
 def _named(value: Any, field: str) -> str:
@@ -43,7 +45,10 @@ def parse_selector(value: object, name: str) -> Selector:
         given = {field: v for field, v in value.items() if v is not None}
         unknown = given.keys() - FIELDS.keys() - {"within", "index"}
         if unknown:
-            raise SelectorError(f"{name} has no field {min(unknown)!r}")
+            raise SelectorError(
+                f"{name} has no field {min(unknown)!r}",
+                kept=f"{name} names a field that no selector has",
+            )
         if not given:
             raise SelectorError(f"{name} names no field")
         wanted: dict[str, Any] = {

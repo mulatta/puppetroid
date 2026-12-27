@@ -54,6 +54,7 @@ from .audit import (
     MaintenanceRecord,
     OpRecord,
     Scope,
+    private,
     summary,
 )
 from .companion import (
@@ -221,7 +222,7 @@ class Connection:
         needed: list[str] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
-            response = await self.answer(request, needed)
+            response, kept = await self.answer(request, needed)
             line = encode(response)
         except BaseException as e:
             if not isinstance(e, Exception):
@@ -234,6 +235,7 @@ class Connection:
             )
             error = f"the owner failed: {type(e).__name__}"
             response = {"id": request.get("id"), "ok": False, "error": error}
+            kept = None
             line = encode(response)
         result = response.get("result")
         if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
@@ -246,7 +248,10 @@ class Connection:
             line = encode(response)
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
-        written = self.record(request, *summary(response), started, ran, run, needed)
+        told, count = summary(response)
+        if kept is not None:
+            told = f"error: {kept}"
+        written = self.record(request, told, count, started, ran, run, needed)
         if isinstance(result, dict) and _scripted(request):
             result["record"] = written
             line = encode(response)
@@ -256,7 +261,9 @@ class Connection:
             line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
 
-    async def answer(self, request: Message, needed: list[str]) -> Message:
+    async def answer(
+        self, request: Message, needed: list[str]
+    ) -> tuple[Message, str | None]:
         id = request.get("id")
         try:
             greeted = self.adapter is not None or not isinstance(self.peer(), Cli)
@@ -268,7 +275,7 @@ class Connection:
             if decision.claim is not None:
                 needed.append(decision.claim)
             if isinstance(decision, access.Refused):
-                raise RequestError(decision.error)
+                raise RequestError(decision.error, kept=decision.kept)
             unavailable = self.owner.audit.unavailable()
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
@@ -277,10 +284,13 @@ class Connection:
             result = _outcome(Failed(Failure.OUTSIDE_GRANT))
         except RequestError as e:
             named = {} if e.reason is None else {"reason": e.reason}
-            return {"id": id, "ok": False, "error": str(e)} | named
-        except (LeaseError, CommandFailed, OSError) as e:
-            return {"id": id, "ok": False, "error": str(e)}
-        return {"id": id, "ok": True, "result": result}
+            return {"id": id, "ok": False, "error": str(e)} | named, e.kept
+        except CommandFailed as e:
+            kept = "the command failed" if private(request["op"], args) else None
+            return {"id": id, "ok": False, "error": str(e)}, kept
+        except (LeaseError, OSError) as e:
+            return {"id": id, "ok": False, "error": str(e)}, None
+        return {"id": id, "ok": True, "result": result}, None
 
     def record(
         self,
@@ -332,7 +342,10 @@ class Connection:
             return self.lease.device
         if isinstance(peer, Cli) and isinstance(args, dict):
             device = args.get("device")
-            return device if isinstance(device, str) else None
+            if not isinstance(device, str):
+                return None
+            known = device in self.owner.devices
+            return device if known else self.owner.audit.hash(device)
         return None
 
     def peer(self) -> Peer | None:
@@ -572,7 +585,8 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
     data = companion.feed.media(name, session, seq, wanted)
     if data is None:
         raise RequestError(
-            f"notification {seq} of session {session!r} keeps no media {wanted!r}"
+            f"notification {seq} of session {session!r} keeps no media {wanted!r}",
+            kept="the notification keeps no such media",
         )
     offset = _whole(args, "offset", len(data))
     return piece(data[offset : offset + PIECE], offset, len(data))
@@ -853,7 +867,9 @@ def _device(connection: Connection, args: dict[str, Any]) -> str:
             raise RequestError(str(e)) from None
     device = _named(args, "device")
     if device not in connection.owner.devices:
-        raise RequestError(f"device {device!r} is not declared")
+        raise RequestError(
+            f"device {device!r} is not declared", kept="the device is not declared"
+        )
     return device
 
 

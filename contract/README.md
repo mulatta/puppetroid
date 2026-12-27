@@ -214,7 +214,7 @@ record keeps of the argument:
 
 | Rule | The record keeps |
 | --- | --- |
-| `plain` | the value as given |
+| `plain` | the value as given, when it is of the argument's `kind` and one of its `enum` where it has one, and a keyed hash of any other value |
 | `private` | a keyed hash of the value |
 | `text` | a keyed hash of the value, and its length in `<name>_len` |
 | `digest` | the value as given when it is `sha256:` and 64 hex digits in lower case, and a keyed hash of any other value, so that a request the owner refuses leaves nothing readable that was sent in place of a hash |
