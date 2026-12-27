@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from agent.context_references import inert_references
 from gateway.config import Platform, PlatformConfig
@@ -37,7 +38,8 @@ from .client import (
     finish,
     follow,
 )
-from .gate import read_gate
+from .gate import read_gate, read_length
+from .pieces import split
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +77,7 @@ HINT = "You are chatting through {label}, which shows plain text only. Do not us
 class Channel:
     name: str
     label: str
+    max_message_length: int | None
 
     def variable(self, key: str) -> str:
         return f"{self.name.upper().replace('-', '_')}_{key.upper()}"
@@ -82,7 +85,11 @@ class Channel:
 
 def read_channel(manifest: Path) -> Channel:
     read = fast_safe_load(manifest.read_text())
-    return Channel(str(read["name"]), str(read["label"]))
+    return Channel(
+        str(read["name"]),
+        str(read["label"]),
+        read_length(read.get("max_message_length"), None),
+    )
 
 
 CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
@@ -91,13 +98,20 @@ CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
 class ChatAdapter(BasePlatformAdapter):
     SUPPORTS_MESSAGE_EDITING = False
     serial_receive_loop = True
+    splits_long_messages = True
 
     def __init__(self, config: PlatformConfig) -> None:
         super().__init__(config, Platform(CHANNEL.name))
         self._client = Client(_url(config), _token(config))
         self._outbound = Outbound(
-            self._client, (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER)
+            self._client,
+            (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER),
+            self._pieces,
         )
+        self._length = read_length(
+            _setting(config, "max_message_length"), CHANNEL.max_message_length
+        )
+        self._lines: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
         self._gate = read_gate(
             _setting(config, "require_mention"),
@@ -130,16 +144,20 @@ class ChatAdapter(BasePlatformAdapter):
         metadata: dict[str, Any] | None = None,
     ) -> SendResult:
         try:
-            item = await self._outbound.deliver(chat_id, content)
-        except Unreachable:
+            async with self._lines.setdefault(chat_id, asyncio.Lock()):
+                item = await self._outbound.deliver(chat_id, content)
+        except (Unreachable, Refused) as e:
+            error = NO_ANSWER.format(label=CHANNEL.label)
+            if isinstance(e, Refused):
+                error = REFUSED.format(label=CHANNEL.label, error=e)
+            partly = {"partial_overflow": True, "delivered_chunks": e.stored}
             return SendResult(
-                success=False, error=NO_ANSWER.format(label=CHANNEL.label)
-            )
-        except Refused as e:
-            return SendResult(
-                success=False, error=REFUSED.format(label=CHANNEL.label, error=e)
+                success=False, error=error, raw_response=partly if e.stored else None
             )
         return SendResult(success=True, message_id=str(item.id))
+
+    def _pieces(self, text: str) -> list[str]:
+        return [text] if self._length is None else split(text, self._length) or [text]
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         try:

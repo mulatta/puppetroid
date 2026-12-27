@@ -1,6 +1,6 @@
 import unittest
 
-from gate import read_gate
+from gate import read_gate, read_length
 
 GROUP = "2002"
 
@@ -81,6 +81,28 @@ class Patterns(unittest.TestCase):
     def test_only_broken_patterns_leave_a_group_unanswered(self):
         with self.assertLogs("gate", "WARNING"):
             self.assertTrue(gate(mention_patterns=["("]).mute)
+
+
+class Length(unittest.TestCase):
+    def test_number_wins_over_the_default_of_the_channel(self):
+        for setting in (300, "300", " 300 "):
+            for default in (500, None):
+                with self.subTest(setting=setting, default=default):
+                    self.assertEqual(read_length(setting, default), 300)
+
+    def test_without_a_setting_the_channel_decides(self):
+        for default in (500, None):
+            self.assertEqual(read_length(None, default), default)
+
+    def test_setting_can_turn_it_off(self):
+        for off in (False, "false", "off", " No ", "0", 0):
+            with self.subTest(off=off):
+                self.assertIsNone(read_length(off, 500))
+
+    def test_setting_that_is_no_length_is_logged_and_left_out(self):
+        for wrong in ("long", 1, -5, True, 2.5, [300]):
+            with self.subTest(wrong=wrong), self.assertLogs("gate", "WARNING"):
+                self.assertEqual(read_length(wrong, 500), 500)
 
 
 if __name__ == "__main__":

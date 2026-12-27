@@ -482,8 +482,8 @@ class Deliver(ClientCase):
         self.proxied = await self.proxy.start()
         self.addAsyncCleanup(self.proxy.close)
 
-    def outbound(self, url=None, timeout_s=WAIT):
-        return Outbound(self.client(url, timeout_s=timeout_s), (MARKER,))
+    def outbound(self, url=None, timeout_s=WAIT, cut=lambda text: [text]):
+        return Outbound(self.client(url, timeout_s=timeout_s), (MARKER,), cut)
 
     async def test_answer_is_stored_once(self):
         item = await self.outbound().deliver(ALLOWED, "invented answer")
@@ -496,6 +496,38 @@ class Deliver(ClientCase):
         self.assertEqual(self.proxy.requests, 2)
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
         self.assertEqual(item.id, 1)
+
+    async def test_long_answer_is_stored_in_pieces(self):
+        await self.outbound(cut=str.split).deliver(ALLOWED, "first secon third")
+        self.assertEqual(
+            self.outbox(), [(ALLOWED, "first"), (ALLOWED, "secon"), (ALLOWED, "third")]
+        )
+
+    async def test_piece_whose_response_was_lost_is_one_item(self):
+        self.proxy.lose = 1
+        await self.outbound(self.proxied, cut=str.split).deliver(ALLOWED, "first secon")
+        self.assertEqual(self.outbox(), [(ALLOWED, "first"), (ALLOWED, "secon")])
+
+    async def test_two_equal_pieces_of_an_answer_are_two_items(self):
+        await self.outbound(cut=str.split).deliver(ALLOWED, "again again")
+        self.assertEqual(self.outbox(), [(ALLOWED, "again")] * 2)
+
+    async def test_piece_that_is_refused_is_the_last_one(self):
+        outbound = self.outbound(cut=str.split)
+        send = outbound.client.send
+
+        async def deny(chat_id, text, client_key):
+            if text == "secon":
+                self.store.deny(ALLOWED)
+            elif text == "third":
+                self.allow(ALLOWED)
+            return await send(chat_id, text, client_key)
+
+        outbound.client.send = deny
+        with self.assertRaises(Refused) as refused:
+            await outbound.deliver(ALLOWED, "first secon third")
+        self.assertEqual(refused.exception.stored, 1)
+        self.assertEqual(self.outbox(), [(ALLOWED, "first")])
 
     async def test_answer_to_an_alias_is_stored_once_for_its_chat(self):
         self.post()
@@ -575,6 +607,25 @@ class SentAgain(ClientCase):
         self.outbound.client.url = reachable
         await self.outbound.deliver(ALLOWED, MARKER + "invented answer")
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
+
+    async def test_marked_copy_of_a_long_text_adds_only_the_missing_pieces(self):
+        self.outbound = Outbound(self.outbound.client, (MARKER,), str.split)
+        send = self.outbound.client.send
+
+        async def lose_the_second(chat_id, text, client_key):
+            if text == "secon":
+                raise Unreachable("invented")
+            return await send(chat_id, text, client_key)
+
+        self.outbound.client.send = lose_the_second
+        with self.assertRaises(Unreachable) as unreachable:
+            await self.outbound.deliver(ALLOWED, "first secon third")
+        self.assertEqual(unreachable.exception.stored, 1)
+        self.outbound.client.send = send
+        await self.outbound.deliver(ALLOWED, MARKER + "first secon third")
+        self.assertEqual(
+            self.outbox(), [(ALLOWED, "first"), (ALLOWED, "secon"), (ALLOWED, "third")]
+        )
 
     async def test_marked_text_that_no_send_left_unanswered_is_sent_as_it_is(self):
         await self.outbound.deliver(ALLOWED, "invented answer")

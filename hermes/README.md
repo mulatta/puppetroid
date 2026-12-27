@@ -22,7 +22,9 @@ one profile are two links, and Hermes imports the code once for each.
 
 ## Names
 
-The plugin reads `name` and `label` from the `plugin.yaml` beside its code.
+The plugin reads `name`, `label` and `max_message_length` from the `plugin.yaml` beside
+its code. The last one is the default of [the setting](#settings) of that name, and a
+manifest without it splits nothing.
 The name is the platform's key in `config.yaml` and the folder of its
 position under `plugin-data`. The label stands in what the plugin tells
 Hermes and the model, such as "You are chatting through SMS". Each variable
@@ -39,7 +41,8 @@ a platform that binds a port of its own.
 ## Adding a platform
 
 An adapter in another repository needs a `plugin.yaml` like
-`puppetroid-sms/plugin.yaml`, with its own name, label, and variables, and a package:
+`puppetroid-sms/plugin.yaml`, with its own name, label, and variables, a
+`max_message_length` when its app folds a long message, and a package:
 
 ```nix
 pkgs.callPackage "${puppetroid}/nix/packages/hermes-chat.nix" {
@@ -65,6 +68,7 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | `unauthorized_dm_behavior` | `platforms.<platform>` in `config.yaml` | `ignore`. With the default, a profile that allows no sender posts a pairing code into the chat |
 | `allow_admin_from`, `group_allow_admin_from` | `platforms.<platform>` in `config.yaml` | An ID that no sender has. Without the two lists, every person in a chat can run Hermes' slash commands, and Hermes posts a notice about a home channel into the first chat that writes |
 | `gateway.delivery_ledger` | `config.yaml` | Leave the default, `true`. See what it costs under [Sending](#sending) |
+| `max_message_length` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MAX_MESSAGE_LENGTH` | The length above which a reply leaves as [several messages](#a-long-reply): a number above 1, or `off`, `false`, `no` or `0`. `puppetroid-kakaotalk` has 500 by default, because KakaoTalk shows only the beginning of a longer message. `puppetroid-sms` has it off by default. A long text then leaves as one long SMS or as one MMS, [as the settings of the carrier say](../docs/design/messages.md#sms-ops), and an MMS needs mobile data. With a number, each piece leaves as an SMS or MMS by that same rule |
 | `require_mention` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_REQUIRE_MENTION` | The default is `true`: a group message must match a pattern. `false` answers every group message |
 | `mention_patterns` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MENTION_PATTERNS` | The regular expressions that call the bot in a group, such as `["^bot,", "@invented bot"]`. The default is none, and then no group gets an answer |
 | `free_response_chats` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_FREE_RESPONSE_CHATS` | The groups that get an answer to every message, each named as Hermes knows it: by its alias, or by its chat ID when it has none. The default is none |
@@ -203,9 +207,9 @@ type as `failed` with `unsupported_type`.
 - `send` succeeds when the adapter stored the outbox item, whatever the
   item's state becomes. An `unknown` outcome never reaches Hermes as a
   failure.
-- Each `send` makes one `client_key`. When the adapter does not answer, the
-  plugin repeats the request once with the same key, so a lost response gives
-  one item.
+- Each `send` makes one key. The `client_key` of a piece is that key and the place of
+  the piece. When the adapter does not answer, the plugin repeats the request once with
+  the same `client_key`, so a lost response gives one item.
 - After two requests without an answer, `send` fails with a text that Hermes
   reads as a timeout. Hermes then neither repeats the call at once nor sends a
   plain-text copy.
@@ -218,13 +222,14 @@ type as `failed` with `unsupported_type`.
 - The plugin therefore remembers the key of each `send` that got no answer,
   by chat and text, for the last 64 of them. A text that starts with one of
   the ledger's notices and continues with a remembered text goes out under
-  that key and without the notice. The adapter keeps one item for a key, so
-  the person gets the reply once, whether the adapter had stored the first
-  request or not. A text without a notice is always a new item.
+  that key, without the notice and in the same pieces. The adapter keeps one item
+  for a `client_key`, so the person gets each piece once, whether the adapter had
+  stored its first request or not. A text without a notice is always a new reply.
 - That memory is in the gateway's process. After a restart of the gateway,
   the ledger sends a reply that it still owes as a new item with its notice.
-  A person gets a reply twice only when the adapter stored a request, both
-  responses were lost, and the gateway restarted before a copy went through.
+  A person gets a reply or its first pieces twice only when the gateway stopped after
+  the adapter stored a piece and before it had answered for the last one, or when both
+  responses were lost and the gateway restarted before a copy went through.
   `gateway.delivery_ledger: false` removes that case, and a reply whose
   `send` failed is then lost.
 - A copy that arrives after the first item expired returns that item and is
@@ -233,12 +238,60 @@ type as `failed` with `unsupported_type`.
 - Hermes answers to the chat ID that it was given, so to the alias of a chat
   that has one. The API finds the chat by either name. The `client_key` and
   the stored `seq` hold no name of a chat.
-- The plugin does not split a long answer. The API takes at most 65536 bytes.
+- The API takes at most 65536 bytes in one request. A longer piece, or a longer reply
+  that is not split, is refused.
 - A chat cannot run Hermes' update command.
 
 anyio before 4.16.0 can lose the cancellation that stops the stream
 (agronholm/anyio#1214). The plugin therefore checks before each connection
 whether its task was cancelled. Hermes 1.0.3 has anyio 4.15.1.
+
+### A long reply
+
+The adapter sends one text as one message. When `max_message_length` is on, the plugin
+cuts a longer reply into pieces and stores each one as an item of its own. It says so to
+Hermes (`splits_long_messages`), which would otherwise cut the output of a scheduled job
+at 4000 characters. Hermes gets no `MAX_MESSAGE_LENGTH`, because it shortens some texts to
+that length and does not split them.
+
+- A piece has at most `max_message_length` UTF-16 units. A character outside the Basic
+  Multilingual Plane counts as two.
+- A paragraph that fits into a piece is never cut, also when the reply then takes a piece
+  more. Paragraphs that fit together share a piece. A blank line ends a paragraph.
+- A longer paragraph takes as few pieces as can hold it. Among the cuts that keep to that
+  number, a piece ends at the last line break that fits, then at the last end of a
+  sentence, or the last space. It ends inside a word only without any of these. A line of
+  code is cut like any other line.
+- The whitespace at a cut goes, and so does the whitespace around a reply that is split.
+  The line after a cut keeps its indentation. An indentation of half the length or more
+  goes too, and so does one that leaves no room for the character after it.
+- A character that is made of several code points, such as a family emoji, a letter with
+  an accent, or a syllable of Hangul jamo, is cut only when it does not fit into a piece
+  alone. Python has no data for the exact boundaries, so the plugin knows these common
+  forms and no others. It can cut a conjunct of an Indic script, such as `क्ष`.
+- The number of pieces has no limit, and no piece carries a number such as `(1/3)`.
+
+The plugin stores the pieces in their order and takes the next reply to that chat only
+after the last one, so two replies do not mix. The adapter keeps that order. Other chats
+do not wait for it.
+
+- When the adapter refuses a piece or does not answer, the plugin stores no later one.
+- The adapter knows no reply, only its items. When the phone fails to send a piece, the
+  later ones still leave, and the reply has a gap.
+- The pieces are not stored in one step. When the gateway stops between two of them, the
+  chat has the beginning. After the restart Hermes sends the whole reply behind its
+  notice, or nothing when `gateway.delivery_ledger` is off.
+- When the adapter stored a piece and the plugin got neither answer, the rest of that
+  reply comes later with Hermes' copy, behind any reply that the chat got meanwhile. When
+  a `send` is cancelled after the adapter read its request, that piece can land behind the
+  next reply, and the pieces after it are never stored. Two replies that Hermes sends to
+  one chat at the same time, one under its alias and one under its chat ID, do not wait
+  for each other.
+- The adapter sends at most 10 messages a minute, for all its chats together and in the
+  order in which it got them. So a long reply delays the later replies to other chats. An
+  item that waits longer than [`chat.replyLifetime`](../docs/reference/options.md), 10
+  minutes by default, fails as `expired`, so of more than 100 messages at once the last
+  ones do not arrive.
 
 ## Profile routes
 
@@ -283,7 +336,7 @@ others were seen once by hand.
 | Setting | Read from |
 | --- | --- |
 | `gateway.multiplex_profiles`, `gateway.profile_routes` | The default profile |
-| The API's address, the token, `require_mention`, `mention_patterns`, `free_response_chats` | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
+| The API's address, the token, `max_message_length`, `require_mention`, `mention_patterns`, `free_response_chats` | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
 | `<PREFIX>_ALLOW_ALL_USERS`, `<PREFIX>_ALLOWED_USERS` | The `.env` of the profile that holds the platform, also for a routed chat |
 | `allow_admin_from`, `group_allow_admin_from` | The profile that holds the platform, also for a routed chat |
 | `unauthorized_dm_behavior` | The default profile, for every chat: `gateway.unauthorized_dm_behavior`, or the line in `platforms.<platform>` there when the default profile enables the plugin. Hermes does not read the line of another profile that holds the platform |
