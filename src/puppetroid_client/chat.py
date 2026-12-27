@@ -1,16 +1,19 @@
 import argparse
 import re
+import signal
 import sys
+import uuid
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
 from .command import Command, table
-from .failure import Exit, Failure
+from .failure import Exit, Failure, Unsure, WrongUse
 from .feed import Place, follow, generation, newest, place, placed
 from .http import Api, Body, NotTheApi, Refused, as_body, part
-from .output import note
+from .outbox import NotQueued, find, outcome, queue, until_done
+from .output import discard, note, read_or_not
 from .save import check_place, save
 from .show import as_json, as_time, row
 
@@ -26,6 +29,41 @@ message as place. With --after, watch also waits for a service that cannot be
 reached at the start. Without --after it ends with 1 then, because it has no
 place to start from. After the place of a store that the service has replaced
 since, it starts at the first message and says so."""
+KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]*", re.ASCII)
+OUTCOMES = (
+    ("0", "the phone took all of it"),
+    ("1", "it failed, and the service does not try it again"),
+    ("2", "the command or the configuration cannot be read"),
+    ("3", "nobody knows whether it was sent"),
+    ("4", "it still waits"),
+)
+STOPPED = (
+    ("130", "Ctrl-C came before the text was complete, and this send sent nothing"),
+    ("143", "SIGTERM came then, and this send sent nothing"),
+)
+SENDING = """\
+After 3, look at the chat before you send the text again. send prints a key when
+it got no answer: the same chat and text with --key KEY go on with that message,
+and without it they are a new one. With --key, a send that the service refuses
+ends with 3 too, because an earlier one with that key may have arrived. 2, 130
+and 143 say nothing about an earlier send.
+
+Ctrl-C ends the wait and does not take the message back. While the service keeps
+its store, it sends the text once for each key, however often send runs."""
+SENT = """\
+examples:
+  puppetroid NAME send CHAT 'on my way'
+  git log -1 | puppetroid NAME send CHAT
+  puppetroid NAME send CHAT -- '-1 from me'"""
+READS_ONLY = (
+    "this token only reads that chat. One client answers in a chat, and the operator"
+    " of the service names it with chats allow on the phone's host. chats lists the"
+    " chats where this token answers"
+)
+KEY_USED = (
+    "a message to another chat, or with another text, has this key already. Leave --key"
+    " out to send a new message"
+)
 
 
 def _chats(api: Api, args: argparse.Namespace) -> Exit:
@@ -66,6 +104,108 @@ def _watch(api: Api, args: argparse.Namespace) -> Exit:
         _say([message], args.json, _message_row)
         sys.stdout.flush()
     return Exit.DONE
+
+
+def _outbox(api: Api, args: argparse.Namespace) -> Exit:
+    item = find(api, args.item)
+    if item is None:
+        raise Unsure("there is no such item of this token, so its outcome is not known")
+    return _tell(item, args.json, _item_rows)
+
+
+def _send(api: Api, args: argparse.Namespace) -> Exit:
+    text = _typed() if args.text is None else args.text
+    key = args.key or uuid.uuid4().hex
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    item = None
+    try:
+        queued = queue(
+            api,
+            args.chat,
+            lambda: part(_chat(api, args.chat), "chat_id", str),
+            text,
+            key,
+            used_before=args.key is not None,
+        )
+        if isinstance(queued, NotQueued):
+            if isinstance(queued.cause, Unsure):
+                raise queued.cause
+            why = _why_not(api, args.chat, queued.cause)
+            if queued.sure:
+                raise Failure(f"nothing was sent: {why}")
+            if isinstance(queued.cause, Refused):
+                why += ". That says nothing about an earlier send with the same key"
+            raise Unsure(f"{why}. Repair that first. {_go_on(key)}")
+        at, item = queued
+        if args.wait:
+            for seen in until_done(api, at, item):
+                item = seen
+    except KeyboardInterrupt:
+        if item is None:
+            raise Unsure(f"interrupted. {_go_on(key)}") from None
+        if outcome(item) is Exit.WAITING:
+            note(
+                f"interrupted, which does not take the message back. It is item"
+                f" {item['item']}, last seen as {item['state']}, and the command outbox"
+                f" {item['item']} tells what becomes of it"
+            )
+    return _tell(item, args.json, _item_rows if args.wait else _item_id)
+
+
+def _why_not(api: Api, chat: str, cause: Failure) -> str:
+    match cause:
+        case Refused(status=403):
+            try:
+                _chat(api, chat)
+            except Failure as e:
+                return str(e)
+            return READS_ONLY
+        case Refused(status=409):
+            return KEY_USED
+        case Refused(status=413):
+            return "the text is too long for the service"
+    return str(cause)
+
+
+def _go_on(key: str) -> str:
+    return (
+        "Whether the message was sent is not known. While the service keeps its store,"
+        " the same chat and text with the same key are not sent twice. To go on, give"
+        f" them again with --key {key}"
+    )
+
+
+def _typed() -> str:
+    if sys.stdin is None:
+        raise WrongUse("there is no text to send")
+    if sys.stdin.isatty():
+        note("Type the text, and end it with Ctrl-D on a line of its own.")
+    try:
+        text = sys.stdin.buffer.read().decode()
+    except UnicodeDecodeError:
+        raise WrongUse("the text is not UTF-8") from None
+    except OSError as e:
+        raise WrongUse(f"cannot read the text: {e.strerror}") from None
+    try:
+        return _text(text.removesuffix("\n").removesuffix("\r"))
+    except argparse.ArgumentTypeError as e:
+        raise WrongUse(str(e)) from None
+
+
+def _tell(item: Body, whole: bool, line: Callable[[Body], str]) -> Exit:
+    code = outcome(item)
+    try:
+        with read_or_not(sys.stdout):
+            _say([item], whole, line)
+    except KeyboardInterrupt:
+        discard(sys.stdout)
+        note(
+            "interrupted while the result was printed. The state of the message is"
+            f" {row(item['state'])}, and the command outbox {item['item']} tells it again"
+        )
+    if code is Exit.UNKNOWN:
+        note("the phone may have sent it. Look at the chat before you send it again")
+    return code
 
 
 def _file(api: Api, args: argparse.Namespace) -> Exit:
@@ -195,6 +335,20 @@ def _message_row(message: Body) -> str:
     )
 
 
+def _item_rows(item: Body) -> str:
+    rows = [
+        row("item", part(item, "item", str)),
+        row("chat", item.get("chat_id")),
+        row("state", part(item, "state", str)),
+        row("reason", item.get("reason")),
+    ]
+    return "\n".join(rows)
+
+
+def _item_id(item: Body) -> str:
+    return part(item, "item", str)
+
+
 def _time_or_none(time_ms: object) -> str | None:
     return as_time(time_ms) if isinstance(time_ms, int) else None
 
@@ -263,6 +417,41 @@ def _watched(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _item(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "item",
+        type=_sent_item,
+        metavar="ITEM",
+        help="the item of the message, such as 12@STORE, as send prints it",
+    )
+
+
+def _message(parser: argparse.ArgumentParser) -> None:
+    _named_chat(parser)
+    parser.add_argument(
+        "text",
+        nargs="?",
+        type=_text,
+        metavar="TEXT",
+        help="the text (default: read it from the standard input, without the last"
+        " line end). Write -- before a text that starts with a hyphen",
+    )
+    parser.add_argument(
+        "--no-wait",
+        dest="wait",
+        action="store_false",
+        help="do not wait: print the item of the message, such as 12@STORE, for the"
+        " command outbox, and end with 4 while it waits",
+    )
+    parser.add_argument(
+        "--key",
+        type=_key,
+        metavar="KEY",
+        help="go on with the send that had this key, or choose a key before the first"
+        " try (default: a new key)",
+    )
+
+
 def _wanted_file(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "file", type=_number, metavar="ID", help="the ID that messages prints"
@@ -280,12 +469,47 @@ def _wanted_file(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _text(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("there is no text to send")
+    if not _is_unicode(value):
+        raise argparse.ArgumentTypeError("the text is not UTF-8")
+    return value
+
+
+def _key(value: str) -> str:
+    if not KEY.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            "a key is one word of ASCII letters, digits and ._@-, and starts with a"
+            " letter or a digit, so that a shell leaves it whole"
+        )
+    return value
+
+
+def _is_unicode(value: str) -> bool:
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _place(value: str) -> Place:
     found = place(value)
     if found is None:
         raise argparse.ArgumentTypeError(
             "a place is 0, or a number and its store, such as 12@STORE. A number alone"
             " does not say which store of the service it counts in"
+        )
+    return found
+
+
+def _sent_item(value: str) -> Place:
+    found = place(value)
+    if found is None or found.store is None or found.seq == 0:
+        raise argparse.ArgumentTypeError(
+            "an item is a number and its store, such as 12@STORE, as send prints it. A"
+            " number alone does not say which store of the service it counts in"
         )
     return found
 
@@ -352,6 +576,21 @@ COMMANDS = (
         _watch,
         _watched,
         (WATCHING,),
+    ),
+    Command(
+        "send",
+        "send a text to a chat once, and wait until the phone took it",
+        _send,
+        _message,
+        (table("exit codes", (*OUTCOMES, *STOPPED)), SENDING, SENT),
+    ),
+    Command(
+        "outbox",
+        "show the state of a message that this token sent",
+        _outbox,
+        _item,
+        (table("exit codes", OUTCOMES),),
+        failure=Exit.UNKNOWN,
     ),
     Command(
         "file",

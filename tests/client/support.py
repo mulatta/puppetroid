@@ -31,6 +31,7 @@ from puppetroid.adapter.testing import FakeOwner
 __all__ = ["picture", "posted", "ready", "unready"]
 
 TOKEN = "invented-token-4711"
+STORE = "invented-store"
 WAIT = 30
 NOW_MS = 1_800_000_000_000
 BUILT = os.environ.get("PUPPETROID_CLIENT")
@@ -151,6 +152,10 @@ class Service:
         finally:
             connection.close()
 
+    def item(self, number):
+        store = self.ask("GET", "/v1/health")["store"]["generation"]
+        return f"{number}@{store}"
+
     def kept(self):
         return len(self.ask("GET", "/v1/messages?limit=500")["messages"])
 
@@ -182,6 +187,10 @@ class CannedAnswer(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.do_GET()
+
     def do_GET(self):
         assert isinstance(self.server, Canned)
         self.server.seen.append((self.path, dict(self.headers)))
@@ -193,6 +202,47 @@ class CannedAnswer(BaseHTTPRequestHandler):
             self.send_header(name, str(value))
         self.end_headers()
         self.wfile.write(body)
+
+
+class Losing:
+    def __init__(self, port):
+        self.port = port
+        self.lose = {"POST": 0, "GET": 0}
+        self.lost = 0
+        self.passed = []
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.server.getsockname()[1]}"
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                near, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.relay, args=(near,), daemon=True).start()
+
+    def relay(self, near):
+        with near, contextlib.suppress(OSError):
+            asked = b""
+            while not self.whole(asked):
+                asked += near.recv(65536)
+            method = asked.split()[0].decode()
+            with socket.create_connection(("127.0.0.1", self.port)) as far:
+                far.sendall(asked.replace(b"\r\n", b"\r\nConnection: close\r\n", 1))
+                answer = b"".join(iter(lambda: far.recv(65536), b""))
+            if self.lose[method]:
+                self.lose[method] -= 1
+                self.lost += 1
+            else:
+                near.sendall(answer)
+                self.passed.append(method)
+
+    @staticmethod
+    def whole(asked):
+        head, end, body = asked.partition(b"\r\n\r\n")
+        length = head.partition(b"Content-Length: ")[2].partition(b"\r\n")[0]
+        return bool(end) and len(body) >= int(length or 0)
 
 
 class ClientCase(unittest.TestCase):
@@ -228,7 +278,8 @@ class ClientCase(unittest.TestCase):
         }
 
     def canned(self, answers):
-        server = Canned(answers)
+        store = 200, {"Store-Generation": STORE}, {}
+        server = Canned({"/v1/messages": store} | answers)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
@@ -241,13 +292,13 @@ class ClientCase(unittest.TestCase):
         paths = [str(directory), self.environment.get("PYTHONPATH", "")]
         self.environment["PYTHONPATH"] = os.pathsep.join(filter(None, paths))
 
-    def run_client(self, *words, code=0):
+    def run_client(self, *words, code=0, typed=b""):
         done = subprocess.run(
             [*COMMAND, *words],
             check=False,
             capture_output=True,
             env=self.environment,
-            stdin=subprocess.DEVNULL,
+            input=typed,
             timeout=WAIT,
         )
         out, err = done.stdout.decode(), done.stderr.decode()

@@ -5,6 +5,7 @@ import subprocess
 from support import (
     COMMAND,
     NOW_MS,
+    STORE,
     WAIT,
     ClientCase,
     ServedCase,
@@ -172,6 +173,152 @@ class CutFile(ClientCase):
         words, _ = self.fetch({"Content-Type": "image/\x9b31m"}, b"x")
         out, _ = self.run_client(*words)
         self.assertNotIn("\x9b", out)
+
+
+class Outbox(ServedCase):
+    @classmethod
+    def fill(cls, service):
+        service.let_read("2002")
+        service.let_read("9002", client="second")
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.service.post("one")
+        until(lambda: cls.service.kept() == 1, "the message")
+
+    def queue(self, key, answer=None):
+        self.service.owner.answers = [] if answer is None else [answer]
+        reply = {"chat_id": "2002", "text": "invented reply", "client_key": key}
+        return self.service.ask("POST", "/v1/outbox", reply)["id"]
+
+    def shown(self, item_id, code):
+        item = self.service.item(item_id)
+        return self.run_client("talk", "outbox", item, code=code)[0]
+
+    def test_item_that_left_ends_with_0(self):
+        item_id = self.queue("executed")
+        until(lambda: self.state(item_id) == "executed", "the reply")
+        self.assertIn("state\texecuted\n", self.shown(item_id, 0))
+        item = self.service.item(item_id)
+        found = json.loads(self.run_client("talk", "outbox", item, "--json")[0])
+        self.assertEqual((found["item"], found["client_key"]), (item, "executed"))
+
+    def test_item_that_failed_ends_with_1_and_its_reason(self):
+        refused = {"outcome": "failed", "reason": "rejected", "detail": "invented"}
+        item_id = self.queue("failed", refused)
+        until(lambda: self.state(item_id) == "failed", "the refusal")
+        self.assertIn("reason\trejected\n", self.shown(item_id, 1))
+
+    def test_item_that_does_not_exist_has_no_known_outcome(self):
+        _, err = self.run_client("talk", "outbox", self.service.item(999), code=3)
+        self.assertIn("no such item", err)
+
+    def test_item_of_another_store_has_no_known_outcome(self):
+        for number in (self.queue("another store"), 999):
+            out, err = self.run_client("talk", "outbox", f"{number}@gone", code=3)
+            self.assertEqual(out, "")
+            self.assertIn("another store", err)
+
+    def test_item_without_its_store_is_refused(self):
+        for item in ("1", "0", "0@store", "@store", "1@", "-1@store"):
+            with self.subTest(item=item):
+                self.run_client("talk", "outbox", "--", item, code=2)
+
+    def state(self, item_id):
+        return self.service.ask("GET", f"/v1/outbox/{item_id}")["state"]
+
+
+ITEM = f"4@{STORE}"
+CLOSED = (
+    ("stdout",),
+    ("stderr",),
+    ("stdout", "stderr"),
+)
+
+
+class Item(ClientCase):
+    def serve(self, **fields):
+        item = {
+            "id": 4,
+            "chat_id": "1",
+            "client_key": "key",
+            "state": "queued",
+            "reason": None,
+        }
+        service = self.canned({"/v1/outbox/4": (200, {}, item | fields)})
+        self.configure(talk=self.chat_service(service.url))
+
+    def shown(self, code, **fields):
+        self.serve(**fields)
+        return self.run_client("talk", "outbox", ITEM, code=code)[0]
+
+    def code_unread(self, *closed):
+        reader, writer = os.pipe()
+        os.close(reader)
+        given = dict.fromkeys(("stdout", "stderr"), subprocess.DEVNULL)
+        try:
+            return subprocess.run(
+                [*COMMAND, "talk", "outbox", ITEM],
+                check=False,
+                env=self.environment,
+                stdin=subprocess.DEVNULL,
+                timeout=WAIT,
+                **given | dict.fromkeys(closed, writer),
+            ).returncode
+        finally:
+            os.close(writer)
+
+    def test_every_state_has_its_code(self):
+        for state, code in (
+            ("queued", 4),
+            ("sending", 4),
+            ("executed", 0),
+            ("failed", 1),
+            ("unknown", 3),
+            ("later", 3),
+        ):
+            with self.subTest(state=state):
+                self.assertIn(f"state\t{state}\n", self.shown(code, state=state))
+
+    def test_code_tells_the_state_when_nobody_reads_the_output(self):
+        for state, code in (
+            ("queued", 4),
+            ("executed", 0),
+            ("failed", 1),
+            ("unknown", 3),
+        ):
+            self.serve(state=state)
+            for closed in CLOSED:
+                for unbuffered in ("", "1"):
+                    with self.subTest(state=state, closed=closed, plain=unbuffered):
+                        self.environment["PYTHONUNBUFFERED"] = unbuffered
+                        self.assertEqual(self.code_unread(*closed), code)
+
+    def test_code_tells_the_state_when_there_is_no_output(self):
+        self.serve(state="executed")
+        done = subprocess.run(
+            ["sh", "-c", 'exec "$@" >&- 2>&-', "sh", *COMMAND, "talk", "outbox", ITEM],
+            check=False,
+            env=self.environment,
+            timeout=WAIT,
+        )
+        self.assertEqual(done.returncode, 0)
+
+    def test_lookup_that_fails_unread_leaves_the_outcome_unknown(self):
+        self.configure(talk=self.chat_service("http://127.0.0.1:1"))
+        self.assertEqual(self.code_unread("stdout", "stderr"), 3)
+
+    def test_answer_that_is_no_item_is_not_shown(self):
+        for wrong in ("4", 5):
+            self.serve(id=wrong)
+            for words in ((), ("--json",)):
+                out, _ = self.run_client("talk", "outbox", ITEM, *words, code=3)
+                self.assertEqual(out, "")
+
+    def test_lookup_that_fails_leaves_the_outcome_unknown(self):
+        self.configure(talk=self.chat_service("http://127.0.0.1:1"))
+        self.run_client("talk", "outbox", ITEM, code=3)
 
 
 WELL = {

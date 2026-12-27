@@ -140,6 +140,7 @@ class Read(ServedCase):
             ("messages", LONG, "--until", "0001-01-01"),
             ("messages", LONG, "--all", "--limit", "2"),
             ("invented",),
+            ("send",),
         ):
             with self.subTest(words=words):
                 self.run_client("talk", *words, code=2)
