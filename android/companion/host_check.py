@@ -50,6 +50,8 @@ LOOKS_FOR_A_LOST_CALL = 10
 QUICK_ENDS = 15
 SECOND = "5550122"
 SECOND_ACCOUNT = f"{TEST_APP}/{TEST_APP}.VoipService second 0"
+SECOND_SIM = f"{TEST_APP}/{TEST_APP}.VoipService sim 0"
+SIM = "com.android.phone/com.android.services.telephony.TelephonyConnectionService 1 0"
 DIALER = "android.app.role.DIALER"
 SMS_APP = "android.app.role.SMS"
 GRACE = CONTRACT["call_grace"]
@@ -590,6 +592,33 @@ def refused(peer: "Peer", id: str, reason: str, **given: str) -> None:
     assert (result["outcome"], result["reason"]) == ("failed", reason), result
 
 
+def dials_over(account: str) -> None:
+    shell(f"telecom set-user-selected-outgoing-phone-account {account}")
+    chosen = shell("dumpsys telecom | grep -m1 defaultOutgoing:")
+    assert account.split("/")[0] in chosen, chosen
+
+
+def a_dial_over_the_sim(peer: "Peer") -> None:
+    print("a dial goes out over the SIM when an account without one is the default")
+    voip("register", "--esal schemes tel")
+    time.sleep(1)
+    shell(f"telecom set-phone-account-enabled {SECOND_ACCOUNT}")
+    dials_over(SECOND_ACCOUNT)
+    dialing, _ = place(peer, "s1")
+    end(peer, "s1e", dialing["call"])
+
+    print("with two SIMs a dial takes the default one, and is refused without one")
+    shell(f"telecom register-sim-phone-account {SECOND_SIM} second {SECOND}")
+    shell(f"telecom set-phone-account-enabled {SECOND_SIM}")
+    refused(peer, "s2", "no default SIM for calls")
+    assert telecom_calls() == [], telecom_calls()
+    dials_over(SIM)
+    dialing, _ = place(peer, "s3")
+    end(peer, "s3e", dialing["call"])
+    for account in (SECOND_ACCOUNT, SECOND_SIM):
+        shell(f"telecom unregister-phone-account {account}")
+
+
 def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
     print("the companion dials no emergency number and no code of the carrier")
     refused(peer, "d1", "emergency number", number="112")
@@ -643,6 +672,8 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
     assert "request" not in unnamed, unnamed
     refused(peer, "d13", "busy")
     end(peer, "d13e", unnamed["call"])
+
+    a_dial_over_the_sim(peer)
 
     print("a dialed call ends once the link was down for the grace time")
     dialing, _ = place(peer, "d14")

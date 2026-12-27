@@ -706,6 +706,52 @@ public final class Tests {
             same("emergency number", answered(Calls.dial(SERVICE, "d", TelephonyManager.EMERGENCY, REQUEST)));
         });
 
+        test("a dial goes out over the SIM, also when the default account is an app's", () -> {
+            link();
+            PhoneAccountHandle app = new PhoneAccountHandle();
+            Telecom.ACCOUNTS.add(app);
+            Telecom.chosen = app;
+            same("executed", dial(REQUEST));
+            same(PhoneAccountHandle.SIM, Telecom.dialedOver);
+        });
+        test("a dial with two SIMs goes out over the default one for calls", () -> {
+            link();
+            Telecom.ACCOUNTS.add(PhoneAccountHandle.SECOND_SIM);
+            Telecom.chosen = PhoneAccountHandle.SECOND_SIM;
+            same("executed", dial(REQUEST));
+            same(PhoneAccountHandle.SECOND_SIM, Telecom.dialedOver);
+        });
+        test("a dial with two SIMs and no default one for calls is refused", () -> {
+            link();
+            Telecom.ACCOUNTS.add(PhoneAccountHandle.SECOND_SIM);
+            same("no default SIM for calls", dial(REQUEST));
+            PhoneAccountHandle app = new PhoneAccountHandle();
+            Telecom.ACCOUNTS.add(app);
+            Telecom.chosen = app;
+            same("no default SIM for calls", dial(REQUEST));
+            check(Telecom.dialedOver == null);
+            dialed();
+            check(last().opt("request") == null);
+        });
+        test("a dial without a SIM is refused, also when an app could take it", () -> {
+            link();
+            Telecom.ACCOUNTS.clear();
+            same("no SIM", dial(REQUEST));
+            Telecom.ACCOUNTS.add(new PhoneAccountHandle());
+            same("no SIM", dial(REQUEST));
+        });
+
+        test("a dial that Android fails in any way is refused and names no call", () -> {
+            link();
+            for (String question : Arrays.asList("getCallCapablePhoneAccounts", "placeCall")) {
+                fails(question, new IllegalStateException());
+                same("refused by Android", dial(REQUEST));
+            }
+            Telecom.whenAsked = () -> {};
+            dialed();
+            check(last().opt("request") == null);
+        });
+
         test("a companion that is no dialer goes on and dials nothing", () -> {
             Telecom.isDialer = false;
             link();

@@ -21,6 +21,9 @@ public final class Telecom {
             Arrays.asList(Call.STATE_HOLDING));
     public static final List<Call> CALLS = new ArrayList<>();
     public static final List<Call> AT_THE_MODEM = new ArrayList<>();
+    public static final List<PhoneAccountHandle> ACCOUNTS = new ArrayList<>(Arrays.asList(PhoneAccountHandle.SIM));
+    public static PhoneAccountHandle chosen;
+    public static PhoneAccountHandle dialedOver;
     public static InCallService service;
     public static boolean refuses;
     public static boolean obeys = true;
