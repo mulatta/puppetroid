@@ -365,6 +365,7 @@ def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
     ):
         raise INVALID
     api = handler.api
+    named = handler.headers.get("Store-Generation")
     queued = enqueue_pieces(
         handler.store,
         handler.client,
@@ -373,7 +374,7 @@ def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
         client_key,
         api.now_ms(),
         api.lifetime_ms,
-        handler.headers.get("Store-Generation"),
+        None if named is None else named.strip(),
     )
     if isinstance(queued, OtherStore):
         raise Refusal(HTTPStatus.PRECONDITION_FAILED, "store_replaced")

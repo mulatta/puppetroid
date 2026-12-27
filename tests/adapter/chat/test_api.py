@@ -689,6 +689,22 @@ class Messages(ApiCase):
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
 
+    def test_repeated_client_key_gives_the_item_after_the_right_to_send_went(self):
+        self.notify()
+        _, first = self.send()
+        Sender(self.store, Owner()).send_next(lambda: 0)
+        self.store.assign("2002", OTHER)
+        status, again = self.send()
+        self.assertEqual((status, again["id"]), (202, first["id"]))
+        self.assertEqual(again["state"], "executed")
+        self.assertEqual(self.send(client_key="key-2")[0], 403)
+        self.assertEqual(self.outbox(), 1)
+
+    def test_space_after_the_store_of_a_request_changes_nothing(self):
+        self.notify()
+        seen = self.store.generation()
+        self.assertEqual(self.send(generation=f"{seen} ")[0], 202)
+
     def test_message_for_the_store_that_the_client_saw_is_queued_once(self):
         self.notify()
         seen = self.request("GET", "/v1/health")[1]["store"]["generation"]
@@ -816,6 +832,23 @@ class Pieces(ApiCase):
         self.assertEqual(self.outbox(), 0)
         now = self.store.generation()
         self.assertEqual(self.send_pieces([FIRST, SECOND], generation=now)[0], 202)
+        self.assertEqual(self.outbox(), 2)
+
+    def test_repeated_pieces_give_their_items_after_the_right_to_send_went(self):
+        self.notify()
+        _, first = self.send_pieces([FIRST, SECOND])
+        self.store.assign("2002", OTHER)
+        status, again = self.send_pieces([FIRST, SECOND])
+        self.assertEqual(status, 202)
+        self.assertEqual(
+            [(item["id"], item["state"], item["reason"]) for item in again["items"]],
+            [
+                (first["items"][0]["id"], "failed", "chat_not_allowed"),
+                (first["items"][1]["id"], "failed", "predecessor_not_executed"),
+            ],
+        )
+        self.assertEqual(self.send_pieces([FIRST, SECOND], client_key="key-2")[0], 403)
+        self.assertEqual(self.send_pieces([FIRST])[0], 403)
         self.assertEqual(self.outbox(), 2)
 
     def test_pieces_are_queued_as_items_that_each_name_the_one_before(self):

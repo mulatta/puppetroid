@@ -185,7 +185,7 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     chats.add_parser(
         "list",
         help="print each chat's ID, state, kind, alias, the client that answers in"
-        " it, the clients that only read it, and its name",
+        " it, its other clients, and its name",
     )
     chats.add_parser(
         "senders",

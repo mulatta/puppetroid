@@ -354,11 +354,14 @@ class Send(SendCase):
         self.send("family", "another")
         self.assertEqual(self.phone_got(), [TEXT, "another"])
 
-    def test_key_of_a_chat_that_was_taken_away_leaves_it_unknown(self):
+    def test_key_of_a_chat_that_was_taken_away_still_tells_of_its_message(self):
         self.send("2002", TEXT, "--key", "invented-key")
         self.service.operate("chats", "deny", "2002")
-        _, err = self.send("2002", TEXT, "--key", "invented-key", code=3)
+        out, _ = self.send("2002", TEXT, "--key", "invented-key")
+        self.assertIn("state\texecuted\n", out)
+        _, err = self.send("2002", "another", "--key", "invented-key", code=3)
         self.assertIn("no such chat", err)
+        self.assertEqual(self.phone_got(), [TEXT])
 
     def test_two_sends_at_once(self):
         texts = ["first text", "second text"]

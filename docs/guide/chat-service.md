@@ -96,7 +96,7 @@ The `chats` command on the host decides what the API serves.
 
 | Command | Does |
 | --- | --- |
-| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, the clients that only read it, joined by commas, and its name |
+| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, its other clients, joined by commas, and its name |
 | `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
 | `chats allow <chat> --client <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
 | `chats allow <chat> --reader <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--reader` can be given several times, and beside `--client` |
