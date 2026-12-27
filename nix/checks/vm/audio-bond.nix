@@ -160,44 +160,37 @@ testers.runNixOSTest {
             timeout=30,
         )
 
-    def hang_up():
-        machine.succeed(f"{adb} shell input keyevent KEYCODE_ENDCALL")
-        machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
-
     def records():
         rows = machine.succeed(f"jq -c 'select(.kind == \"call\" or .kind == \"audio_link\")' {ledger}")
         return [json.loads(row) for row in rows.splitlines()]
 
-    def reached_the_host(began, before):
-        machine.wait_until_succeeds("bluetoothctl show | grep 'Powered: no'", timeout=20)
+    def ends_beside_the_link(began, before):
+        machine.wait_until_succeeds(f"jq -se 'map(select(.kind == \"call\")) | last | .event == \"ended\"' {ledger}", timeout=30)
+        machine.succeed("bluetoothctl show | grep 'Powered: yes'")
         new = records()[before:]
-        taken, = [one["time"] for one in new if one["event"] == began]
         for one in new:
-            print("measured:", round(one["time"] - taken, 3), {key: one[key] for key in ("kind", "event", "why", "ms", "audio_in") if key in one})
+            print("measured:", {key: one[key] for key in ("time", "kind", "event", "why", "ms", "audio_in") if key in one})
+        assert not [one for one in new if one["event"] in ("lost", "down")], new
+        first, *_, over = [one for one in new if one["kind"] == "call"]
+        assert (first["event"], over["event"], over["why"], over.get("audio_in", 0)) == (began, "ended", "unattended", 0), new
+        machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
 
     with subtest("the link is up while nobody calls"):
         machine.sleep(20)
         ready()
 
-    with subtest("a person answers on the phone"):
+    with subtest("a call that no adapter answered ends, and the link stays up"):
         before = len(records())
         machine.succeed(ring)
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=RINGING'", timeout=30)
-        machine.sleep(3)
         machine.succeed(f"{adb} shell input keyevent KEYCODE_CALL")
-        route("Speaker")
-        reached_the_host("answered", before)
-        hang_up()
+        ends_beside_the_link("ringing", before)
 
-    with subtest("a person dials on the phone"):
-        ready()
+    with subtest("a call that no adapter placed ends, and the link stays up"):
         before = len(records())
         machine.succeed(f"{adb} shell am start -a android.intent.action.CALL -d tel:5550333")
         machine.wait_until_succeeds(f"{telecom} | grep -E 'Call id=TC@[0-9]+, state=ACTIVE'", timeout=30)
-        machine.succeed(f"{telecom} | grep -E 'Current state: (Active|Quiescent)SpeakerRoute'")
-        machine.succeed(f"{adb} shell dumpsys audio | grep 'Active communication device: .* type:speaker '")
-        reached_the_host("dialed", before)
-        hang_up()
+        ends_beside_the_link("dialed", before)
         ready()
 
     with subtest("an adapter answers five calls through the link that is up"):

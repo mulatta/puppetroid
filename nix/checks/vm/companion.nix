@@ -47,6 +47,15 @@ testers.runNixOSTest {
 
   testScript = { nodes, ... }: ''
     signed = "/var/lib/puppetroid/companion.apk"
+    booted = "timeout 10 adb shell getprop sys.boot_completed | grep -x 1"
+    sim_account = "timeout 30 adb shell dumpsys telecom | grep 'PhoneAccount: ComponentInfo{com.android.phone/[^ ]*}, [0-9]'"
+
+    def has_the_sim():
+        try:
+            machine.wait_until_succeeds(sim_account, timeout=300)
+        except Exception:
+            return False
+        return True
 
     machine.wait_for_unit("multi-user.target")
 
@@ -58,7 +67,14 @@ testers.runNixOSTest {
         machine.succeed(f"apksigner verify --print-certs {signed} | grep -q 'SHA-256 digest: 72f03d6cabd8394d3a77727c9df6e00297eed631763cdcfbf42f58ed7dd803ee'")
 
     ${emulator.boot}
-    machine.wait_until_succeeds("adb shell getprop sys.boot_completed | grep -x 1", timeout=300)
+    machine.wait_until_succeeds(booted, timeout=300)
+    ${lib.optionalString (callApiLevel == null) ''
+      if not has_the_sim():
+          print("Android registered no account for the SIM, so the emulator starts again")
+          machine.succeed("systemctl stop emulator.service; rm -rf /var/lib/emulator/avd /var/lib/emulator/adbkey.pub; systemctl start emulator.service")
+          machine.wait_until_succeeds(booted, timeout=900)
+          assert has_the_sim(), "Android registered no account for the SIM after two boots, so no call can go out"
+    ''}
     machine.succeed(f"adb install {signed}")
     machine.succeed("adb install ${companion-test}")
     ${lib.optionalString (lib.toInt apiLevel >= 33) ''

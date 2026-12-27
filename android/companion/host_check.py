@@ -1,7 +1,9 @@
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import queue
 import secrets
 import socket
 import subprocess
@@ -35,12 +37,17 @@ EVERYTHING = {"sms": 0, "mms": 0}
 CALLER = "5550111"
 DIALED = "5550333"
 REQUEST = "0123456789abcdef0123456789abcdef"
-MARKED = {"number": DIALED, "dialed": True, "app": False, "request": REQUEST}
+LATE = "1" * 32
+EARLY = "2" * 32
+NAMED = {"number": DIALED, "dialed": True, "app": False, "request": REQUEST}
 OWN = {"dialed": False, "app": False}
 APPS = {"number": None, "dialed": False, "app": True}
 SETTLED = 2
+BACK = 4
 CALL = 5
 ENDCALL = 6
+LOOKS_FOR_A_LOST_CALL = 10
+QUICK_ENDS = 15
 SECOND = "5550122"
 SECOND_ACCOUNT = f"{TEST_APP}/{TEST_APP}.VoipService second 0"
 DIALER = "android.app.role.DIALER"
@@ -118,30 +125,41 @@ def failed(name: str | int, reason: str, detail: str | None = None) -> dict:
 
 
 class Peer:
-    def __init__(self, conn: socket.socket) -> None:
+    def __init__(self, conn: socket.socket, silent: bool) -> None:
         self.conn = conn
-        self.buffer = b""
+        self.lines: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
         self.arriving: dict[str, list[bytes]] = {}
         self.streams: dict[str, bytes] = {}
         self.keys: dict[str, str] = {}
         self.key_lines = 0
         self.pongs = 0
-        self.silent = False
+        self.silent = silent
         self.got = 0
         self.rate: int | None = None
         self.lock = threading.Lock()
         threading.Thread(target=self.beat, daemon=True).start()
+        threading.Thread(target=self.listen, daemon=True).start()
 
     def beat(self) -> None:
         ping = json.dumps(example("owner", "ping")).encode() + b"\n"
-        while True:
-            time.sleep(PERIOD)
-            if self.silent:
-                return
+        while not self.silent:
             try:
                 self.send(ping)
             except OSError:
                 return
+            time.sleep(PERIOD)
+
+    def listen(self) -> None:
+        rest = b""
+        with contextlib.suppress(OSError):
+            while chunk := self.conn.recv(65536):
+                *lines, rest = (rest + chunk).split(b"\n")
+                for line in lines:
+                    self.lines.put(line)
+                self.got += len(chunk)
+                if self.rate is not None:
+                    time.sleep(len(chunk) / self.rate)
+        self.lines.put(None)
 
     def send(self, data: bytes) -> None:
         with self.lock:
@@ -149,22 +167,13 @@ class Peer:
 
     def read(self, timeout: float = 30) -> dict | None:
         deadline = time.monotonic() + timeout
-        while b"\n" not in self.buffer:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            self.conn.settimeout(remaining)
-            try:
-                chunk = self.conn.recv(65536)
-            except TimeoutError:
-                return None
-            if not chunk:
-                raise EOFError("companion closed the link")
-            self.buffer += chunk
-            self.got += len(chunk)
-            if self.rate is not None:
-                time.sleep(len(chunk) / self.rate)
-        line, _, self.buffer = self.buffer.partition(b"\n")
+        try:
+            line = self.lines.get(timeout=max(timeout, 0))
+        except queue.Empty:
+            return None
+        if line is None:
+            self.lines.put(None)
+            raise EOFError("companion closed the link")
         assert len(line) < MAX_LINE, len(line)
         message = json.loads(line)
         SENT.append(message)
@@ -237,6 +246,8 @@ class Peer:
         )
 
     def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self.conn.shutdown(socket.SHUT_RDWR)
         self.conn.close()
 
 
@@ -247,13 +258,13 @@ class Host:
         self.address = f"localabstract:puppetroid-{secrets.token_hex(16)}"
         adb("reverse", self.address, f"tcp:{port}")
 
-    def accept(self, timeout: float) -> Peer | None:
+    def accept(self, timeout: float, silent: bool = False) -> Peer | None:
         self.server.settimeout(timeout)
         try:
             conn, _ = self.server.accept()
         except TimeoutError:
             return None
-        return Peer(conn)
+        return Peer(conn, silent)
 
     def broadcast(self, token: str) -> None:
         extras = CONTRACT["start"]["extras"] | {
@@ -265,10 +276,10 @@ class Host:
             + " ".join(f"--es {name} {value}" for name, value in extras.items())
         )
 
-    def connect(self) -> tuple[Peer, dict]:
+    def connect(self, silent: bool = False) -> tuple[Peer, dict]:
         token = secrets.token_hex(16)
         self.broadcast(token)
-        peer = self.accept(30)
+        peer = self.accept(30, silent)
         assert peer is not None, "companion did not connect"
         hello = peer.read()
         assert hello is not None
@@ -416,7 +427,7 @@ def call_compatibility(api: int) -> None:
 
 
 def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
-    print("a call that a person dials is told before it is active")
+    print("a call that goes out beside an answered one is told before it is active")
     call = ring(peer)
     pick_up(peer, "b1", call)
     shell(f"am start -a android.intent.action.CALL -d tel:{DIALED}")
@@ -441,16 +452,18 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     told(peer, "held", call=call, explained=False)
     told(peer, "active", call=call)
 
-    print("a second phone call rings as no app's call, and a person picks it up")
+    print("a call of a phone account without a SIM is told as the call of an app")
     voip("register")
     time.sleep(1)
     shell(f"telecom set-phone-account-enabled {SECOND_ACCOUNT}")
     voip("ring_second")
-    second = told(peer, "ringing", number=SECOND, **OWN)["call"]
+    second = told(peer, "ringing", **APPS | {"number": SECOND})["call"]
     assert calls_told(peer.drain(3)) == []
     shell(f"input keyevent {CALL}")
     told(peer, "active", call=second)
     told(peer, "held", call=call, explained=True)
+    result = peer.run("b9", type="end", call=second)
+    assert (result["outcome"], result["reason"]) == ("failed", "call of an app"), result
     voip("end")
     told(peer, "ended", call=second)
     told(peer, "held", call=call, explained=False)
@@ -567,7 +580,7 @@ def place(peer: "Peer", id: str) -> tuple[dict, float]:
         elif call_line("dialing")(message):
             dialing, took = message, time.monotonic() - started
     assert result == {"type": "result", "id": id, "outcome": "executed"}, result
-    assert MARKED.items() <= dialing.items(), dialing
+    assert NAMED.items() <= dialing.items(), dialing
     return dialing, took
 
 
@@ -602,7 +615,7 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
         result = peer.run(f"{id}e", type="end", call=dialing["call"])
         assert result["outcome"] == "executed", result
         ended = told_of(peer, dialing["call"], "ended")
-        assert MARKED.items() <= ended.items() and ended["cause"] == "host", ended
+        assert NAMED.items() <= ended.items() and ended["cause"] == "host", ended
         wait_for_call_state(IDLE)
         time.sleep(SETTLED + 1)
     shown = ", ".join(f"{t:.3f}" for t in took)
@@ -612,7 +625,7 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
 
     dialing, _ = place(peer, "d12")
     active = told_of(peer, dialing["call"], "active")
-    assert MARKED.items() <= active.items(), active
+    assert NAMED.items() <= active.items(), active
     console = adb("emu", "gsm", "list").replace("\r", "").strip()
     print(f"Telecom has {telecom_calls()}, and the console lists: {console!r}")
 
@@ -620,39 +633,152 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
     assert listed == [
-        {"call": dialing["call"], "state": "active", "answered": False} | MARKED
+        {"call": dialing["call"], "state": "active", "answered": False} | NAMED
     ], listed
 
-    print("a call that a person dials beside it has no request")
-    shell(f"input keyevent {ENDCALL}")
-    told_of(peer, dialing["call"], "ended")
-    wait_for_call_state(IDLE)
-    time.sleep(SETTLED + 1)
-    shell(f"am start -a android.intent.action.CALL -d tel:{DIALED}")
-    theirs = told(peer, "dialing", number=DIALED, dialed=True, app=False)
-    assert "request" not in theirs, theirs
+    print("a call that another app dials has no request, blocks a dial, and is ended")
+    end(peer, "d12e", dialing["call"])
+    voip("dial", f"--es number {DIALED}")
+    unnamed = told(peer, "dialing", number=DIALED, dialed=True, app=False)
+    assert "request" not in unnamed, unnamed
     refused(peer, "d13", "busy")
-    time.sleep(SETTLED + 1)
-    lines = [m for m in peer.drain(1) if m["type"] == "call"]
-    assert all("request" not in m for m in lines), lines
-    assert telecom_calls() == ["ACTIVE"], telecom_calls()
-    shell(f"input keyevent {ENDCALL}")
-    told_of(peer, theirs["call"], "ended")
-    wait_for_call_state(IDLE)
-    time.sleep(SETTLED + 1)
+    end(peer, "d13e", unnamed["call"])
 
     print("a dialed call ends once the link was down for the grace time")
     dialing, _ = place(peer, "d14")
     wait_for_call_state(OFF_HOOK)
     peer.close()
-    took = wait_for_call_state(IDLE, GRACE + 15)
+    closed = time.monotonic()
+    time.sleep(1)
+    assert "*walarm*:puppetroid" in shell("dumpsys alarm"), "no alarm wakes the phone"
+    wait_for_call_state(IDLE, GRACE + 15)
+    took = time.monotonic() - closed
     print(f"the companion ended the dialed call {took:.1f} s after the link closed")
     assert GRACE - 2 <= took <= GRACE + 5, took
     peer, _ = host.connect()
     ended = peer.until(call_line("ended"))
     assert (ended["call"], ended["cause"]) == (dialing["call"], "link"), ended
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+
+    print("a call without a request ends too, and a host that never pings is no link")
+    voip("dial", f"--es number {DIALED}")
+    unnamed = told(peer, "dialing", number=DIALED, dialed=True)
+    wait_for_call_state(OFF_HOOK)
+    peer.close()
+    closed = time.monotonic()
+    time.sleep(GRACE / 3)
+    mute, _ = host.connect(silent=True)
+    assert mute.ends(SILENCE + 5), "the companion kept a link that brought no line"
+    wait_for_call_state(IDLE, GRACE + 15)
+    took = time.monotonic() - closed
+    assert GRACE - 2 <= took <= GRACE + 5, took
+    peer, _ = host.connect()
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"]) == (unnamed["call"], "link"), ended
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
     return peer
+
+
+def ends_right_after_the_dial(peer: "Peer") -> None:
+    print("an end right after a call showed leaves the modem without a call")
+    for number in range(QUICK_ENDS):
+        dialing, _ = place(peer, f"q{number}")
+        time.sleep(number * 0.05)
+        end(peer, f"q{number}e", dialing["call"])
+        assert (telecom_calls(), call_state()) == ([], IDLE), (number, call_state())
+
+
+def the_first_call_after_a_dial(peer: "Peer") -> None:
+    print("the first call that goes out after a dial has its request, and no second")
+    took_without_a_call(peer, "l1", LATE)
+    voip_dials_again(SECOND)
+    named = peer.until(call_line("dialing"))
+    assert (named["request"], named["number"]) == (LATE, SECOND), named
+    end(peer, "l2", named["call"])
+    voip("dial", f"--es number {DIALED}")
+    unnamed = peer.until(call_line("dialing"))
+    assert "request" not in unnamed, unnamed
+    end(peer, "l3", unnamed["call"])
+
+
+def only_adb_starts_the_test_calls() -> None:
+    print("only adb starts the activity of the test app that places a call")
+    activity = shell(f"cmd package resolve-activity -n {TEST_APP}/.Voip")
+    assert "permission=android.permission.DUMP" in activity, activity
+    shell(f"pm grant {TEST_APP} android.permission.CALL_PHONE")
+
+
+def end(peer: "Peer", id: str, call: str) -> None:
+    result = peer.run(id, type="end", call=call)
+    assert result == {"type": "result", "id": id, "outcome": "executed"}, result
+    told_of(peer, call, "ended")
+    wait_for_call_state(IDLE)
+    time.sleep(SETTLED + 1)
+
+
+def took_without_a_call(peer: "Peer", id: str, request: str) -> None:
+    # Android takes the dial of a user with this restriction, shows a dialog, and places no call.
+    shell("su 0 pm set-user-restriction no_outgoing_calls 1")
+    result = peer.run(id, type="dial", number=DIALED, request=request)
+    assert result["outcome"] == "executed", result
+
+
+def voip_dials_again(number: str, before: str = "true") -> None:
+    shell(
+        f"{before}; su 0 pm set-user-restriction no_outgoing_calls 0; "
+        f"input keyevent {BACK}; "
+        f"am start -n {TEST_APP}/.Voip --es do dial --es number {number}"
+    )
+
+
+def kill_the_companion() -> str:
+    return f"su 0 kill -9 $(pidof {COMPANION})"
+
+
+def a_call_that_the_companion_lost(host: "Host", peer: "Peer", call: str) -> "Peer":
+    shell(kill_the_companion())
+    peer, _ = host.connect()
+    started = time.monotonic()
+    listed = peer.until(lambda m: m["type"] == "calls")["calls"]
+    assert call not in [listed_call["call"] for listed_call in listed], listed
+    print(f"after its restart the companion lists {len(listed)} calls")
+    if listed:
+        end(peer, "r2", listed[0]["call"])
+        return peer
+    refused(peer, "r1", "busy")
+    wait_for_call_state(IDLE, 2 * LOOKS_FOR_A_LOST_CALL)
+    print(f"the lost call was over {time.monotonic() - started:.1f} s after the link")
+    time.sleep(SETTLED + 1)
+    return peer
+
+
+def a_companion_that_started_again(host: "Host", session: str) -> None:
+    peer, _ = host.connect()
+    print("a companion that lost an answered call ends it")
+    call = ring(peer)
+    pick_up(peer, "r0", call)
+    peer = a_call_that_the_companion_lost(host, peer, call)
+
+    print("a companion that lost a dialed call ends it")
+    dialing, _ = place(peer, "r3")
+    told_of(peer, dialing["call"], "active")
+    peer = a_call_that_the_companion_lost(host, peer, dialing["call"])
+
+    print("a companion that starts without a link counts the grace time from its start")
+    took_without_a_call(peer, "r4", EARLY)
+    peer.close()
+    voip_dials_again(DIALED, kill_the_companion())
+    started = time.monotonic()
+    wait_for_call_state(OFF_HOOK)
+    wait_for_call_state(IDLE, GRACE + 15)
+    took = time.monotonic() - started
+    print(f"a companion without a link ended its call {took:.1f} s after its start")
+    assert GRACE - 5 <= took <= GRACE + 5, took
+    peer, hello = host.connect()
+    assert hello["session"] != session, hello
+    ended = peer.until(call_line("ended"))
+    assert "request" not in ended and ended["cause"] == "link", ended
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
 
 
 def told_of(peer: "Peer", call: str, state: str) -> dict:
@@ -666,7 +792,9 @@ def a_call_beside_files(peer: "Peer") -> None:
     peer.run("f1", type="act", key="0|none", action=0)
     peer.rate = 2 << 20
     post_pictures(size - 1)
+    deadline = time.monotonic() + 30
     while not peer.arriving:
+        assert time.monotonic() < deadline, "no file is on its way beside the call"
         peer.read(0.1)
     before = peer.got
     call = ring(peer)
@@ -1377,11 +1505,6 @@ def main() -> None:
     result = peer.run("k2", type="answer", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
 
-    print("a decline of a call that was answered ends nothing")
-    result = peer.run("k3d", type="end", call=call, decline=True)
-    assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
-    assert call_state() == OFF_HOOK, call_state()
-
     print("an end ends the call, and a second end ends nothing")
     result = peer.run("k3", type="end", call=call)
     assert result == {"type": "result", "id": "k3", "outcome": "executed"}, result
@@ -1392,14 +1515,19 @@ def main() -> None:
     result = peer.run("k4", type="end", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "unknown call"), result
 
-    print("an end declines a call that rings, also one that does not say so")
-    for id, said in (("k5", {"decline": True}), ("k5b", {})):
-        call = ring(peer)
-        result = peer.run(id, type="end", call=call, **said)
-        assert result["outcome"] == "executed", result
-        ended = peer.until(call_line("ended"))
-        assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None)
-        wait_for_call_state(IDLE)
+    print("an end declines a call that rings")
+    call = ring(peer)
+    result = peer.run("k5", type="end", call=call)
+    assert result["outcome"] == "executed", result
+    ended = peer.until(call_line("ended"))
+    assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None), ended
+    wait_for_call_state(IDLE)
+
+    print("an end takes a call that became active without an answer")
+    call = ring(peer)
+    shell(f"input keyevent {CALL}")
+    told_of(peer, call, "active")
+    end(peer, "k5b", call)
 
     print("a call that the other party gives up ends as remote")
     call = ring(peer)
@@ -1417,7 +1545,10 @@ def main() -> None:
 
     peer = calls_beside_an_answered_one(host, peer)
     a_call_beside_files(peer)
+    only_adb_starts_the_test_calls()
     peer = a_dialed_call(host, peer)
+    ends_right_after_the_dial(peer)
+    the_first_call_after_a_dial(peer)
 
     print("a link that returns within the grace time keeps an answered call")
     call = ring(peer)
@@ -1489,6 +1620,8 @@ def main() -> None:
         f"sent, not in the contract: {sorted(sent - listed)}; "
         f"in the contract, never sent: {sorted(listed - sent)}"
     )
+
+    a_companion_that_started_again(host, session)
 
 
 if len(sys.argv) == 2:

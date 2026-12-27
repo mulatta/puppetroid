@@ -323,7 +323,7 @@ testers.runNixOSTest {
     def dial():
         machine.succeed(f"{owned} shell am start -a android.intent.action.CALL -d tel:${dialed}")
 
-    def hang_up_by_hand():
+    def press_end():
         machine.succeed(f"{owned} shell input keyevent KEYCODE_ENDCALL")
 
     def telecom_calls(adb=owned):
@@ -447,21 +447,25 @@ testers.runNixOSTest {
         assert rang["number"] == "${caller}", rang
         wait_for_call_state(idle)
 
-    with subtest("a call that a person dials reaches no adapter, and the audit has it from its start"):
-        start("dialed", ["expect", "ringing"], ["end"], ["expect", "ended"])
+    with subtest("a call that no adapter placed is told without a request, and ends after 10 s"):
+        start("unplaced", ["expect", "dialing"], ["expect", "dialedactive"], ["expect", "dialedended"])
         dial()
-        wait_for_call_state(off_hook)
-        machine.wait_until_succeeds("tail -n 5 /var/lib/puppetroid/audit/*.jsonl | grep -q '\"event\":\"dialed\"'", timeout=30)
-        person = last_call()["call"]
-        machine.sleep(5)
-        hang_up_by_hand()
-        wait_for_call_state(idle)
-        ring()
-        rang, _, _ = said("dialed", 3)
-        assert rang["number"] == "${caller}" and rang["call"] != person, rang
-        began, picked_up, over = recorded(person)
+        dialing, active, ended = said("unplaced", 3)
+        assert [told["request"] for told in (dialing, active, ended)] == [None] * 3, (dialing, active, ended)
+        assert ended["why"] == "unattended", ended
+        began, picked_up, over = recorded(dialing["call"])
         assert (began, picked_up) == ({"event": "dialed"}, {"event": "answered"}), (began, picked_up)
-        assert over.pop("ms") > 0 and over == {"event": "ended", "why": "other"}, over
+        assert 9000 <= over.pop("ms") <= 20000 and over == {"event": "ended", "why": "unattended"}, over
+        wait_for_call_state(idle)
+
+    with subtest("a call that becomes active without an answer of an adapter ends after 10 s"):
+        start("unanswered", ["expect", "ringing"], ["expect", "active"], ["expect", "ended"])
+        ring()
+        said("unanswered", 1)
+        machine.succeed(f"{owned} shell input keyevent KEYCODE_CALL")
+        rang, _, ended = said("unanswered", 3)
+        assert (ended["call"], ended["why"]) == (rang["call"], "unattended"), ended
+        assert [r.get("peer") for r in recorded(rang["call"])] == [None] * 3, recorded(rang["call"])
         wait_for_call_state(idle)
 
     with subtest("the call of an app reaches no adapter and no record, and an answer beside it is busy"):
@@ -728,17 +732,13 @@ testers.runNixOSTest {
         ended = last_call()
         assert (ended["peer"], ended["why"]) == ("adapter:calls", "adapter"), ended
 
-    with subtest("the audio of a call waits while a person has a call that he dialed, and goes on after it"):
+    with subtest("the audio of a call waits while another call goes out, which ends, and goes on after it"):
         machine.wait_for_open_port(7443)
         helper(100000)
         client("beside-dialed")
         begun, ended = talking()
         dial()
         wait_until_heard("sound ends", ended + 1)
-        machine.sleep(12)
-        assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
-        assert heard("sound begins") == begun
-        hang_up_by_hand()
         goes_on("beside-dialed", begun)
         machine.succeed("systemctl stop beside-dialed")
 
@@ -897,14 +897,19 @@ testers.runNixOSTest {
             machine.sleep(1)
             states = telecom_calls()
             if call_state() != idle:
-                hang_up_by_hand()
+                press_end()
                 wait_for_call_state(idle)
             machine.sleep(3)
             return states
 
-        by_hand = {number: stays_up(number) for number in ("5550777", "+15550777")}
-        print(f"what Telecom has 1 s after a person dials: {by_hand}")
-        kept = bool({"DIALING", "ACTIVE"} & set(by_hand["+15550777"]))
+        machine.succeed("systemctl stop puppetroid-calls")
+        states = {number: stays_up(number) for number in ("5550777", "+15550777")}
+        print(f"what Telecom has 1 s after a dial that no client asked for: {states}")
+        kept = bool({"DIALING", "ACTIVE"} & set(states["+15550777"]))
+        machine.succeed("systemctl start puppetroid-calls")
+        machine.wait_for_open_port(7443)
+        started_anew = "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value puppetroid-calls)"
+        machine.wait_until_succeeds(f"journalctl {started_anew} -o cat | grep -q 'the owner tells of calls'", timeout=60)
         asked = len([r for r in records() if r.get("op") == "call.dial"])
         spoken = len(machine.succeed("journalctl -u helper -o cat | grep '^voice ' || true").splitlines())
         machine.succeed(
@@ -930,7 +935,7 @@ testers.runNixOSTest {
         call = recorded(first["dialing"]["id"])
         assert (call[0]["event"], call[-1]["event"]) == ("dialed", "ended"), call
         print(f"the dialed call became {became['became']['state']} after {became['after']} s, why {became['became']['why']}")
-        assert (became["became"]["state"] == "active") == kept, (became, by_hand)
+        assert (became["became"]["state"] == "active") == kept, (became, states)
         if kept:
             hand_over, over = taken
             assert (hand_over["closed"], hand_over["end"]) == ([4005, "taken"], [409, "held_by_another"]), hand_over
@@ -942,7 +947,7 @@ testers.runNixOSTest {
             print(lines)
             assert float(lines.split("the client sent ")[1].split()[0]) > 0, lines
         else:
-            print("the emulator ends a call to a number with a + before it is picked up, also when a person dials it, so no client took the dialed call")
+            print("the emulator ends a call to a number with a + before it is picked up, also when no client asked for it, so no client took the dialed call")
         for unit in ("puppetroid", "puppetroid-calls"):
             assert "5550666" not in machine.succeed(f"journalctl -u {unit} -o cat"), unit
         api, owner = timed["to_dialing"], to_dialing

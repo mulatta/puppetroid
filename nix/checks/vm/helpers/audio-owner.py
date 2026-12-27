@@ -96,7 +96,7 @@ class App:
                 state="dialing" if dials else "ended",
                 number=NUMBER,
                 dialed=True,
-                app=False,
+                app=True,
                 **({} if dials else {"cause": "other", "ms": None}),
             )
 
