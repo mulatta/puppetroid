@@ -28,11 +28,11 @@ MESSAGE_WORDS = {"description", "fields", "example"}
 CLOSE_WORDS = {"reason", "description"}
 ERROR_WORDS = {"status", "description"}
 LIMIT_WORDS = {"value", "description"}
-FAILURES = (
-    'A request that fails has a status of 400 or more. Its body is `{"error": "<name>"}`'
-    " with one of these errors. A malformed request and other failures of HTTP itself"
-    " can have another status and no such body."
-)
+CHECK_WORDS = {"requests", "when", "answer"}
+GIVE_UP_WORDS = {"answer", "meaning"}
+MEET_WORDS = {"end", "take"}
+NAMED = '`{"error": "<name>"}`'
+SHAPED = "an object of [the shape `error`](#shape-error)"
 PARAMETERS = (("params", "path"), ("query", "query"), ("headers", "header"))
 REQUEST_PARTS = (*PARAMETERS, ("body", "body"))
 SCHEMA_KEYWORDS = {
@@ -167,6 +167,10 @@ def known(word: str, words: dict[str, str], what: str) -> str:
 
 def bullets(sentences: Iterable[str]) -> str:
     return "\n".join(f"- {sentence}" for sentence in sentences)
+
+
+def numbered(sentences: Iterable[str]) -> str:
+    return "\n".join(f"{n}. {sentence}" for n, sentence in enumerate(sentences, 1))
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
@@ -345,6 +349,14 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
     yield from answer_blocks(route["response"], link)
 
 
+def failures(body: str) -> str:
+    return (
+        f"A request that fails has a status of 400 or more. Its body is {body}"
+        " with one of these errors. A malformed request and other failures of HTTP"
+        " itself can have another status and no such body."
+    )
+
+
 def routes_blocks(routes: Sequence[Contract], link: Link) -> Iterator[str]:
     yield "## Routes"
     yield table(
@@ -375,7 +387,7 @@ def chat_api(contract: Contract) -> str:
         yield "A linked name is a [shape](#shapes)."
         yield from shape_blocks(contract["shapes"], link)
         yield "## Errors"
-        yield FAILURES
+        yield failures(NAMED)
         yield table(
             ["Error", "Status"],
             ([code(name), status] for name, status in contract["errors"].items()),
@@ -793,7 +805,8 @@ def websocket_blocks(websocket: Contract, link: Link) -> Iterator[str]:
             yield message["description"]
             if message["fields"]:
                 yield field_table(message["fields"], where, link)
-            yield fenced(message["example"])
+            if "example" in message:
+                yield fenced(message["example"])
     yield "### Close codes"
     yield table(
         ["Code", "Reason", "What happened, and what you do"],
@@ -818,6 +831,45 @@ def field_table(fields: dict[str, Contract], where: str, link: Link) -> str:
     )
 
 
+def check_blocks(checks: Contract) -> Iterator[str]:
+    yield "## The order of the checks"
+    yield checks["rule"]
+    yield table(
+        ["", "Requests", "When", "Answer"],
+        (
+            [n, check["requests"], check["when"], check["answer"]]
+            for n, given in enumerate(checks["order"], 1)
+            for check in [rendered(given, CHECK_WORDS, f"the check {n}")]
+        ),
+    )
+    yield bullets(checks["notes"])
+
+
+def end_blocks(ends: Contract) -> Iterator[str]:
+    give_up, meet = ends["give_up"], ends["meet"]
+    yield "## Ends"
+    yield "### To give up a request"
+    yield give_up["rule"]
+    yield table(
+        ["Answer", "What it says"],
+        (
+            [said["answer"], said["meaning"]]
+            for given in give_up["answers"]
+            for said in [rendered(given, GIVE_UP_WORDS, "an answer to an end")]
+        ),
+    )
+    yield "### When a take and an end meet"
+    yield meet["rule"]
+    yield table(
+        ["The `end`", "An `answer` or a take"],
+        (
+            [case["end"], case["take"]]
+            for given in meet["cases"]
+            for case in [rendered(given, MEET_WORDS, "a case of a take and an end")]
+        ),
+    )
+
+
 def calls_api(contract: Contract) -> str:
     shapes, values = contract["shapes"], contract["values"]
     shape = local(shapes)
@@ -831,9 +883,17 @@ def calls_api(contract: Contract) -> str:
         yield "# The API of the call service"
         yield notice("calls-api.json")
         yield "## What a client does"
-        yield "\n".join(f"{n}. {step}" for n, step in enumerate(contract["steps"], 1))
+        yield numbered(contract["steps"])
         yield "## How the API may grow"
         yield bullets(contract["rules"])
+        yield "## Revisions"
+        yield bullets(contract["revisions"])
+        yield "## Holds and keys"
+        yield bullets(contract["holds"])
+        yield from end_blocks(contract["ends"])
+        yield "## What outlives a restart"
+        yield bullets(contract["restart"])
+        yield from check_blocks(contract["checks"])
         yield from routes_blocks(contract["routes"], link)
         yield "## Kinds"
         yield legend(
@@ -852,7 +912,7 @@ def calls_api(contract: Contract) -> str:
             yield legend(("Value", "Meaning"), words)
         yield from websocket_blocks(contract["websocket"], link)
         yield "## Errors"
-        yield FAILURES
+        yield failures(SHAPED)
         yield table(
             ["Error", "Status", "What it means"],
             (
