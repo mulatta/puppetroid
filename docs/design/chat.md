@@ -496,8 +496,33 @@ so a client never takes the old item for its new text. An item that waits
 longer than `--reply-lifetime` fails as `expired`, and one for a chat without
 a reply target says `no_reply_target`. The store holds the failure before any
 client is told of it, so an item that was told as `expired` never leaves, and
-a client may send its text again under a new key. At most 10 replies leave per
-minute.
+a client may send its text again under a new key.
+
+Without `--sends-per-minute`, the service counts no sends and holds no item
+back for its pace. The owner takes one send at a time, so items leave as fast
+as the phone and the app take them. The core knows no limit of any app. An
+operator who wants to slow the service sets a number with
+[`chat.sendsPerMinute`](../reference/options.md), from 1 to 60000 for the
+flag and for the option. The store keeps the time of a send in whole
+milliseconds, and 60000 is one send per millisecond.
+
+With a number, at most that many items leave within any 60 seconds. One
+count covers all chats and all clients, and an item of the operator's `send`
+counts too. The service counts the sends of the last 60 seconds in the store,
+so a send from before a restart still counts, and a service that starts with
+another number applies it to the items that wait. The lifetime of a client's
+item is `--reply-lifetime`, and an item of the operator's `send` always has
+600 seconds. With N sends a minute and a lifetime of L seconds, about
+N × L / 60 items can wait at a time.
+
+Among the items that can leave, the one with the lowest ID leaves first. An
+item can leave when its chat can take a send, which a chat without a reply
+target cannot, its client answers in the chat or is the operator, and no
+earlier item of the same client for the same chat is `queued` or `sending`.
+An item that cannot leave does not hold back an item of another chat, so a
+higher ID can leave before a lower one. When every item can leave and all
+expire at the same moment, the last items of a backlog that is larger than
+the limit lets through fail as `expired`.
 
 Only the client that answers in a chat queues a reply to it. For every other
 client, a reader of the chat included, `POST /v1/outbox` is refused with
