@@ -11,8 +11,9 @@ class FakeLink:
         self.sent: list[Frame] = []
         self.closed = False
 
-    def send(self, frame: Frame) -> None:
+    def send(self, frame: Frame) -> bool:
         self.sent.append(frame)
+        return True
 
     def close(self) -> None:
         self.closed = True

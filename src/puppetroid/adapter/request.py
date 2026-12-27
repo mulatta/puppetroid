@@ -5,7 +5,7 @@ from typing import Any
 
 from .selector import Selector, SelectorError, parse_selector
 
-PROTOCOL = 1
+PROTOCOL = 2
 MAX_REF = 128
 PIECE = 180000
 QUIET_MS = 1000

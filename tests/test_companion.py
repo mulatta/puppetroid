@@ -672,18 +672,18 @@ class Peers(OwnerSocket):
         self.addAsyncCleanup(stranger.close)
         with self.assertRaises(ConnectionError):
             await asyncio.wait_for(
-                stranger.request("hello", adapter="sms", protocol=1), 1
+                stranger.request("hello", adapter="sms", protocol=2), 1
             )
 
     async def test_hello_under_another_adapters_name_is_refused(self):
         self.users.connect_as("sms")
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
-        response = await adapter.request("hello", adapter="messenger", protocol=1)
+        response = await adapter.request("hello", adapter="messenger", protocol=2)
         self.assertFalse(response["ok"])
         response = await adapter.request("notifications.subscribe")
         self.assertIn("hello", response["error"])
-        await adapter.call("hello", adapter="sms", protocol=1)
+        await adapter.call("hello", adapter="sms", protocol=2)
         await adapter.call("notifications.subscribe")
 
     async def test_root_and_the_owner_are_no_adapter(self):
@@ -692,7 +692,7 @@ class Peers(OwnerSocket):
                 self.users.peer = uid
                 cli = await Adapter.connect(self.socket)
                 self.addAsyncCleanup(cli.close)
-                response = await cli.request("hello", adapter="sms", protocol=1)
+                response = await cli.request("hello", adapter="sms", protocol=2)
                 self.assertFalse(response["ok"])
 
     async def test_only_the_cli_gets_an_op_without_hello(self):
@@ -706,7 +706,7 @@ class Peers(OwnerSocket):
         self.addAsyncCleanup(adapter.close)
         response = await adapter.request("test.free")
         self.assertIn("hello", response["error"])
-        await adapter.call("hello", adapter="messenger", protocol=1)
+        await adapter.call("hello", adapter="messenger", protocol=2)
         self.assertEqual(await adapter.call("test.free"), {})
         self.users.peer = os.getuid()
         cli = await Adapter.connect(self.socket)
@@ -748,7 +748,7 @@ class Peers(OwnerSocket):
         late = await Adapter.connect(self.socket)
         self.addAsyncCleanup(late.close)
         with self.assertRaises(ConnectionError):
-            await late.request("hello", adapter="messenger", protocol=1)
+            await late.request("hello", adapter="messenger", protocol=2)
 
     async def test_a_user_that_the_host_does_not_have_keeps_the_last_config(self):
         self.registered_to("ghost")
@@ -762,24 +762,24 @@ class Adapters(OwnerSocket):
         self.users.connect_as("sms")
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
-        response = await adapter.request("hello", adapter="stranger", protocol=1)
+        response = await adapter.request("hello", adapter="stranger", protocol=2)
         self.assertFalse(response["ok"])
         self.assertEqual(
-            await adapter.call("hello", adapter="sms", protocol=1),
-            {"device": "phone", "protocol": 1},
+            await adapter.call("hello", adapter="sms", protocol=2),
+            {"device": "phone", "protocol": 2},
         )
 
     async def test_hello_names_a_protocol_that_the_owner_speaks(self):
         self.users.connect_as("sms")
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
-        for args in ({}, {"protocol": 2}, {"protocol": "1"}, {"protocol": True}):
+        for args in ({}, {"protocol": 1}, {"protocol": "2"}, {"protocol": True}):
             with self.subTest(args=args):
                 response = await adapter.request("hello", adapter="sms", **args)
                 self.assertFalse(response["ok"])
         response = await adapter.request("notifications.subscribe")
         self.assertIn("hello", response["error"])
-        await adapter.call("hello", adapter="sms", protocol=1)
+        await adapter.call("hello", adapter="sms", protocol=2)
 
     async def test_notification_ops_need_hello(self):
         adapter = await Adapter.connect(self.socket)
@@ -798,7 +798,7 @@ class Adapters(OwnerSocket):
         reply = {"session": "s1", "key": "k", "action": 0, "text": "\ud800"}
         for id, (op, args) in enumerate(
             (
-                ("hello", {"adapter": "messenger", "protocol": 1}),
+                ("hello", {"adapter": "messenger", "protocol": 2}),
                 ("notifications.reply", reply),
                 ("screen.dance", {}),
             )

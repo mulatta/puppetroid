@@ -38,13 +38,15 @@ lease or a reconcile run goes on beside a call. They need `hello` with an
 adapter whose `requires` sets `calls`. Any other adapter gets the error
 `adapter '<name>' requires no calls` from each of them. Several adapters may
 follow the calls, but only the adapter that claims `calls` may call
-`call.answer`, `call.dial`, `call.end`, and `call.audio`. Another one gets
-`adapter '<name>' holds no claim calls`, and the call does not change.
-[Dialing](#dialing) describes `call.dial`.
+`call.answer`, `call.dial`, `call.end`, `call.audio`, and `call.recording`.
+Another one gets `adapter '<name>' holds no claim calls`, and the call does not
+change. [Dialing](#dialing) describes `call.dial`, and
+[Recordings of a call](#recordings-of-a-call) describes `call.recording`.
 
 [The reference of the owner's ops](../reference/owner.md) lists
-`call.subscribe`, `call.answer`, `call.dial`, `call.end` and `call.audio`: who
-may call each, its claim, its write turn, its arguments and its result.
+`call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` and
+`call.recording`: who may call each, its claim, its write turn, its arguments
+and its result.
 
 The events of a call that came in:
 
@@ -108,7 +110,8 @@ refuses the answer, the call has no holder, and the owner carries none of its au
 A call that became active before the answer reached it is such a call, and it ends
 as each call without a holder does. The answer goes on when the adapter that asked
 closes its connection, so the owner learns of a call that the phone took for an
-adapter that died.
+adapter that died. Such a call gets [no audio connection](#the-audio-of-a-call)
+any more.
 
 After `unknown` the adapter holds the call, because the phone may have taken the
 answer. When the link broke, the next link says whether the call still rings and
@@ -368,6 +371,8 @@ kind, two bytes of length in network order, and the payload:
 | `mark` | 3 | A name of at most 64 bytes of UTF-8 |
 | `clear` | 4 | Empty |
 | `stop` | 5 | Empty. The audio link carries no audio any more |
+| `given` | 7 | 1 to 32767 samples of an adapter that the audio link got. Only the owner sends it, to an adapter that asked for it |
+| `carried` | 8 | A count as JSON, `{"samples": 161}`: the samples of all `audio` frames that the owner sent on this connection. Only the owner sends it, as the last frame, to an adapter that asked for `given` |
 
 `puppetroid.adapter.frames` holds the codec. A frame that breaks this table
 ends the connection that carried it, and the error names no byte of its
@@ -391,10 +396,68 @@ frame is `start`, and it comes with the first audio of the active call.
   audio link. A mark with no audio before it comes back at once.
 - `clear` drops the audio that has not left, and sends back each mark in it.
 
+The audio of a call lasts only as long as the connection that took the call,
+which is the one that sent its `call.answer` or its `call.dial`. When that
+connection closes, the owner drops the audio connection of the call at once.
+It drops the audio of the adapter that has not left, and it sends the adapter
+nothing more: not the frames that it had not yet written to the connection,
+and no `carried`. Only what the kernel had taken before still arrives. The
+owner opens no other audio connection for that call,
+and `call.audio` gets `not_holder`.
+
+The owner finds what to drop by what is open, and not by the state of a call.
+It keeps every audio connection in one set, `talks` of the owner, from the
+answer `executed` until its socket is closed, each with the connection that
+took its call. A connection that closes in order leaves the call at once and
+the set only when its last frame has left, which can be much later for an
+adapter that reads slowly. So the drop also reaches a connection that was
+already closing: one whose adapter ended its sending side, one whose call
+ended, one of the rate before, and one of a device that a reload removed.
+Their frames that had not left are dropped like those of an open connection. The adapter is still the holder in the
+audit, and a connected call ends after the 10 seconds without an audio connection. A
+call that was dialed and not picked up yet rings on until `dial.ring` is over. So
+an adapter keeps that connection open for as long as it wants the audio, and
+one that lost it cannot hear a call that it no longer follows. An audio
+connection names its adapter and its call, and not the connection for which
+the adapter opens it. The owner therefore takes the connection that made the
+adapter the holder. Another connection of the adapter may close at any time.
+
+An adapter that sends `call.audio` with `given` is told which of its samples
+left. Before an `audio` of the audio link the owner then sends `given`, with
+the samples of the adapter that the audio link got in exchange for that
+chunk. They were the start of what the audio link got, and silence filled the
+rest. A chunk that was exchanged for silence alone has no `given`. An adapter
+that keeps the audio of a call asks for these frames and writes their
+samples, because the audio that it sent can still be cleared or wait. An
+adapter that does not ask gets no frame of this kind. The owner sends `given`
+only when it wrote the chunk to the connection of the audio link. A link
+that is closing takes no chunk, and the adapter is then told of no sample.
+
+The same adapter is told how much the audio link exchanged for it. The last
+frame of its connection is `carried`, with the count of the samples in all
+`audio` frames that the owner sent on it. The owner sends it when the call
+ends, when the audio link comes back at another rate, and when the adapter
+ends its sending side and keeps reading. A connection that the owner drops
+ends without it. The owner drops a connection when the connection that took
+the call closes, and when the adapter may no longer have the audio. Both
+reach every connection of the set above, so a connection that was closing in
+order behind its `carried` loses the frames and the `carried` that had not
+left. That is
+how an adapter leaves in order: it
+shuts down the writing half of the socket, reads the frames that were on
+their way, reads `carried`, and reads the end. From that moment the owner
+exchanges nothing more for the connection, so the count and the frames
+agree. An adapter that reads the end without a `carried` knows that the
+owner did not close in order, and that it cannot say how much the phone got
+after the last frame it read. The same holds when a frame follows `carried`,
+when a second one comes, and when the adapter stops reading before the end.
+A connection that breaks counts as ended: the owner closes at once behind
+`carried`, so an adapter that still sends then gets a broken pipe.
+
 | `reason` | What happened |
 | --- | --- |
 | `unknown_call` | The owner knows no call of that ID |
-| `not_holder` | Another adapter holds the call, or none does |
+| `not_holder` | Another adapter holds the call, none does, or the connection that took the call for this adapter has closed |
 | `busy` | The call has an audio connection already |
 | `no_audio_link` | The device has no audio link, the link is not connected, or the call has lost its audio |
 
@@ -410,16 +473,19 @@ one in time:
 - It sends more than 60 seconds of audio that has not left, or more than 1000
   marks. No audio is dropped in silence.
 - It leaves more than 160000 bytes of frames unread in the owner. That is 5
-  seconds at 16 kHz, beside what the kernel holds.
+  seconds at 16 kHz, beside what the kernel holds. For an adapter that asked
+  for `given` it is half of that while its own audio leaves.
 - It sends a frame before `start`, or one that is not `audio`, `mark` or
   `clear`.
 - A reload takes the claim `calls` from it, moves it to another device, or gives
   it another user. The owner asks [the gate](owner.md#the-socket) for each open audio
   connection when it takes a new config. The audio that has not left is dropped
-  at once.
+  at once, and so are the frames that the owner had not yet written to the
+  adapter.
 
-An adapter that closes the connection drops its audio that has not left, so it
-waits for a `mark` first. It may open another connection to the call.
+An adapter that closes the connection, or its sending side, drops its audio
+that has not left, so it waits for a `mark` first. It may open another
+connection to the call.
 
 The owner ends a call that an adapter holds once the call has had no audio
 connection for 10 seconds, so that no call goes on after its adapter died. The
@@ -530,9 +596,11 @@ the frames.
 `audio` of `puppetroid.adapter.calls` takes a connection that said `hello`,
 opens a second one, and returns a `CallAudio`, or `Failed` with the reason.
 `read` of the `CallAudio` returns the next frame, or `None` once the owner
-closed the connection. `play` takes samples of any length, and `mark` and
-`clear` send their frames. A write to a closed connection raises
-`ConnectionError`.
+closed the connection and each frame before that was read. `play` takes samples
+of any length, and `mark` and `clear` send their frames. A write to a closed
+connection raises `ConnectionError`, and `read` still returns what arrived
+before. `abort` ends the connection at once and drops what arrived and was not
+read, and `read` returns `None` from then on.
 
 ### Another call beside a held one
 
@@ -699,6 +767,51 @@ the request in plain. K4b
 adds a record for the audio link coming up and closing, as the companion link
 has, one for its audio that starts and stops, and one for each pairing.
 [What the audit holds](audio-link.md#what-the-audit-holds) lists them.
+
+## Recordings of a call
+
+The owner records no audio and keeps none. An adapter that records the calls
+it holds keeps the files in its own store, as a chat adapter keeps the texts
+it sent, and tells the owner of each file with `call.recording`:
+
+```json
+{"id":2052,"time":1800000004.120,"prev":"sha256:…","kind":"op","peer":"adapter:calls","device":"phone","op":"call.recording","args":{"call":"c7","event":"closed","pcm":"sha256:5f1c…","file":"sha256:9be0…","state":"cut","dropped":0,"missing":160},"ref":"recording:57","result":"ok","ms":0,"claim":"calls"}
+```
+
+- `call` is in plain when this run of the owner has a record of that call,
+  and otherwise a keyed hash, as [the audit](audit.md#the-audit) says.
+- `event` is `closed` when the adapter closed the file, and `exported` each
+  time it hands the file to an operator. It says nothing about what is in
+  the file.
+- `state` says that. It is `closed` for a file as long as the audio that the
+  owner exchanged, and `cut` for one that is not, or whose adapter cannot
+  know. `dropped` counts the samples of silence in the file where the
+  adapter dropped audio, and `missing` the samples that the file lacks. A
+  record without `missing` says that nobody knows how many these are. The
+  adapter deletes the file and its own row one day, and then the audit alone
+  tells a whole recording from a cut one.
+- `pcm` is the SHA-256 of the samples that the file decodes to, and `file` the
+  SHA-256 of the file. The owner takes `sha256:` and 64 hex digits in lower
+  case and refuses anything else. It cannot check either hash, because it
+  never sees the file. The record of a refused request holds the keyed hash
+  of such a value and not the value, so that something that was sent in
+  place of a hash by mistake, a number for one, does not reach the audit.
+- `ref` names the recording in the adapter's store, as the `ref` of an
+  `sms.send` names the item of the outbox.
+
+The record is a line of [the audit](audit.md#the-audit), so the chain of the
+audit covers the hashes: a file that was changed or swapped later no longer
+has the hash of its record, and a record that was removed breaks the chain.
+The op touches neither the phone nor a call of the owner, so it answers while
+the link to the phone is down, and it names a call that the owner may have
+forgotten. It needs the claim `calls`, and the owner refuses it like every op
+with a claim [while the audit file takes no record](audit.md#when-the-file-cannot-be-written),
+so the adapter sends it again later. The answer is the receipt of the
+record. For another op the act is done by the time its record is written,
+so its answer stands whatever the file did. Here the record is the act: when
+the file did not take this very record, the first that it refuses included,
+the owner answers `audit unavailable`. A request that got no answer may leave
+its record, and the second request then leaves the same record again.
 
 ## Decisions
 

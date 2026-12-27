@@ -2,7 +2,7 @@
 
 This page is generated from [`contract/public/owner.json`](../../contract/public/owner.json). Tests check the code against that file, so do not edit the page. Change the file, then run `nix run .#reference` to write the page again.
 
-The protocol version is 1. An adapter names it in `hello`, and the CLI sends it as `protocol` with each request.
+The protocol version is 2. An adapter names it in `hello`, and the CLI sends it as `protocol` with each request.
 
 ## Peers
 
@@ -70,6 +70,9 @@ The audit rule of an argument says what the op's record keeps of it.
 | `text` | a keyed hash of the value, and its length in `<name>_len` |
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
 | `count` | the number of entries of the list |
+| `digest` | the value as given when it is `sha256:` and 64 hex digits in lower case, and a keyed hash of any other value |
+| `call` | the value as given when it is the ID of a call that this run of the owner recorded, and a keyed hash of any other value |
+| `request` | the value as given when it is 32 hex digits in lower case, and a keyed hash of any other value |
 | `device` | nothing in `args`, because the record's `device` holds it |
 
 ## Ops
@@ -93,6 +96,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.dial`](#calldial) | `calls` | `calls` | `none` |
 | [`call.end`](#callend) | `calls` | `calls` | `none` |
 | [`call.audio`](#callaudio) | `calls` | `calls` | `none` |
+| [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
 | [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
@@ -371,7 +375,7 @@ Answers a call. The adapter then holds the call.
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | yes |  | `plain` | The ID from a `ringing` event. |
+| `call` | `string` | yes |  | `call` | The ID from a `ringing` event. |
 
 The result is a JSON object of these fields:
 
@@ -392,7 +396,7 @@ Places a call. The adapter then holds the call. The owner refuses a number that 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `number` | `string` | yes |  | `private` | The number to call: up to 32 digits, after one `+` or none. |
-| `request` | `string` | yes |  | `plain` | An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The events of the call carry it. The first call that goes out after the dial is that call when it goes to `number` and shows before the outcome is `unknown`. The ID must say nothing about the call, because the audit holds it in plain. |
+| `request` | `string` | yes |  | `request` | An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The events of the call carry it. The first call that goes out after the dial is that call when it goes to `number` and shows before the outcome is `unknown`. The ID must say nothing about the call, because the audit holds it in plain. |
 
 The result is a JSON object of these fields:
 
@@ -413,7 +417,7 @@ Ends or declines a call. On a ringing call that nobody answered it declines the 
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | yes |  | `plain` | The ID of the call. |
+| `call` | `string` | yes |  | `call` | The ID of the call. |
 | `held` | `boolean` | no | false by default | `plain` | With `held`, the op leaves a call alone that rings and that no adapter holds, and gets `not_holder`. It ends any other call. One whose answer the phone took and that still rings gets declined. |
 
 The result is a JSON object of these fields:
@@ -426,7 +430,7 @@ The result is a JSON object of these fields:
 
 ### `call.audio`
 
-Carries the audio of a call. After `executed` the connection carries frames, see [The audio of a call](../design/calls.md#the-audio-of-a-call).
+Carries the audio of a call. After `executed` the connection carries frames, see [The audio of a call](../design/calls.md#the-audio-of-a-call). The audio lasts only as long as the connection that sent the `call.answer` or the `call.dial` of the call. When that one closes, the owner closes this one at once, without the frames that it had not written yet and without `carried`, and the op gets `not_holder` from then on while the call lasts, and `unknown_call` once the call is over. That also holds for a connection that was already closing in order and had frames left to write.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -434,7 +438,8 @@ Carries the audio of a call. After `executed` the connection carries frames, see
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `call` | `string` | yes |  | `plain` | The ID of the call. |
+| `call` | `string` | yes |  | `call` | The ID of the call. |
+| `given` | `boolean` | no | false by default | `plain` | With `given`, the owner tells the adapter which of its samples left: it sends them in a `given` frame before the `audio` that they were exchanged for, and it ends a connection that it closes in order with a `carried` frame that counts the samples of all its `audio` frames. An adapter that keeps the audio of a call asks for it, because it cannot know otherwise what the phone was given. |
 
 The result is a JSON object of these fields:
 
@@ -442,6 +447,26 @@ The result is a JSON object of these fields:
 | --- | --- | --- | --- | --- |
 | `outcome` | `string` | yes | one of `executed`, `failed` | `executed`, or `failed` with a reason. |
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
+
+### `call.recording`
+
+Notes a recording of a call that the adapter keeps in its own store: the hashes of the recording and whether it is whole, once its file is closed, and each time the adapter hands the file out. The owner writes the record and does nothing else, so the op also answers while the link to the phone is down. The answer is the receipt of that record: when the audit file did not take it, the owner refuses the request with `audit unavailable`, also when this record is the first that the file refuses. The `ref` of the request names the recording in the adapter's store. See [Recordings of a call](../design/calls.md#recordings-of-a-call).
+
+- Peers: `calls`
+- Claim: `calls`
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `call` | `string` | yes |  | `call` | The ID of the call. |
+| `event` | `string` | yes | one of `closed`, `exported` | `plain` | `closed` when the adapter closed the file, `exported` when it hands the file to an operator. |
+| `pcm` | `string` | yes |  | `digest` | `sha256:` and the SHA-256 of the samples that the file decodes to, as 64 hex digits in lower case. |
+| `file` | `string` | yes |  | `digest` | `sha256:` and the SHA-256 of the closed file, as 64 hex digits in lower case. |
+| `state` | `string` | yes | one of `closed`, `cut` | `plain` | `closed` when the file is as long as the audio that the owner exchanged, and `cut` when it is not or when the adapter cannot know. The file of either has its hashes, so a hash that matches does not say that the recording is whole. |
+| `dropped` | `integer` | yes | at least 0 | `plain` | The samples of one channel that are silence in the file, because the adapter dropped the audio that belongs there. |
+| `missing` | `integer` | no | at least 0 | `plain` | The samples of one channel that the owner exchanged and the file lacks. Left out when the adapter does not know how many these are. |
+
+The result is `{}`.
 
 ### `lease.open`
 
@@ -898,3 +923,5 @@ After `call.audio` the connection carries frames. A frame is the byte of its kin
 | `mark` | 3 |
 | `clear` | 4 |
 | `stop` | 5 |
+| `given` | 7 |
+| `carried` | 8 |

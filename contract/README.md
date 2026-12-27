@@ -129,6 +129,18 @@ op on the screen to such an adapter before. `why` of an `ended` event may be
 these values keep it as well. `held` on `call.end` keeps it too: an owner from
 before reads over it, and then ends the call in any state.
 
+Version 2 came with `given` on `call.audio` and the frames `given` and
+`carried`. The argument is optional and only an adapter that asks gets the
+frames, which alone would keep the version. An owner of version 1 reads over
+the argument and sends neither frame, though. An adapter that records a call
+from these frames would then write silence for its own audio and call the
+file whole, which is a peer that is misread. So the version rose, an owner
+of version 1 refuses the `hello` of such an adapter with an error that names
+both versions, and no recording starts. The same version tells an adapter of
+every outgoing call of the SIM, with null as the `request` of one that no dial
+is tied to. An adapter of version 1 takes each `dialing` event for the call of a
+dial of its own.
+
 `frames` gives the byte that names each kind of frame. A frame is that byte,
 two bytes of the payload's length in network order, and the payload.
 [The audio of a call](../docs/design/calls.md#the-audio-of-a-call) says what each
@@ -205,6 +217,9 @@ record keeps of the argument:
 | `plain` | the value as given |
 | `private` | a keyed hash of the value |
 | `text` | a keyed hash of the value, and its length in `<name>_len` |
+| `digest` | the value as given when it is `sha256:` and 64 hex digits in lower case, and a keyed hash of any other value, so that a request the owner refuses leaves nothing readable that was sent in place of a hash |
+| `call` | the value as given when it is the ID of a call that this run of the owner recorded, and a keyed hash of any other value, so that nothing readable is left that was sent in place of an ID |
+| `request` | the value as given when it is 32 hex digits in lower case, as an adapter makes the ID of a dial, and a keyed hash of any other value |
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
 | `count` | the number of entries of the list |
 | `device` | nothing in `args`: the record's `device` holds it |

@@ -69,7 +69,7 @@ class FakeOwner:
         while line := await reader.readline():
             request = json.loads(line)
             if request["op"] == "hello":
-                result: dict[str, Any] = {"device": "phone", "protocol": 1}
+                result: dict[str, Any] = {"device": "phone", "protocol": 2}
             else:
                 self.requests.append({"op": request["op"]} | request["args"])
                 result = self.answer(request)

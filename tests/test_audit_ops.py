@@ -76,7 +76,7 @@ class LeaseOps(Ops):
 
     async def test_a_ref_is_recorded_as_given(self):
         reader, writer = await self.raw()
-        hello = {"adapter": "test", "protocol": 1}
+        hello = {"adapter": "test", "protocol": 2}
         request = {"id": 1, "op": "hello", "args": hello, "ref": "outbox:57"}
         response = await self.ask(reader, writer, json.dumps(request).encode())
         self.assertTrue(response["ok"], response)

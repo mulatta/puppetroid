@@ -4,9 +4,11 @@ import unittest
 from puppetroid.adapter.frames import (
     MAX_SAMPLES,
     Audio,
+    Carried,
     Clear,
     Frame,
     FrameError,
+    Given,
     Mark,
     Start,
     Stop,
@@ -22,6 +24,8 @@ WIRE: list[tuple[Frame, bytes]] = [
     (Clear(), b"\x04\x00\x00"),
     (Stop(), b"\x05\x00\x00"),
     (Tell(b"{}"), b"\x06\x00\x02{}"),
+    (Given(b"\x01\x02"), b"\x07\x00\x02\x01\x02"),
+    (Carried(161), b'\x08\x00\x10{"samples": 161}'),
 ]
 
 
@@ -53,7 +57,13 @@ class Frames(unittest.IsolatedAsyncioTestCase):
     async def test_a_payload_that_its_kind_does_not_allow_is_refused(self):
         for wire in (
             b"\x00\x00\x00",
+            b"\x09\x00\x00",
+            b"\x08\x00\x00",
+            b"\x08\x00\x02[]",
+            b'\x08\x00\x0f{"samples": -1}',
+            b'\x08\x00\x11{"samples": true}',
             b"\x07\x00\x00",
+            b"\x07\x00\x01\x01",
             b"\x06\x04\x01" + b" " * 1025,
             b"\x02\x00\x00",
             b"\x02\x00\x03\x01\x02\x03",
@@ -87,6 +97,9 @@ class Frames(unittest.IsolatedAsyncioTestCase):
             Audio(b""),
             Audio(b"\x01"),
             Audio(bytes(MAX_SAMPLES + 2)),
+            Given(b""),
+            Given(bytes(MAX_SAMPLES + 2)),
+            Carried(-1),
             Mark("m" * 65),
             Start(0),
             Tell(bytes(1025)),
@@ -95,7 +108,13 @@ class Frames(unittest.IsolatedAsyncioTestCase):
                 encode(frame)
 
     async def test_an_error_holds_nothing_of_the_payload(self):
-        for wire in (b"\x02\x00\x03abc", b"\x07\x00\x03abc", b"\x04\x00\x03abc"):
+        for wire in (
+            b"\x02\x00\x03abc",
+            b"\x07\x00\x03abc",
+            b"\x08\x00\x03abc",
+            b"\x09\x00\x03abc",
+            b"\x04\x00\x03abc",
+        ):
             with self.subTest(wire=wire), self.assertRaises(FrameError) as raised:
                 await reading(wire)
             self.assertNotIn("abc", str(raised.exception))

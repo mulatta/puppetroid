@@ -58,6 +58,9 @@ The fields of an `op` record:
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
+  | Call | The value as given when it is the ID of a call that this run of the owner recorded, and otherwise the keyed hash | The `call` of `call.answer`, `call.end`, `call.audio` and `call.recording` |
+  | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
+  | Digest | The value as given when it is `sha256:` and 64 hex digits, and otherwise the keyed hash | The `pcm` and the `file` of `call.recording` |
   | Count | The number of entries | The `findings` of `health.report` |
   | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
@@ -116,9 +119,15 @@ The fields of a `call` record:
   call that no adapter held while it was active. No record and no log line
   holds audio.
 - `call.answer`, `call.end` and `call.audio` are ops, so each also leaves an
-  `op` record, whose `args` hold the `call` in plain. The record of a
-  `call.dial` holds the `number` as its keyed hash, as `sms.send` holds its
-  `address`, and the `request` in plain.
+  `op` record, whose `args` hold the `call` in plain when a `call` record of
+  the same run of the owner has it. Any other value is a keyed hash, because
+  nothing says that it is the ID of a call. After a restart of the owner this
+  is so for a call of an earlier run, and `audit find <id>` finds it. The
+  record of a `call.dial` holds the `number` as its keyed hash, as `sms.send`
+  holds its `address`, and the `request` in plain when it is one.
+- The record of a `call.recording` holds the two hashes of a recording that
+  the adapter keeps, whether the recording is `closed` or `cut`, and how much
+  it lacks, in plain. Its `ref` names the recording in the adapter's store. See [Recordings of a call](calls.md#recordings-of-a-call).
 
 The fields of an `adb` record:
 
@@ -257,7 +266,7 @@ screen, or acts on a channel:
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
-| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio`, `call.recording` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The

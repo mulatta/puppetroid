@@ -30,6 +30,7 @@ from . import bond, credential, helper, pairing
 from .adapter.request import CLOSED, TIMED_OUT, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
+from .audio import Talk
 from .audit import (
     SCOPE,
     Audit,
@@ -257,6 +258,7 @@ class Owner:
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
+        self.talks: dict[Talk, str] = {}
         self.installs: dict[str, Installs] = defaultdict(Installs)
         self.links: dict[str, asyncio.Task[None]] = {}
         self.helpers: dict[str, int] = {}
@@ -342,8 +344,9 @@ class Owner:
                 for adapter, spec in self.adapters.items()
                 if spec.device == name and spec.requires.calls
             }
-        for companion in self.companions.values():
-            companion.check_audio()
+        self._drop_audio(
+            lambda talk: not talk.allowed(), "its adapter may no longer have it"
+        )
         self.helpers = helpers
         self._match_phones()
         self._end_unregistered()
@@ -351,6 +354,20 @@ class Owner:
         self._touch()
         self._refresh_status()
         return True
+
+    def control_closed(self, control: object) -> None:
+        for companion in self.companions.values():
+            companion.control_closed(control)
+        self._drop_audio(
+            lambda talk: talk.control is control,
+            "the connection that took the call closed",
+        )
+
+    def _drop_audio(self, gone: Callable[[Talk], bool], why: str) -> None:
+        for talk, call in self.talks.items():
+            if gone(talk):
+                talk.drop()
+                log(f"{call}: {why}")
 
     def _refresh_status(self) -> None:
         for name in self.devices:

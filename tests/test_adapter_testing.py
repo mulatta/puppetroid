@@ -166,16 +166,16 @@ class Parity(Beside):
         for op, args in (
             ("device.wait_ready", {}),
             ("lease.open", {"grant": "send"}),
-            ("hello", {"adapter": "nobody", "protocol": 1}),
-            ("hello", {"adapter": "macros", "protocol": 2}),
+            ("hello", {"adapter": "nobody", "protocol": 2}),
+            ("hello", {"adapter": "macros", "protocol": 3}),
             ("hello", {"adapter": "macros"}),
-            ("hello", {"adapter": 5, "protocol": 1}),
+            ("hello", {"adapter": 5, "protocol": 2}),
         ):
             said = await self.compare(before, op, args)
             self.assertFalse(said["ok"], said)
-        await self.same(before, "hello", adapter="macros", protocol=1)
+        await self.same(before, "hello", adapter="macros", protocol=2)
         for op, args in (
-            ("hello", {"adapter": "macros", "protocol": 1}),
+            ("hello", {"adapter": "macros", "protocol": 2}),
             ("screen.gone", {}),
             ("device.plan", {}),
             ("notifications.subscribe", {}),

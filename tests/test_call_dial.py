@@ -551,6 +551,48 @@ class Dialing(Dials):
         self.assertEqual(await link.exchange(b"\x02\x00"), bytes(2))
         self.assertEqual(await self.frames(audio, 2), [Start(8000), Audio(b"\x02\x00")])
 
+    async def test_the_audio_ends_with_the_connection_that_dialed_the_call(self):
+        agent, phone = await self.rings_there()
+        link = await self.sounding()
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        audio = await self.opened(await self.agent(), "c9")
+        self.assertEqual(await link.exchange(b"\x02\x00"), bytes(2))
+        await audio.play(b"\x11" * 16000)
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\x01\x00") != b"\x11\x11":
+                pass
+        await agent.close()
+        await asyncio.sleep(0.05)
+        self.assertEqual(await link.exchange(bytes(320)), bytes(320))
+        await self.gone(audio)
+        self.assertEqual(
+            await calls.audio(await self.agent(), "c9"), calls.Failed("not_holder")
+        )
+        await self.passes(phone, UNATTENDED - 1)
+        await self.quiet(phone)
+        await self.passes(phone, 1)
+        await self.asked(phone, "end", "c9")
+
+    async def test_a_call_that_shows_as_the_connection_of_its_dial_closes_has_no_audio(
+        self,
+    ):
+        agent, phone = await self.ready()
+        await self.sounding()
+        dialing = self.dial(agent)
+        await self.sent(phone)
+        placing = self.owner.companions["phone"].placing
+        assert placing is not None
+        self.owner.companions["phone"].control_closed(placing.control)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        await agent.event()
+        phone.send(type="call", **dialed("c9", "active"))
+        await agent.event()
+        self.assertEqual(
+            await calls.audio(await self.agent(), "c9"), calls.Failed("not_holder")
+        )
+        dialing.cancel()
+
     async def test_a_dialed_call_keeps_the_audio_link_up(self):
         await self.rings_there()
         link = self.owner.audio_links["phone"]

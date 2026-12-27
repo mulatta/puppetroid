@@ -115,7 +115,7 @@ CLAIMED: dict[str, str] = {
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.FrameLayout"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
-    "hello": [{"adapter": "plain", "protocol": 1}],
+    "hello": [{"adapter": "plain", "protocol": 2}],
     "device.wait_ready": [{}],
     "health.report": [{"findings": [{"path": "login", "detail": "expired"}]}],
     "notifications.subscribe": [{}],
@@ -136,7 +136,26 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "call.answer": [{"call": "c7"}],
     "call.dial": [{"number": NUMBER, "request": "0123456789abcdef0123456789abcdef"}],
     "call.end": [{"call": "c7"}, {"call": "c7", "held": True}],
-    "call.audio": [{"call": "c7"}],
+    "call.audio": [{"call": "c7"}, {"call": "c7", "given": True}],
+    "call.recording": [
+        {
+            "call": "c7",
+            "event": "closed",
+            "pcm": "sha256:" + "ab" * 32,
+            "file": "sha256:" + "cd" * 32,
+            "state": "cut",
+            "dropped": 0,
+            "missing": 160,
+        },
+        {
+            "call": "c7",
+            "event": "exported",
+            "pcm": "sha256:" + "ab" * 32,
+            "file": "sha256:" + "cd" * 32,
+            "state": "closed",
+            "dropped": 0,
+        },
+    ],
     "lease.open": [
         {"timeout": 5, "wait": 5},
         {"device": "phone", "script": "d.press('home')\n"},
@@ -480,6 +499,8 @@ class Contract(Owned):
             "mark": frames.Mark("m"),
             "clear": frames.Clear(),
             "stop": frames.Stop(),
+            "given": frames.Given(bytes(2)),
+            "carried": frames.Carried(1),
         }
         self.assertEqual(
             {name: frames.encode(frame)[0] for name, frame in made.items()},
@@ -707,6 +728,8 @@ class Contract(Owned):
                                         )
                             case "count":
                                 self.assertEqual(kept, len(value))
+                            case "digest" | "call" | "request":
+                                self.assertEqual(kept, value)
                             case "device":
                                 self.assertNotIn(name, record["args"])
                                 self.assertEqual(record["device"], value)
@@ -868,12 +891,12 @@ class Version(Owned):
 
     async def test_a_cli_request_without_a_protocol_speaks_the_first(self):
         request = {"id": 1, "op": "device.plan", "args": {}}
-        self.assertTrue((await self.raw("alice", request))["ok"])
-        with mock.patch.object(socket_module, "PROTOCOL", 2):
-            response = await self.raw("alice", request)
+        response = await self.raw("alice", request)
         self.assertEqual(
-            response["error"], "protocol 1 is not known, the owner speaks 2"
+            response["error"], f"protocol 1 is not known, the owner speaks {VERSION}"
         )
+        with mock.patch.object(socket_module, "PROTOCOL", 1):
+            self.assertTrue((await self.raw("alice", request))["ok"])
 
     async def test_the_cli_names_its_protocol_and_shows_the_refusal(self):
         status, err = await self.command("plan")

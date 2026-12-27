@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -24,9 +25,22 @@ from puppetroid.adapter.calls import (
     end,
     events,
 )
-from puppetroid.adapter.frames import MAX_SAMPLES, Audio, Clear, Frame, Mark, Start
+from puppetroid.adapter.frames import (
+    MAX_SAMPLES,
+    Audio,
+    Carried,
+    Clear,
+    Frame,
+    FrameError,
+    Given,
+    Mark,
+    Start,
+)
 
 NUMBER = "+15550100123"
+UNREAD = "the owner left audio unread"
+AT_ONCE = "a write fails before the first read"
+BREAKS = (UNREAD, AT_ONCE, "a write fails after what arrived was taken in")
 
 
 class Events(Library):
@@ -124,7 +138,7 @@ class Sound(unittest.IsolatedAsyncioTestCase):
             self.requests.append((own, request["op"]))
             response = {"id": request["id"], "ok": True}
             if request["op"] == "hello":
-                response |= {"result": {"device": "phone", "protocol": 1}}
+                response |= {"result": {"device": "phone", "protocol": 2}}
                 writer.write(json.dumps(response).encode() + b"\n")
                 continue
             response |= self.answers
@@ -151,7 +165,7 @@ class Sound(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [(1, "hello"), (2, "hello"), (2, "call.audio")])
 
     async def test_frames_that_come_with_the_answer_are_not_lost(self):
-        told = [Start(8000), Audio(b"\n\n{}\n\n"), Mark("a\n")]
+        told = [Start(8000), Given(b"\n\n"), Audio(b"\n\n{}\n\n"), Mark("a\n")]
         self.after = b"".join(frames.encode(frame) for frame in told)
         opened = await self.opened()
         got = [await asyncio.wait_for(opened.read(), WAIT) for _ in told]
@@ -177,6 +191,63 @@ class Sound(unittest.IsolatedAsyncioTestCase):
         opened = await self.opened()
         self.writers[1].close()
         self.assertIsNone(await asyncio.wait_for(opened.read(), WAIT))
+
+    async def broken(self, how: str, tail: bytes) -> CallAudio:
+        opened = await self.opened()
+        owner = self.writers[-1].transport
+        assert isinstance(owner, asyncio.Transport)
+        far = owner.get_extra_info("socket")
+        if how == UNREAD:
+            owner.pause_reading()
+            await opened.play(bytes(2))
+        os.write(far.fileno(), tail)
+        if how != AT_ONCE:
+            await asyncio.sleep(0.05)
+        if how == UNREAD:
+            owner.abort()
+            await asyncio.sleep(0.05)
+        else:
+            far.shutdown(socket.SHUT_RDWR)
+        with self.assertRaises(ConnectionError):
+            while True:
+                await opened.play(bytes(2))
+        return opened
+
+    async def test_what_arrived_before_the_connection_broke_is_read(self):
+        told = [Given(b"\1\2"), Audio(b"\3\4"), Carried(1)]
+        tail = b"".join(frames.encode(frame) for frame in told)
+        for how in BREAKS:
+            with self.subTest(how=how):
+                opened = await self.broken(how, tail)
+                async with asyncio.timeout(WAIT):
+                    got = [await opened.read() for _ in range(4)]
+                self.assertEqual(got, [*told, None])
+
+    async def test_a_frame_that_the_break_cut_off_is_no_end(self):
+        tail = frames.encode(Carried(1)) + frames.encode(Audio(bytes(4)))[:4]
+        for how in BREAKS:
+            with self.subTest(how=how):
+                opened = await self.broken(how, tail)
+                async with asyncio.timeout(WAIT):
+                    self.assertEqual(await opened.read(), Carried(1))
+                    with self.assertRaises(FrameError):
+                        await opened.read()
+
+    async def test_an_aborted_connection_reads_nothing_more_and_ends_at_the_owner(self):
+        whole = frames.encode(Start(8000)) + frames.encode(Audio(bytes(4)))
+        for arrived in (whole, whole[:-2]):
+            with self.subTest(arrived=len(arrived)):
+                self.after = arrived
+                opened = await self.opened()
+                async with asyncio.timeout(WAIT):
+                    self.assertEqual(await opened.read(), Start(8000))
+                    reading = asyncio.ensure_future(opened.read())
+                    opened.abort()
+                    self.assertIsNone(await reading)
+                    self.assertIsNone(await opened.read())
+                with self.assertRaises(ConnectionError):
+                    await opened.play(bytes(2))
+                self.assertEqual(await self.taken(1), [None])
 
     async def test_a_failure_is_typed_and_leaves_no_connection(self):
         for reason in ("unknown_call", "not_holder", "busy", "no_audio_link"):

@@ -681,7 +681,7 @@ class Socket(Linked):
         _, phone, _ = await self.ringing()
         companion = self.owner.companions["phone"]
         answering = asyncio.create_task(
-            companion.answer_call("agent", "c7", lambda: True)
+            companion.answer_call("agent", "c7", lambda: True, object())
         )
         await self.reserved()
         self.owner.audio_links["phone"].told(tell(Moved(LinkState.IDLE)))

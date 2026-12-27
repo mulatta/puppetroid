@@ -132,6 +132,18 @@ AUDITS = {
         " `text` and `desc`"
     ),
     "count": "the number of entries of the list",
+    "digest": (
+        "the value as given when it is `sha256:` and 64 hex digits in lower case,"
+        " and a keyed hash of any other value"
+    ),
+    "call": (
+        "the value as given when it is the ID of a call that this run of the owner"
+        " recorded, and a keyed hash of any other value"
+    ),
+    "request": (
+        "the value as given when it is 32 hex digits in lower case, and a keyed hash"
+        " of any other value"
+    ),
     "device": "nothing in `args`, because the record's `device` holds it",
 }
 

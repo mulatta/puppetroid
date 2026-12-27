@@ -9,6 +9,7 @@ import socket
 import tempfile
 import threading
 import time
+import types
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -715,6 +716,33 @@ class Files(unittest.TestCase):
         verdict = recorder.verify()
         self.assertIsInstance(verdict, Broken)
         self.assertEqual(verdict.id, 2)
+
+    def test_a_record_that_was_not_written_stays_unwritten(self):
+        recorder, _ = self.audit(at(2026, 12, 3))
+        answers: list[int] = []
+
+        def record() -> str | None:
+            answers.append(recorder.record(RunRecord("phone", "start")))
+            return recorder.settled(answers[-1]).result(5)
+
+        full = types.SimpleNamespace(f_bavail=0)
+        room = os.fstatvfs
+        self.assertIsNone(record())
+        with (
+            mock.patch.object(audit.os, "fstatvfs", lambda fd: full),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            lost = [record(), record()]
+            with mock.patch.object(audit.os, "fstatvfs", room):
+                self.assertIsNone(record())
+            lost.append(record())
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(record())
+        self.assertTrue(all("No space left" in (error or "") for error in lost))
+        self.assertEqual(
+            [recorder.settled(id).result(5) for id in answers],
+            [None, *lost[:2], None, lost[2], None],
+        )
 
     def test_records_from_many_threads_keep_one_chain_in_the_file(self):
         recorder, _ = self.audit(at(2026, 12, 1))

@@ -3,15 +3,17 @@ import contextlib
 import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Self, get_args
 
-from . import Connection, frames
+from . import MAX_LINE, Connection, frames
 from .frames import MAX_SAMPLES, Audio, Clear, Frame, Mark
 
 type Why = Literal["adapter", "remote", "link", "audio_link", "unattended", "other"]
 type DialedWhy = Literal[
     "adapter", "remote", "link", "audio_link", "unattended", "limit", "other"
 ]
+type Noted = Literal["closed", "exported"]
+type Kept = Literal["closed", "cut"]
 type Reason = Literal[
     "not_connected",
     "unknown_call",
@@ -165,16 +167,47 @@ async def end(
     return _outcome(await connection.call("call.end", ref, call=call, **only))
 
 
+class Arriving(asyncio.StreamReader):
+    def set_exception(self, exc: Exception) -> None:
+        self.feed_eof()
+
+
 class CallAudio:
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        reading: asyncio.Transport,
+        writer: asyncio.StreamWriter,
+    ):
         self._reader = reader
+        self._reading = reading
         self._writer = writer
+        self._aborted = False
+
+    @classmethod
+    async def over(
+        cls, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> Self:
+        writing = writer.transport
+        assert isinstance(writing, asyncio.Transport)
+        writing.pause_reading()
+        reader.feed_eof()
+        arriving = Arriving(limit=MAX_LINE)
+        arriving.feed_data(await reader.read())
+        reading, _ = await asyncio.get_running_loop().create_unix_connection(
+            lambda: asyncio.StreamReaderProtocol(arriving),
+            sock=writer.get_extra_info("socket").dup(),
+        )
+        return cls(arriving, reading, writer)
 
     async def read(self) -> Frame | None:
         try:
-            return await frames.read(self._reader)
-        except OSError:
-            return None
+            frame = await frames.read(self._reader)
+        except frames.FrameError:
+            if self._aborted:
+                return None
+            raise
+        return None if self._aborted else frame
 
     async def _send(self, frame: Frame) -> None:
         self._writer.write(frames.encode(frame))
@@ -190,26 +223,62 @@ class CallAudio:
     async def clear(self) -> None:
         await self._send(Clear())
 
+    def finish(self) -> None:
+        with contextlib.suppress(OSError, RuntimeError):
+            self._writer.write_eof()
+
+    def abort(self) -> None:
+        self._aborted = True
+        self._reading.abort()
+        self._writer.transport.abort()
+
     async def close(self) -> None:
+        self._reading.close()
         self._writer.close()
         with contextlib.suppress(OSError):
             await self._writer.wait_closed()
 
 
 async def audio(
-    connection: Connection, call: str, ref: str | None = None
+    connection: Connection, call: str, ref: str | None = None, given: bool = False
 ) -> CallAudio | Failed | Unknown:
     own = await connection.another()
+    only = {"given": True} if given else {}
     try:
-        result, reader, writer = await own.leave("call.audio", ref, call=call)
+        result, reader, writer = await own.leave("call.audio", ref, call=call, **only)
         outcome = _outcome(result)
+        if isinstance(outcome, Executed):
+            return await CallAudio.over(reader, writer)
     except BaseException:
         await own.close()
         raise
-    if isinstance(outcome, Executed):
-        return CallAudio(reader, writer)
     await own.close()
     return outcome
+
+
+async def recording(
+    connection: Connection,
+    call: str,
+    event: Noted,
+    pcm: str,
+    file: str,
+    ref: str,
+    state: Kept,
+    dropped: int,
+    missing: int | None,
+) -> None:
+    known = {} if missing is None else {"missing": missing}
+    await connection.call(
+        "call.recording",
+        ref,
+        call=call,
+        event=event,
+        pcm=f"sha256:{pcm}",
+        file=f"sha256:{file}",
+        state=state,
+        dropped=dropped,
+        **known,
+    )
 
 
 def _outcome(result: dict[str, Any]) -> Outcome:
