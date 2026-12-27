@@ -26,9 +26,6 @@
     inherit (packages) puppetroid-adapter puppetroid-client;
   };
   calls-unit = pkgs.callPackage ./calls-unit.nix { };
-  calls-replay = pkgs.callPackage ./calls-replay.nix {
-    inherit (packages) quint;
-  };
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
