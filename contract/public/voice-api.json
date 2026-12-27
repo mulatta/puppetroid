@@ -1,0 +1,829 @@
+{
+  "version": 1,
+  "steps": [
+    "Speak HTTP/1.1 over the Unix socket of the voice program. There is no token. Whoever may open the socket is trusted, so its directory belongs to the agent and the program alone.",
+    "Send `PUT /v1/agent` with the version of this API that you speak, the key of each vendor, and the brief for incoming calls. Keep `run` and `seq` from the answer.",
+    "Open `GET /v1/events` with that `run` and keep it open. Give the `seq` of the last event that you handled as `after` when you handled it in the same `run`, and the `seq` of the answer otherwise. While the stream is open, you are the agent. The program takes no call without you.",
+    "For each event `turn`, send your answer in pieces with `POST /v1/calls/{id}/say` as you make it. The program reads each sentence out as soon as it is whole. End the answer with `then` set to `end`, also when you have nothing to say.",
+    "When you will be busy before you go on, such as with a tool, send what you have with `then` set to `pause`. The program then reads it out at once, and the other person does not wait in silence.",
+    "When an event `heard` for a turn says `whole` false, stop making that answer. Keep in your memory of the call only the `text` that the event brings, because the other person heard no more.",
+    "To place a call, make up a `client_key` and send `POST /v1/dials` with the number and a brief. When no reply reaches you, send the same request again.",
+    "When an event `closing` comes, bring the talk to its end in the seconds that it names. After them the program cuts your answer, says the goodbye of the brief and hangs up.",
+    "To hang up, send `POST /v1/calls/{id}/end`. A call is over when an event `call` shows it as `ended`. That event says why, and brings the record of the call.",
+    "When the stream ends, wait half a second and begin again with `PUT /v1/agent`."
+  ],
+  "rules": [
+    "`version` names this API. A program and an agent of two versions do not work together, and the program refuses the agent with `wrong_version`. Install both from one release of puppetroid.",
+    "The version rises when an agent of the last version would be refused or misread: a route, a field or an event that goes away or gets another meaning, or a field that a request must have from now on.",
+    "The version stays when an older agent reads over the change. So ignore an event and a field that you do not know. Take a `why` that you do not know for `phone`, and an error that you do not know by its status.",
+    "The program ignores a field of a request that it does not know."
+  ],
+  "places": [
+    "`run` names one start of the program. The events of a run are counted in `seq` from 1, and the count has no gap.",
+    "The stream brings each event after your place once and in order, and then goes on with new ones. A stream that ended loses nothing, as long as you open it again in the same run before [`kept_events`](#limits) more events came.",
+    "The `seq` in the answer to `PUT /v1/agent` stands before the first event of the call that is on, or after the last event when no call is on. So an agent that has no place in this run reads the whole of the call that it comes into.",
+    "Events and calls are kept in memory alone. A new `run` says that the program started again. The calls of the run before are over, and no event tells of their end. Drop them."
+  ],
+  "answers": [
+    "An answer is one text. `at` is the number of Unicode characters of this answer before the piece, so the first piece has 0. Count characters, not bytes and not UTF-16 units.",
+    "A piece whose place the program knows already brings only what is new. So you may send a piece again when no reply reached you, and you may send the whole text at the end to bring what was lost on the way.",
+    "A piece past the end, and a piece that puts another text in the place of the first, are refused with `out_of_place`. `at` of the error is the number of characters that the program has. Send the text from there on, or end the answer there with an empty `text`.",
+    "The person can speak before your answer is over. The program then stops its sound within a fraction of a second, drops the rest of the answer, and sends the event `heard`. Pieces that you had under way get `over`. That is no error, because the two cross each other.",
+    "Each `turn` gets one `heard`, and it comes before the next `turn`. The first sentence of the brief is the answer to turn 0, so it gets a `heard` without a `turn`.",
+    "`text` of `heard` is the start of your answer as you sent it. A sentence that was played to its end counts in full. A sentence that was cut counts by the share of its sound that was played, down to a whole word, so the end can be a word or two off.",
+    "A `turn` with an empty `text` says that a noise cut your answer and that nobody understood a word. Go on where the other person stopped hearing you."
+  ],
+  "absence": [
+    "One agent at a time. While the event stream is open, a second `PUT /v1/agent` or `GET /v1/events` is refused with `taken`, and the first agent and its call go on. The stream of a process that ended is closed at once, so an agent that starts again is not refused for long.",
+    "When the stream ends during a call, the program says what it has of your answer. When you are not back after `gone_s` of the brief, it says the goodbye and hangs up, with `agent_gone`. When you are back in time, the call goes on, and the stream brings what you missed.",
+    "While no agent is there, the program answers no call. A call that rings then can still be answered when an agent comes, for as long as it rings.",
+    "When you do not go on with an answer for `answer_s` of the brief, the program says the goodbye and hangs up, with `agent_silent`.",
+    "When the program is told to stop, it hangs up at once. When it dies, the call service ends the call after some seconds. In both cases the stream ends.",
+    "A dial outlives a restart of the program, because the call service knows its `client_key`. A dial that you send again to a new run does not ring the other person twice."
+  ],
+  "routes": [
+    {
+      "method": "PUT",
+      "path": "/v1/agent",
+      "description": "Says who the agent is: its version, the keys of its vendors, and what the program does with incoming calls. The program keeps all of it in memory until the next `PUT /v1/agent`, and never writes a key to a disk, a log, an answer or an event. A call that is on keeps the brief that it began with.",
+      "body": {
+        "version": {
+          "kind": "integer",
+          "required": true,
+          "description": "The version of this API that you speak. This page is version 1."
+        },
+        "keys": {
+          "kind": {
+            "map": "string"
+          },
+          "required": true,
+          "description": "The key of each vendor, by the name of the vendor. A brief that names a vendor without a key here is refused."
+        },
+        "incoming": {
+          "kind": {
+            "one_of": [
+              "brief",
+              "null"
+            ]
+          },
+          "required": true,
+          "description": "The brief for each call that comes in, or null to answer none."
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "welcome",
+        "example": {
+          "version": 1,
+          "run": "9f2c61d04b7e4d0b8a53c1f7e2d49a10",
+          "seq": 41
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/events",
+      "description": "Streams the events after a place as server-sent events and stays open. `id` of an event is its `seq`. See [Places](#places).",
+      "query": {
+        "run": {
+          "kind": "string",
+          "required": true,
+          "description": "The run in which `after` is a place, as `PUT /v1/agent` answered it. A place of another run is refused with `lost_place`."
+        },
+        "after": {
+          "kind": "integer",
+          "minimum": 0,
+          "description": "The `seq` after which the stream starts. A request with neither `after` nor `Last-Event-ID` is refused with `invalid_request`."
+        }
+      },
+      "headers": {
+        "Last-Event-ID": {
+          "kind": "integer",
+          "minimum": 0,
+          "description": "The `seq` after which the stream starts. The header wins over `after`, because a client that opens the same URL again puts its newer place here."
+        }
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream",
+        "events": {
+          "call": "call",
+          "guess": "guess",
+          "turn": "turn",
+          "heard": "heard",
+          "closing": "closing"
+        },
+        "examples": {
+          "call": {
+            "seq": 42,
+            "id": "5d1f0c",
+            "direction": "incoming",
+            "state": "on",
+            "number": "+821000000001",
+            "caller": "listed",
+            "client_key": null,
+            "why": null,
+            "detail": null,
+            "record": []
+          },
+          "guess": {
+            "seq": 44,
+            "call": "5d1f0c",
+            "text": "A table"
+          },
+          "turn": {
+            "seq": 45,
+            "call": "5d1f0c",
+            "turn": 1,
+            "text": "A table for four."
+          },
+          "heard": {
+            "seq": 46,
+            "call": "5d1f0c",
+            "turn": 1,
+            "text": "Seven o'clock and",
+            "whole": false
+          },
+          "closing": {
+            "seq": 90,
+            "call": "5d1f0c",
+            "seconds_left": 30
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/dials",
+      "description": "Places a call and answers at once, before the phone has dialed. The event `call` says what became of it. A call that was not placed is `ended` with `not_placed`, and `detail` says why in the word of [the call API](calls-api.md#errors).",
+      "body": {
+        "client_key": {
+          "kind": "string",
+          "required": true,
+          "minLength": 1,
+          "description": "The name that you make up for this dial, at random, such as a UUID. The same request with the same key returns the same call and dials once. The same key with another number or another brief is refused with `idempotency_conflict`."
+        },
+        "number": {
+          "kind": "string",
+          "required": true,
+          "minLength": 1,
+          "description": "The number to dial, as [the call API](calls-api.md#post-v1dials) takes it."
+        },
+        "brief": {
+          "kind": "brief",
+          "required": true,
+          "description": "What the program needs for this call."
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": "call",
+        "example": {
+          "seq": 47,
+          "id": "5d1f0c",
+          "direction": "outgoing",
+          "state": "dialing",
+          "number": "+821000000001",
+          "caller": null,
+          "client_key": "key",
+          "why": null,
+          "detail": null,
+          "record": []
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/calls/{id}/say",
+      "description": "Brings a piece of the answer to a turn. See [Answers](#answers).",
+      "params": {
+        "id": {
+          "kind": "string",
+          "description": "The `id` of the call."
+        }
+      },
+      "body": {
+        "turn": {
+          "kind": "integer",
+          "required": true,
+          "minimum": 0,
+          "description": "The turn that this answers. A turn that the call did not have is refused with `not_found`."
+        },
+        "at": {
+          "kind": "integer",
+          "required": true,
+          "minimum": 0,
+          "description": "The number of characters of this answer before the piece."
+        },
+        "text": {
+          "kind": "string",
+          "required": true,
+          "description": "The piece. It may be empty, such as to end an answer."
+        },
+        "then": {
+          "kind": "then",
+          "required": true,
+          "description": "What follows the piece."
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "taken",
+        "example": {
+          "turn": 1,
+          "at": 14,
+          "state": "open"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/calls/{id}/end",
+      "description": "Hangs up after the last words. The program says what it has of your answer, then the goodbye of the brief, and then ends the call. An answer that is still not over at `end.seconds` of the brief is cut there. The program takes no more text and tells of no more turns. A call that has not been picked up is given up at once. The request reads no body, and it does nothing to a call that is over.",
+      "params": {
+        "id": {
+          "kind": "string",
+          "description": "The `id` of the call."
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "call",
+        "example": {
+          "seq": 47,
+          "id": "5d1f0c",
+          "direction": "incoming",
+          "state": "on",
+          "number": "+821000000001",
+          "caller": "listed",
+          "client_key": null,
+          "why": null,
+          "detail": null,
+          "record": [
+            {
+              "who": "agent",
+              "text": "Good evening."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "shapes": {
+    "welcome": {
+      "version": {
+        "kind": "integer",
+        "required": true,
+        "description": "The version of this API that the program speaks."
+      },
+      "run": {
+        "kind": "string",
+        "required": true,
+        "description": "The name of this start of the program."
+      },
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 0,
+        "description": "The place at which an agent begins that has none in this run."
+      }
+    },
+    "brief": {
+      "model": {
+        "kind": "cascade",
+        "required": true,
+        "description": "Who hears and who speaks."
+      },
+      "announcement": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "What the program says before anything else, or null for nothing. The other person cannot interrupt it."
+      },
+      "first": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The first sentence, or null when the other person speaks first."
+      },
+      "goodbye": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "What the program says before it hangs up, or null for nothing. The other person cannot interrupt it."
+      },
+      "end": {
+        "kind": "end",
+        "description": "When the call ends by itself. Left out, each number has its default."
+      },
+      "patience": {
+        "kind": "patience",
+        "description": "How long the program waits for whom. Left out, each number has its default."
+      }
+    },
+    "cascade": {
+      "kind": {
+        "kind": "string",
+        "required": true,
+        "enum": [
+          "cascade"
+        ],
+        "description": "One vendor writes down what it hears, the agent thinks, and one vendor speaks."
+      },
+      "language": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The language of the call as a BCP 47 tag, such as `ko`, or null when the vendors shall find it out."
+      },
+      "stt": {
+        "kind": "stt",
+        "required": true,
+        "description": "The vendor that writes down what the other person says."
+      },
+      "tts": {
+        "kind": "tts",
+        "required": true,
+        "description": "The vendor that speaks."
+      }
+    },
+    "stt": {
+      "vendor": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The name of the vendor. The program refuses one that it has no adapter for, and names those that it has."
+      },
+      "name": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The model of the vendor."
+      }
+    },
+    "tts": {
+      "vendor": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The name of the vendor, as in [`stt`](#shape-stt)."
+      },
+      "name": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The model of the vendor."
+      },
+      "voice": {
+        "kind": {
+          "one_of": [
+            "preset_voice",
+            "custom_voice"
+          ]
+        },
+        "required": true,
+        "description": "The voice of the vendor."
+      }
+    },
+    "preset_voice": {
+      "kind": {
+        "kind": "string",
+        "required": true,
+        "enum": [
+          "preset"
+        ],
+        "description": "A voice that the vendor offers to everyone."
+      },
+      "name": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The name of the voice."
+      }
+    },
+    "custom_voice": {
+      "kind": {
+        "kind": "string",
+        "required": true,
+        "enum": [
+          "custom"
+        ],
+        "description": "A voice of the operator's own account."
+      },
+      "id": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The ID that the vendor gave the voice."
+      }
+    },
+    "end": {
+      "seconds": {
+        "kind": "integer",
+        "minimum": 1,
+        "default": 180,
+        "description": "The longest time of the talk, from when the call carries audio. The program then cuts what it is saying, says the goodbye and hangs up. Without a goodbye it hangs up at once. When the call service ends the call at about that time or before, the program does all of it sooner, 15 seconds before the service does. A goodbye that takes longer than that can be cut off."
+      },
+      "notice_s": {
+        "kind": "integer",
+        "minimum": 1,
+        "default": 30,
+        "description": "How many seconds before the end of the talk the event `closing` comes. When the talk is no longer than this, it comes at the start."
+      }
+    },
+    "patience": {
+      "answer_s": {
+        "kind": "integer",
+        "minimum": 1,
+        "default": 15,
+        "description": "The seconds in which something of an answer that is due must move: a piece of text from the agent, or a sound from the vendor."
+      },
+      "quiet_s": {
+        "kind": "integer",
+        "minimum": 1,
+        "default": 120,
+        "description": "The seconds in which nobody is heard before the call ends."
+      },
+      "gone_s": {
+        "kind": "integer",
+        "minimum": 1,
+        "default": 3,
+        "description": "The seconds for which a call goes on without the agent."
+      }
+    },
+    "call": {
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The place of the newest event of the call. For an event, that is the event itself."
+      },
+      "id": {
+        "kind": "string",
+        "required": true,
+        "description": "The name of the call in this API. The call service has another."
+      },
+      "direction": {
+        "kind": "direction",
+        "required": true,
+        "description": "Who placed the call."
+      },
+      "state": {
+        "kind": "state",
+        "required": true,
+        "description": "What the call is doing."
+      },
+      "number": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The number of the other person as the call API gives it to the program, or null when it gives none."
+      },
+      "caller": {
+        "kind": {
+          "one_of": [
+            "caller",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "What the operator's list says of the number, as the call API gives it. It is null until the program holds the call."
+      },
+      "client_key": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The key of the dial that placed the call, or null for an incoming call."
+      },
+      "why": {
+        "kind": {
+          "one_of": [
+            "why",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "What ended the call, or null until it is over."
+      },
+      "detail": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "A word about `why` for a log or a person: the word of the call API, or `stt` or `tts` for the vendor that failed."
+      },
+      "record": {
+        "kind": {
+          "array": "line"
+        },
+        "required": true,
+        "description": "What was said so far, in order. The lines of the agent hold only what was heard, with the announcement and the goodbye. The last line of the person can be a guess, when the call ended in the middle of the words."
+      }
+    },
+    "line": {
+      "who": {
+        "kind": "who",
+        "required": true,
+        "description": "Who spoke."
+      },
+      "text": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "The words."
+      }
+    },
+    "guess": {
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The place of the event."
+      },
+      "call": {
+        "kind": "string",
+        "required": true,
+        "description": "The `id` of the call."
+      },
+      "text": {
+        "kind": "string",
+        "required": true,
+        "minLength": 1,
+        "description": "What the other person has said of the turn so far, as the vendor hears it now. Later words can change it. Do not answer it. You may use it to get ready."
+      }
+    },
+    "turn": {
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The place of the event."
+      },
+      "call": {
+        "kind": "string",
+        "required": true,
+        "description": "The `id` of the call."
+      },
+      "turn": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The number of the turn in the call. Give it with each piece of your answer."
+      },
+      "text": {
+        "kind": "string",
+        "required": true,
+        "description": "What the other person said since the last turn. It does not change any more. It is empty when a noise cut your answer."
+      }
+    },
+    "heard": {
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The place of the event."
+      },
+      "call": {
+        "kind": "string",
+        "required": true,
+        "description": "The `id` of the call."
+      },
+      "turn": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 0,
+        "description": "The turn whose answer is over, or 0 for the first sentence."
+      },
+      "text": {
+        "kind": "string",
+        "required": true,
+        "description": "What the other person heard of the answer, from its start."
+      },
+      "whole": {
+        "kind": "boolean",
+        "required": true,
+        "description": "Whether the other person heard all of the text that the program had. False when the answer was cut, by the other person or by the end of the call."
+      }
+    },
+    "closing": {
+      "seq": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 1,
+        "description": "The place of the event."
+      },
+      "call": {
+        "kind": "string",
+        "required": true,
+        "description": "The `id` of the call."
+      },
+      "seconds_left": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 0,
+        "description": "The whole seconds until the program ends the talk by itself."
+      }
+    },
+    "taken": {
+      "turn": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 0,
+        "description": "The turn of the piece."
+      },
+      "at": {
+        "kind": "integer",
+        "required": true,
+        "minimum": 0,
+        "description": "The number of characters that the program has of the answer. The next piece goes there."
+      },
+      "state": {
+        "kind": "answer_state",
+        "required": true,
+        "description": "Whether the answer takes more text."
+      }
+    },
+    "error": {
+      "error": {
+        "kind": "string",
+        "required": true,
+        "description": "The name of the error."
+      },
+      "message": {
+        "kind": "string",
+        "required": true,
+        "description": "What is wrong and what to do, in a sentence for a person. It never repeats a value of the request."
+      },
+      "field": {
+        "kind": {
+          "one_of": [
+            "string",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The field that is missing or wrong, such as `incoming.model.stt.vendor`, for `invalid_request`."
+      },
+      "at": {
+        "kind": {
+          "one_of": [
+            "integer",
+            "null"
+          ]
+        },
+        "required": true,
+        "description": "The place at which the answer goes on, for `out_of_place`."
+      }
+    }
+  },
+  "values": {
+    "direction": {
+      "incoming": "The other person called.",
+      "outgoing": "You placed the call."
+    },
+    "state": {
+      "dialing": "You placed the call, and the other person has not picked up.",
+      "ringing": "The program is answering the call.",
+      "on": "The two sides are connected.",
+      "ended": "The call is over. It does not change any more."
+    },
+    "caller": {
+      "listed": "The operator allowed the number.",
+      "stranger": "The operator did not allow the number, or the call service cannot read it."
+    },
+    "who": {
+      "person": "The other person.",
+      "agent": "The program, with your words or with those of the brief."
+    },
+    "then": {
+      "more": "More text follows soon. The program waits for it to finish a sentence that may go on.",
+      "pause": "More text follows later. The program reads out all that it has now. The answer is still due, so `answer_s` runs.",
+      "end": "The answer is complete."
+    },
+    "answer_state": {
+      "open": "The answer takes more text.",
+      "over": "The answer takes no more text, and the piece was dropped unless it ended the answer. You ended the answer, the other person interrupted it, or the call is ending."
+    },
+    "why": {
+      "hung_up": "The other person hung up.",
+      "agent": "You ended the call.",
+      "time": "The call was as long as the brief or the operator lets it be.",
+      "no_answer": "The other person did not take the call that you placed.",
+      "not_placed": "The call was not placed. `detail` says why. Look at it before you dial again.",
+      "taken": "Someone else took the call, such as the operator on the phone.",
+      "quiet": "Nobody was heard for `quiet_s`.",
+      "agent_silent": "You owed an answer and nothing came for `answer_s`.",
+      "agent_gone": "Your event stream was closed for `gone_s`.",
+      "voice_failed": "A vendor failed. `detail` is `stt` or `tts` when the program knows which one. Tell the operator, because the next call can fail in the same way.",
+      "stopped": "The program was told to stop.",
+      "phone": "The phone, its link or the call service ended the call. `detail` is the word of the call API."
+    }
+  },
+  "errors": {
+    "invalid_request": {
+      "status": 400,
+      "description": "A field is missing or is not what the route takes. `field` names it. The program fills in nothing, so give the value. Do not send the request again unchanged."
+    },
+    "not_found": {
+      "status": 404,
+      "description": "There is no such path, no call of this `id` in this run, or no such turn in the call."
+    },
+    "method_not_allowed": {
+      "status": 405,
+      "description": "The path has no such method."
+    },
+    "wrong_version": {
+      "status": 409,
+      "description": "You and the program speak two versions of this API. Tell the operator to install both from one release of puppetroid. Trying again does not help."
+    },
+    "taken": {
+      "status": 409,
+      "description": "Another client reads the events and is the agent. When it is your own earlier connection, close it and try again after half a second."
+    },
+    "no_agent": {
+      "status": 409,
+      "description": "No event stream is open, so nobody would answer in the call. Open `GET /v1/events` first."
+    },
+    "lost_place": {
+      "status": 409,
+      "description": "The program does not know the place. It started again, or the place is older than the events that it keeps. Send `PUT /v1/agent` and begin at the `seq` of the answer."
+    },
+    "busy": {
+      "status": 409,
+      "description": "A call is on. Dial again when it is over."
+    },
+    "idempotency_conflict": {
+      "status": 409,
+      "description": "You used this `client_key` before for another number or another brief. Make up a new one for a new call."
+    },
+    "out_of_place": {
+      "status": 409,
+      "description": "The piece does not continue the text that the program has of the answer. Nothing of it was taken. Go on at `at`."
+    },
+    "too_large": {
+      "status": 413,
+      "description": "The body is larger than `body_bytes`."
+    },
+    "failed": {
+      "status": 500,
+      "description": "The program made a mistake. Its log says where."
+    },
+    "unavailable": {
+      "status": 503,
+      "description": "The program does not reach the call service. Nothing was dialed. Try again later, or tell the operator."
+    }
+  },
+  "limits": {
+    "body_bytes": {
+      "value": 65536,
+      "description": "The largest body of a request."
+    },
+    "client_key_characters": {
+      "value": 200,
+      "description": "The most characters in a `client_key`."
+    },
+    "number_characters": {
+      "value": 40,
+      "description": "The most characters in the `number` of a dial."
+    },
+    "kept_events": {
+      "value": 10000,
+      "description": "The newest events that the program keeps for a stream that begins at an earlier place."
+    },
+    "kept_calls": {
+      "value": 100,
+      "description": "The newest calls that the program knows by their `id` and their `client_key`."
+    },
+    "keep_alive_seconds": {
+      "value": 15,
+      "description": "The time without an event after which the stream sends the comment line `: keep-alive`."
+    }
+  }
+}

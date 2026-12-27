@@ -101,6 +101,37 @@ SCHEMA: dict[str, Any] = {
     "required": ["chat"],
 }
 RING = {"id": "c7", "held_by": None}
+VOICE: dict[str, Any] = {
+    "version": 3,
+    "steps": ["Open the socket."],
+    "rules": ["Ignore what you do not know."],
+    "places": ["A place is a number."],
+    "answers": ["An answer is one text."],
+    "absence": ["One agent at a time."],
+    "routes": [
+        {
+            "method": "PUT",
+            "path": "/v1/agent",
+            "body": {
+                "keys": {
+                    "kind": {"map": "string"},
+                    "required": True,
+                    "description": "The keys.",
+                }
+            },
+            "response": {"status": 200, "body": "welcome"},
+        }
+    ],
+    "shapes": {
+        "welcome": {
+            "state": {"kind": "state", "required": True, "description": "How it is."}
+        },
+        "error": {"error": {"kind": "string", "required": True}},
+    },
+    "values": {"state": {"on": "It goes on."}},
+    "errors": {"busy": {"status": 409, "description": "A call is on."}},
+    "limits": {"kept_calls": {"value": 100, "description": "The calls it knows."}},
+}
 CALLS: dict[str, Any] = {
     "steps": ["Open the stream.", "Answer the call."],
     "rules": ["Ignore a field that you do not know."],
@@ -657,6 +688,57 @@ class CallsApi(unittest.TestCase):
                 render.calls_api(CALLS | broken)
 
 
+class VoiceApi(unittest.TestCase):
+    def setUp(self):
+        self.page = render.voice_api(VOICE)
+
+    def test_the_page_names_its_contract_and_the_version_of_the_api(self):
+        self.assertIn("(../../contract/public/voice-api.json)", self.page)
+        self.assertIn("This page is version 3 of the API.", self.page)
+
+    def test_each_group_of_rules_has_a_section(self):
+        for heading, sentence in (
+            ("## What an agent does", "1. Open the socket."),
+            ("## How the API may grow", "- Ignore what you do not know."),
+            ("## Places", "- A place is a number."),
+            ("## Answers", "- An answer is one text."),
+            ("## Who is there", "- One agent at a time."),
+        ):
+            with self.subTest(heading=heading):
+                self.assertIn(sentence, section(self.page, heading))
+
+    def test_an_api_without_tokens_says_nothing_of_them(self):
+        self.assertIn(
+            lines(
+                "| Route | Answers |",
+                "| --- | --- |",
+                "| [`PUT /v1/agent`](#put-v1agent) | 200 |",
+            ),
+            section(self.page, "## Routes"),
+        )
+        self.assertNotIn("oken", self.page)
+
+    def test_a_route_a_shape_a_value_an_error_and_a_limit_say_what_they_mean(self):
+        for heading, line in (
+            (
+                "### `PUT /v1/agent`",
+                (
+                    "| `keys` | body | object with any names, whose values are each"
+                    " `string` | yes |  | The keys. |"
+                ),
+            ),
+            (
+                "### Shape `welcome`",
+                "| `state` | [`state`](#values-of-state) | yes |  | How it is. |",
+            ),
+            ("### Values of `state`", "| `on` | It goes on. |"),
+            ("## Errors", "| `busy` | 409 | A call is on. |"),
+            ("## Limits", "| `kept_calls` | 100 | The calls it knows. |"),
+        ):
+            with self.subTest(heading=heading):
+                self.assertIn(line, section(self.page, heading))
+
+
 class Tools(unittest.TestCase):
     def test_a_tool_lists_each_argument_with_its_type_and_its_limits(self):
         self.assertIn(
@@ -1171,6 +1253,7 @@ class Pages(unittest.TestCase):
                 ("chat-mcp", CHAT_MCP),
                 ("mcp", MCP),
                 ("owner", OWNER),
+                ("voice-api", VOICE),
             ):
                 (contracts / f"{name}.json").write_text(json.dumps(contract))
             out = Path(root, "out")
@@ -1184,6 +1267,7 @@ class Pages(unittest.TestCase):
                 "chat-mcp.md": render.chat_mcp(CHAT_MCP, API),
                 "mcp.md": render.mcp(MCP),
                 "owner.md": render.owner(OWNER),
+                "voice-api.md": render.voice_api(VOICE),
             },
         )
 
