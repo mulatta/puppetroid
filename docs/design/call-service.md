@@ -411,6 +411,18 @@ the owner and the phone treat as the decline of a client that the model has. A s
 that starts again does not know the ends of the one before, and the model leaves out that
 such an end may still work.
 
+### The breakages
+
+A test that passes for a broken service guards nothing.
+[`tests/adapter/call_service/breakages.py`](../../tests/adapter/call_service/breakages.py)
+lists small breakages of the service, such as a take that needs no right, each with
+the one test that has to fail for it. The check `calls-breakages` breaks a copy of the
+service, runs that test, and does so for each of them. It fails when the test passes, when
+the test runs out of time and so says nothing, or when the text that it breaks is no
+longer in the service. A change of the service
+therefore brings its line of the list along. The check runs 8 of them at once and takes
+less than a minute.
+
 ### The models of the contract
 
 Three smaller models hold what the contract promises a program. They leave out the

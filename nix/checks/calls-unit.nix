@@ -2,6 +2,8 @@
   lib,
   runCommand,
   python3,
+  name,
+  arguments,
 }:
 let
   src = lib.fileset.toSource {
@@ -25,13 +27,14 @@ let
     ];
   };
 in
-runCommand "calls-unit"
+runCommand name
   {
     nativeBuildInputs = [ (python3.withPackages (ps: [ ps.aiohttp ])) ];
     __darwinAllowLocalNetworking = true;
   }
   ''
     export PYTHONPATH=${src}/src:${src}/tests PYTHONDONTWRITEBYTECODE=1
-    python3 -m unittest discover -s ${src}/tests/adapter/call_service
+    cd ${src}
+    python3 ${arguments}
     touch $out
   ''
