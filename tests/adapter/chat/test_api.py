@@ -650,7 +650,7 @@ class Messages(ApiCase):
         self.notify()
         items = [self.send(client_key=f"key-{n}")[1] for n in range(11)]
         owner = Owner()
-        sender = Sender(self.store, owner)
+        sender = Sender(self.store, owner, 10)
         while sender.send_next(lambda: 0) is not None:
             pass
         states = [

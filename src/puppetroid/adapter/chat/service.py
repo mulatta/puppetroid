@@ -77,6 +77,7 @@ class Service:
     board: Board
     files: Files
     limits: Limits
+    sends_per_minute: int | None = None
 
     async def run(self) -> None:
         store = Store(self.database, self.adapter.schema)
@@ -248,6 +249,7 @@ class Service:
             self.wake,
             self.feed,
             self.link.retry_s,
+            self.sends_per_minute,
         )
         done.add_done_callback(lambda ended: _cancel_on_failure(ended, task))
         return Sending(lost, done)
@@ -288,10 +290,11 @@ def send_until_lost(
     wake: threading.Event,
     feed: Feed,
     retry_s: float,
+    sends_per_minute: int | None,
 ) -> None:
     store = Store(database, schema)
     try:
-        sender = Sender(store, channel)
+        sender = Sender(store, channel, sends_per_minute)
         while not lost.is_set():
             wake.clear()
             sent = sender.send_next(clock_ms)

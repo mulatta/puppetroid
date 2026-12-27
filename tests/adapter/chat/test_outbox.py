@@ -640,7 +640,7 @@ class Limit(OutboxCase):
         for chat_id in chats:
             enqueue(self.store, chat_id, "invented answer", f"key-{chat_id}")
         owner = FakeChannel()
-        sender = Sender(self.store, owner)
+        sender = Sender(self.store, owner, 10)
         clock = itertools.count().__next__
         for _ in range(10):
             self.assertIsNotNone(sender.send_next(clock))
@@ -654,14 +654,58 @@ class Limit(OutboxCase):
         self.live("2002")
         for number in range(11):
             enqueue(self.store, "2002", "invented answer", f"key-{number}")
-        first = Sender(self.store, FakeChannel())
+        first = Sender(self.store, FakeChannel(), 10)
         for _ in range(10):
             first.send_next(lambda: 0)
         self.store.close()
         self.store = self.open()
         owner = FakeChannel()
-        self.assertIsNone(Sender(self.store, owner).send_next(lambda: 1))
+        self.assertIsNone(Sender(self.store, owner, 10).send_next(lambda: 1))
         self.assertEqual(owner.calls, [])
+
+    def test_sender_that_is_told_no_count_holds_nothing_back(self):
+        self.live("2002")
+        for number in range(25):
+            enqueue(self.store, "2002", "invented answer", f"key-{number}")
+        owner = FakeChannel()
+        sender = Sender(self.store, owner)
+        for _ in range(25):
+            self.assertIsNotNone(sender.send_next(lambda: 0))
+        self.assertEqual(len(owner.calls), 25)
+
+    def test_as_many_leave_in_a_minute_as_the_sender_is_told(self):
+        self.live("2002")
+        for count in (1, 30, 500):
+            with self.subTest(count=count):
+                self.assertEqual(self.left_in_a_minute(count), count)
+
+    def left_in_a_minute(self, count):
+        start = count * LIFETIME_MS
+        for number in range(count + 1):
+            enqueue(self.store, "2002", "invented answer", f"{count}-{number}", start)
+        owner = FakeChannel()
+        sender = Sender(self.store, owner, count)
+        while sender.send_next(lambda: start) is not None:
+            pass
+        self.assertIsNone(sender.send_next(lambda: start + 59_999))
+        left = len(owner.calls)
+        self.assertIsNotNone(sender.send_next(lambda: start + 60_000))
+        return left
+
+    def test_count_of_a_restarted_service_applies_to_what_waits(self):
+        self.live("2002")
+        for number in range(4):
+            enqueue(self.store, "2002", "invented answer", f"key-{number}")
+        owner = FakeChannel()
+        first = Sender(self.store, owner, 1)
+        self.assertIsNotNone(first.send_next(lambda: 0))
+        self.assertIsNone(first.send_next(lambda: 1))
+        raised = Sender(self.store, owner, 3)
+        self.assertIsNotNone(raised.send_next(lambda: 2))
+        self.assertIsNotNone(raised.send_next(lambda: 3))
+        self.assertIsNone(raised.send_next(lambda: 4))
+        self.assertIsNone(Sender(self.store, owner, 2).send_next(lambda: 5))
+        self.assertEqual(len(owner.calls), 3)
 
 
 class Unserved(OutboxCase):
