@@ -59,20 +59,35 @@ module replayed {
       .then(does(Answer, "first"))
       .then(does(Connect, "first"))
       .then(happens(AudioOpens))
-      .then(happens(BecomesActive))
-      .then(happens(PhoneDecides))
+      .then(happens(PhoneRefuses))
       .then(happens(ResultArrives))
       .then(happens(EndOverTheWebsocketIsIgnored))
       .then(happens(WebsocketCloses))
 
-  run lostAnswerBringsBackACallThatRingsTest =
+  run answerThatThePhoneDidNotTakeGivesTheCallBackTest =
     began
       .then(does(Answer, "first"))
-      .then(happens(OwnerIsLost))
-      .then(happens(OwnerIsBack))
-      .then(happens(PhoneSaysWhoAnswered))
-      .then(happens(OwnerRefusesTheEnd))
+      .then(happens(PhoneRefuses))
+      .then(happens(ResultNeverComes))
+      .then(happens(PhoneSaysWhatItTook))
+      .then(happens(NobodyCame))
+      .then(happens(PhoneTookNothing))
       .then(does(Answer, "second"))
+
+  run callThatConnectsAndThatNobodyHoldsIsEndedTest =
+    began
+      .then(happens(BecomesActive))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
+
+  run refusedAnswerLeavesAConnectedCallToTheServiceTest =
+    began
+      .then(does(Answer, "first"))
+      .then(happens(BecomesActive))
+      .then(happens(PhoneRefuses))
+      .then(happens(ResultArrives))
+      .then(happens(EndWorks))
+      .then(happens(EndIsTold))
 
   run callOutlivesTheOwnerConnectionTest =
     began
@@ -102,16 +117,17 @@ module replayed {
 
   run declineIsSentAgainAndEndsACallThatWasDeniedTest =
     began
-      .then(does(EndByRequest, "first"))
+      .then(does(DeclineByRequest, "first"))
       .then(happens(RequestHasNoEffect))
-      .then(does(EndByRequest, "first"))
+      .then(does(DeclineByRequest, "first"))
       .then(happens(Deny))
-      .then(does(EndRequestIsRefused, "second"))
+      .then(does(DeclineIsRefused, "second"))
       .then(happens(RequestEndsTheCall))
 
-  run declineEndsACallThatRingsTest =
+  run endDeclinesNothingAndADeclineEndsACallThatRingsTest =
     began
-      .then(does(EndByRequest, "second"))
+      .then(does(EndRequestIsRefused, "second"))
+      .then(does(DeclineByRequest, "second"))
       .then(happens(RequestEndsTheCall))
       .then(happens(EndIsTold))
 
@@ -146,7 +162,7 @@ module replayed {
       .then(happens(ServiceStarts))
       .then(happens(OwnerIsBack))
       .then(does(AnswerIsRefused, "second"))
-      .then(happens(PhoneSaysWhoAnswered))
+      .then(happens(PhoneSaysWhatItTook))
       .then(does(Answer, "second"))
       .then(happens(PhoneDecides))
       .then(happens(ResultArrives))
@@ -159,22 +175,19 @@ module replayed {
       .then(happens(ServiceStarts))
       .then(happens(OwnerIsBack))
       .then(does(AnswerIsRefused, "second"))
-      .then(happens(PhoneSaysWhoAnswered))
+      .then(happens(PhoneSaysWhatItTook))
       .then(does(AnswerIsRefused, "second"))
       .then(happens(BecomesActive))
       .then(happens(OwnerEnds))
 
-  run callOfALostAnswerIsEndedByTheServiceTest =
+  run endOfAnAnswerThatThePhoneDidNotTakeGivesTheCallBackTest =
     began
       .then(does(Answer, "first"))
-      .then(happens(PhoneDecides))
+      .then(happens(PhoneRefuses))
       .then(happens(ResultNeverComes))
-      .then(happens(BecomesActive))
-      .then(happens(PhoneSaysWhoAnswered))
+      .then(happens(PhoneSaysWhatItTook))
       .then(does(EndByRequest, "first"))
-      .then(happens(RequestHasNoEffect))
-      .then(happens(NobodyCame))
-      .then(happens(EndWorks))
+      .then(happens(PhoneTookNothing))
 
   run dialedCallIsItsDialersAndIsTakenOnceItIsPickedUpTest =
     beganFree
@@ -295,33 +308,33 @@ module replayed {
       .then(happens(OwnerIsBack))
       .then(happens(EndWorks))
 
-  run endOfAnyClientEndsTheCallThatTheOwnerCountsForADeadServiceTest =
+  run declineOfAnyClientEndsTheCallThatTheOwnerCountsForADeadServiceTest =
     began
       .then(does(Answer, "first"))
       .then(happens(ServiceDies))
       .then(happens(ServiceStarts))
       .then(happens(OwnerIsBack))
-      .then(does(EndByRequest, "second"))
+      .then(does(DeclineByRequest, "second"))
       .then(happens(RequestEndsTheCall))
 
-  run endOfAnyClientEndsTheCallThatThePhoneTookForADeadServiceTest =
+  run declineOfAnyClientEndsTheCallThatThePhoneTookForADeadServiceTest =
     began
       .then(does(Answer, "first"))
       .then(happens(PhoneDecides))
       .then(happens(ServiceDies))
       .then(happens(ServiceStarts))
       .then(happens(OwnerIsBack))
-      .then(does(EndByRequest, "second"))
+      .then(does(DeclineByRequest, "second"))
       .then(happens(BecomesActive))
       .then(happens(RequestEndsTheCall))
 
-  run endOfAnyClientDeclinesOnceThePhoneSaysThatNobodyAnsweredTest =
+  run declineOfAnyClientDeclinesOnceThePhoneSaysThatItTookNothingTest =
     began
       .then(does(Answer, "first"))
       .then(happens(ServiceDies))
       .then(happens(ServiceStarts))
       .then(happens(OwnerIsBack))
-      .then(happens(PhoneSaysWhoAnswered))
-      .then(does(EndByRequest, "second"))
+      .then(happens(PhoneSaysWhatItTook))
+      .then(does(DeclineByRequest, "second"))
       .then(happens(RequestEndsTheCall))
 }

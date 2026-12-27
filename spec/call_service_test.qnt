@@ -27,8 +27,7 @@ module anyone_ends {
     init
       .then(answer("first"))
       .then(connect("first"))
-      .then(becomesActive)
-      .then(phoneDecides)
+      .then(phoneRefuses)
       .then(resultArrives)
       .then(endOverTheWebsocket)
       .expect(not(onlyWhoAnsweredEnds))
@@ -55,12 +54,11 @@ module end_overtakes_the_answer {
     LEFT_OUT = Set("end_waits_for_the_answer"),
   ).* from "./call_service"
 
-  run clientDeclinesTheCallThatItAnsweredTest =
+  run endLeavesBeforeThePhoneTookTheAnswerTest =
     init
       .then(answer("first"))
       .then(endByRequest("first"))
-      .then(requestEndsTheCall)
-      .expect(not(onlyWhoAnsweredEnds))
+      .expect(not(noEndOvertakesItsAnswer))
 }
 
 module one_end_ever {
@@ -83,7 +81,7 @@ module one_end_ever {
       .then(timePasses)
       .then(timeIsUp)
       .then(endHasNoEffect)
-      .expect(answered and s.audio == "first")
+      .expect(connected and s.audio == "first")
       .then(endWorks)
       .fail()
 }
@@ -106,9 +104,33 @@ module lost_owner_keeps_the_audio {
       .then(connect("first"))
       .then(audioOpens)
       .then(ownerIsLost)
-      .expect(answered and s.audio == "first")
+      .expect(and { connected, s.audio == "first", not(noAudioWithoutTheOwner) })
       .then(forsakenCloses)
       .fail()
+}
+
+module lost_owner_keeps_the_tail {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("lost_owner_drops_the_tail"),
+  ).* from "./call_service"
+
+  run whatWasOnItsWayOutlivesTheOwnerTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(otherPartyEnds)
+      .then(endIsTold)
+      .expect(and { s.tail, noAudioWithoutTheOwner })
+      .then(ownerIsLost)
+      .expect(and { s.tail, noAudioWithoutTheOwner, not(noTailWithoutTheOwner) })
 }
 
 module held_end_declines {
@@ -120,12 +142,23 @@ module held_end_declines {
     LEFT_OUT = Set("a_held_end_declines_nothing"),
   ).* from "./call_service"
 
+  run endOfAnAnswerThatThePhoneDidNotTakeDeclinesTheCallTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(phoneSaysWhatItTook)
+      .then(endByRequest("first"))
+      .then(requestEndsTheCall)
+      .expect(not(onlyWhoAnsweredEnds))
+
   run serviceDeclinesACallWhoseAnswerWasLostTest =
     init
       .then(answer("first"))
-      .then(ownerIsLost)
-      .then(ownerIsBack)
-      .then(phoneSaysWhoAnswered)
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(phoneSaysWhatItTook)
+      .then(nobodyCame)
       .then(endWorks)
       .expect(not(onlyWhoAnsweredEnds))
 }
@@ -158,20 +191,20 @@ module take_from_nobody {
     LEFT_OUT = Set("take_needs_a_holder"),
   ).* from "./call_service"
 
-  run clientTakesACallOfNoClientTest =
+  run clientTakesACallThatNobodyHoldsTest =
     init
       .then(becomesActive)
       .then(take("second"))
       .expect(not(onlyWhoMayTakesAHeldCall))
 }
 
-module take_beside_an_end {
+module ending_call_is_somebodys {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("take_spares_an_ending_call"),
+    LEFT_OUT = Set("an_ending_call_is_nobodys"),
   ).* from "./call_service"
 
   run lateEndEndsTheCallOfTheTakerTest =
@@ -183,6 +216,41 @@ module take_beside_an_end {
       .then(endByRequest("first"))
       .then(take("second"))
       .then(requestEndsTheCall)
+      .expect(not(onlyWhoAnsweredEnds))
+
+  run lateDeclineEndsTheCallOfAClientThatAnsweredTest =
+    init
+      .then(declineByRequest("first"))
+      .then(requestStands)
+      .then(answer("second"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(standingEndWorks)
+      .expect(not(onlyWhoAnsweredEnds))
+}
+
+module end_goes_with_its_hold {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("an_end_is_the_calls"),
+  ).* from "./call_service"
+
+  run endOfAnAnswerThatWasLostEndsTheCallOfTheNextClientTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(endByRequest("first"))
+      .then(requestStands)
+      .then(phoneSaysWhatItTook)
+      .then(phoneTookNothing)
+      .then(answer("second"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(standingEndWorks)
       .expect(not(onlyWhoAnsweredEnds))
 }
 
@@ -207,6 +275,27 @@ module old_websocket_stays {
       .expect(not(onlyTheHolderHears))
       .then(replacedCloses)
       .fail()
+}
+
+module take_leaves_the_audio {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("a_take_cuts_the_audio"),
+  ).* from "./call_service"
+
+  run clientThatLostTheCallStillHearsItTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(take("second"))
+      .expect(and { s.audio == "first", s.holder == "second", not(onlyTheHolderHears) })
 }
 
 module take_starts_the_wait_anew {
@@ -253,16 +342,16 @@ module each_take_adds_time {
       .fail()
 }
 
-module sent_end_stays {
+module refused_end_stays {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("an_end_without_effect_is_over"),
+    LEFT_OUT = Set("a_refused_end_is_over"),
   ).* from "./call_service"
 
-  run endWithoutEffectKeepsTheCallFromATakeTest =
+  run endThatThePhoneRefusedKeepsTheCallFromATakeTest =
     init
       .then(answer("first"))
       .then(phoneDecides)
@@ -271,6 +360,28 @@ module sent_end_stays {
       .then(endByRequest("first"))
       .then(requestHasNoEffect)
       .fail()
+}
+
+module end_is_taken_back {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("an_end_is_not_taken_back"),
+  ).* from "./call_service"
+
+  run standingEndEndsTheCallOfTheTakerTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(endByRequest("first"))
+      .then(requestStands)
+      .then(take("second"))
+      .then(standingEndWorks)
+      .expect(not(onlyWhoAnsweredEnds))
 }
 
 module as_coded {
@@ -302,18 +413,84 @@ module as_coded {
 
   run declineEndsACallThatIsActiveByThenTest =
     init
-      .then(endByRequest("first"))
+      .then(declineByRequest("first"))
       .then(becomesActive)
       .then(requestEndsTheCall)
       .expect(s.phase == Ended and onlyWhoAnsweredEnds)
 
-  run activeCallOfNoClientEndsTest =
+  run callThatIsActiveIsNotDeclinedTest =
+    init
+      .then(becomesActive)
+      .then(declineByRequest("first"))
+      .fail()
+
+  run ownerEndsACallThatNobodyAnsweredTest =
     init
       .then(becomesActive)
       .then(ownerEnds)
       .expect(s.phase == Ended)
 
-  run endWithoutAHoldEndsTheCallThatADeadServiceAnsweredTest =
+  run callThatConnectsAndThatNobodyHoldsIsEndedTest =
+    init
+      .then(becomesActive)
+      .expect(and { s.seen == "on", s.holder == NOBODY })
+      .then(endHasNoEffect)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run callOfADeniedNumberThatConnectsIsEndedTest =
+    init
+      .then(deny)
+      .then(becomesActive)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run refusedAnswerLeavesAConnectedCallToTheServiceTest =
+    init
+      .then(answer("first"))
+      .then(becomesActive)
+      .then(phoneRefuses)
+      .then(resultArrives)
+      .expect(s.holder == NOBODY)
+      .then(endWorks)
+      .expect(s.phase == Ended)
+
+  run callThatAClientIsAnsweringIsNotNobodysTest =
+    init
+      .then(answer("first"))
+      .then(becomesActive)
+      .then(endWorks)
+      .fail()
+
+  run endWithoutAHoldDeclinesNothingTest =
+    init
+      .then(endByRequest("first"))
+      .fail()
+
+  run declineEndsACallThatRingsTest =
+    init
+      .then(declineByRequest("first"))
+      .expect(anEndDeclinesNothing)
+      .then(requestEndsTheCall)
+      .expect(s.phase == Ended)
+
+  run declineOfAHeldCallIsRefusedTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(declineByRequest("second"))
+      .fail()
+
+  run holderDeclinesNothingTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(declineByRequest("first"))
+      .fail()
+
+  run declineEndsTheCallThatADeadServiceAnsweredTest =
     init
       .then(answer("first"))
       .then(phoneDecides)
@@ -321,28 +498,74 @@ module as_coded {
       .then(serviceStarts)
       .then(ownerIsBack)
       .expect(and { s.holder == NOBODY, s.taken, s.phase == Ringing })
-      .then(endByRequest("second"))
+      .then(declineByRequest("second"))
       .then(becomesActive)
       .then(requestEndsTheCall)
       .expect(s.phase == Ended and onlyWhoAnsweredEnds)
 
-  run answerWaitsBehindTheDeclineOfAnotherClientTest =
+  run declineOnItsWayKeepsTheCallFromAnAnswerTest =
     init
-      .then(endByRequest("second"))
+      .then(declineByRequest("second"))
       .then(answer("first"))
-      .then(phoneDecides)
       .fail()
 
-  run lostAnswerOfAnActiveCallIsEndedByTheServiceTest =
+  run activeCallThatTheOwnerGaveNobodyIsLetGoTest =
     init
       .then(answer("first"))
-      .then(becomesActive)
-      .then(phoneDecides)
+      .then(phoneRefuses)
       .then(resultNeverComes)
-      .then(phoneSaysWhoAnswered)
-      .then(nobodyCame)
+      .then(phoneSaysWhatItTook)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .fail()
+
+  run audioOfAnActiveCallThatTheOwnerGaveNobodyEndsTheHoldTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(phoneSaysWhatItTook)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(phoneTookNothing)
+      .expect(and { s.holder == NOBODY, s.phase == Active })
       .then(endWorks)
-      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+      .expect(s.phase == Ended)
+
+  run activeCallWhoseAnswerWasLostKeepsItsHolderTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(becomesActive)
+      .then(phoneSaysWhatItTook)
+      .then(connect("first"))
+      .then(audioOpens)
+      .expect(s.audio == "first")
+
+  run answerThatThePhoneDidNotTakeGivesTheCallBackTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .expect(and { s.holder == "first", s.timed })
+      .then(phoneSaysWhatItTook)
+      .then(nobodyCame)
+      .then(phoneTookNothing)
+      .expect(and { s.phase == Ringing, s.holder == NOBODY, not(s.timed) })
+      .then(answer("second"))
+      .expect(s.holder == "second")
+
+  run endOfAnAnswerThatThePhoneDidNotTakeGivesTheCallBackTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(phoneSaysWhatItTook)
+      .then(endByRequest("first"))
+      .then(phoneTookNothing)
+      .expect(and { s.holder == NOBODY, s.asked == "nothing" })
 
   run secondWebsocketTakesThePlaceTest =
     init
@@ -407,8 +630,7 @@ module as_coded {
     init
       .then(answer("first"))
       .then(connect("first"))
-      .then(becomesActive)
-      .then(phoneDecides)
+      .then(phoneRefuses)
       .then(resultArrives)
       .then(endOverTheWebsocket)
       .fail()
@@ -422,11 +644,41 @@ module as_coded {
       .then(connect("first"))
       .then(audioOpens)
       .then(ownerIsLost)
+      .expect(and { s.audio == NOBODY, s.seat == "first" })
       .then(forsakenCloses)
-      .expect(s.audio == NOBODY)
+      .expect(s.seat == NOBODY)
       .then(ownerIsBack)
       .then(endWorks)
       .expect(s.phase == Ended)
+
+  run whatWasOnItsWayEndsWithTheOwnerConnectionTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(otherPartyEnds)
+      .then(endIsTold)
+      .expect(and { s.tail, s.seat == "first", s.seen == "over" })
+      .then(ownerIsLost)
+      .expect(and { not(s.tail), s.seat == "first" })
+      .then(tailIsRead)
+      .fail()
+
+  run whatWasOnItsWayIsReadWhileTheOwnerIsThereTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(take("second"))
+      .expect(and { s.tail, s.audio == NOBODY })
+      .then(tailIsRead)
+      .expect(not(s.tail))
 
   run ownerEndsTheCallOfAServiceThatDiedTest =
     init
@@ -445,10 +697,22 @@ module as_coded {
       .then(answer("first"))
       .then(ownerIsLost)
       .then(ownerIsBack)
-      .then(phoneSaysWhoAnswered)
-      .then(ownerRefusesTheEnd)
+      .expect(and { s.seen == "on", s.holder == NOBODY })
+      .then(phoneSaysWhatItTook)
       .then(answer("second"))
       .expect(s.holder == "second")
+
+  run answeredCallThatComesBackIsEndedOnceItConnectsTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(ownerIsLost)
+      .then(ownerIsBack)
+      .expect(and { s.seen == "on", s.holder == NOBODY })
+      .then(becomesActive)
+      .then(endWorks)
+      .expect(s.phase == Ended)
 
   run ringingCallComesBackWithTheOwnerTest =
     init
@@ -476,6 +740,19 @@ module as_coded {
       .then(audioOpens)
       .expect(s.audio == "third")
 
+  run takeCutsTheAudioBeforeTheOldWebsocketClosesTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("first"))
+      .then(audioOpens)
+      .then(take("second"))
+      .expect(and { s.audio == NOBODY, s.seat == "first", onlyTheHolderHears })
+      .then(audioOpens)
+      .fail()
+
   run clientWithoutTheRightTakesNothingTest =
     init
       .then(answer("second"))
@@ -493,7 +770,7 @@ module as_coded {
       .then(take("second"))
       .fail()
 
-  run callOfNoClientIsNotTakenTest =
+  run callThatNobodyHoldsIsNotTakenTest =
     init
       .then(becomesActive)
       .then(take("second"))
@@ -519,7 +796,78 @@ module as_coded {
       .then(take("second"))
       .fail()
 
-  run endWithoutEffectLeavesTheCallToATakeTest =
+  run endThatStandsIsAskedUntilTheCallIsOverTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(endByRequest("first"))
+      .then(requestStands)
+      .expect(and { s.ending == "asking", s.asked == "nothing" })
+      .then(endHasNoEffect)
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run callWhoseEndStandsIsNotTakenTest =
+    init
+      .then(answer("first"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(endByRequest("first"))
+      .then(requestStands)
+      .then(endHasNoEffect)
+      .then(take("second"))
+      .fail()
+
+  run callWhoseDeclineStandsIsNotAnsweredTest =
+    init
+      .then(declineByRequest("first"))
+      .then(requestStands)
+      .then(answer("second"))
+      .fail()
+
+  run declineThatStandsIsAskedUntilTheCallIsOverTest =
+    init
+      .then(declineByRequest("first"))
+      .then(requestStands)
+      .then(endHasNoEffect)
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run declineThatThePhoneRefusedLeavesTheCallToAnAnswerTest =
+    init
+      .then(declineByRequest("first"))
+      .then(requestHasNoEffect)
+      .then(answer("second"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .expect(s.holder == "second")
+
+  run endThatStandsOutlivesTheHoldThatThePhoneDidNotTakeTest =
+    init
+      .then(answer("first"))
+      .then(phoneRefuses)
+      .then(resultNeverComes)
+      .then(endByRequest("first"))
+      .then(requestStands)
+      .then(phoneSaysWhatItTook)
+      .then(phoneTookNothing)
+      .expect(and { reachedEndThatOutlivesItsHold, not(mayAnswer("second")) })
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run declineOutlivesTheOwnerConnectionTest =
+    init
+      .then(declineByRequest("first"))
+      .then(ownerIsLost)
+      .then(ownerIsBack)
+      .expect(and { reachedDeclineThatOutlivesTheOwner, not(mayAnswer("second")) })
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run endThatThePhoneRefusedLeavesTheCallToATakeTest =
     init
       .then(answer("first"))
       .then(phoneDecides)
@@ -541,6 +889,36 @@ module as_coded {
       .then(take("second"))
       .then(endOverTheWebsocket)
       .fail()
+
+  run oldWebsocketOfAClientThatTookTheCallBackEndsNothingTest =
+    init
+      .then(answer("second"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("second"))
+      .then(audioOpens)
+      .then(take("third"))
+      .then(take("second"))
+      .expect(and { s.holder == "second", s.seat == "second", s.stale })
+      .then(endOverTheWebsocket)
+      .fail()
+
+  run newWebsocketOfAClientThatTookTheCallBackEndsItTest =
+    init
+      .then(answer("second"))
+      .then(phoneDecides)
+      .then(resultArrives)
+      .then(becomesActive)
+      .then(connect("second"))
+      .then(audioOpens)
+      .then(take("third"))
+      .then(take("second"))
+      .then(replacedCloses)
+      .expect(and { s.seat == "second", not(s.stale) })
+      .then(endOverTheWebsocket)
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
 
   run takeWithoutAudioKeepsTheWaitTest =
     init
@@ -839,13 +1217,13 @@ module dialed_call_is_nobodys {
       .expect(not(aDialedCallIsItsDialersFromTheStart))
 }
 
-module stray_call_stays {
+module unheld_call_stays {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("a_stray_call_is_ended"),
+    LEFT_OUT = Set("a_call_that_nobody_holds_is_ended"),
   ).* from "./call_service"
 
   run lateCallIsLeftToRingTest =
@@ -853,6 +1231,12 @@ module stray_call_stays {
       .then(dial("first"))
       .then(dialResultNeverComes)
       .then(phoneDials)
+      .then(endWorks)
+      .fail()
+
+  run connectedCallGoesOnWithoutAHolderTest =
+    init
+      .then(becomesActive)
       .then(endWorks)
       .fail()
 
@@ -867,22 +1251,42 @@ module stray_call_stays {
       .fail()
 }
 
-module end_is_judged_late {
+module end_declines {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("the_phone_takes_requests_in_order"),
+    LEFT_OUT = Set("an_end_declines_nothing"),
   ).* from "./call_service"
 
-  run endWithoutAHoldEndsTheCallThatAClientAnsweredLaterTest =
+  run endOfAClientThatHoldsNothingDeclinesTest =
     init
-      .then(endByRequest("second"))
-      .then(answer("first"))
+      .then(endByRequest("first"))
+      .expect(not(anEndDeclinesNothing))
+      .then(requestEndsTheCall)
+      .expect(s.phase == Ended)
+}
+
+module old_websocket_ends {
+  import call_service(
+    CLIENTS = Set("first", "second", "third"),
+    TAKERS = Set("second", "third"),
+    DIALERS = Set("first", "third"),
+    MAX_DROPS = 2,
+    LEFT_OUT = Set("a_websocket_ends_only_its_hold"),
+  ).* from "./call_service"
+
+  run oldWebsocketOfAClientThatTookTheCallBackEndsItTest =
+    init
+      .then(answer("second"))
       .then(phoneDecides)
       .then(resultArrives)
-      .expect(s.holder == "first" and s.asked == "a decline")
-      .then(requestEndsTheCall)
+      .then(becomesActive)
+      .then(connect("second"))
+      .then(audioOpens)
+      .then(take("third"))
+      .then(take("second"))
+      .then(endOverTheWebsocket)
       .expect(not(onlyWhoAnsweredEnds))
 }
