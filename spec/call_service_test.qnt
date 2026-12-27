@@ -55,10 +55,9 @@ module end_overtakes_the_answer {
     LEFT_OUT = Set("end_waits_for_the_answer"),
   ).* from "./call_service"
 
-  run clientEndsTheCallOfAPersonTest =
+  run clientDeclinesTheCallThatItAnsweredTest =
     init
       .then(answer("first"))
-      .then(becomesActive)
       .then(endByRequest("first"))
       .then(requestEndsTheCall)
       .expect(not(onlyWhoAnsweredEnds))
@@ -112,40 +111,21 @@ module lost_owner_keeps_the_audio {
       .fail()
 }
 
-module late_decline {
+module held_end_declines {
   import call_service(
     CLIENTS = Set("first", "second", "third"),
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("decline_spares_an_answered_call"),
+    LEFT_OUT = Set("a_held_end_declines_nothing"),
   ).* from "./call_service"
 
-  run declineEndsTheCallOfAPersonTest =
-    init
-      .then(endByRequest("first"))
-      .then(becomesActive)
-      .then(requestEndsTheCall)
-      .expect(not(onlyWhoAnsweredEnds))
-}
-
-module owner_ends_any_call {
-  import call_service(
-    CLIENTS = Set("first", "second", "third"),
-    TAKERS = Set("second", "third"),
-    DIALERS = Set("first", "third"),
-    MAX_DROPS = 2,
-    LEFT_OUT = Set("owner_spares_a_persons_call"),
-  ).* from "./call_service"
-
-  run serviceEndsTheCallOfAPersonTest =
+  run serviceDeclinesACallWhoseAnswerWasLostTest =
     init
       .then(answer("first"))
-      .then(becomesActive)
-      .then(phoneDecides)
-      .then(resultNeverComes)
+      .then(ownerIsLost)
+      .then(ownerIsBack)
       .then(phoneSaysWhoAnswered)
-      .then(nobodyCame)
       .then(endWorks)
       .expect(not(onlyWhoAnsweredEnds))
 }
@@ -178,7 +158,7 @@ module take_from_nobody {
     LEFT_OUT = Set("take_needs_a_holder"),
   ).* from "./call_service"
 
-  run clientTakesTheCallOfAPersonTest =
+  run clientTakesACallOfNoClientTest =
     init
       .then(becomesActive)
       .then(take("second"))
@@ -320,14 +300,18 @@ module as_coded {
       .then(endByRequest("second"))
       .fail()
 
-  run personWhoPicksUpDuringADeclineKeepsTheCallTest =
+  run declineEndsACallThatIsActiveByThenTest =
     init
       .then(endByRequest("first"))
       .then(becomesActive)
-      .then(requestHasNoEffect)
-      .expect(and { s.phase == Active, s.asked == "nothing" })
-      .then(endByRequest("first"))
-      .fail()
+      .then(requestEndsTheCall)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
+
+  run activeCallOfNoClientEndsTest =
+    init
+      .then(becomesActive)
+      .then(ownerEnds)
+      .expect(s.phase == Ended)
 
   run endWithoutAHoldEndsTheCallThatADeadServiceAnsweredTest =
     init
@@ -342,30 +326,14 @@ module as_coded {
       .then(requestEndsTheCall)
       .expect(s.phase == Ended and onlyWhoAnsweredEnds)
 
-  run endWithoutAHoldIsADeclineOnceThePhoneSaysThatNobodyAnsweredTest =
-    init
-      .then(answer("first"))
-      .then(serviceDies)
-      .then(serviceStarts)
-      .then(ownerIsBack)
-      .then(endByRequest("second"))
-      .expect(not(declines))
-      .then(phoneSaysWhoAnswered)
-      .expect(declines)
-      .then(becomesActive)
-      .then(requestEndsTheCall)
-      .fail()
-
-  run endWithoutAHoldSparesTheCallThatAClientAnsweredLaterTest =
+  run answerWaitsBehindTheDeclineOfAnotherClientTest =
     init
       .then(endByRequest("second"))
       .then(answer("first"))
       .then(phoneDecides)
-      .then(resultArrives)
-      .then(requestEndsTheCall)
       .fail()
 
-  run serviceLetsGoOfTheCallOfAPersonTest =
+  run lostAnswerOfAnActiveCallIsEndedByTheServiceTest =
     init
       .then(answer("first"))
       .then(becomesActive)
@@ -373,8 +341,8 @@ module as_coded {
       .then(resultNeverComes)
       .then(phoneSaysWhoAnswered)
       .then(nobodyCame)
-      .then(ownerRefusesTheEnd)
-      .expect(and { s.phase == Active, s.holder == NOBODY, not(s.timed) })
+      .then(endWorks)
+      .expect(s.phase == Ended and onlyWhoAnsweredEnds)
 
   run secondWebsocketTakesThePlaceTest =
     init
@@ -525,7 +493,7 @@ module as_coded {
       .then(take("second"))
       .fail()
 
-  run callOfAPersonIsNotTakenTest =
+  run callOfNoClientIsNotTakenTest =
     init
       .then(becomesActive)
       .then(take("second"))
@@ -905,7 +873,7 @@ module end_is_judged_late {
     TAKERS = Set("second", "third"),
     DIALERS = Set("first", "third"),
     MAX_DROPS = 2,
-    LEFT_OUT = Set("an_end_is_judged_before_a_later_answer"),
+    LEFT_OUT = Set("the_phone_takes_requests_in_order"),
   ).* from "./call_service"
 
   run endWithoutAHoldEndsTheCallThatAClientAnsweredLaterTest =

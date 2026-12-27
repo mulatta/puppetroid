@@ -95,13 +95,9 @@ module call_service {
 
   pure def isLive(w: World): bool = w.phase != Absent and w.phase != Ended
 
-  pure def isAPersons(w: World): bool = not(w.taken) and not(w.unsure)
+  pure def isUnanswered(w: World): bool = not(w.taken) and not(w.unsure)
 
-  pure def nobodyAnswered(w: World): bool = w.request == "none" and w.isAPersons()
-
-  pure def isTheOwnersAlone(w: World): bool =
-    not(w.isAPersons()) and
-      (w.holder == NOBODY or not(rule("an_end_is_judged_before_a_later_answer")))
+  pure def nobodyAnswered(w: World): bool = w.request == "none" and w.isUnanswered()
 
   pure def letGo(w: World): World =
     {
@@ -177,6 +173,7 @@ module call_service {
 
   action phoneDecides: bool = all {
     s.request == "sent",
+    s.asked != "a decline" or not(rule("the_phone_takes_requests_in_order")),
     s' = if (s.phase == Ringing) { ...s, request: "taken", taken: true }
       else { ...s, request: "refused" },
   }
@@ -244,7 +241,7 @@ module call_service {
     s.holder == s.seat,
     s.audio == NOBODY,
     s.isLive(),
-    not(s.nobodyAnswered()),
+    s.phase == Active or not(s.nobodyAnswered()),
     s' = { ...s, audio: s.seat, vacant: false },
   }
 
@@ -292,12 +289,7 @@ module call_service {
       else { ...s, asked: "a decline" },
   }
 
-  def declines: bool = s.asked == "a decline" and not(s.isTheOwnersAlone())
-
-  def requestIsRefused: bool = or {
-    declines and (s.phase == Active or s.taken) and rule("decline_spares_an_answered_call"),
-    s.asked == "an end" and s.nobodyAnswered() and rule("owner_spares_a_persons_call"),
-  }
+  def requestIsRefused: bool = s.asked == "an end" and endIsRefused
 
   action requestEndsTheCall: bool = all {
     s.asked != "nothing",
@@ -307,8 +299,8 @@ module call_service {
       ...s.ended(),
       intruded: or {
         s.intruded,
-        s.phase == Active and s.isAPersons(),
         s.asked == "an end" and s.moved and s.asker != s.holder,
+        s.asked == "an end" and s.phase == Ringing and s.isUnanswered(),
         s.asked == "a decline" and s.taken and s.holder != NOBODY,
       },
     },
@@ -322,7 +314,11 @@ module call_service {
 
   action phoneSaysWhoAnswered: bool = all {
     s.unsure,
-    s' = { ...s, unsure: false, audio: if (s.taken) s.audio else NOBODY },
+    s' = {
+      ...s,
+      unsure: false,
+      audio: if (s.taken or s.phase == Active) s.audio else NOBODY,
+    },
   }
 
   action nobodyCame: bool = all {
@@ -360,12 +356,16 @@ module call_service {
     s.ending == "asking" or s.orphan or strays,
   }
 
-  def endIsRefused: bool = s.nobodyAnswered() and rule("owner_spares_a_persons_call")
+  def endIsRefused: bool =
+    s.phase == Ringing and s.nobodyAnswered() and rule("a_held_end_declines_nothing")
 
   action endWorks: bool = all {
     asks,
     not(endIsRefused),
-    s' = { ...s.ended(), intruded: s.intruded or s.isAPersons() },
+    s' = {
+      ...s.ended(),
+      intruded: s.intruded or (s.phase == Ringing and s.isUnanswered()),
+    },
   }
 
   action ownerRefusesTheEnd: bool = all {
@@ -387,7 +387,6 @@ module call_service {
 
   action ownerEnds: bool = all {
     s.phase == Active,
-    s.taken,
     s.request == "none",
     s.audio == NOBODY,
     s' = s.ended(),
@@ -654,7 +653,7 @@ module call_service {
     weakFair(endIsTold, s),
   }
 
-  val answered: bool = s.phase == Active and s.taken
+  val answered: bool = s.phase == Active
 
   temporal anAnsweredCallGetsAudioOrEnds = serviceAndOwnerGoOn implies
     always((answered and s.audio == NOBODY) implies
@@ -671,11 +670,11 @@ module call_service {
   val reachedReplacement: bool = s.seat != NOBODY and s.next != NOBODY
   val reachedOrphan: bool = s.orphan and s.owner and answered
   val reachedLateDecline: bool =
-    s.asked == "a decline" and s.phase == Active and s.isAPersons()
+    s.asked == "a decline" and s.phase == Active and s.isUnanswered()
   val reachedEndWithoutAHoldOfTheOwnersCall: bool =
-    s.asked == "a decline" and s.isLive() and s.isTheOwnersAlone()
-  val reachedAPersonsCallHeld: bool =
-    s.timed and s.phase == Active and s.nobodyAnswered()
+    s.asked == "a decline" and s.isLive() and s.holder == NOBODY and not(s.isUnanswered())
+  val reachedLostAnswerOfAnActiveCall: bool =
+    s.timed and s.phase == Active and s.unsure and not(s.taken)
   val reachedTake: bool = s.next != NOBODY and s.next != s.seat
   val reachedTakeWithoutAudio: bool = s.moved and s.vacant and s.seat != NOBODY
   val reachedDeniedTalk: bool = not(s.allowed) and s.audio != NOBODY
