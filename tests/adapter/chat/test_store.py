@@ -1805,8 +1805,8 @@ class ServedToClients(SendersCase):
                 self.assertEqual(self.served(client), ["3001"])
                 self.assertEqual(self.store.latest(client), (said, 1000))
                 self.assertTrue(self.store.serves(client, "2002"))
-        self.assertTrue(self.store.answers(CLIENT, "2002"))
-        self.assertFalse(self.store.answers(OTHER, "2002"))
+        self.assertTrue(self.store.may_send(CLIENT, "2002"))
+        self.assertFalse(self.store.may_send(OTHER, "2002"))
 
     def test_each_reader_is_served_from_the_message_at_which_it_came(self):
         self.store.allow("2002")
@@ -1852,10 +1852,10 @@ class ServedToClients(SendersCase):
         self.assertEqual(can_reply(), [True, False])
         self.store.declare([OTHER], [CLIENT])
         self.assertEqual(can_reply(), [False, False])
-        self.assertFalse(self.store.answers(CLIENT, "2002"))
+        self.assertFalse(self.store.may_send(CLIENT, "2002"))
         self.assertEqual(self.served(), ["3001"])
         self.store.declare([OTHER])
-        self.assertFalse(self.store.answers(CLIENT, "2002"))
+        self.assertFalse(self.store.may_send(CLIENT, "2002"))
         self.store.declare([CLIENT, OTHER])
         self.assertEqual(can_reply(), [True, False])
 

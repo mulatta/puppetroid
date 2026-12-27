@@ -283,7 +283,7 @@ SELECT chat_id FROM (
 )
 """
 
-ANSWERING = f"""
+MAY_SEND = f"""
 SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
 WHERE c.answers AND d.send AND c.chat_id IN ({GRANTED})
 """
@@ -306,7 +306,7 @@ UNSERVED_QUEUED = f"""
 WITH unserved AS (
     SELECT o.id, o.predecessor_id FROM outbox o
     WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}'
-        AND (o.chat_id, o.client) NOT IN ({ANSWERING})
+        AND (o.chat_id, o.client) NOT IN ({MAY_SEND})
 )
 SELECT id, predecessor_id IN (SELECT id FROM unserved) AS follows
 FROM unserved
@@ -332,7 +332,7 @@ FROM chats c LEFT JOIN allowlist a USING (chat_id)
 ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
     c.chat_id IN (SELECT chat_id FROM sendable)
-        AND (c.chat_id, :client) IN ({ANSWERING}) AS can_reply,
+        AND (c.chat_id, :client) IN ({MAY_SEND}) AS can_reply,
     a.chat_id IS NULL AS restricted,
     (
         SELECT m.time_ms FROM messages m
@@ -633,9 +633,9 @@ class Store:
         found = self.db.execute(SERVES, {"client": client, "chat": chat_id})
         return found.fetchone() is not None
 
-    def answers(self, client: str, chat_id: str) -> bool:
+    def may_send(self, client: str, chat_id: str) -> bool:
         found = self.db.execute(
-            f"SELECT 1 WHERE (:chat, :client) IN ({ANSWERING})",
+            f"SELECT 1 WHERE (:chat, :client) IN ({MAY_SEND})",
             {"client": client, "chat": chat_id},
         )
         return found.fetchone() is not None

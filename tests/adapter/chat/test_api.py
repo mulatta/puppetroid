@@ -296,7 +296,7 @@ class Allowed(ApiCase):
 
     def test_reply_to_a_chat_that_is_denied_during_the_request_never_leaves(self):
         self.notify()
-        answers = Store.answers
+        may_send = Store.may_send
 
         def deny():
             store = Store(self.database, SCHEMA)
@@ -305,13 +305,13 @@ class Allowed(ApiCase):
 
         denying = threading.Thread(target=deny)
 
-        def answers_and_is_denied(store, client, chat_id):
-            answered = answers(store, client, chat_id)
+        def allowed_and_then_denied(store, client, chat_id):
+            allowed = may_send(store, client, chat_id)
             denying.start()
             denying.join(0.1)
-            return answered
+            return allowed
 
-        with mock.patch.object(Store, "answers", answers_and_is_denied):
+        with mock.patch.object(Store, "may_send", allowed_and_then_denied):
             self.send()
         denying.join()
         self.store.allow("2002")
