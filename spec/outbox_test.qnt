@@ -2,6 +2,7 @@ module as_coded {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     CLIENTS = Set("c1", "c2"),
+    INTERJECTING = Set("c2"),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
@@ -294,6 +295,18 @@ module as_coded {
       .then(phoneActs(Q0))
       .expect(not(ranOnlyForServedChat))
 
+  run rightToInterjectTakesOnlyItsOwnRepliesWithItTest =
+    init
+      .then(post("c1", "x1", "k1", ["t1"]))
+      .then(post("c2", "x1", "k1", ["t1", "t2"]))
+      .then(letInterject("x1", Set()))
+      .expect(and {
+        s.rows.get(0).state == "queued",
+        s.rows.get(1).reason == "chat_not_allowed",
+        s.rows.get(2).reason == "predecessor_not_executed",
+        safety,
+      })
+
   run reassignedChatFailsItsReplyTest =
     init
       .then(notify("x1"))
@@ -342,6 +355,28 @@ module as_coded {
       .then(phoneActs({ ...Q0, id: 1 }))
       .then(commit)
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(1).state == "executed", safety })
+
+  run repliesOfTwoClientsDoNotMixTest =
+    init
+      .then(notify("x1"))
+      .then(post("c1", "x1", "k1", ["t1", "t2"]))
+      .then(post("c2", "x1", "k1", ["t1"]))
+      .then(pick)
+      .then(aim)
+      .then(linkDown)
+      .then(call)
+      .then(commit)
+      .then(linkUpAgain(false))
+      .expect(and { s.rows.get(0).reason == "not_connected", s.eligible(2) })
+      .then(pick)
+      .expect(s.sender.id == 0)
+      .then(aim)
+      .then(call)
+      .then(phoneActs(Q0))
+      .then(commit)
+      .then(windowSlides(0))
+      .then(pick)
+      .expect(and { s.sender.id == 1, safety })
 
   run sameKeyWithOtherPiecesIsRefusedTest =
     init
@@ -436,6 +471,7 @@ module check_before_insert {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -468,6 +504,7 @@ module clock_before_claim {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -511,6 +548,7 @@ module clock_before_claim_expiry_stored {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -551,6 +589,7 @@ module expiry_told_unstored {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -586,6 +625,7 @@ module keys_unstated_refused {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     CLIENTS = Set("c1", "c2"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
@@ -622,6 +662,7 @@ module keys_unstated {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     CLIENTS = Set("c1", "c2"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1", "t2"),
     MAX_ITEMS = 3,
@@ -657,6 +698,7 @@ module rest_goes_on {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -705,6 +747,7 @@ module lifetime_from_the_request {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
