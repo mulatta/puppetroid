@@ -1,4 +1,5 @@
 import itertools
+import sqlite3
 import tempfile
 import threading
 import time
@@ -23,14 +24,31 @@ EXECUTED = Executed()
 NOT_CONNECTED = Retry("not_connected")
 LIFETIME_MS = 600_000
 EXPIRED = (State.FAILED, "expired")
+NOT_ALLOWED = (State.FAILED, "chat_not_allowed")
+AFTER_A_FAILURE = (State.FAILED, "predecessor_not_executed")
 
 
 CLIENT = "first"
 OTHER = "second"
 
+LOSSES = {
+    "deny": lambda store: store.deny("2002"),
+    "move": lambda store: store.assign("2002", OTHER),
+    "unassign": lambda store: store.unassign("2002", CLIENT),
+    "read only": lambda store: store.add_reader("2002", CLIENT),
+    "send taken by the host": lambda store: store.declare([OTHER], [CLIENT]),
+    "deny the last sender": lambda store: store.deny_senders("2002", ["key-a"]),
+}
+
 
 def enqueue(store, chat_id, text, client_key, now_ms=0, client=CLIENT):
     return outbox.enqueue(store, client, chat_id, text, client_key, now_ms, LIFETIME_MS)
+
+
+def pieces(store, chat_id, texts, client_key, now_ms=0, client=CLIENT):
+    return outbox.enqueue_pieces(
+        store, client, chat_id, texts, client_key, now_ms, LIFETIME_MS
+    )
 
 
 def item(store, item_id, now_ms=0, client=CLIENT):
@@ -710,15 +728,7 @@ class Limit(OutboxCase):
 
 class Unserved(OutboxCase):
     def test_queued_reply_fails_when_its_chat_is_no_longer_its_clients(self):
-        changes = {
-            "deny": lambda: self.store.deny("2002"),
-            "move": lambda: self.store.assign("2002", OTHER),
-            "unassign": lambda: self.store.unassign("2002", CLIENT),
-            "read only": lambda: self.store.add_reader("2002", CLIENT),
-            "send taken by the host": lambda: self.store.declare([OTHER], [CLIENT]),
-            "deny the last sender": lambda: self.store.deny_senders("2002", ["key-a"]),
-        }
-        for name, change in changes.items():
+        for name, lose in LOSSES.items():
             with self.subTest(name):
                 self.store.declare([CLIENT, OTHER])
                 self.live("2002")
@@ -729,8 +739,8 @@ class Unserved(OutboxCase):
                 other = enqueue(
                     self.store, "2003", "invented other", f"other-{name}", client=OTHER
                 )
-                change()
-                self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
+                lose(self.store)
+                self.assertEqual(self.shown(queued), NOT_ALLOWED)
                 kept = item(self.store, other.id, client=OTHER)
                 assert kept is not None
                 self.assertEqual(kept.state, State.QUEUED)
@@ -758,6 +768,328 @@ class Unserved(OutboxCase):
 
         Sender(self.store, Owner()).send_next(lambda: 0)
         self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
+
+
+FIRST, SECOND, THIRD = "invented first", "invented second", "invented third"
+
+
+class Pieces(OutboxCase):
+    def setUp(self):
+        super().setUp()
+        self.live("2002")
+
+    def shown_all(self, queued, now_ms=0):
+        return [self.shown(piece, now_ms) for piece in queued]
+
+    def sent(self, sender, now_ms=0):
+        while sender.send_next(lambda: now_ms) is not None:
+            pass
+
+    def test_each_piece_points_at_the_one_before_it(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        self.assertEqual([piece.text for piece in queued], [FIRST, SECOND, THIRD])
+        self.assertEqual(
+            [piece.predecessor_id for piece in queued],
+            [None, queued[0].id, queued[1].id],
+        )
+        self.assertEqual(
+            [(piece.chat_id, piece.client_key, piece.state) for piece in queued],
+            [("2002", "key-1", State.QUEUED)] * 3,
+        )
+        self.assertEqual([item(self.store, piece.id) for piece in queued], [*queued])
+
+    def test_one_text_is_a_list_of_one(self):
+        queued = enqueue(self.store, "2002", FIRST, "key-1")
+        self.assertIsNone(queued.predecessor_id)
+        self.assertEqual(pieces(self.store, "2002", [FIRST], "key-1"), (queued,))
+
+    def test_pieces_leave_in_their_order(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        owner = FakeChannel()
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.texts(), [FIRST, SECOND, THIRD])
+        self.assertEqual(self.shown_all(queued), [(State.EXECUTED, None)] * 3)
+
+    def test_piece_waits_until_the_one_before_it_was_executed(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        owner = FakeChannel(NOT_CONNECTED)
+        sender = Sender(self.store, owner)
+        sender.send_next(lambda: 0)
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.QUEUED, "not_connected"), (State.QUEUED, None)],
+        )
+        self.sent(sender)
+        self.assertEqual(owner.texts(), [FIRST, FIRST, SECOND])
+
+    def test_pieces_after_one_that_the_phone_refused_fail(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        later = enqueue(self.store, "2002", "invented later", "key-2")
+        owner = FakeChannel(Failed("rejected"))
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.texts(), [FIRST, "invented later"])
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.FAILED, "rejected"), AFTER_A_FAILURE, AFTER_A_FAILURE],
+        )
+        self.assertEqual(self.state(later), State.EXECUTED)
+
+    def test_pieces_before_a_refused_one_stay_executed(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        owner = FakeChannel(EXECUTED, Failed("rejected"))
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.texts(), [FIRST, SECOND])
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.EXECUTED, None), (State.FAILED, "rejected"), AFTER_A_FAILURE],
+        )
+
+    def test_pieces_after_one_whose_outcome_is_unknown_fail(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        owner = FakeChannel(Unknown())
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.texts(), [FIRST])
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.UNKNOWN, None), AFTER_A_FAILURE, AFTER_A_FAILURE],
+        )
+
+    def test_pieces_after_an_expired_one_fail(self):
+        self.store.allow("2003")
+        self.store.assign("2003", CLIENT)
+        queued = pieces(self.store, "2003", [FIRST, SECOND, THIRD], "key-1")
+        self.assertEqual(
+            self.shown_all(queued, LIFETIME_MS - 1),
+            [(State.QUEUED, "no_reply_target")] * 3,
+        )
+        self.assertEqual(
+            self.shown_all(queued, LIFETIME_MS),
+            [EXPIRED, AFTER_A_FAILURE, AFTER_A_FAILURE],
+        )
+        self.notify("2003")
+        owner = FakeChannel()
+        self.sent(Sender(self.store, owner), LIFETIME_MS)
+        self.assertEqual(owner.calls, [])
+
+    def test_a_failed_piece_tells_its_client_of_each_piece_after_it(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        told = max(piece.seq for piece in queued)
+        self.sent(Sender(self.store, FakeChannel(Failed("rejected"))))
+        changed = outbox.changed_after(self.store, CLIENT, told, 10)
+        self.assertEqual(
+            [(piece.id, piece.state, piece.reason) for piece in changed],
+            [
+                (queued[0].id, State.FAILED, "rejected"),
+                (queued[1].id, *AFTER_A_FAILURE),
+                (queued[2].id, *AFTER_A_FAILURE),
+            ],
+        )
+
+    def test_piece_counts_its_lifetime_from_the_send_of_the_one_before_it(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        owner = FakeChannel()
+        sender = Sender(self.store, owner)
+        for now_ms in (LIFETIME_MS - 1, 2 * LIFETIME_MS - 2, 3 * LIFETIME_MS - 3):
+            sender.send_next(lambda now_ms=now_ms: now_ms)
+        self.assertEqual(owner.texts(), [FIRST, SECOND, THIRD])
+        self.assertEqual(
+            self.shown_all(queued, 4 * LIFETIME_MS), [(State.EXECUTED, None)] * 3
+        )
+
+    def test_piece_expires_a_lifetime_after_the_send_of_the_one_before_it(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        owner = FakeChannel(EXECUTED, NOT_CONNECTED)
+        sender = Sender(self.store, owner)
+        sender.send_next(lambda: 1000)
+        sender.send_next(lambda: 2000)
+        self.assertEqual(
+            self.shown_all(queued, 1000 + LIFETIME_MS - 1),
+            [
+                (State.EXECUTED, None),
+                (State.QUEUED, "not_connected"),
+                (State.QUEUED, None),
+            ],
+        )
+        self.assertEqual(
+            self.shown_all(queued, 1000 + LIFETIME_MS),
+            [(State.EXECUTED, None), EXPIRED, AFTER_A_FAILURE],
+        )
+        self.assertIsNone(sender.send_next(lambda: 1000 + LIFETIME_MS))
+        self.assertEqual(owner.texts(), [FIRST, SECOND])
+
+    def test_piece_does_not_expire_while_the_one_before_it_is_on_its_way(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        seen = []
+
+        class Owner:
+            def send(_, store, chat_id, text, ref):
+                other = Store(self.path, SCHEMA)
+                seen.append(item(other, queued[1].id, 2 * LIFETIME_MS - 2))
+                other.close()
+                return EXECUTED
+
+        sender = Sender(self.store, Owner())
+        sender.send_next(lambda: LIFETIME_MS - 1)
+        self.assertEqual((seen[0].state, seen[0].reason), (State.QUEUED, None))
+        sender.send_next(lambda: 2 * LIFETIME_MS - 2)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(self.state(queued[1]), State.EXECUTED)
+
+    def test_piece_takes_the_lifetime_that_the_sender_is_told(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        owner = FakeChannel(EXECUTED, NOT_CONNECTED)
+        sender = Sender(self.store, owner, lifetime_ms=1000)
+        sender.send_next(lambda: 5000)
+        sender.send_next(lambda: 5500)
+        self.assertEqual(self.shown(queued[1], 5999), (State.QUEUED, "not_connected"))
+        self.assertEqual(self.shown(queued[1], 6000), EXPIRED)
+
+    def test_list_with_a_text_that_the_store_refuses_stores_nothing(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            pieces(self.store, "2002", [FIRST, None, THIRD], "key-1")
+        self.assertEqual(
+            outbox.counts(self.store, CLIENT, 0), (dict.fromkeys(State, 0), None)
+        )
+        owner = FakeChannel()
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.calls, [])
+        queued = pieces(self.store, "2002", [SECOND], "key-1")
+        self.assertEqual([piece.text for piece in queued], [SECOND])
+
+    def test_same_key_with_the_same_list_returns_the_same_items(self):
+        first = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        self.assertEqual(
+            pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1"), first
+        )
+        owner = FakeChannel()
+        sender = Sender(self.store, owner)
+        sender.send_next(lambda: 0)
+        again = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        self.assertEqual(
+            [(piece.id, piece.state) for piece in again],
+            [
+                (first[0].id, State.EXECUTED),
+                (first[1].id, State.QUEUED),
+                (first[2].id, State.QUEUED),
+            ],
+        )
+        self.sent(sender)
+        self.assertEqual(owner.texts(), [FIRST, SECOND, THIRD])
+
+    def test_same_key_with_another_list_is_refused(self):
+        self.live("2003")
+        pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        others = (
+            ("2002", [FIRST]),
+            ("2002", [FIRST, SECOND, THIRD]),
+            ("2002", [FIRST, THIRD]),
+            ("2002", [SECOND, FIRST]),
+            ("2003", [FIRST, SECOND]),
+        )
+        for chat_id, texts in others:
+            with self.subTest(chat_id=chat_id, texts=texts):
+                self.assertEqual(
+                    pieces(self.store, chat_id, texts, "key-1"), ReusedKey()
+                )
+        owner = FakeChannel()
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.texts(), [FIRST, SECOND])
+
+    def test_second_piece_leaves_after_a_restart_between_the_two(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        Sender(self.store, FakeChannel()).send_next(lambda: 1000)
+        self.store.close()
+        self.store = self.open()
+        owner = FakeChannel()
+        sender = Sender(self.store, owner)
+        self.assertEqual(
+            self.shown_all(queued, 1000 + LIFETIME_MS - 1),
+            [(State.EXECUTED, None), (State.QUEUED, None)],
+        )
+        sender.send_next(lambda: 1000 + LIFETIME_MS - 1)
+        self.assertEqual(owner.texts(), [SECOND])
+        self.assertEqual(self.state(queued[1]), State.EXECUTED)
+
+    def test_pieces_after_one_that_a_restart_interrupted_fail(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+        with self.assertRaises(Crash):
+            Sender(self.store, FakeChannel(Crash())).send_next(lambda: 0)
+        self.store.close()
+        self.store = self.open()
+        owner = FakeChannel()
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(owner.calls, [])
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.UNKNOWN, None), AFTER_A_FAILURE, AFTER_A_FAILURE],
+        )
+
+    def test_each_piece_counts_toward_the_sends_of_a_minute(self):
+        pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        owner = FakeChannel()
+        sender = Sender(self.store, owner, 1)
+        self.assertIsNotNone(sender.send_next(lambda: 0))
+        self.assertIsNone(sender.send_next(lambda: 59_999))
+        self.assertIsNotNone(sender.send_next(lambda: 60_000))
+        self.assertEqual(owner.texts(), [FIRST, SECOND])
+
+    def test_reply_of_more_pieces_than_leave_in_one_lifetime_leaves_whole(self):
+        texts = [f"invented {count}" for count in range(12)]
+        queued = pieces(self.store, "2002", texts, "key-1")
+        owner = FakeChannel()
+        sender = Sender(self.store, owner, 1, lifetime_ms=90_000)
+        for minute in range(12):
+            sender.send_next(lambda minute=minute: minute * 60_000)
+        self.assertEqual(owner.texts(), texts)
+        self.assertEqual(
+            self.shown_all(queued, 12 * 60_000), [(State.EXECUTED, None)] * 12
+        )
+
+    def test_pieces_that_wait_fail_when_their_chat_moves(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
+
+        class Owner:
+            def send(_, store, chat_id, text, ref):
+                store.assign("2002", OTHER)
+                return EXECUTED
+
+        Sender(self.store, Owner()).send_next(lambda: 0)
+        self.assertEqual(
+            self.shown_all(queued),
+            [(State.EXECUTED, None), NOT_ALLOWED, AFTER_A_FAILURE],
+        )
+
+    def test_pieces_behind_one_that_lost_its_chat_fail_for_that_piece(self):
+        for name, lose in LOSSES.items():
+            with self.subTest(name):
+                self.store.declare([CLIENT, OTHER])
+                self.live("2002")
+                self.store.allow_senders("2002", ["key-a"])
+                begun = pieces(self.store, "2002", [FIRST, SECOND, THIRD], f"a-{name}")
+                Sender(self.store, FakeChannel()).send_next(lambda: 0)
+                waiting = pieces(
+                    self.store, "2002", [FIRST, SECOND, THIRD], f"b-{name}"
+                )
+                told = max(piece.seq for piece in waiting)
+                lose(self.store)
+                self.assertEqual(
+                    self.shown_all(begun),
+                    [(State.EXECUTED, None), NOT_ALLOWED, AFTER_A_FAILURE],
+                )
+                self.assertEqual(
+                    self.shown_all(waiting),
+                    [NOT_ALLOWED, AFTER_A_FAILURE, AFTER_A_FAILURE],
+                )
+                changed = outbox.changed_after(self.store, CLIENT, told, 10)
+                self.assertEqual(
+                    [piece.id for piece in changed],
+                    [piece.id for piece in (*begun[1:], *waiting)],
+                )
+
+    def test_reset_empties_an_outbox_that_holds_pieces(self):
+        queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")
+        self.store.reset()
+        self.assertIsNone(item(self.store, queued[1].id))
 
 
 if __name__ == "__main__":

@@ -257,6 +257,7 @@ class Item:
     state: State
     reason: str | None
     seq: int
+    predecessor_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,4 +271,5 @@ class NotServed:
 
 
 EXPIRED = "expired"
+PREDECESSOR_NOT_EXECUTED = "predecessor_not_executed"
 CHAT_NOT_ALLOWED = "chat_not_allowed"
