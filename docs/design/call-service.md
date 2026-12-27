@@ -77,6 +77,8 @@ The code is in `puppetroid.adapter.call_service`:
 | `store` | `state.db`: its schema with a version and the steps to it, and the one thread that writes |
 | `numbers` | The allowed and the blocked numbers, and the one form of a number |
 | `dials` | The dials on the disk |
+| `holds` | The holds that are over |
+| `call` | What a call, a hold and a request are, the one judgement of a request in the order of the contract, and the one view that a client gets of a call. It keeps nothing |
 | `desk` | The calls: their state, which client holds each, and the times after which one ends. It knows nothing of HTTP |
 | `talk` | One WebSocket and one `call.audio` connection, joined |
 | `api` | The routes, the tokens, and the errors |
@@ -194,6 +196,96 @@ without end, and that the device has an `audioLink`. It leaves out the audio, th
 length of each wait, a second call, the USB link, and the four cases above. It also
 leaves out the declines by the service, of a blocked number and of `others`, which
 the owner and the phone treat as the decline of a client that the model has.
+
+### The models of the contract
+
+Three smaller models hold what the contract promises a program. They leave out the
+owner and the phone, which `call_service.qnt` has. They have what that model lacks:
+programs that share a token, requests that arrive late or twice, and answers that
+arrive in any order. The service does not follow these rules yet.
+
+[`spec/call_order.qnt`](../../spec/call_order.qnt) has the counters of the service,
+two calls, and one program that learns. A call shows, changes, ends and comes back,
+the operator's list changes what a client sees, and the service starts again. An
+event and a reply each carry one call, the list of the calls, or `not_found` for a
+call, as the service showed it when they left, and they arrive in either order. TLC
+checks in 4987692 states, in 20 seconds, that:
+
+- a larger pair of `run` and `rev` is a later change;
+- a program that keeps the larger pair knows of each call whether it is on, by the
+  newest of all that reached it. That holds across a restart, for a call that came
+  back, for a call that a list lacks and that the program never saw, and for a call
+  beside the one that a `not_found` names;
+- the program keeps the newest end that it was shown, also under a later list.
+
+These bounds hold two runs. A trace of its own has three: a fact of the first run
+arrives when the program knows the third, and it is dropped because no run is used
+twice.
+
+[`spec/call_identity.qnt`](../../spec/call_identity.qnt) has one call, two programs
+with one token, and a third with another token and the right to take. A program
+answers, takes, dials, hangs up, gives a key up, declines and opens the audio. Each
+request names the run in which it was made, and arrives at any later time, also
+after a restart, with any hold that a request of the program made before. One
+function judges every request in the order of the contract, and an action runs only
+when that function lets it. The phone refuses an answer, a call connects without a
+hold, the other party hangs up, the call ends with `owner` and rings again, and the service
+starts again. TLC checks in 1931424 states, in 43 seconds, that:
+
+- a request with the value of an earlier hold ends nothing and opens no audio. That
+  holds against a later hold of the same program, a hold of the other program with
+  its token, and a hold of a later run;
+- the audio of a call is on the WebSocket of its hold alone;
+- an `end` declines nothing;
+- a key makes one hold, also across a restart, and also when the call rings again
+  under its id;
+- a request acts only in the run that it names;
+- a key that was given up holds nothing later, in the same two cases;
+- an `end` that worked says that the call is over when it is sent again;
+- a program that sends only the holds of its own keys ends and hears only its own
+  hold;
+- a program takes a call for the call of its dial only when its own dial placed it,
+  also when another program with its token, or another client with the same key, is
+  dialing.
+
+[`spec/call_handover.qnt`](../../spec/call_handover.qnt) has what the two models
+above have apart: one call, two programs with one token, two holds, and answers that
+arrive late. One program dials or answers, and the other takes the call. Each
+program has an event stream, the reply of its request, and the `held` of its
+WebSocket, and each of these arrives at any later time. A WebSocket stays open at
+the service until it is closed, also after its hold is over, and audio may come on it
+in both directions. An `end` and a `decline` travel to the phone, which refuses them or
+ends the call at any later time, also after it gave the hold up. TLC checks in 888153
+states, in 10 seconds, that:
+
+- a program takes for its own only the hold that the newest it knows shows with its
+  key, also when a `held`, a 200 or the reply of its dial arrives after the event of
+  the take;
+- a program sends only a hold of its own key, also for the call of its own dial that
+  the other program took;
+- after a take, no audio of the earlier WebSocket reaches the phone and no audio of
+  the call reaches that WebSocket;
+- an `end` and a `decline` end no call that another request answered or took;
+- a `held` and a reply that say "you hold the call" show the hold that they speak of,
+  also when the call changed before they were written.
+
+The test file of each model shows the trace that breaks one of these for each rule
+that is left out. Nineteen of the rules are the service's. It keeps `run`, uses no
+`run` twice, counts once for all calls, counts each change, and gives a list or an
+error the counter too. It compares the value of a hold and not its client, gives no
+value twice across runs, makes one hold for a key, spends a key that was given up,
+keeps the used keys of a call when the call is over, acts on a request only in its
+run, and judges the end of a call before its hold. It closes the WebSocket of a hold
+that is over, passes no audio on it from that moment, shows in `held` and in a reply
+the call of the moment it decided, lets no `end` decline, takes no `end` back, counts an
+end for the call and not for its hold, and shows the key of a dial to its client alone. Ten are a program's. It keeps the larger pair, drops every call
+at a larger `run`, remembers
+the newest list, keeps the end of a call under a list, takes `not_found` for one
+call, sends only a hold of its own key, knows the call of its dial by the key, reads
+a hold from the newest that it knows, takes the hold of a dial for a way to the
+WebSocket only, and takes no `dial_key` for a hold. The models assume that two
+programs with one token never make up the same key. They leave out the length of
+every wait, and none of them plays its traces against the service yet.
 
 ### The audio
 

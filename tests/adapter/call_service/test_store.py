@@ -11,6 +11,7 @@ from unittest import mock
 
 from puppetroid.adapter.call_service import store
 from puppetroid.adapter.call_service.dials import Dial, Dials
+from puppetroid.adapter.call_service.holds import Holds, Past
 from puppetroid.adapter.call_service.numbers import Numbers, Standing
 from puppetroid.adapter.call_service.store import Job, NotAStore, Store, UnknownVersion
 
@@ -30,6 +31,10 @@ PLACED = ("d1", "first", "k1", NUMBER, "placed", "c9", None, 5.0)
 SENT = ("d2", "first", "k2", SHORT, "sent", None, None, 6.0)
 FAILED = ("d3", "first", "k3", SHORT, "failed", None, "busy", 7.0)
 UNKNOWN = ("d4", "first", "k4", SHORT, "unknown", None, None, 8.0)
+
+
+def past(call: str, client: str, started: float, why: str = "remote") -> Past:
+    return Past(call, client, "incoming", "answer", started, started + 60, why, 8, 4)
 
 
 class Kept(unittest.TestCase):
@@ -429,6 +434,34 @@ class Migration(Kept):
         self.assertEqual(self.schema(), was)
         self.assertEqual(Numbers(self.opened()).numbers(Standing.LISTED), [NUMBER])
 
+
+class OverHolds(Kept):
+    def test_the_holds_of_a_client_and_of_a_period_are_found_in_their_order(self):
+        opened = self.opened()
+        holds = Holds(opened)
+        early, late = past("c1", "first", 100.0), past("c2", "first", 200.0, "taken")
+        other = past("c2", "second", 210.0)
+        for one in (late, other, early):
+            holds.add(one)
+        opened.do(lambda _: None)
+        self.assertEqual(holds.find(), [early, late, other])
+        self.assertEqual(holds.find(client="first"), [early, late])
+        self.assertEqual(holds.find(since=200.0), [late, other])
+        self.assertEqual(holds.find(until=200.0), [early])
+        self.assertEqual(holds.find("second", 0.0, 210.0), [])
+
+    def test_a_row_names_no_number(self):
+        opened = self.opened()
+        Holds(opened).add(past("c1", "first", 100.0))
+        opened.close()
+        (row,) = self.read("SELECT * FROM holds")
+        self.assertEqual(
+            row[1:],
+            ("c1", "first", "incoming", "answer", 100.0, 160.0, "remote", 8, 4),
+        )
+
+
+del Kept
 
 if __name__ == "__main__":
     unittest.main()
