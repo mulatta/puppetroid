@@ -1059,6 +1059,50 @@ BREAKAGES = [
         'UPGRADES = {0: TO_1, 1: ""}',
         "test_store.Migration.test_a_migrated_store_is_as_a_new_one",
     ),
+    Breakage(
+        "the audio waits until the disk took the count",
+        "recordings.py",
+        "            self._store.keep(\n"
+        '                f"what is known of recording {tape.id}", partial(_tell, tape=tape)\n'
+        "            )\n",
+        "            self._store.do(partial(_tell, tape=tape))\n",
+        "test_recordings.Restart.test_audio_is_written_when_the_count_is_refused_right_behind_the_row",
+    ),
+    Breakage(
+        "a recording whose row the disk refuses is given up",
+        "recordings.py",
+        "                time.sleep(AGAIN_S)\n",
+        "                self._fail(self._refused)\n",
+        "test_recordings.Restart.test_audio_waits_for_a_row_that_the_database_refuses",
+    ),
+    Breakage(
+        "a commit that fails keeps the lock of its file",
+        "recordings.py",
+        "            for file in held:\n                os.close(file)\n",
+        "",
+        "test_recordings.Restart.test_a_commit_that_fails_once_does_not_stop_the_next_recording",
+    ),
+    Breakage(
+        "every write waits for an encoder from before",
+        "recordings.py",
+        "fcntl.flock(held[0], fcntl.LOCK_EX | fcntl.LOCK_NB)",
+        "fcntl.flock(held[0], fcntl.LOCK_EX)",
+        "test_recordings.Restart.test_a_file_that_an_encoder_from_before_still_writes_is_left_to_it",
+    ),
+    Breakage(
+        "an encoder that outlives the service holds no lock",
+        "recordings.py",
+        "pass_fds=(held,)",
+        "pass_fds=()",
+        "test_recordings.Restart.test_a_start_leaves_the_file_of_an_encoder_that_still_writes",
+    ),
+    Breakage(
+        "a recovery settles a recording that still ends",
+        "recordings.py",
+        "if tape is not None and not tape.ended:",
+        "if tape is not None and tape.end is None:",
+        "test_recordings.Restart.test_a_recovery_leaves_the_row_of_a_recording_that_still_ends",
+    ),
 ]
 
 
