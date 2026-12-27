@@ -600,10 +600,10 @@ class Send(ServiceCase):
         self.owner.answers = [SESSION_ENDED]
         first = self.answer("invented first", "key-1")
         waiting = self.answer("invented second", "key-2")
-        await self.eventually(lambda: len(self.owner.replies) == 1)
-        await asyncio.sleep(0.05)
-        self.assertEqual(self.shown(first), (State.QUEUED, "no_reply_target"))
-        self.assertEqual(self.shown(waiting), (State.QUEUED, "no_reply_target"))
+        held = (State.QUEUED, "no_reply_target")
+        await self.eventually(
+            lambda: (self.shown(first), self.shown(waiting)) == (held, held)
+        )
         self.assertEqual(len(self.owner.replies), 1)
         self.owner.post(posted(1, 3002, session="invented-newer-session"))
         await self.eventually(lambda: self.shown(waiting)[0] is State.EXECUTED)
