@@ -120,6 +120,12 @@ class NinthVersion(unittest.TestCase):
             },
         )
 
+    def test_no_client_may_interject_before_the_service_declares_it(self):
+        self.store.add_reader("2004", CLIENT)
+        self.assertFalse(self.store.may_send(CLIENT, "2004"))
+        self.store.declare([CLIENT], interjecting=[CLIENT])
+        self.assertTrue(self.store.may_send(CLIENT, "2004"))
+
     def test_reply_targets_survive_also_of_a_denied_chat(self):
         self.assertEqual(
             {

@@ -118,7 +118,9 @@ The `chats` command on the host decides what the API serves.
 | `account reset` | Empties the store and the files while the service is stopped |
 
 Any number of clients may read a chat, and at most one of them answers in it.
-The one that answers is always a reader too.
+The one that answers is always a reader too. A reader that the host lets
+[interject](../design/chat.md#two-clients-that-send-to-one-chat) sends to the chat
+beside it.
 
 A client is served a message when the chat is allowed, the client is a reader
 of the chat, the message arrived after both, and a restricted chat allows its

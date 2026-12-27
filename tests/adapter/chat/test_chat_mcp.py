@@ -150,6 +150,13 @@ class Rights(McpCase):
                 )
         self.assertEqual(self.outbox(), 0)
 
+    def test_a_client_that_interjects_sends_where_another_answers(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.assertEqual(self.names(OTHER_TOKEN), READING + SENDING)
+        after = self.use("messages", OTHER_TOKEN)["position"]
+        asked = {"chat": "2002", "text": "invented aside", "after": after}
+        self.assertEqual(self.use("send", OTHER_TOKEN, **asked)["state"], "queued")
+
 
 class Chats(McpCase):
     def test_each_client_lists_its_chats_and_where_it_can_answer(self):

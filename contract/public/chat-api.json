@@ -445,7 +445,7 @@
     {
       "method": "GET",
       "path": "/v1/chats",
-      "description": "Lists the chats that the client reads. `can_reply` is whether the client can answer there now, and it is false for a client that only reads the chat. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.",
+      "description": "Lists the chats that the client reads. `can_reply` is whether the client can send there now. It is false for a client that only reads the chat, unless the host lets it interject. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.",
       "token": true,
       "response": {
         "status": 200,

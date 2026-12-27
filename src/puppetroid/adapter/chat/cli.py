@@ -128,6 +128,15 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         help="a client of the API that never sends, whatever `chats allow` said",
     )
     serve.add_argument(
+        "--interject",
+        action="append",
+        type=client_name,
+        default=[],
+        metavar="NAME",
+        help="let this client, which --client declares, also send to the chats that"
+        " it only reads. Give it once for each client",
+    )
+    serve.add_argument(
         "--reply-lifetime",
         type=_seconds,
         default=LIFETIME_S,
@@ -407,6 +416,9 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                 root.error("--client and --reader name one client twice")
             if len(set(dict(declared).values())) < len(declared):
                 root.error("--client and --reader give two clients the same token")
+            for name in args.interject:
+                if name not in dict(args.clients):
+                    root.error(f"--interject names {name}, which no --client declares")
             return _serve(app, args)
         case "account":
             return _reset(args.state_dir, app.schema)
@@ -461,10 +473,10 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     if args.client is not None:
         former = store.assign(args.chat_id, args.client)
         if former is not None:
-            _tell_of_former(former)
+            _tell_of_former(store, args.chat_id, former)
     for reader in args.readers:
         if store.add_reader(args.chat_id, reader):
-            _tell_of_former(reader)
+            _tell_of_former(store, args.chat_id, reader)
     if not store.has_client(args.chat_id):
         print(
             "this chat has no client, so the API serves it to nobody."
@@ -515,12 +527,13 @@ def _tell_of_kept(store: Store, chat_id: str, named: ChatClients) -> None:
     )
 
 
-def _tell_of_former(client: str) -> None:
-    print(
-        f"{client} answered in this chat and only reads it now. A reply of"
-        f" {client} that still waits is not sent.",
-        file=sys.stderr,
+def _tell_of_former(store: Store, chat_id: str, client: str) -> None:
+    now = (
+        f"does not now. The host lets {client} interject, so {client} still sends to it."
+        if store.may_send(client, chat_id)
+        else f"only reads it now. A reply of {client} that still waits is not sent."
     )
+    print(f"{client} answered in this chat and {now}", file=sys.stderr)
 
 
 def _open(store: Store, chat_id: str, sender_keys: list[str], everyone: bool) -> None:
@@ -808,7 +821,13 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             return 1
         path = database(args.state_dir)
         clients = dict([*args.clients, *args.readers])
-        _declare(path, app.schema, set(dict(args.clients)), set(dict(args.readers)))
+        _declare(
+            path,
+            app.schema,
+            set(dict(args.clients)),
+            set(dict(args.readers)),
+            set(args.interject),
+        )
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
         kept = files(args.state_dir)
@@ -847,10 +866,16 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
     return 0
 
 
-def _declare(path: Path, schema: Schema, clients: set[str], readers: set[str]) -> None:
+def _declare(
+    path: Path,
+    schema: Schema,
+    clients: set[str],
+    readers: set[str],
+    interjecting: set[str],
+) -> None:
     store = Store(path, schema)
     try:
-        store.declare(clients, readers)
+        store.declare(clients, readers, interjecting)
         kept = store.assigned().values()
     finally:
         store.close()

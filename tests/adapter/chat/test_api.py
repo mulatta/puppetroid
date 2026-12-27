@@ -496,6 +496,44 @@ class Clients(ApiCase):
         chats = self.request("GET", "/v1/chats")[1]["chats"]
         self.assertEqual([chat["can_reply"] for chat in chats], [False])
 
+    def test_client_that_interjects_sends_to_a_chat_that_another_answers(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2002", OTHER)
+        self.notify("2002")
+        self.assertEqual(
+            [
+                [chat["can_reply"] for chat in listed["chats"]]
+                for token in (TOKEN, OTHER_TOKEN)
+                for listed in [self.request("GET", "/v1/chats", token=token)[1]]
+            ],
+            [[True], [True]],
+        )
+        self.assertEqual(self.send(text="invented aside", token=OTHER_TOKEN)[0], 202)
+        self.assertEqual(self.send(text="invented answer")[0], 202)
+        pieces = ["invented first", "invented second"]
+        self.assertEqual(self.send_pieces(pieces, "2002", "key-2", OTHER_TOKEN)[0], 202)
+        owner = Owner()
+        sender = Sender(self.store, owner)
+        for _ in range(4):
+            sender.send_next(lambda: self.now_ms)
+        self.assertEqual(owner.texts, ["invented aside", "invented answer", *pieces])
+
+    def test_client_that_interjects_is_refused_where_it_does_not_read(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2004", OTHER)
+        self.notify("2002")
+        for chat_id in ("2002", "2004", "2009"):
+            with self.subTest(chat_id=chat_id):
+                self.assertEqual(
+                    self.send(chat_id, token=OTHER_TOKEN),
+                    (403, {"error": "chat_not_allowed"}),
+                )
+                self.assertEqual(
+                    self.send_pieces(["invented aside"], chat_id, token=OTHER_TOKEN),
+                    (403, {"error": "chat_not_allowed"}),
+                )
+        self.assertEqual(self.outbox(), 0)
+
     def test_one_client_key_of_two_clients_gives_each_its_own_item(self):
         self.notify("2002")
         self.notify("2003")

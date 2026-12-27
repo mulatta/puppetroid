@@ -30,6 +30,8 @@ SENT_AGAIN = 20
 UNREAD = 50
 TOKEN = "invented-token"
 TOKEN_HASH = "sha256:" + hashlib.sha256(TOKEN.encode()).hexdigest()
+OTHER_TOKEN = "invented-other-token"
+OTHER_HASH = "sha256:" + hashlib.sha256(OTHER_TOKEN.encode()).hexdigest()
 
 
 def free_port():
@@ -110,14 +112,14 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(stop)
         return adapter
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, token=TOKEN):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
         try:
             connection.request(
                 method,
                 path,
                 body=None if body is None else json.dumps(body),
-                headers={"Authorization": f"Bearer {TOKEN}"},
+                headers={"Authorization": f"Bearer {token}"},
             )
             return json.loads(connection.getresponse().read())
         finally:
@@ -553,6 +555,66 @@ class Results(LiveCase):
             while not self.owner.refs:
                 await asyncio.sleep(0.01)
         self.assertEqual(self.owner.refs, [f"outbox:{queued['id']}"])
+
+
+class Interjects(LiveCase):
+    async def queue(self, token, replies):
+        return [
+            item
+            for texts in replies
+            for item in (
+                await asyncio.to_thread(
+                    self.request,
+                    "POST",
+                    "/v1/replies",
+                    {"chat_id": "2002", "texts": texts, "client_key": texts[0]},
+                    token,
+                )
+            )["items"]
+        ]
+
+    async def executed(self, token, queued):
+        path = f"/v1/outbox/{queued['id']}"
+        while (await asyncio.to_thread(self.request, "GET", path, None, token))[
+            "state"
+        ] != "executed":
+            await asyncio.sleep(0.01)
+
+    async def test_replies_of_two_clients_to_one_chat_arrive_whole_and_once(self):
+        store = Store(database(self.state), SCHEMA)
+        store.declare(["first", "second"])
+        store.add_reader("2002", "second")
+        store.close()
+        sent = {
+            TOKEN: [["aa1", "aa2", "aa3"], ["bb1", "bb2"]],
+            OTHER_TOKEN: [["xx1", "xx2", "xx3"], ["yy1", "yy2"]],
+        }
+        async with asyncio.timeout(WAIT):
+            await self.start_adapter(
+                *("--interject", "second"),
+                clients=(
+                    *("--client", f"first={TOKEN_HASH}"),
+                    *("--client", f"second={OTHER_HASH}"),
+                ),
+            )
+            first_piece_taken = asyncio.Event()
+            self.owner.answers.append(first_piece_taken)
+            self.owner.post(posted(1, 3001))
+            while not self.owner.acks:
+                await asyncio.sleep(0.01)
+            queued = await asyncio.gather(
+                *(self.queue(token, replies) for token, replies in sent.items())
+            )
+            first_piece_taken.set()
+            for token, items in zip(sent, queued, strict=True):
+                for item in items:
+                    await self.executed(token, item)
+        arrived = [reply["text"] for reply in self.owner.replies]
+        whole = [texts for replies in sent.values() for texts in replies]
+        self.assertCountEqual(arrived, [piece for texts in whole for piece in texts])
+        for texts in whole:
+            at = arrived.index(texts[0])
+            self.assertEqual(arrived[at : at + len(texts)], texts)
 
 
 class OperatorSends(LiveCase):

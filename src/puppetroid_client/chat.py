@@ -60,8 +60,9 @@ examples:
   puppetroid NAME send CHAT -- '-1 from me'"""
 READS_ONLY = (
     "this token only reads that chat. One client answers in a chat, and the operator"
-    " of the service names it with chats allow on the phone's host. chats lists the"
-    " chats where this token answers"
+    " of the service names it with chats allow on the phone's host. The host's"
+    " configuration can let another client interject there. chats lists the chats"
+    " where this token sends"
 )
 KEY_USED = (
     "a message to another chat, or with another text, has this key already. Leave --key"
@@ -307,7 +308,7 @@ def _chat_row(chat: Body) -> str:
         part(chat, "chat_id", str),
         chat.get("alias"),
         chat.get("chat_kind"),
-        "answers" if chat.get("can_reply") else "reads",
+        "sends" if chat.get("can_reply") else "reads",
         _time_or_none(chat.get("last_message_ms")),
         chat.get("name"),
     )
@@ -557,7 +558,7 @@ COMMANDS = (
                     ("ID", "the ID of the chat"),
                     ("ALIAS", "the name that the operator gave it"),
                     ("KIND", "direct or group"),
-                    ("RIGHT", "answers when the token can send there now, else reads"),
+                    ("RIGHT", "sends when the token can send there now, else reads"),
                     ("LAST", "the time of the last message"),
                     ("NAME", "the name in the app"),
                 ),
