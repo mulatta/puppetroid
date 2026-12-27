@@ -54,6 +54,9 @@ public final class Voip extends Activity {
                 extras.putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, Uri.parse("tel:5550122"));
                 telecom.addNewIncomingCall(account("second"), extras);
                 break;
+            case "dial":
+                telecom.placeCall(Uri.fromParts("tel", intent.getStringExtra("number"), null), null);
+                break;
             case "answer":
                 VoipService.last.setActive();
                 break;

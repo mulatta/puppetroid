@@ -19,10 +19,10 @@ final class Apps {
     private static AudioManager audio;
     private static TelecomManager telecom;
     private static String companion;
-    private static long phoneCallEnded = -SETTLED_MS;
-    private static boolean voice;
+    private static volatile long phoneCallEnded = -SETTLED_MS;
+    private static volatile boolean voice;
 
-    static void watch(Context context) {
+    static synchronized void watch(Context context) {
         if (audio != null) {
             return;
         }

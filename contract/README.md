@@ -504,28 +504,36 @@ each link, and the address is always `localabstract`.
 `max_line` is the longest line in bytes, without its newline, that either side
 reads. A longer line closes the link.
 
-`heartbeat` holds two numbers of seconds. The owner sends `ping` every
-`period`, and either side closes a link that brought no line for `silence`.
+`heartbeat` holds two numbers of seconds. The owner sends the first `ping` when it
+has read `calls`, and then one every `period`. Either side closes a link that brought
+no line for `silence`.
 
-`call_grace` is a number of seconds. The companion ends a call that an
-adapter answered or placed once its link to the owner has been down that long.
+`call_grace` is a number of seconds. The companion ends every call of the SIM
+that does not only ring once its link to the owner has been down that long. The link
+is up from the first `ping` on. A link that ends before one does not start the time
+anew.
 
 A `call` line and an entry of `calls` describe a call with the same fields:
 
 - `state` is `ringing`, `dialing`, `active` or `held`, and `ended` on a `call`
-  line only. The companion sends a line each time it changes.
-- `dialed` is true for a call that a person dials on the phone, and `app` for the
-  call of an app, such as a messenger. The owner tells an adapter of neither. An
-  app's call has a `number` only when the app gives Android a `tel` address.
-- `explained` is there when the call is on hold. It is false when no call of a
-  person explains the hold any more. The companion sends the `held` line again each
+  line only. The companion sends a line each time it changes. A call that it first
+  sees in a state without one of these names, such as one that Android is
+  disconnecting, is `active`.
+- `dialed` is true for an outgoing call, and `app` for the call of an app, such as
+  a messenger, or of a phone account without a SIM. The owner tells an adapter of no
+  app's call. An app's call has a `number` only when the app gives Android a `tel`
+  address.
+- `explained` is there when the call is on hold. It is false when no other call
+  explains the hold any more. The companion sends the `held` line again each
   time it changes.
 - `answered` is there in an entry of `calls`. It is true when the companion took an
   `answer` for the call.
-- `request` is there when the companion placed the call for a `dial` of the owner.
-  It is the `request` of that `dial`, which Android handed back with the call. A call
-  that a person dials has none, and the owner takes a dialed call for its own only
-  by this field.
+- `request` is there on the first call that goes out after a `dial`. It is the
+  `request` of that `dial`, which the companion keeps in memory until a call goes out.
+  The owner decides whether the call is the one of that `dial`: only while it waits for
+  the call, and only when the `number` is the one that it dialed. Any other outgoing
+  call is the owner's all the same, and the owner ends it. A call that Android took from
+  the companion and gave back has a new ID and no `request`.
 
 `dialing`, `held`, `dialed`, `app` and `explained` came with link version 10 and
 versionCode 15 of the companion. An owner of version 9 closes the link at a state
@@ -537,16 +545,26 @@ is new again, because Android refuses a lower versionCode.
 `dial` and `request` came with link version 11 and versionCode 17. A companion of
 version 10 closes the link at a `dial`, so the version rose again.
 
+versionCode 18 takes no `decline` in an `end` any more, puts no mark into the call
+that it places, waits for the first `ping`, and asks for the permission
+`ANSWER_PHONE_CALLS`, which the dialer role gives. The lines did not change otherwise,
+so the link version stayed.
+
 A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
 with one `result`. `executed` says that Android took the request and not that a
 call exists, so the owner waits for a `call` line with the `request`. A `failed`
 result has one of the reasons `not a number`, `not a request`, `no permission`,
 `emergency number`, `cannot check the number`, `busy`, or `refused by Android`.
 
-`decline` in an `end` is there, and true, when the owner wants to decline a call
-that rings and that no adapter answered. The companion then refuses the `end` of any
-other call with the reason `not ringing`. It refuses the `answer` and the `end` of an
-app's call with `call of an app`.
+An `end` declines a call that rings and hangs up any other. The companion refuses
+only the `answer` and the `end` of an app's call, with `call of an app`, and those of a
+call that is over, with `unknown call`. `executed` says that the companion ends the
+call, and it asks Android again until the call is gone. `busy` for a `dial` also says
+that Android has a call that it did not hand to the companion.
+
+The companion keeps the `ended` line of a call that ended while the link was down, and
+sends it on each new link until a `ping` says that the owner has read it. The owner may
+read the same end twice, and it tells the adapters once.
 
 The companion sends `hello`, `keys`, `calls`, `call`, and the `result` of an
 `answer`, a `dial` or an `end` in their order, and ahead of every other line that waits. So

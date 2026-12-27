@@ -88,7 +88,7 @@ treats it. An item is added here when it is found.
   that declares the audio link has Bluetooth on, because the audio
   link of [The audio link](audio-link.md) is a Bluetooth link. The phone's radio
   and the host's then stay on day and night, and the two are connected except
-  during a call of a person.
+  during the call of an app.
 - **The time between two reconcile runs.** A setting that drifts stays
   wrong until the next run finds it.
 
@@ -190,7 +190,7 @@ The phone trusts the host as one device. It knows no users of the host, and it
 serves whichever process reaches it over the bond. The bond says which host may
 connect, and nothing about who on that host.
 
-The link is up all the time, except while a person has a call on the phone, while
+The link is up all the time, except while an app has a call on the phone, while
 the owner does not know the calls, or while the bond is missing. It used to be up
 only around a call. The time in which somebody on the host can try to reach the
 phone grew with it, from the seconds before and during a call to all day.

@@ -351,7 +351,7 @@ The result is a JSON object of these fields:
 
 ### `call.subscribe`
 
-Follows the phone's calls. The result is followed by an event each time a call rings, is dialed for an adapter, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. A `dialing` event carries the call's ID and the `request` of the `call.dial` that placed it, and so do the `active` and the `ended` event of that call. The calls that are on when the adapter subscribes come first, each as its current state.
+Follows the phone's calls. The result is followed by an event each time a call rings, goes out, becomes active, or ends. A `ringing` event carries the call's ID and its number, or null. A `dialing` event carries the call's ID and a `request`, and so do the `active` and the `ended` event of that call. The `request` is the one of its `call.dial`, or null for any other outgoing call, which no adapter holds. At most one call ever carries a `request`. After a restart of the owner, a call that goes on keeps its ID, but no adapter holds it any more and its `request` is null. When the phone loses a call, the call has ended, and `why` is `other` unless the phone reports an end that somebody had asked for. A call that ended while the link was down can get `other` even then. If the phone gets a lost call back, it is another call, with a new ID and a null `request`. The first event of a call may be its `active` or its `ended`. The calls that the owner knows of when the adapter subscribes come first, each in the state that the phone last told.
 
 - Peers: `calls`
 - Claim: none
@@ -377,7 +377,7 @@ The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when Android took the request, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result, as a reply has. See [Call ops](../design/calls.md#call-ops). |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when the companion passed the answer to Android, which does not say that the call is active, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result. See [Call ops](../design/calls.md#call-ops). |
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 
@@ -392,20 +392,20 @@ Places a call. The adapter then holds the call. The owner refuses a number that 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `number` | `string` | yes |  | `private` | The number to call: up to 32 digits, after one `+` or none. |
-| `request` | `string` | yes |  | `plain` | An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The phone marks the call with it, and the events of the call carry it. It must say nothing about the call, because it reaches the phone's radio software. |
+| `request` | `string` | yes |  | `plain` | An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The events of the call carry it. The first call that goes out after the dial is that call when it goes to `number` and shows before the outcome is `unknown`. The ID must say nothing about the call, because the audit holds it in plain. |
 
 The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when the phone reported a call with the mark of the request, `failed` with a `reason` when no call was placed, or `unknown` when the link broke, or 10 seconds passed, before such a call showed. After `unknown` the phone may still place the call, and the owner does not dial again. |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when the phone reported the call, which may be over already, `failed` with a `reason` when no call was placed, or `unknown` when the link broke, or 10 seconds passed after the owner sent the dial to the phone, before the call showed. After `unknown` the phone may still place the call, and the owner does not dial again. A call that shows then has a null `request`, no adapter holds it, and the owner ends it. But when the phone got another dial to the same number before it placed the call, the call can have the `request` of that dial and belong to it. The `request` in the events alone says which dial a call belongs to. |
 | `call` | `string` | no |  | With `executed`, the ID of the call. |
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Dialing](../design/calls.md#dialing). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 
 ### `call.end`
 
-Ends or declines a call. On a ringing call that nobody answered it declines the call. On a call that an adapter answered or dialed it hangs up. The call of a person goes on. An end names one call, so a repeated end ends nothing else.
+Ends or declines a call. On a ringing call that nobody answered it declines the call. On any other call it hangs up, whoever holds the call, also when nobody does. An end names one call, so a repeated end ends nothing else. After an end right behind a dial, the phone of the other party may still ring.
 
 - Peers: `calls`
 - Claim: `calls`
@@ -414,13 +414,13 @@ Ends or declines a call. On a ringing call that nobody answered it declines the 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `call` | `string` | yes |  | `plain` | The ID of the call. |
-| `held` | `boolean` | no | false by default | `plain` | With `held`, the op ends only a call that the adapter holds, and declines nothing. |
+| `held` | `boolean` | no | false by default | `plain` | With `held`, the op leaves a call alone that rings and that no adapter holds, and gets `not_holder`. It ends any other call. One whose answer the phone took and that still rings gets declined. |
 
 The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when Android took the request, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result, as a reply has. See [Call ops](../design/calls.md#call-ops). |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when the companion took the request and asks Android until the call is gone, `failed` with a `reason`, or `unknown` when the link broke, or 30 seconds passed, before the companion's result. The `ended` event says when the call is over. See [Call ops](../design/calls.md#call-ops). |
 | `reason` | `string` | no |  | With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 

@@ -368,18 +368,16 @@ class Ends(Service):
         )
         await self.quiet(phone)
 
-    async def test_a_client_that_declines_too_late_ends_no_call_of_a_person(self):
+    async def test_a_decline_that_finds_the_call_active_ends_it(self):
         phone, events = await self.ringing()
         ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
         request = await self.asked(phone, "end", "c7")
         phone.call("c7", "active", NUMBER)
-        phone.send(
-            type="result", id=request["id"], outcome="failed", reason="not ringing"
-        )
-        self.assertEqual(await ending, (409, {"error": "not_held"}))
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual((await ending)[0], 200)
         self.assertEqual(await events.next(), call("active"))
-        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
-        self.assertEqual(await events.next(), call("ended", why="remote"))
+        phone.call("c7", "ended", NUMBER, cause="host", ms=9)
+        self.assertEqual(await events.next(), call("ended", why="client"))
         await self.quiet(phone)
 
     async def lost_answer(self) -> tuple[Phone, Events]:
@@ -410,23 +408,15 @@ class Ends(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
 
-    async def test_a_lost_answer_leaves_the_call_to_the_person_who_has_it(self):
+    async def test_a_lost_answer_of_an_active_call_leaves_the_client_its_hold(self):
         phone, events = await self.lost_answer()
-        self.assertEqual(await events.next(), call("active"))
-        self.assertEqual(
-            await self.first.post("/v1/calls/c7/end"), (409, {"error": "not_held"})
-        )
-        await self.quiet(phone)
+        await self.ends(phone, events, "unattended")
 
-    async def test_an_end_after_a_lost_answer_says_that_a_person_has_the_call(self):
-        phone, events = await self.lost_answer()
-        async with asyncio.timeout(WAIT):
-            while (ended := await self.first.post("/v1/calls/c7/end"))[0] == 503:
-                await asyncio.sleep(0.005)
-        self.assertEqual(ended, (409, {"error": "not_held"}))
-        self.assertEqual(await events.next(), call("active"))
-        await asyncio.sleep(self.reopen_s + 0.1)
-        await self.quiet(phone)
+    async def test_an_end_after_a_lost_answer_ends_the_call(self):
+        phone, _ = await self.lost_answer()
+        ending = asyncio.create_task(self.first.post("/v1/calls/c7/end"))
+        await self.settle(phone, "end")
+        self.assertEqual((await ending)[0], 200)
 
     async def test_the_holder_ends_the_call(self):
         phone, events = await self.held()
@@ -458,7 +448,7 @@ class Ends(Service):
         await self.settle(phone, "end")
         self.assertEqual((await ending)[0], 200)
 
-    async def test_an_end_spares_the_call_that_a_person_answered_first(self):
+    async def test_an_end_after_a_refused_answer_is_not_held(self):
         phone, ending = await self.ending_early("failed")
         self.assertEqual(await ending, (409, {"error": "not_held"}))
         await self.quiet(phone)
@@ -560,16 +550,14 @@ class Owner(Service):
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
 
-    async def test_a_lost_answer_shows_no_call_that_a_person_picked_up(self):
-        self.enterContext(mock.patch.object(desk, "RETRY_S", 0.3))
+    async def test_a_lost_answer_of_an_active_call_is_ended_and_shows_no_call(self):
         phone, events = await self.lost_with_both_links()
         await self.said("call c7 outlived the last owner connection")
-        await asyncio.sleep(0.05)
         phone = await self.up()
         self.listed(phone, "active", answered=False)
-        await self.said("call c7 outlived the last owner connection", 2)
-        await asyncio.sleep(0.6)
+        await self.settle(phone, "end")
         self.assertEqual(await self.first.calls(), [])
+        phone.call("c7", "ended", NUMBER, cause="host", ms=9)
         phone.call("c8", "ringing", NUMBER)
         self.assertEqual((await events.next())["id"], "c8")
         await self.quiet(phone)
@@ -591,7 +579,7 @@ class Owner(Service):
         await asyncio.sleep(0.1)
         self.assertEqual([c["id"] for c in await self.first.calls()], ["c8"])
 
-    async def test_a_call_that_a_person_has_stays_ended_with_the_connection(self):
+    async def test_an_active_call_of_no_client_stays_ended_with_the_connection(self):
         phone, events = await self.ringing()
         phone.call("c7", "active", NUMBER)
         await events.until("active")
@@ -638,7 +626,6 @@ class Owner(Service):
 class Declining(Service):
     async def declining(self, phone: Phone, id: str = "c8") -> str:
         request = await self.asked(phone, "end", id)
-        self.assertTrue(request["decline"])
         return request["id"]
 
     async def declined(self, phone: Phone, id: str = "c8") -> None:
@@ -781,7 +768,7 @@ class Others(Declining):
         self.serve()
         await self.declined(phone)
 
-    async def test_a_call_that_a_person_picks_up_meanwhile_goes_on(self):
+    async def test_a_decline_stops_once_the_call_is_active(self):
         phone, _ = await self.started()
         phone.call("c8", "ringing", STRANGER)
         request = await self.declining(phone)

@@ -1,7 +1,9 @@
 # Set up a host and a phone
 
 A host is a NixOS machine with the phone on a USB cable. The phone is a
-dedicated device, and it has authorized USB debugging for the host. You
+dedicated device, and it has authorized USB debugging for the host. On a phone that
+declares `calls` nobody uses the dialer, because the owner ends every call that no
+adapter holds after 10 seconds, an emergency call included. You
 declare the host and the phone in Nix, and you give the owner its secrets as
 files. [The design](../design/overview.md) says what the owner then does
 with the phone.

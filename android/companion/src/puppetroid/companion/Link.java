@@ -62,8 +62,8 @@ final class Link {
         return state == State.UP;
     }
 
-    void up() {
-        state = State.UP;
+    synchronized void up() {
+        state = state == State.IDLE ? State.IDLE : State.UP;
     }
 
     void send(JSONObject message) {
@@ -100,15 +100,11 @@ final class Link {
 
     void close() {
         LocalSocket current;
-        boolean wasUp;
         synchronized (this) {
-            wasUp = state == State.UP;
             state = State.IDLE;
             current = socket;
         }
-        if (wasUp) {
-            Calls.unlinked();
-        }
+        Calls.unlinked(this);
         outbox.add(END);
         if (current != null) {
             quietly(current::shutdownInput);
@@ -141,6 +137,7 @@ final class Link {
             InputStream in = local.getInputStream();
             OutputStream out = local.getOutputStream();
             Log.i(TAG, "connected to " + address);
+            Calls.watch(store.context());
             if (!store.opened(this)) {
                 return;
             }
@@ -187,6 +184,7 @@ final class Link {
             JSONObject message = new JSONObject(line);
             String type = message.getString("type");
             if (type.equals("ping")) {
+                Calls.listRead(this);
                 send(new JSONObject().put("type", "pong"));
             } else if (type.equals("ack")) {
                 store.ack(message.getLong("seq"));
@@ -248,10 +246,7 @@ final class Link {
                         message.getString("number"),
                         message.getString("request")));
             } else if (type.equals("end")) {
-                sendAhead(Calls.end(
-                        message.getString("id"),
-                        message.getString("call"),
-                        message.optBoolean("decline")));
+                sendAhead(Calls.end(message.getString("id"), message.getString("call")));
             } else {
                 throw new JSONException("unknown message type " + type);
             }

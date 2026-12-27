@@ -33,7 +33,7 @@ class Ringing:
 @dataclass(frozen=True)
 class Dialing:
     call: str
-    request: str
+    request: str | None
 
 
 @dataclass(frozen=True)
@@ -50,13 +50,13 @@ class Ended:
 @dataclass(frozen=True)
 class DialedActive:
     call: str
-    request: str
+    request: str | None
 
 
 @dataclass(frozen=True)
 class DialedEnded:
     call: str
-    request: str
+    request: str | None
     why: DialedWhy
 
 

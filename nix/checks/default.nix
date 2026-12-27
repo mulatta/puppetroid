@@ -136,6 +136,7 @@
   uiautomator = androidPkgs.callPackage ./vm/uiautomator.nix {
     inherit (packages) companion-test uiautomator;
   };
+  companion-unit = packages.companion.overrideAttrs { doCheck = true; };
   uiautomator-unit = packages.uiautomator.overrideAttrs { doCheck = true; };
   uiautomator-contract = androidPkgs.callPackage ./uiautomator-contract.nix {
     inherit (packages) uiautomator;

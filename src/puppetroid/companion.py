@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import socket
+from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
 
 from .adb import Adb, connect
-from .audio import CallAudio, Cause, Line, State, Talk, Turn
+from .audio import UNATTENDED, CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import DialLimits, MediaLimits
 from .model import COMPANION, Finding
@@ -39,6 +40,7 @@ END_AGAIN = 5
 CALL_GRACE = 30
 LINK_WAIT = 10
 DIAL_WAIT = 10
+REPEATED_ENDS = 16
 LIMIT = 500
 CONNECTED = ("active", "held")
 OUTCOMES = ("executed", "failed")
@@ -59,6 +61,7 @@ BUSY = {"outcome": "failed", "reason": "busy"}
 NOT_HOLDER = {"outcome": "failed", "reason": "not_holder"}
 NO_AUDIO_LINK = {"outcome": "failed", "reason": "no_audio_link"}
 NOT_DECLARED = {"outcome": "failed", "reason": "not_declared"}
+WITHDRAWN = {"outcome": "failed", "reason": "rejected", "detail": "withdrawn"}
 IMAGES = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -117,6 +120,7 @@ class Up:
     writer: asyncio.StreamWriter
     replies: dict[str, asyncio.Future[Message | None]] = field(default_factory=dict)
     streams: dict[str, Stream] = field(default_factory=dict)
+    listed: asyncio.Event = field(default_factory=asyncio.Event)
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -156,12 +160,11 @@ def _field[T](message: Message, name: str, kind: type[T]) -> T:
 class Ending:
     link: Up
     by: Ender
-    declines: bool
     result: asyncio.Task[Outcome]
     asked: float
 
-    def stands(self, link: Up, declines: bool) -> bool:
-        if self.link is not link or (self.declines and not declines):
+    def stands(self, link: Up) -> bool:
+        if self.link is not link:
             return False
         if not self.result.done():
             return True
@@ -184,8 +187,13 @@ class Reservation:
 @dataclass(frozen=True)
 class Dial:
     request: str
+    number: str
     adapter: str
-    call: asyncio.Future[str]
+    call: asyncio.Future[str | None]
+
+    def settle(self, call: str | None) -> None:
+        if not self.call.done():
+            self.call.set_result(call)
 
 
 @dataclass
@@ -198,30 +206,17 @@ class Call:
     explained: bool = False
     holder: str | None = None
     answering: asyncio.Task[Outcome] | None = None
-    answered: bool = False
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
     limit: asyncio.TimerHandle | None = None
-
-    @property
-    def shown(self) -> bool:
-        return not self.app and (not self.dialed or self.request is not None)
 
     @property
     def connected(self) -> bool:
         return self.state in CONNECTED
 
     @property
-    def confirmed(self) -> bool:
-        return self.answered or self.request is not None
-
-    @property
-    def ours(self) -> bool:
-        return self.holder is not None or self.confirmed
-
-    @property
     def taken(self) -> bool:
-        return self.dialed or self.ours or self.state not in (None, "ringing")
+        return self.holder is not None or self.state not in (None, "ringing")
 
 
 def _described(call: Message) -> tuple[str, Call]:
@@ -443,8 +438,8 @@ class Companion:
         self.listed: Up | None = None
         self.pending: Reservation | None = None
         self.dial_limits: DialLimits | None = None
-        self.dialed: Dial | None = None
         self.placing: Dial | None = None
+        self.over: deque[str] = deque(maxlen=REPEATED_ENDS)
         self.unlisted: asyncio.TimerHandle | None = None
         self.tasks: set[asyncio.Task[Any]] = set()
         self.keys: dict[str, dict[str, str]] = {}
@@ -519,6 +514,8 @@ class Companion:
                 for future in mine.replies.values():
                     if not future.done():
                         future.set_result(None)
+                if self.placing is not None:
+                    self.placing.settle(None)
             if writer is not None:
                 writer.close()
 
@@ -615,14 +612,16 @@ class Companion:
                 id, described = _described(message)
                 if message.get("state") != "ended":
                     state = _call_state(message)
-                    self._seen(id, self.calls.setdefault(id, described), *state)
+                    self._seen(id, self._known(id, described), *state)
                     self.refresh_link()
                     return
                 cause, ms = message.get("cause"), message.get("ms")
                 if cause not in WHYS or not isinstance(ms, int | None):
                     raise LinkError("call: the cause or the time of an end is unknown")
                 why = WHYS[cause]
-                call = self.calls.get(id, described)
+                if id in self.over and id not in self.calls:
+                    return
+                call = self._known(id, described)
                 if cause == "host" and call.ending is not None:
                     why = call.ending.by
                 self._ended(id, call, why, ms)
@@ -638,13 +637,15 @@ class Companion:
                 for id in self.calls.keys() - {id for id, *_ in listed}:
                     self._ended(id, self.calls[id], "other", None)
                 for id, described, state, answered in listed:
-                    call = self.calls.setdefault(id, described)
-                    self._count(call, answered)
+                    call = self._known(id, described)
+                    if state[0] == "ringing" and not answered:
+                        self._answer_was_lost(id, call)
                     self._seen(id, call, *state)
                     lost = call.audio.lost
                     if lost is not None:
                         self._hang_up(id, lost, "its audio ended before this link")
                 self.listed = up
+                up.listed.set()
                 if self.unlisted is not None:
                     self.unlisted.cancel()
                     self.unlisted = None
@@ -667,11 +668,10 @@ class Companion:
         if was_connected and state not in CONNECTED:
             return
         call.state, call.explained = state, explained
-        self._begin_audio(id, call)
         if call.app or was_connected or state == before:
             return
-        if call.request is not None:
-            self._know(id, call)
+        self._begin_audio(id, call)
+        self._limit(id, call)
         self._record(
             CallRecord(
                 self.name,
@@ -681,37 +681,53 @@ class Companion:
                 self._peer(call),
             )
         )
-        if call.shown:
-            self._tell(_told(id, call))
+        self._tell(_told(id, call))
 
     @staticmethod
     def _peer(call: Call) -> str | None:
         return None if call.holder is None else label(AdapterUser(call.holder))
 
-    def _know(self, id: str, call: Call) -> None:
-        dial = self.dialed
-        if dial is not None and dial.request == call.request:
-            call.holder = dial.adapter
-            if not dial.call.done():
-                dial.call.set_result(id)
-        limits = self.dial_limits or DialLimits()
+    def _known(self, id: str, described: Call) -> Call:
+        if id in self.calls:
+            return self.calls[id]
+        self.calls[id] = described
+        dial, asked = self.placing, described.request
+        described.request = None
+        if dial is None or dial.call.done() or dial.request != asked:
+            return described
+        if dial.number != described.number:
+            self.log(f"{self.name}: call {id} went out after a dial of another number")
+            return described
+        described.request, described.holder = asked, dial.adapter
+        dial.settle(id)
+        return described
+
+    def _limit(self, id: str, call: Call) -> None:
         if call.limit is not None:
             call.limit.cancel()
-        if call.connected:
+            call.limit = None
+        if call.state == "ringing" or (call.holder is not None and not call.dialed):
+            return
+        limits = self.dial_limits or DialLimits()
+        cause: Cause = "limit"
+        if call.holder is None:
+            after, why = UNATTENDED, f"no adapter held it for {UNATTENDED} s"
+            cause = "unattended"
+        elif call.connected:
             after, why = limits.longest, f"it lasted {limits.longest} s"
         else:
             after, why = limits.ring, f"nobody picked it up in {limits.ring} s"
         loop = asyncio.get_running_loop()
-        call.limit = loop.call_later(after, self._past_its_limit, id, call, why)
+        call.limit = loop.call_later(after, self._give_up, id, call, cause, why)
 
-    def _past_its_limit(self, id: str, call: Call, why: str) -> None:
+    def _give_up(self, id: str, call: Call, cause: Cause, why: str) -> None:
         if self.calls.get(id) is not call:
             return
         if self.line is None:
-            call.audio.lost = "limit"
+            call.audio.lost = cause
         else:
-            self.line.lose(call.audio, "limit")
-        self._hang_up(id, "limit", why)
+            self.line.lose(call.audio, cause)
+        self._hang_up(id, cause, why)
 
     async def link_is_as_wanted(self) -> bool:
         link = self.audio_link
@@ -735,8 +751,8 @@ class Companion:
                 pending.changed.set()
         if self.listed is None:
             link.want(Want.DOWN, "unknown calls")
-        elif any(call.taken and not call.ours for call in self.calls.values()):
-            link.want(Want.DOWN, "person")
+        elif any(call.app and call.taken for call in self.calls.values()):
+            link.want(Want.DOWN, "app")
         elif not link.bonded():
             link.want(Want.DOWN, "no bond")
         else:
@@ -749,10 +765,12 @@ class Companion:
         calls = self.calls.values()
         if self.unlisted is not None:
             return Turn.WAITS
-        holds = [call.explained for call in calls if call.ours and call.state == "held"]
-        if holds:
-            return Turn.WAITS if all(holds) else Turn.LEFT_ON_HOLD
-        return Turn.CARRIES if wanted is Want.UP else Turn.WAITS
+        held = [call for call in calls if call.holder and call.state == "held"]
+        if held:
+            explained = all(call.explained for call in held)
+            return Turn.WAITS if explained else Turn.LEFT_ON_HOLD
+        beside = any(call.taken and call.holder is None for call in calls)
+        return Turn.CARRIES if wanted is Want.UP and not beside else Turn.WAITS
 
     def disconnected(self) -> None:
         self.listed = None
@@ -781,22 +799,21 @@ class Companion:
         if (
             self.line is not None
             and call.connected
-            and call.confirmed
+            and call.holder is not None
             and call.audio.state is State.WAITING
         ):
             self.line.began(call.audio, partial(self._hang_up, id))
 
-    def _count(self, call: Call, answered: bool) -> None:
-        if answered:
-            call.answered = True
-        elif call.request is None and (call.answering is None or call.answering.done()):
-            self._disown(call)
+    def _answer_was_lost(self, id: str, call: Call) -> None:
+        if call.answering is None or call.answering.done():
+            self._disown(id, call)
 
-    def _disown(self, call: Call) -> None:
-        call.holder, call.answered = None, False
+    def _disown(self, id: str, call: Call) -> None:
+        call.holder = None
         if self.line is not None:
             self.line.finished(call.audio)
         call.audio = CallAudio()
+        self._limit(id, call)
 
     def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(work)
@@ -839,7 +856,7 @@ class Companion:
         if self.line is None or self.line.turn is not Turn.CARRIES:
             return None
         for id, call in self.calls.items():
-            if call.confirmed and call.state == "active":
+            if call.holder is not None and call.state == "active":
                 return id
         return None
 
@@ -856,7 +873,7 @@ class Companion:
     ) -> Talk | Outcome:
         if self.line is None:
             return NO_AUDIO_LINK
-        call = self._shown_call(id)
+        call = self._phone_call(id)
         if call is None:
             return UNKNOWN_CALL
         if call.holder != adapter:
@@ -871,29 +888,28 @@ class Companion:
 
     def _ended(self, id: str, call: Call, why: str, ms: int | None) -> None:
         self.calls_ended += 1
-        self.calls.pop(id, None)
+        self.over.append(id)
+        del self.calls[id]
         if call.limit is not None:
             call.limit.cancel()
         if self.line is not None:
             self.line.finished(call.audio)
-        if not call.app:
-            self._record(
-                CallRecord(
-                    self.name,
-                    "ended",
-                    id,
-                    self._hashed(call.number),
-                    self._peer(call),
-                    why,
-                    ms,
-                    audio_in=call.audio.carried,
-                    audio_out=call.audio.carried,
-                )
+        if call.app:
+            return
+        self._record(
+            CallRecord(
+                self.name,
+                "ended",
+                id,
+                self._hashed(call.number),
+                self._peer(call),
+                why,
+                ms,
+                audio_in=call.audio.carried,
+                audio_out=call.audio.carried,
             )
-        if call.shown:
-            ended = {"event": "ended", "call": id, "why": why}
-            marked = {} if call.request is None else {"request": call.request}
-            self._tell(ended | marked)
+        )
+        self._tell({"event": "ended", "call": id, "why": why} | _requested(call))
 
     def _answer(self, up: Up, message: Message) -> None:
         future = up.replies.get(_field(message, "id", str))
@@ -984,23 +1000,23 @@ class Companion:
         link = self._shown(session, key)
         return None if isinstance(link, Up) else link
 
-    def _shown_call(self, id: str) -> Call | None:
+    def _phone_call(self, id: str) -> Call | None:
         call = self.calls.get(id)
-        return call if call is not None and call.shown else None
+        return None if call is None or call.app else call
 
-    def _refusal(self, id: str) -> Outcome | None:
+    def _refusal(self, id: str, allowed: Callable[[], bool]) -> Outcome | None:
+        if not allowed():
+            return WITHDRAWN
         if not isinstance(self.link, Up) or (self.audio_link and self.listed is None):
             return NOT_CONNECTED
-        call = self._shown_call(id)
+        call = self._phone_call(id)
         if call is None:
             return UNKNOWN_CALL
         if any(other.taken for other in self.calls.values() if other is not call):
             return BUSY
         if call.state != "ringing":
             return NOT_RINGING
-        if call.ours:
-            return BUSY
-        return None
+        return BUSY if call.holder is not None else None
 
     async def _link_is_ready(
         self, audio: "AudioLink", pending: Reservation
@@ -1024,108 +1040,116 @@ class Companion:
                 self.pending = None
                 self.refresh_link()
 
-    def _dial_refusal(self) -> Outcome | None:
+    def _dial_refusal(self, allowed: Callable[[], bool]) -> Outcome | None:
+        if not allowed():
+            return WITHDRAWN
+        if self.dial_limits is None:
+            return NOT_DECLARED
         if not isinstance(self.link, Up) or self.listed is None:
             return NOT_CONNECTED
         return BUSY if self.calls else None
 
-    async def dial_call(self, adapter: str, number: str, request: str) -> Outcome:
-        if self.dial_limits is None:
-            return NOT_DECLARED
+    def declare_dial(self, limits: DialLimits | None) -> None:
+        self.dial_limits = limits
+        self.refresh_link()
+
+    async def dial_call(
+        self, adapter: str, number: str, request: str, allowed: Callable[[], bool]
+    ) -> Outcome:
+        if refused := self._dial_refusal(allowed):
+            return refused
         if self.pending is not None or self.placing is not None:
             return BUSY
-        if refused := self._dial_refusal():
-            return refused
         audio = self.audio_link
         if audio is None:
             return NO_AUDIO_LINK
-        pending = Reservation(None, self._dial_refusal)
+        pending = Reservation(None, partial(self._dial_refusal, allowed))
         if refused := await self._link_is_ready(audio, pending):
             return refused
         link = self.link
         assert isinstance(link, Up)
-        shown: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-        self.dialed = self.placing = dial = Dial(request, adapter, shown)
+        loop = asyncio.get_running_loop()
+        shown: asyncio.Future[str | None] = loop.create_future()
+        self.placing = dial = Dial(request, number, adapter, shown)
         asked = {"type": "dial", "number": number, "request": request}
-        answer = asyncio.ensure_future(_result(link, asked))
+        answer = asyncio.ensure_future(_ask(link, asked, "result", DIAL_WAIT))
+        waiting = loop.call_later(DIAL_WAIT, dial.settle, None)
         try:
-            async with asyncio.timeout(DIAL_WAIT):
-                await asyncio.wait({answer, shown}, return_when=asyncio.FIRST_COMPLETED)
-                if not shown.done() and answer.result() != EXECUTED:
-                    return answer.result()
-                return EXECUTED | {"call": await shown}
-        except TimeoutError:
-            return UNKNOWN
+            await asyncio.wait({answer, shown}, return_when=asyncio.FIRST_COMPLETED)
+            showed = shown.done() and shown.result() is not None
+            told = UNKNOWN if showed else _outcome(await answer)
+            if told != EXECUTED:
+                dial.settle(None)
+            if (call := await shown) is not None:
+                return EXECUTED | {"call": call}
+            return UNKNOWN if told == EXECUTED else told
         finally:
+            waiting.cancel()
             answer.cancel()
-            if self.placing is dial:
-                self.placing = None
+            self.placing = None
 
-    async def answer_call(self, adapter: str, id: str) -> Outcome:
+    async def answer_call(
+        self, adapter: str, id: str, allowed: Callable[[], bool]
+    ) -> Outcome:
         if self.pending is not None or self.placing is not None:
             return BUSY
-        if refused := self._refusal(id):
+        if refused := self._refusal(id, allowed):
             return refused
         link = self.link
         assert isinstance(link, Up)
         call = self.calls[id]
         audio = self.audio_link
         if audio is not None:
-            pending = Reservation(id, partial(self._refusal, id))
+            pending = Reservation(id, partial(self._refusal, id, allowed))
             if refused := await self._link_is_ready(audio, pending):
                 return refused
         call.holder = adapter
         self.refresh_link()
         reply = _ask(link, {"type": "answer", "call": id}, "result", REPLY_TIMEOUT)
-        call.answering = self._spawn(self._answer_call(link, id, call, reply))
+        call.answering = self._spawn(self._answer_call(id, call, reply))
         return await asyncio.shield(call.answering)
 
     async def _answer_call(
-        self, link: Up, id: str, call: Call, reply: Awaitable[Message | None]
+        self, id: str, call: Call, reply: Awaitable[Message | None]
     ) -> Outcome:
         outcome = _outcome(await reply)
         if outcome["outcome"] == "failed":
-            if not call.answered:
-                self._disown(call)
-        elif outcome == EXECUTED or self.link is link:
-            call.answered = True
-            self._begin_audio(id, call)
+            self._disown(id, call)
         self.refresh_link()
         return outcome
 
     async def end_for_adapter(self, id: str, held: bool = False) -> Outcome:
         if self.pending is not None and self.pending.call == id:
-            self.pending.withdraw(
-                {"outcome": "failed", "reason": "rejected", "detail": "withdrawn"}
-            )
+            self.pending.withdraw(WITHDRAWN)
             self.pending = None
             self.refresh_link()
-        call = self._shown_call(id)
+        call = self._phone_call(id)
         if call is not None and call.answering is not None:
             await asyncio.wait({call.answering})
-        if call is not None and not call.ours and (held or call.connected):
-            return NOT_HOLDER
-        if call is not None and call.holder is not None and not call.confirmed:
-            return NOT_CONNECTED
+        if held and call is not None and call.state == "ringing":
+            if call.holder is None:
+                return NOT_HOLDER
+            if self.listed is None:
+                return NOT_CONNECTED
         return await self.end_call(id)
 
     async def end_call(self, id: str, by: Ender = "adapter") -> Outcome:
-        link, call = self.link, self._shown_call(id)
+        link, call = self.link, self._phone_call(id)
         if not isinstance(link, Up):
             return NOT_CONNECTED
         if call is None:
             return UNKNOWN_CALL
-        declines = not call.connected and not call.ours
-        if call.ending is None or not call.ending.stands(link, declines):
-            asking = self._spawn(_end(link, id, declines, call.ending))
+        if call.ending is None or not call.ending.stands(link):
+            reply = _ask(link, {"type": "end", "call": id}, "result", REPLY_TIMEOUT)
+            asking = self._spawn(_settled(reply))
             now = asyncio.get_running_loop().time()
-            call.ending = Ending(link, by, declines, asking, now)
+            call.ending = Ending(link, by, asking, now)
         return await asyncio.shield(call.ending.result)
 
     def follow(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
         for id, call in self.calls.items():
-            if call.shown:
+            if not call.app:
                 queue.put_nowait(_told(id, call))
         self.followers.setdefault(adapter, set()).add(queue)
         return queue
@@ -1190,13 +1214,18 @@ def _told(id: str, call: Call) -> Message:
     if call.state == "ringing":
         return {"event": "ringing", "call": id, "number": call.number}
     told = {"event": "dialing" if call.state == "dialing" else "active", "call": id}
-    return told if call.request is None else told | {"request": call.request}
+    return told | _requested(call)
+
+
+def _requested(call: Call) -> Message:
+    return {"request": call.request} if call.dialed else {}
 
 
 async def _beat(up: Up) -> None:
+    await up.listed.wait()
     while True:
-        await asyncio.sleep(PERIOD)
         up.send(PING)
+        await asyncio.sleep(PERIOD)
 
 
 async def _heard(reader: asyncio.StreamReader) -> Message | None:
@@ -1220,19 +1249,12 @@ async def _stated(reader: asyncio.StreamReader) -> dict[str, str]:
     raise LinkError("closed before the last of its keys")
 
 
-async def _end(link: Up, id: str, declines: bool, earlier: Ending | None) -> Outcome:
-    request = {"type": "end", "call": id}
-    if declines:
-        outcome = await _result(link, request | {"decline": True})
-        return NOT_HOLDER if outcome.get("detail") == "not ringing" else outcome
-    declining = earlier is not None and earlier.declines and not earlier.result.done()
-    if declining and await earlier.result == EXECUTED:
-        return EXECUTED
-    return await _result(link, request)
-
-
 async def _result(link: Up, request: Message) -> Outcome:
-    return _outcome(await _ask(link, request, "result", REPLY_TIMEOUT))
+    return await _settled(_ask(link, request, "result", REPLY_TIMEOUT))
+
+
+async def _settled(reply: Awaitable[Message | None]) -> Outcome:
+    return _outcome(await reply)
 
 
 def _outcome(answer: Message | None) -> Outcome:

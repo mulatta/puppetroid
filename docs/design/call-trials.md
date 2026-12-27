@@ -317,22 +317,22 @@ U1 to U3 bring the link up.
 
 U4 to U6 give the link to the owner.
 
-- [x] U4a, the calls of a person. The companion reports a call that a person dials,
-      one that is on hold and whether a person's call explains it, and the calls of
+- [x] U4a, the other calls of the phone. The companion reports a call that goes out,
+      one that is on hold and whether another call explains it, and the calls of
       apps, and it answers and ends none of an app. It takes a call off hold when the
-      listed call of a person is gone for 2 seconds and the audio mode did not
+      other listed call is gone for 2 seconds and the audio mode did not
       change. Its lines about calls pass the files that wait in the queue of the
       link. The owner carries nothing for a held call that waits or is on hold, ends
-      one that is left on hold, and ends none because the link stops during a person's
-      call. Unit tests check the owner's part, and `spec/call.qnt` has the dialed call
+      one that is left on hold, and ends none because the link stops during another
+      call. Unit tests check the owner's part, and `spec/call.qnt` has the second call
       and the hold. The VM checks `companion` and `calls` show each of these:
-      - A dialed call and the call of a test app are reported before they are active.
-      - A call on hold with chunks that go on ends 10 seconds after the person's
+      - An outgoing call and the call of a test app are reported before they are active.
+      - A call on hold with chunks that go on ends 10 seconds after the other
         call, and so does one without chunks and one whose link the owner keeps
         down.
       - A call that comes off hold within the 10 seconds goes on, and has 10 seconds
         again for its first chunk.
-      - No clock runs while a person's call is listed or an app's voice plays, and
+      - No clock runs while another call is listed or an app's voice plays, and
         an audio mode alone does not stop it.
       - The companion takes the call off hold after the call of a test app that
         Telecom lists. It leaves the hold alone after one that hides, while the test
@@ -369,8 +369,8 @@ U4 to U6 give the link to the owner.
       pairing. The VM check `audio-bond` pairs with the Android 14 emulator
       twice, once with no bond and again after only the host loses its bond.
       A nearby device has the host's name followed by six digits. The check
-      verifies the route when a person answers or dials, when the adapter
-      answers and when an app call puts the adapter's call on hold.
+      verifies that a call which no adapter answered or placed ends, and the route when
+      the adapter answers and when an app call puts the adapter's call on hold.
 
 ## K5: the call service
 

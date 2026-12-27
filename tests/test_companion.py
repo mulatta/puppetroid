@@ -232,6 +232,18 @@ class Heartbeat(OwnerSocket):
         self.enterContext(mock.patch.object(companion, "SILENCE", 0.3))
         await super().asyncSetUp()
 
+    async def up(self) -> Phone:
+        phone = await super().up()
+        phone.calls()
+        return phone
+
+    async def test_the_owner_pings_once_it_has_read_the_calls_and_not_before(self):
+        phone = await super().up()
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(phone.ping(), 0.2)
+        phone.calls()
+        self.assertEqual(await phone.ping(), {"type": "ping"})
+
     async def test_a_companion_that_answers_each_ping_keeps_the_link(self):
         messenger = await self.subscribed()
         phone = await self.up()

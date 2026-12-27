@@ -296,6 +296,7 @@ class Owner:
             self.servers[name] = self.server(name)
         self.reverts.clear()
         for name in self.companions.keys() - config.audio_links.keys():
+            self.companions[name].declare_dial(config.dials.get(name))
             self.companions[name].carry_audio(None)
         self.companions = {
             name: self.companions.get(name)
@@ -311,8 +312,8 @@ class Owner:
         }
         for name, companion in self.companions.items():
             companion.limit(config.media[name])
+            companion.declare_dial(config.dials.get(name))
             companion.carry_audio(self.audio_links.get(name))
-            companion.dial_limits = config.dials.get(name)
             companion.listened = self.devices[name].listener
             companion.feed.readers = {
                 adapter: spec.requires.notifications

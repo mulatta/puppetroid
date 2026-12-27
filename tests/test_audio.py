@@ -218,6 +218,13 @@ class Ends(Lines):
         await asyncio.sleep(0.05)
         self.assertEqual(len(self.ended), 1)
 
+    async def test_a_link_that_brings_no_audio_for_ten_seconds_ends_its_call(self):
+        self.carrying()
+        await asyncio.sleep(9.9)
+        self.assertEqual(self.ended, [])
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.ended, ["audio_link"])
+
     async def test_a_call_ends_once_its_audio_stops_for_the_wait(self):
         self.enterContext(mock.patch.object(audio, "WAIT", 0.2))
         self.carrying()

@@ -508,7 +508,7 @@ class Replay(Linked):
         return due
 
     def lone(self, world: World) -> bool:
-        return self.rang == "active" and self.counts and world["audio"] == NOBODY
+        return self.rang == "active" and world["audio"] == NOBODY
 
     async def arrives(self, passage: Passage | None) -> None:
         waiting = self.wanted("end")
@@ -881,9 +881,6 @@ async def requestEndsTheCall(
     self: Replay, before: World, after: World, client: str
 ) -> None:
     passed = await request_goes(self)
-    counted = before["holder"] == NOBODY and (before["taken"] or before["unsure"])
-    declined = [bool(request.get("decline")) for request in self.ends_asked()]
-    self.assertEqual(declined[-1:], [before["asked"] == "a decline" and not counted])
     await self.hangs_up()
     if passed:
         status, _ = await self.done(self.posts[self.ender], "the end")
@@ -896,8 +893,7 @@ async def requestHasNoEffect(
 ) -> None:
     passed = await request_goes(self)
     for request in self.ends_asked():
-        late = request.get("decline") and self.rang != "ringing"
-        self.replies(request, "failed", "not ringing" if late else "no effect")
+        self.replies(request, "failed", "no effect")
     if passed:
         status, _ = await self.done(self.posts[self.ender], "the end")
         self.assertGreaterEqual(status, 400)
@@ -970,7 +966,7 @@ async def ownerRefusesTheEnd(
     await self.arrives(passage)
     self.assertEqual(passage.outcome, calls.Failed("not_holder"))
     self.assertEqual(
-        len(self.requests), asked, "the owner asked the phone to end a call of a person"
+        len(self.requests), asked, "the owner asked the phone to decline a ringing call"
     )
 
 
@@ -982,7 +978,7 @@ async def phoneSaysWhoAnswered(
         self.phone.calls()
     else:
         self.phone.calls(described(CALL, self.rang, NUMBER, answered=self.took))
-    self.counts = self.took
+    self.counts = self.took or self.rang == "active"
     await self.still()
 
 

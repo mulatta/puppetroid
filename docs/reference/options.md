@@ -2420,10 +2420,8 @@ null
 this host over Bluetooth\. An adapter that answered a call then gets its
 audio, and the owner ends the call when the audio link drops\. The
 phone stays connected to this host
-[all the time](\.\./design/audio-link\.md\#why-the-link-stays-up), so
-declare this
-for a phone on which nobody takes or places calls by hand\. The start
-of such a call reaches the host\. Other users of this host can open
+[all the time](\.\./design/audio-link\.md\#why-the-link-stays-up), except
+during the call of an app\. Other users of this host can open
 a Bluetooth socket of their own and try to reach the phone at any
 time\. The module does not stop that\. ` docs/design/boundary.md ` names
 settings of the host that narrow it and says what they leave open\.
@@ -2584,8 +2582,8 @@ so no screen shows, and a call costs what the carrier charges\. The
 owner checks the shape of the number and that the phone has no
 other call\. It knows no list of numbers and counts no calls, so
 the adapter decides whom it calls and how often\. It needs
-` audioLink.enable `, because a call without audio reaches
-a person who hears nothing\. Evaluation fails otherwise\. An
+` audioLink.enable `, because the other party of a call
+without audio hears nothing\. Evaluation fails otherwise\. An
 adapter’s ` requires ` cannot set it\. With ` false ` the owner
 refuses each ` call.dial ` with ` not_declared `\.
 
@@ -2611,7 +2609,7 @@ false
 
 
 
-The longest time in seconds that a call that the owner dialed may
+The longest time in seconds that a call that an adapter placed may
 last from the moment Android reports it ` active `\. The owner then
 ends it with the reason ` limit `\.
 
@@ -2637,7 +2635,7 @@ integer between 1 and 86400 (both inclusive)
 
 
 
-The longest time in seconds that a call that the owner dialed may
+The longest time in seconds that a call that an adapter placed may
 stay ` dialing `\. The owner then ends it with the reason ` limit `\.
 
 
