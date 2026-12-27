@@ -1,0 +1,164 @@
+import json
+import re
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import cached_property
+from http.client import (
+    HTTPConnection,
+    HTTPException,
+    HTTPResponse,
+    HTTPSConnection,
+)
+from typing import Any
+from urllib.parse import urlencode
+
+from .failure import Failure
+from .services import Address, TokenSource, read_token
+
+type Body = dict[str, Any]
+
+TIMEOUT_S = 10.0
+MAX_ERROR = 65536
+HIDDEN = "[token]"
+CODE = re.compile("[a-z][a-z0-9_]{0,63}")
+
+
+class Unreachable(Failure):
+    def __init__(self, why: str) -> None:
+        super().__init__(
+            f"cannot reach the service: {why}. Check its url, that it runs, and that"
+            " this machine may connect to it"
+        )
+
+
+class Refused(Failure):
+    def __init__(self, status: int, code: str) -> None:
+        super().__init__(f"the service answered {status} {code}".rstrip())
+        self.status = status
+
+
+class NotTheApi(Failure):
+    def __init__(self) -> None:
+        super().__init__(
+            "what listens there answers, but not as a chat service. Check the url"
+        )
+
+
+class Reply:
+    def __init__(self, response: HTTPResponse, token: str) -> None:
+        self._response = response
+        self._token = token
+
+    def header(self, name: str) -> str:
+        value = self._response.getheader(name)
+        if value is None:
+            raise NotTheApi
+        return value.replace(self._token, HIDDEN)
+
+    def body(self) -> Body:
+        with _network():
+            given = self._response.read()
+        return self.parsed(given)
+
+    def parsed(self, given: bytes) -> Body:
+        try:
+            return as_body(_without(self._token, json.loads(given)))
+        except ValueError:
+            raise NotTheApi from None
+
+
+@dataclass(frozen=True)
+class Api:
+    address: Address
+    source: TokenSource
+
+    @cached_property
+    def token(self) -> str:
+        return read_token(self.source)
+
+    @contextmanager
+    def get(
+        self, path: str, query: Mapping[str, str | int] | None = None
+    ) -> Generator[Reply]:
+        if query:
+            path += "?" + urlencode(query, errors="surrogateescape")
+        address = self.address
+        kind = HTTPSConnection if address.tls else HTTPConnection
+        connection = kind(address.host, address.port, timeout=TIMEOUT_S)
+        headers = {"Authorization": f"Bearer {self.token}"}
+        try:
+            with _network():
+                connection.connect()
+                connection.request("GET", address.path + path, headers=headers)
+                response = connection.getresponse()
+                refused = response.status != 200
+                refusal = self._refusal(response) if refused else None
+            if refusal is not None:
+                raise refusal
+            with response:
+                yield Reply(response, self.token)
+        finally:
+            connection.close()
+
+    def body(self, path: str, query: Mapping[str, str | int] | None = None) -> Body:
+        with self.get(path, query) as reply:
+            return reply.body()
+
+    def _refusal(self, response: HTTPResponse) -> Failure:
+        if response.status == 401:
+            return Failure(
+                "the service refused the token. Check that the configured token is the"
+                " one that the operator of the service made for this client"
+            )
+        if 300 <= response.status < 400:
+            return Failure(
+                "the service answered with a redirect, which is not followed so that"
+                " the token goes nowhere else. Write the address of the service itself"
+                " as its url"
+            )
+        try:
+            answer = Reply(response, self.token).parsed(response.read(MAX_ERROR))
+            code = answer.get("error")
+        except NotTheApi:
+            code = None
+        known = isinstance(code, str) and CODE.fullmatch(code)
+        return Refused(response.status, code if known else "")
+
+
+def as_body(value: object) -> Body:
+    if not isinstance(value, dict):
+        raise NotTheApi
+    return value
+
+
+def part[Kind](body: Body, name: str, kind: type[Kind]) -> Kind:
+    value = body.get(name)
+    if not isinstance(value, kind):
+        raise NotTheApi
+    return value
+
+
+def _without(token: str, value: object) -> object:
+    match value:
+        case str():
+            return value.replace(token, HIDDEN)
+        case list():
+            return [_without(token, item) for item in value]
+        case dict():
+            return {
+                name.replace(token, HIDDEN): _without(token, item)
+                for name, item in value.items()
+            }
+    return value
+
+
+@contextmanager
+def _network() -> Generator[None]:
+    try:
+        yield
+    except TimeoutError:
+        raise Unreachable("it did not answer in time") from None
+    except (OSError, HTTPException, UnicodeError) as e:
+        why = e.strerror if isinstance(e, OSError) else None
+        raise Unreachable(why or type(e).__name__) from None
