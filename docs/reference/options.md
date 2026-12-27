@@ -1034,6 +1034,50 @@ positive integer, meaning >0
 
 
 
+## puppetroid\.adapters\.\<name>\.chat\.sendsPerMinute
+
+
+
+At most how many messages the service sends in a minute, for
+all chats and all clients together, the operator’s ` send `
+included\. With ` null `, the service has no limit\. The phone
+takes one message at a time, so the pace is what the phone
+and the app take\. The adapter knows no limit of the app\. A
+host that wants to slow the service sets a number from 1 to
+60000, as ` serve --sends-per-minute ` takes it\. A reply of a
+client that waits longer than ` chat.replyLifetime `
+is not sent, so with a number about
+` sendsPerMinute * replyLifetime / 60 ` replies can wait at a
+time\. An item of the operator’s ` send ` does not read
+` chat.replyLifetime `\. It always waits up to 600
+seconds\.
+
+
+
+*Type:*
+null or integer between 1 and 60000 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+20
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.claims
 
 
@@ -3129,8 +3173,6 @@ false
 
 ## puppetroid\.devices\.\<name>\.unlistedApps
 
-
-
 What to do with apps that the declaration does not list\. ` keep `
 leaves them\. ` remove ` uninstalls the third-party apps among them,
 the ones that ` pm list packages -3 ` lists\. It never touches a
@@ -3157,6 +3199,8 @@ one of “keep”, “remove”
 
 
 ## puppetroid\.devices\.\<name>\.wifi
+
+
 
 Wi-Fi networks by label, which the owner keeps suggested to the phone\.
 A label matches ` [a-z][a-z0-9_]* `, or evaluation and parsing fail\.
