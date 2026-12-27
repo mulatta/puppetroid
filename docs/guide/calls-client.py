@@ -3,6 +3,8 @@ import json
 import math
 import os
 from array import array
+from typing import Any
+from uuid import uuid4
 
 from aiohttp import ClientSession, WSMsgType
 
@@ -11,6 +13,7 @@ TOKEN = os.environ["CALLS_TOKEN"]
 SECONDS = 10
 LOUD = 8000
 PAUSE_S = 2
+SHOWN = ("id", "number", "caller", "state", "held_by", "why")
 
 
 def tone(rate: int) -> bytes:
@@ -18,8 +21,9 @@ def tone(rate: int) -> bytes:
     return array("h", (round(6000 * sample) for sample in wave)).tobytes()
 
 
-async def talk(session: ClientSession, call: str) -> None:
-    async with session.ws_connect(f"{URL}/v1/calls/{call}/audio") as ws:
+async def talk(session: ClientSession, call: dict[str, Any]) -> None:
+    url = f"{URL}/v1/calls/{call['id']}/audio?run={call['run']}&hold={call['hold']}"
+    async with session.ws_connect(url) as ws:
         speaking = False
         async for message in ws:
             if message.type is WSMsgType.BINARY:
@@ -28,6 +32,8 @@ async def talk(session: ClientSession, call: str) -> None:
                     await ws.send_json({"type": "clear"})
                 continue
             told = json.loads(message.data)
+            if told["type"] == "held":
+                continue
             print(told, flush=True)
             if told["type"] == "start":
                 speaking = True
@@ -36,6 +42,17 @@ async def talk(session: ClientSession, call: str) -> None:
             elif told["type"] == "mark":
                 await asyncio.sleep(0.5)
                 await ws.send_json({"type": "end"})
+
+
+async def answer(session: ClientSession, call: dict[str, Any]) -> None:
+    url = f"{URL}/v1/calls/{call['id']}/answer"
+    asked = {"run": call["run"], "client_key": str(uuid4())}
+    async with session.post(url, json=asked) as answered:
+        held = await answered.json()
+    if answered.ok:
+        await talk(session, held)
+    else:
+        await asyncio.sleep(PAUSE_S)
 
 
 async def main() -> None:
@@ -48,16 +65,11 @@ async def main() -> None:
         async for line in events.content:
             if not line.startswith(b"data: "):
                 continue
-            call = json.loads(line.removeprefix(b"data: "))
-            print(call, flush=True)
-            if call["state"] != "ringing" or call["held_by"] is not None:
-                continue
-            async with session.post(f"{URL}/v1/calls/{call['id']}/answer") as answered:
-                pass
-            if answered.ok:
-                await talk(session, call["id"])
-            else:
-                await asyncio.sleep(PAUSE_S)
+            told = json.loads(line.removeprefix(b"data: "))
+            for call in told.get("calls", [told]):
+                print({name: call[name] for name in SHOWN}, flush=True)
+                if call["state"] == "ringing" and call["held_by"] is None:
+                    await answer(session, call)
 
 
 asyncio.run(main())

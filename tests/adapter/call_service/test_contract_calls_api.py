@@ -5,82 +5,47 @@ import re
 import struct
 import time
 import unittest
-from collections.abc import Iterator
-from pathlib import Path
+from collections.abc import Awaitable, Iterator
+from dataclasses import fields
 from types import MappingProxyType
 from typing import Any, TypeAliasType, get_args
 from unittest import mock
 
-from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError, web
-from bench import DIALS, NUMBER, RATE, STRANGER, WAIT, FakeLink, Phone, Service
+from aiohttp import ClientWebSocketResponse, WSMsgType, web
+from bench import (
+    DIALS,
+    NUMBER,
+    RATE,
+    STRANGER,
+    UPGRADE,
+    WAIT,
+    FakeLink,
+    Phone,
+    Service,
+    error,
+)
+from bench import call as shown
 from fakecompanion import described
 from test_call_audio import LINKED
 
+from contract import (
+    CLOSES,
+    CONTRACT,
+    ERRORS,
+    LIMITS,
+    MESSAGES,
+    ROUTES,
+    SHAPES,
+    VALUES,
+    fits,
+    listed,
+)
 from puppetroid import audio, companion
 from puppetroid.adapter import frames
-from puppetroid.adapter.call_service import api, desk, dials, talk
+from puppetroid.adapter.call_service import api, call, desk, dials, talk
 
-CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[3] / "contract/public/calls-api.json").read_text()
-)
-SHAPES = CONTRACT["shapes"]
-VALUES = CONTRACT["values"]
 SHOWN = [name for name in SHAPES["call"] if name in VALUES]
-CLOSES = CONTRACT["websocket"]["closes"]
-MESSAGES = CONTRACT["websocket"]["messages"]
 TO_CLIENT, TO_SERVICE = MESSAGES["to_client"], MESSAGES["to_service"]
-LIMITS = {name: limit["value"] for name, limit in CONTRACT["limits"].items()}
-ROUTES = {(route["method"], route["path"]): route for route in CONTRACT["routes"]}
-UPGRADE = {
-    "Connection": "Upgrade",
-    "Upgrade": "websocket",
-    "Sec-WebSocket-Version": "13",
-    "Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA==",
-}
-RINGS = {
-    "id": "c7",
-    "number": NUMBER,
-    "caller": "listed",
-    "state": "ringing",
-    "held_by": None,
-    "why": None,
-}
-
-
-def fits(value: Any, kind: Any) -> bool:
-    match kind:
-        case "string":
-            return isinstance(value, str)
-        case "integer":
-            return type(value) is int
-        case "null":
-            return value is None
-        case str() if kind in VALUES:
-            return value in VALUES[kind]
-        case str():
-            return holds(value, SHAPES[kind])
-        case {"one_of": kinds}:
-            return any(fits(value, one) for one in kinds)
-        case {"array": each}:
-            return isinstance(value, list) and all(fits(one, each) for one in value)
-    raise AssertionError(f"the contract names no kind {kind!r}")
-
-
-def holds(value: Any, fields: dict[str, Any]) -> bool:
-    return (
-        isinstance(value, dict)
-        and value.keys() == fields.keys()
-        and all(
-            fits(value[name], field["kind"])
-            and ("minimum" not in field or value[name] >= field["minimum"])
-            for name, field in fields.items()
-        )
-    )
-
-
-def listed(message: dict[str, Any], side: str) -> bool:
-    fields = MESSAGES[side][message["type"]]["fields"]
-    return holds(message, {"type": {"kind": "string"}} | fields)
 
 
 def words(kind: Any) -> Iterator[str]:
@@ -102,7 +67,7 @@ class File(unittest.TestCase):
             [
                 (route.method, route.resource.canonical)
                 for route in served
-                if route.resource is not None and route.method != "HEAD"
+                if route.resource is not None
             ],
         )
         for (_, path), route in ROUTES.items():
@@ -116,17 +81,29 @@ class File(unittest.TestCase):
                 path,
             )
 
+    def test_the_shapes_are_the_ones_that_the_service_writes(self):
+        for name, kind in (
+            ("call", call.View),
+            ("calls", desk.Listing),
+            ("dial", dials.Placed),
+            ("error", desk.Refusal),
+        ):
+            self.assertEqual(
+                list(SHAPES[name]), [field.name for field in fields(kind)], name
+            )
+
     def test_the_values_are_the_ones_that_the_service_has(self):
-        self.assertCountEqual(VALUES["state"], words(desk.Shown))
-        self.assertCountEqual(VALUES["why"], words(desk.Why))
-        self.assertCountEqual(VALUES["caller"], words(desk.Caller))
+        self.assertCountEqual(VALUES["state"], words(call.Shown))
+        self.assertCountEqual(VALUES["held_by"], words(call.HeldBy))
+        self.assertCountEqual(VALUES["why"], words(call.Why))
+        self.assertCountEqual(VALUES["caller"], words(call.Caller))
         self.assertCountEqual(VALUES["dial_state"], words(dials.State))
         self.assertCountEqual(VALUES["dial_reason"], words(dials.Reason))
 
     def test_the_errors_are_the_ones_that_the_service_has(self):
-        self.assertCountEqual(words(desk.Error), api.STATUS)
+        self.assertCountEqual(words(call.Error), api.STATUS)
         self.assertEqual(
-            {name: error["status"] for name, error in CONTRACT["errors"].items()},
+            ERRORS,
             {"unauthorized": 401}
             | api.STATUS
             | {name: status for status, name in api.HTTP_ERRORS.items()},
@@ -157,7 +134,6 @@ class File(unittest.TestCase):
             LIMITS,
             {
                 "reopen_seconds": desk.REOPEN_S,
-                "ending_seconds": desk.ENDING_S,
                 "mark_name_bytes": frames.MAX_MARK,
                 "waiting_marks": audio.MAX_MARKS,
                 "message_bytes": talk.MAX_MESSAGE,
@@ -178,12 +154,14 @@ class File(unittest.TestCase):
         for name, route in ROUTES.items():
             response = route["response"]
             with self.subTest(route=name):
-                if "body" in response:
+                if "example" in response:
                     self.assertTrue(fits(response["example"], response["body"]))
-                for event, kind in response.get("events", {}).items():
-                    self.assertTrue(fits(response["examples"][event], kind))
+                for event, example in response.get("examples", {}).items():
+                    self.assertTrue(fits(example, response["events"][event]))
         for side, messages in MESSAGES.items():
             for name, message in messages.items():
+                if "example" not in message:
+                    continue
                 with self.subTest(side=side, message=name):
                     self.assertEqual(message["example"]["type"], name)
                     self.assertTrue(listed(message["example"], side))
@@ -224,24 +202,17 @@ class Contracted(Service):
     async def places(
         self, phone: Phone, id: str, number: str = NUMBER, client: str = "first"
     ) -> dict[str, Any]:
-        placing = asyncio.create_task(getattr(self, client).dial(number, id))
+        placing = asyncio.create_task(
+            getattr(self, client).dial(number, f"key-of-{id}")
+        )
         asked = await phone.receive()
         assert asked is not None
         self.assertEqual(asked["type"], "dial")
         phone.send(type="result", id=asked["id"], outcome="executed")
         marked = described(id, "dialing", number, dialed=True)
         phone.send(type="call", **marked, request=asked["request"])
-        status, dial = await placing
-        self.assertEqual(status, ROUTES["POST", "/v1/dials"]["response"]["status"])
-        self.assertTrue(fits(dial, "dial"), dial)
+        self.assertEqual((await placing)[0], 200)
         return marked | {"request": asked["request"]}
-
-    async def answers(self, method: str, path: str, id: str = "c7") -> Any:
-        response = ROUTES[method, path]["response"]
-        status, data = await self.first.ask(method, path.replace("{id}", id))
-        self.assertEqual(status, response["status"], data)
-        self.assertTrue(fits(data, response["body"]), data)
-        return data
 
     async def executes(self, phone: Phone, op: str, id: str) -> None:
         request = await self.asked(phone, op, id)
@@ -250,11 +221,9 @@ class Contracted(Service):
     async def holding(self, phone: Phone, id: str) -> None:
         phone.call(id, "ringing", NUMBER)
         await self.rung(id)
-        answering = asyncio.create_task(
-            self.answers("POST", "/v1/calls/{id}/answer", id)
-        )
+        answering = asyncio.create_task(self.first.answer(id))
         await self.executes(phone, "answer", id)
-        await answering
+        self.assertEqual((await answering)[0], 200)
         phone.call(id, "active", NUMBER)
 
     async def rung(self, id: str) -> None:
@@ -285,16 +254,39 @@ class Answers(Contracted):
                 self.assertEqual(response.status, 401, path)
                 self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
 
+    async def test_each_required_field_is_asked_for(self):
+        whole = {"run": self.run, "client_key": "a-key", "number": NUMBER}
+        for (method, path), route in ROUTES.items():
+            given = route.get("body") or route.get("query") or {}
+            needed = {name for name, field in given.items() if field.get("required")}
+            for name in needed:
+                fields = {each: whole[each] for each in needed - {name}}
+                sent = {"json": fields} if method == "POST" else {"params": fields}
+                async with self.first.session.request(
+                    method,
+                    self.url + path.replace("{id}", "c7"),
+                    headers=UPGRADE,
+                    **sent,
+                ) as response:
+                    with self.subTest(path=path, without=name):
+                        self.assertEqual(response.status, ERRORS["invalid_request"])
+
     async def test_each_answer_has_its_status_and_its_shape(self):
         await self.sounding()
         phone = await self.up()
         self.serve()
+        phone.call("c6", "ringing", NUMBER)
+        await self.rung("c6")
+        declining = asyncio.create_task(self.first.decline("c6"))
+        await self.executes(phone, "end", "c6")
+        self.assertEqual((await declining)[0], 200)
+        phone.call("c6", "ended", NUMBER, cause="host", ms=None)
         await self.holding(phone, "c7")
-        self.assertEqual(len((await self.answers("GET", "/v1/calls"))["calls"]), 1)
-        await self.answers("GET", "/v1/calls/{id}")
-        ending = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/end"))
+        self.assertEqual([one["id"] for one in await self.first.calls()], ["c7"])
+        self.assertEqual((await self.first.show())[0], 200)
+        ending = asyncio.create_task(self.first.end())
         await self.executes(phone, "end", "c7")
-        await ending
+        self.assertEqual((await ending)[0], 200)
         audio = ROUTES["GET", "/v1/calls/{id}/audio"]["response"]
         ws = await self.first.talk()
         self.addAsyncCleanup(ws.close)
@@ -304,23 +296,22 @@ class Answers(Contracted):
         while await self.first.calls():
             await asyncio.sleep(0.005)
         dialed = await self.places(phone, "c8")
-        await self.answers("GET", "/v1/dials/{id}", dialed["request"])
+        for path in (f"/{dialed['request']}", "?client_key=key-of-c8"):
+            self.assertEqual((await self.first.get(f"/v1/dials{path}"))[0], 200)
 
-    async def test_the_stream_sends_the_listed_event_and_a_comment(self):
-        self.enterContext(mock.patch.object(api, "KEEPALIVE_S", 0.05))
-        await self.ringing()
-        listed = ROUTES["GET", "/v1/events"]["response"]
-        async with self.first.session.get(f"{self.url}/v1/events") as response:
-            self.assertEqual(response.status, listed["status"])
-            self.assertEqual(response.content_type, listed["content_type"])
-            async with asyncio.timeout(WAIT):
-                told = await response.content.readuntil(b"\n\n")
-                comment = await response.content.readuntil(b"\n\n")
-        event, data = told.decode().splitlines()[:2]
-        ((name, kind),) = listed["events"].items()
-        self.assertEqual(event, f"event: {name}")
-        self.assertTrue(fits(json.loads(data.removeprefix("data: ")), kind), data)
-        self.assertEqual(comment, b": keep-alive\n\n")
+    async def test_the_stream_sends_the_listed_events(self):
+        phone, _ = await self.ringing()
+        response = ROUTES["GET", "/v1/events"]["response"]
+        async with self.first.session.get(f"{self.url}/v1/events") as stream:
+            self.assertEqual(stream.status, response["status"])
+            self.assertEqual(stream.content_type, response["content_type"])
+            phone.call("c7", "active", NUMBER)
+            for name, kind in response["events"].items():
+                async with asyncio.timeout(WAIT):
+                    told = await stream.content.readuntil(b"\n\n")
+                event, data = told.decode().splitlines()[:2]
+                self.assertEqual(event, f"event: {name}")
+                self.assertTrue(fits(json.loads(data.removeprefix("data: ")), kind))
 
 
 class Values(Contracted):
@@ -333,13 +324,12 @@ class Values(Contracted):
         async def until(id: str, state: str) -> str | None:
             for each in (events, others):
                 while True:
-                    call = await each.next()
-                    self.assertTrue(fits(call, "call"), call)
+                    told = await each.next()
                     for name in SHOWN:
-                        seen[name].add(call[name])
-                    if (call["id"], call["state"]) == (id, state):
+                        seen[name].add(told[name])
+                    if (told["id"], told["state"]) == (id, state):
                         break
-            return call["why"]
+            return told["why"]
 
         async def hung_up(id: str, why: str) -> None:
             await self.executes(phone, "end", id)
@@ -353,9 +343,9 @@ class Values(Contracted):
 
         phone.call("declined", "ringing", NUMBER)
         await until("declined", "ringing")
-        ending = asyncio.create_task(self.first.post("/v1/calls/declined/end"))
+        declining = asyncio.create_task(self.first.decline("declined"))
         await hung_up("declined", "client")
-        await ending
+        await declining
 
         with mock.patch.object(desk, "REOPEN_S", 0.1):
             await self.holding(phone, "alone")
@@ -368,6 +358,7 @@ class Values(Contracted):
         least = TO_CLIENT["start"]["fields"]["seconds_left"]["minimum"]
         await self.opened_to(1)
         await link.exchange(b"\x01\x00")
+        self.assertEqual((await self.message(ws))["type"], "held")
         start = await self.message(ws)
         self.assertEqual((start["type"], start["seconds_left"]), ("start", least))
         await hung_up("long", "time_limit")
@@ -417,19 +408,15 @@ class Values(Contracted):
             if result:
                 asked = await phone.receive()
                 assert asked is not None
-                _, flying = await self.first.get(f"/v1/dials/{asked['request']}")
-                self.assertTrue(fits(flying, "dial"), flying)
+                _, flying = await self.first.dialed(asked["request"])
                 seen["state"].add(flying["state"])
                 phone.send(type="result", id=asked["id"], **result)
             _, dial = await placing
-            self.assertTrue(fits(dial, "dial"), dial)
             for name, values in seen.items():
                 values.add(dial[name])
 
         await self.sounding()
         await dialed("refused", outcome="failed", reason="emergency number")
-        with mock.patch.object(companion, "DIAL_WAIT", 0.05):
-            await dialed("no call", outcome="executed")
         phone.call("hidden", "ringing", STRANGER)
         await dialed("busy")
         phone.call("hidden", "ended", STRANGER, cause="remote", ms=None)
@@ -443,6 +430,8 @@ class Values(Contracted):
         phone.send(type="call", **dial | {"state": "ended"}, cause="remote", ms=9)
         while await self.first.calls():
             await asyncio.sleep(0.005)
+        with mock.patch.object(companion, "DIAL_WAIT", 0.05):
+            await dialed("no call", outcome="executed")
         self.enterContext(mock.patch.object(companion, "RETRY", 9))
         phone.close()
         await dialed("away")
@@ -460,233 +449,150 @@ class WithoutTheLink(Contracted):
         phone.calls()
         status, dial = await self.first.dial(NUMBER)
         self.assertEqual((status, dial["reason"]), (200, "no_audio_link"))
-        self.assertTrue(fits(dial, "dial"), dial)
 
 
 class Errors(Contracted):
     async def test_each_error_comes_with_its_status(self):
         phone, events = await self.started()
-        seen = {}
+        seen: dict[str, int] = {}
 
-        async def refused(
-            error: str,
-            method: str,
-            path: str,
-            headers: dict[str, str] | None = None,
-            client: str = "first",
-            body: Any = None,
+        async def refused(name: str, asked: Awaitable[tuple[int, Any]]) -> None:
+            status, data = await asked
+            self.assertEqual(data["error"], name)
+            seen[name] = status
+
+        async def meanwhile(
+            name: str, asked: Awaitable[tuple[int, Any]], op: str, **result: str
         ) -> None:
-            async with getattr(self, client).session.request(
-                method, self.url + path, headers=headers, json=body
-            ) as response:
-                data = await response.json()
-                self.assertTrue(fits(data, "error"), data)
-                self.assertEqual(data, {"error": error})
-                seen[error] = response.status
-
-        async def meanwhile(error: str, path: str, op: str, **result: str) -> None:
-            asking = asyncio.create_task(refused(error, "POST", path))
+            asking = asyncio.ensure_future(asked)
             request = await self.asked(phone, op, "c7")
             if result:
                 phone.send(type="result", id=request["id"], **result)
-            await asking
+            await refused(name, asking)
 
-        await refused("unauthorized", "GET", "/v1/calls", {"Authorization": "Bearer x"})
-        await refused("not_found", "GET", "/v1/other")
-        await refused("not_found", "GET", "/v1/calls/c7")
-        await refused("method_not_allowed", "POST", "/v1/calls")
-        dial = {"number": NUMBER, "client_key": "k1"}
-        await refused("invalid_request", "POST", "/v1/dials", body={"number": NUMBER})
-        await refused("dial_not_allowed", "POST", "/v1/dials", None, "second", dial)
-        await refused(
-            "number_not_allowed", "POST", "/v1/dials", body=dial | {"number": STRANGER}
-        )
-        await refused(
-            "invalid_number", "POST", "/v1/dials", body=dial | {"number": "home"}
-        )
+        first, second = self.first, self.second
+        async with first.session.get(
+            f"{self.url}/v1/calls", headers={"Authorization": "Bearer x"}
+        ) as response:
+            data = await response.json()
+            self.assertEqual(
+                data, dict.fromkeys(SHAPES["error"]) | error(data["error"])
+            )
+            seen[data["error"]] = response.status
+        await refused("not_found", first.get("/v1/other"))
+        await refused("not_found", first.show())
+        await refused("method_not_allowed", first.post("/v1/calls"))
+        await refused("invalid_request", first.post("/v1/dials", {"number": NUMBER}))
+        await refused("dial_not_allowed", second.dial(NUMBER))
+        await refused("number_not_allowed", first.dial(STRANGER))
+        await refused("invalid_number", first.dial("home"))
         with mock.patch.object(self.desk, "_dials_per_day", 0):
-            await refused("dial_limit", "POST", "/v1/dials", body=dial)
-        placing = asyncio.create_task(self.first.dial(NUMBER))
+            await refused("dial_limit", first.dial(NUMBER))
+        placing = asyncio.create_task(first.dial(NUMBER))
         asked = await phone.receive()
         assert asked is not None
         phone.send(type="result", id=asked["id"], outcome="failed", reason="no")
         await placing
-        await refused(
-            "idempotency_conflict",
-            "POST",
-            "/v1/dials",
-            body=dial | {"number": "+15550100124"},
-        )
+        await refused("idempotency_conflict", first.dial("+15550100124"))
         phone.call("c7", "ringing", NUMBER)
         await events.until("ringing")
-        await refused("upgrade_required", "GET", "/v1/calls/c7/audio")
-        await refused("not_held", "GET", "/v1/calls/c7/audio", UPGRADE)
-        take = ("GET", "/v1/calls/c8/audio?take=true", UPGRADE, "second")
-        await meanwhile("rejected", "/v1/calls/c7/answer", "answer", outcome="failed")
-        with mock.patch.object(companion, "REPLY_TIMEOUT", 0.05):
-            await meanwhile("unknown", "/v1/calls/c7/end", "end")
+        await refused("another_run", first.decline(run=self.run + 1))
+        await refused("upgrade_required", first.get("/v1/calls/c7/audio"))
+        await refused("not_held", first.refused_talk())
+        await meanwhile("rejected", first.answer(), "answer", outcome="failed")
         phone.call("c8", "ringing", NUMBER)
         await self.rung("c8")
-        answering = asyncio.create_task(self.first.post("/v1/calls/c8/answer"))
+        answering = asyncio.create_task(first.answer("c8"))
         await self.executes(phone, "answer", "c8")
         await answering
-        await refused("not_active", *take)
+        await refused("held_by_another", second.answer("c8"))
+        await refused("not_active", second.refused_take("c8"))
         phone.call("c8", "active", NUMBER)
         await events.until("active")
-        ending = asyncio.create_task(self.first.post("/v1/calls/c8/end"))
+        ending = asyncio.create_task(first.end("c8"))
         await self.executes(phone, "end", "c8")
         await ending
-        await refused("ending", *take)
-        await refused("held_by_another", "POST", "/v1/calls/c8/end", client="second")
-        await refused("no_audio_link", "GET", "/v1/calls/c8/audio", UPGRADE)
-        await refused("busy", "POST", "/v1/calls/c7/answer")
+        await refused("ending", second.refused_take("c8"))
+        await refused("no_audio_link", first.refused_talk("c8"))
+        await refused("busy", first.answer("c7"))
         phone.call("c8", "ended", NUMBER, cause="remote", ms=9)
         await events.until("ended")
-        await refused("ended", "POST", "/v1/calls/c8/answer")
+        await refused("ended", first.answer("c8"))
+        with mock.patch.object(companion, "REPLY_TIMEOUT", 0.05):
+            await meanwhile("unknown", first.decline(), "end")
         phone.call("c7", "active", NUMBER)
         await events.until("active")
-        await refused("not_ringing", "POST", "/v1/calls/c7/answer")
+        await refused("not_ringing", first.decline("c7"))
         phone.call("c9", "ringing", NUMBER)
-        await events.until("ringing")
+        await events.until("ringing", "c9")
         self.enterContext(mock.patch.object(companion, "RETRY", 9))
         phone.close()
-        await refused("not_connected", "POST", "/v1/calls/c9/answer")
-        self.assertEqual(
-            seen, {name: error["status"] for name, error in CONTRACT["errors"].items()}
-        )
+        await refused("not_connected", first.answer("c9"))
+        self.assertEqual(seen, ERRORS)
 
 
 class Exceptions(Contracted):
     async def call(self) -> tuple[str, str | None]:
-        call = await self.answers("GET", "/v1/calls/{id}")
-        return call["state"], call["held_by"]
-
-    async def test_an_answer_after_unknown_says_unknown_while_the_call_rings(self):
-        phone, events = await self.ringing()
-        with mock.patch.object(companion, "REPLY_TIMEOUT", 0.05):
-            answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
-            await self.asked(phone, "answer", "c7")
-            self.assertEqual(await answering, (504, {"error": "unknown"}))
-        self.assertEqual(await self.call(), ("ringing", "you"))
-        again = await self.first.post("/v1/calls/c7/answer")
-        self.assertEqual(again, (504, {"error": "unknown"}))
-        phone.call("c7", "active", NUMBER)
-        await events.until("active")
-        await self.answers("POST", "/v1/calls/{id}/answer")
-
-    async def test_a_call_that_nobody_holds_after_unknown_can_be_answered(self):
-        self.enterContext(mock.patch.object(desk, "REOPEN_S", 0.1))
-        phone, events = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
-        await self.asked(phone, "answer", "c7")
-        phone.close()
-        self.assertEqual(await answering, (504, {"error": "unknown"}))
-        phone = await self.up()
-        self.listed(phone, "ringing", answered=False)
-        self.assertEqual((await events.next())["held_by"], "you")
-        self.assertEqual(await events.next(), RINGS)
-        answering = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/answer"))
-        await self.executes(phone, "answer", "c7")
-        await answering
+        _, one = await self.first.show()
+        return one["state"], one["held_by"]
 
     async def test_after_a_restart_an_event_brings_the_call_that_still_rings(self):
         phone = await self.up()
         phone.call("c7", "ringing", NUMBER)
         events = await self.follow(self.first)
-        early = await self.first.post("/v1/calls/c7/answer")
-        self.assertEqual(early, (404, {"error": "not_found"}))
+        self.assertEqual(await self.first.answer(), (404, error("not_found")))
         self.serve()
-        self.assertEqual(await events.next(), RINGS)
-        answering = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/answer"))
-        await self.executes(phone, "answer", "c7")
-        await answering
+        self.assertEqual(await events.next(), shown("ringing"))
+        await self.answered(phone)
 
-    async def test_an_event_says_that_the_phone_refused_another_client(self):
-        phone, _ = await self.ringing()
-        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
-        request = await self.asked(phone, "answer", "c7")
-        events = await self.follow(self.first)
-        self.assertEqual((await events.next())["held_by"], "another")
-        phone.send(type="result", id=request["id"], outcome="failed")
-        self.assertEqual((await answering)[0], 502)
-        self.assertEqual(await events.next(), RINGS)
-        answering = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/answer"))
-        await self.executes(phone, "answer", "c7")
-        await answering
-
-    async def test_a_withdrawn_call_comes_back_with_its_number(self):
+    async def test_an_answer_that_the_phone_did_not_take_leaves_the_call_to_others(
+        self,
+    ):
+        self.enterContext(mock.patch.object(desk, "REOPEN_S", 0.1))
         phone, events = await self.ringing()
-        self.numbers.deny(NUMBER)
-        phone.call("c7", "active", NUMBER)
-        self.assertEqual((await events.next())["state"], "withdrawn")
-        self.assertEqual((await self.first.get("/v1/calls/c7"))[0], 404)
-        self.numbers.allow(NUMBER)
-        self.assertEqual(await self.call(), ("active", None))
-        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
-        self.assertEqual((await events.next())["state"], "ended")
+        answering = asyncio.create_task(self.first.answer())
+        await self.asked(phone, "answer", "c7")
+        phone.close()
+        self.assertEqual(await answering, (504, error("unknown")))
+        phone = await self.up()
+        self.listed(phone, "ringing", answered=False)
+        while (await events.next())["held_by"] is not None:
+            pass
+        await self.answered(phone, self.second)
 
     async def test_only_an_open_websocket_stops_the_time_to_open_it(self):
         self.enterContext(mock.patch.object(desk, "REOPEN_S", 1))
         phone, _ = await self.held()
         answered = time.monotonic()
         await asyncio.sleep(0.6)
-        await self.answers("POST", "/v1/calls/{id}/answer")
-        with self.assertRaises(WSServerHandshakeError):
-            await self.first.talk()
+        self.assertEqual((await self.first.refused_talk())[0], 503)
         await self.asked(phone, "end", "c7")
         self.assertLess(time.monotonic() - answered, 1.5)
 
     async def test_a_refused_websocket_still_takes_the_place_of_the_open_one(self):
         _, _, _, ws = await self.conversing()
         self.socket.unlink()
-        with self.assertRaises(WSServerHandshakeError) as refused:
-            await self.first.talk()
-        self.assertEqual(refused.exception.status, 503)
+        self.assertEqual(await self.first.refused_talk(), (503, error("not_connected")))
         self.assertEqual(await self.closing(ws), (4001, "replaced"))
 
     async def test_a_take_that_was_refused_may_have_taken_the_call(self):
         _, _, _, ws = await self.conversing()
         self.socket.unlink()
-        with self.assertRaises(WSServerHandshakeError) as refused:
-            await self.second.take()
-        self.assertEqual(refused.exception.status, 503)
+        status, refused = await self.second.refused_take(key="a-key-that-took")
+        self.assertEqual((status, refused["error"]), (503, "not_connected"))
+        self.assertEqual(refused["call"], shown("active", "you"))
+        self.assertEqual(refused["call"]["hold_key"], "a-key-that-took")
         self.assertEqual(await self.closing(ws), (4005, "taken"))
         self.assertEqual(await self.call(), ("active", "another"))
 
-    async def test_a_call_may_look_held_after_the_phone_gave_it_to_nobody(self):
-        await self.sounding()
-        phone, _ = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
-        await self.asked(phone, "answer", "c7")
-        phone.close()
-        self.assertEqual((await answering)[0], 504)
-        self.listed(await self.up(), "ringing", answered=False)
-        async with asyncio.timeout(WAIT):
-            while (ended := await self.first.post("/v1/calls/c7/end"))[0] == 503:
-                await asyncio.sleep(0.005)
-        self.assertEqual(ended, (409, {"error": "not_held"}))
-        with self.assertRaises(WSServerHandshakeError) as refused:
-            await self.first.talk()
-        self.assertEqual(refused.exception.status, 409)
-        self.assertEqual(await self.call(), ("ringing", "you"))
-
-    async def test_an_end_that_had_no_effect_is_taken_again(self):
+    async def test_an_end_that_had_no_effect_is_asked_again_by_the_service(self):
         self.enterContext(mock.patch.object(companion, "END_AGAIN", 0.05))
         phone, _ = await self.held()
-        for _ in range(2):
-            ending = asyncio.create_task(self.answers("POST", "/v1/calls/{id}/end"))
+        ending = asyncio.create_task(self.first.end())
+        await self.settle(phone, "end")
+        self.assertEqual(await ending, (200, shown("active", "you")))
+        for _ in range(3):
             await self.settle(phone, "end")
-            self.assertEqual((await ending)["state"], "active")
-            await asyncio.sleep(0.1)
-
-    async def test_a_stream_begins_with_more_calls_than_may_wait(self):
-        phone, _ = await self.started()
-        for id in ("c1", "c2", "c3"):
-            phone.call(id, "ringing", NUMBER)
-            await self.rung(id)
-        with mock.patch.object(desk, "MAX_NEWS", 1), self.desk.watch("first") as news:
-            told = [news.get_nowait() for _ in range(news.qsize())]
-        self.assertEqual([one and one.id for one in told], ["c1", "c2", "c3"])
 
 
 class Messages(Contracted):
@@ -711,6 +617,7 @@ class Messages(Contracted):
         for name, message in TO_SERVICE.items():
             ws = await self.first.talk()
             self.addAsyncCleanup(ws.close)
+            await self.welcomed(ws)
             await ws.send_json(message["example"])
             if name == "end":
                 await self.settle(phone, "end")
@@ -766,6 +673,15 @@ class Closes(Contracted):
         seen[str(code)] = reason
         await self.starts(link, ws)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        code, reason = await self.closing(ws)
+        seen[str(code)] = reason
+        phone.call("c8", "ringing", NUMBER)
+        await self.rung("c8")
+        answering = asyncio.create_task(self.first.answer("c8"))
+        request = await self.asked(phone, "answer", "c8")
+        ws = await self.first.talk("c8")
+        phone.send(type="result", id=request["id"], outcome="failed")
+        self.assertEqual((await answering)[0], 502)
         code, reason = await self.closing(ws)
         seen[str(code)] = reason
         self.assertEqual(seen.keys(), CLOSES.keys())

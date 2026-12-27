@@ -126,8 +126,8 @@ async def any_event(connection: Connection) -> AnyEvent:
         match told:
             case {"event": "ringing", "call": call, "number": number}:
                 return Ringing(call, number)
-            case {"event": "dialing", "call": call, "request": request}:
-                return Dialing(call, request)
+            case {"event": "dialing", "call": call}:
+                return Dialing(call, told.get("request"))
             case {"event": "active", "call": call, "request": request}:
                 return DialedActive(call, request)
             case {"event": "active", "call": call}:

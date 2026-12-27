@@ -1,17 +1,20 @@
 import asyncio
 import json
+import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from http import HTTPStatus
+from typing import Any
 
 from aiohttp import web
 
 from puppetroid.adapter.clients import known_client
 
-from .desk import Declined, Desk, Error, Seen
-from .dials import Dial
-from .talk import carry
+from .call import Answer, Decline, End, Error, GiveUp, Open, Take, View
+from .desk import Declined, Desk, Listing, Refusal
+from .dials import Placed
+from .talk import carry, handshake
 
 KEEPALIVE_S = 15
 STOP_S = 1
@@ -19,8 +22,10 @@ IDLE_S = 60
 MAX_WAITING = 100
 MAX_NUMBER = 40
 MAX_KEY = 200
+DIGITS = re.compile(r"[0-9]{1,18}")
 CLIENT = web.RequestKey("client", str)
 STATUS: dict[Error, HTTPStatus] = {
+    "another_run": HTTPStatus.CONFLICT,
     "not_found": HTTPStatus.NOT_FOUND,
     "held_by_another": HTTPStatus.CONFLICT,
     "not_held": HTTPStatus.CONFLICT,
@@ -49,33 +54,78 @@ HTTP_ERRORS = {
 type Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
-def described(seen: Seen, client: str) -> dict[str, str | None]:
-    held_by = None if seen.holder is None else "another"
-    return {
-        "id": seen.id,
-        "number": seen.number,
-        "caller": seen.caller,
-        "state": seen.state,
-        "held_by": "you" if seen.holder == client else held_by,
-        "why": seen.why,
-    }
-
-
-def placed(dial: Dial) -> dict[str, str | None]:
-    return {
-        "id": dial.id,
-        "number": dial.number,
-        "state": dial.state,
-        "call": dial.call,
-        "reason": dial.reason,
-    }
-
-
-def failed(status: int, error: str) -> web.Response:
+def _refused(status: int, refusal: Refusal) -> web.Response:
     headers = {}
     if status == HTTPStatus.UNAUTHORIZED:
         headers["WWW-Authenticate"] = "Bearer"
-    return web.json_response({"error": error}, status=status, headers=headers)
+    return web.json_response(asdict(refusal), status=status, headers=headers)
+
+
+def _answered(shown: View | Listing | Placed) -> web.Response:
+    return web.json_response(asdict(shown))
+
+
+class Fields:
+    def __init__(self, given: Mapping[str, Any]) -> None:
+        self._given = given
+
+    @classmethod
+    async def of_body(cls, request: web.Request) -> "Fields":
+        try:
+            async with asyncio.timeout(IDLE_S):
+                body = await request.read()
+        except TimeoutError:
+            request.protocol.force_close()
+            raise web.HTTPRequestTimeout from None
+        try:
+            given = json.loads(body)
+        except (ValueError, RecursionError):
+            raise web.HTTPBadRequest from None
+        if not isinstance(given, dict):
+            raise web.HTTPBadRequest
+        return cls(given)
+
+    @classmethod
+    def of_query(cls, request: web.Request, *names: str) -> "Fields":
+        if any(len(request.query.getall(name, [])) > 1 for name in names):
+            raise web.HTTPBadRequest
+        given: dict[str, Any] = {
+            name: request.query[name] for name in names if name in request.query
+        }
+        if "run" in given:
+            digits = DIGITS.fullmatch(given["run"])
+            given["run"] = int(digits[0]) if digits else None
+        return cls(given)
+
+    def __contains__(self, name: str) -> bool:
+        return name in self._given
+
+    @property
+    def run(self) -> int:
+        run = self._given.get("run")
+        if type(run) is not int or run < 1:
+            raise web.HTTPBadRequest
+        return run
+
+    def text(self, name: str, most: int | None = None) -> str:
+        value = self._given.get(name)
+        if not isinstance(value, str) or not value or not _is_unicode(value):
+            raise web.HTTPBadRequest
+        if most is not None and len(value) > most:
+            raise web.HTTPBadRequest
+        return value
+
+    @property
+    def key(self) -> str:
+        return self.text("client_key", MAX_KEY)
+
+
+def _is_unicode(value: str) -> bool:
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 class Api:
@@ -86,18 +136,22 @@ class Api:
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._guard])
-        app.add_routes(
-            [
-                web.get("/v1/events", self.events),
-                web.get("/v1/calls", self.list),
-                web.get("/v1/calls/{id}", self.show),
-                web.post("/v1/calls/{id}/answer", self.answer),
-                web.post("/v1/calls/{id}/end", self.end),
-                web.get("/v1/calls/{id}/audio", self.audio),
-                web.post("/v1/dials", self.dial),
-                web.get("/v1/dials/{id}", self.dialed),
-            ]
-        )
+        for path, handler in {
+            "/v1/events": self.events,
+            "/v1/calls": self.list,
+            "/v1/calls/{id}": self.show,
+            "/v1/calls/{id}/audio": self.audio,
+            "/v1/dials": self.dialed_with,
+            "/v1/dials/{id}": self.dialed,
+        }.items():
+            app.router.add_get(path, handler, allow_head=False)
+        for path, handler in {
+            "/v1/calls/{id}/answer": self.answer,
+            "/v1/calls/{id}/end": self.end,
+            "/v1/calls/{id}/decline": self.decline,
+            "/v1/dials": self.dial,
+        }.items():
+            app.router.add_post(path, handler)
         return app
 
     @web.middleware
@@ -106,7 +160,7 @@ class Api:
     ) -> web.StreamResponse:
         client = known_client(self.clients, request.headers.get("Authorization"))
         if client is None:
-            refusal = failed(HTTPStatus.UNAUTHORIZED, "unauthorized")
+            refusal = _refused(HTTPStatus.UNAUTHORIZED, Refusal("unauthorized"))
             refusal.force_close()
             return refusal
         self.known.add(request.protocol)
@@ -114,72 +168,93 @@ class Api:
         try:
             return await handler(request)
         except Declined as e:
-            return failed(STATUS[e.error], e.error)
+            return _refused(STATUS[e.error], e.refusal)
         except web.HTTPException as e:
             if e.status < HTTPStatus.BAD_REQUEST:
                 raise
             known = HTTP_ERRORS.get(HTTPStatus(e.status), "invalid_request")
-            return failed(e.status, known)
-
-    def _shown(self, request: web.Request, seen: Seen) -> web.Response:
-        return web.json_response(described(seen, request[CLIENT]))
+            return _refused(e.status, self.desk.refusal(known))
 
     async def list(self, request: web.Request) -> web.Response:
-        calls = [described(seen, request[CLIENT]) for seen in self.desk.now()]
-        return web.json_response({"calls": calls})
+        return _answered(self.desk.now(request[CLIENT]))
 
     async def show(self, request: web.Request) -> web.Response:
-        return self._shown(request, self.desk.show(request.match_info["id"]))
+        return _answered(self.desk.show(request[CLIENT], request.match_info["id"]))
 
     async def answer(self, request: web.Request) -> web.Response:
+        given = await Fields.of_body(request)
+        asked = Answer(given.run, given.key)
         id = request.match_info["id"]
-        return self._shown(request, await self.desk.answer(request[CLIENT], id))
+        return _answered(await self.desk.answer(request[CLIENT], id, asked))
 
     async def end(self, request: web.Request) -> web.Response:
+        given = await Fields.of_body(request)
+        if ("hold" in given) == ("client_key" in given):
+            raise web.HTTPBadRequest
+        asked = (
+            End(given.run, given.text("hold"))
+            if "hold" in given
+            else GiveUp(given.run, given.key)
+        )
         id = request.match_info["id"]
-        return self._shown(request, await self.desk.end(request[CLIENT], id))
+        return _answered(await self.desk.end(request[CLIENT], id, asked))
+
+    async def decline(self, request: web.Request) -> web.Response:
+        asked = Decline((await Fields.of_body(request)).run)
+        id = request.match_info["id"]
+        return _answered(await self.desk.decline(request[CLIENT], id, asked))
 
     async def audio(self, request: web.Request) -> web.StreamResponse:
-        return await carry(
-            self.desk, request[CLIENT], request.match_info["id"], request
-        )
+        ws = handshake(request)
+        given = Fields.of_query(request, "run", "hold", "take", "client_key")
+        if ("hold" in given) == ("take" in given or "client_key" in given):
+            raise web.HTTPBadRequest
+        if "hold" in given:
+            asked = Open(given.run, given.text("hold"))
+        elif given.text("take") == "true":
+            asked = Take(given.run, given.key)
+        else:
+            raise web.HTTPBadRequest
+        id = request.match_info["id"]
+        await carry(self.desk, request[CLIENT], id, asked, request, ws)
+        return ws
 
     async def dial(self, request: web.Request) -> web.Response:
-        try:
-            body = await request.json()
-        except ValueError:
-            raise web.HTTPBadRequest from None
-        match body:
-            case {"number": str(number), "client_key": str(key)} if (
-                0 < len(number) <= MAX_NUMBER and 0 < len(key) <= MAX_KEY
-            ):
-                dial = await self.desk.dial(request[CLIENT], number, key)
-                return web.json_response(placed(dial))
-        raise web.HTTPBadRequest
+        given = await Fields.of_body(request)
+        number, key = given.text("number", MAX_NUMBER), given.key
+        return _answered(await self.desk.dial(request[CLIENT], number, key))
+
+    async def dialed_with(self, request: web.Request) -> web.Response:
+        key = Fields.of_query(request, "client_key").key
+        return _answered(self.desk.dialed_with(request[CLIENT], key))
 
     async def dialed(self, request: web.Request) -> web.Response:
-        dial = self.desk.dialed(request[CLIENT], request.match_info["id"])
-        return web.json_response(placed(dial))
+        return _answered(self.desk.dialed(request[CLIENT], request.match_info["id"]))
 
     async def events(self, request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(
             headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
         )
-        with self.desk.watch(request[CLIENT]) as news:
+        with self.desk.watch(request[CLIENT]) as (listing, news):
             await response.prepare(request)
             try:
+                await response.write(_event("calls", listing))
                 while (seen := await _next(news)) is not None:
-                    await response.write(_event(seen, request[CLIENT]))
+                    await response.write(seen)
             except ConnectionError:
                 pass
         return response
 
 
-async def _next(news: asyncio.Queue[Seen | None]) -> Seen | str | None:
+KEEP_ALIVE = b": keep-alive\n\n"
+
+
+async def _next(news: asyncio.Queue[View | None]) -> bytes | None:
     try:
-        return await asyncio.wait_for(news.get(), KEEPALIVE_S)
+        seen = await asyncio.wait_for(news.get(), KEEPALIVE_S)
     except TimeoutError:
-        return "keep-alive"
+        return KEEP_ALIVE
+    return None if seen is None else _event("call", seen)
 
 
 @dataclass(frozen=True)
@@ -242,7 +317,5 @@ async def listening(api: Api, address: tuple[str, int]) -> AsyncGenerator[int]:
         yield port
 
 
-def _event(seen: Seen | str, client: str) -> bytes:
-    if isinstance(seen, str):
-        return f": {seen}\n\n".encode()
-    return f"event: call\ndata: {json.dumps(described(seen, client))}\n\n".encode()
+def _event(name: str, shown: View | Listing) -> bytes:
+    return f"event: {name}\ndata: {json.dumps(asdict(shown))}\n\n".encode()

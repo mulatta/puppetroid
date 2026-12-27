@@ -5,9 +5,9 @@ import sqlite3
 import unittest
 from types import MappingProxyType
 from typing import Any
+from unittest import mock
 
 from aiohttp import ClientWebSocketResponse
-from audio_helper.clock import Clock
 from bench import (
     DIALS,
     NUMBER,
@@ -18,36 +18,29 @@ from bench import (
     Client,
     Events,
     Phone,
-    Service,
+    Timed,
+    call,
+    error,
 )
 from fakecompanion import described
 from test_call_audio import LINKED
 
+from puppetroid import companion
+from puppetroid.adapter import calls
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.dials import DAY_S
 from puppetroid.adapter.call_service.store import Store
+from puppetroid.adapter.frames import Audio, Frame
 
 ABROAD = "+821000000001"
 SHORT = "15880000"
+LATER_S = 90
 
 
-class Dialing(Service):
-    loop_factory = Clock
+class Dialing(Timed):
     config = DIALS
-    reopen_s = desk.REOPEN_S
     takers = frozenset({"second"})
     dialers = MappingProxyType({"first": "listed", "third": "any"})
-
-    async def up(self) -> Phone:
-        phone = await super().up()
-        beating = asyncio.create_task(self.beat(phone))
-        self.addCleanup(beating.cancel)
-        return phone
-
-    async def beat(self, phone: Phone) -> None:
-        while True:
-            phone.send(type="pong")
-            await asyncio.sleep(1)
 
     async def sent(self, phone: Phone, number: str = NUMBER) -> dict[str, Any]:
         asked = await phone.receive()
@@ -78,8 +71,8 @@ class Dialing(Service):
         return phone, events, asked
 
     async def call(self, client: Client | None = None) -> tuple[str, str | None]:
-        _, call = await (client or self.first).get("/v1/calls/c9")
-        return call["state"], call["held_by"]
+        _, shown = await (client or self.first).show("c9")
+        return shown["state"], shown["held_by"]
 
     async def hung_up(self, phone: Phone, asked: dict[str, Any]) -> None:
         request = await self.asked(phone, "end", "c9")
@@ -89,8 +82,8 @@ class Dialing(Service):
     def count(self) -> int:
         return self.dials.since(self.today - DAY_S)
 
-    async def joined(self, client: Client, query: str = "") -> ClientWebSocketResponse:
-        ws = await client.talk("c9", query)
+    async def joined(self, client: Client) -> ClientWebSocketResponse:
+        ws = await client.talk("c9")
         self.addAsyncCleanup(ws.close)
         return ws
 
@@ -105,6 +98,10 @@ class Dialing(Service):
 class Placing(Dialing):
     async def test_a_dial_reaches_the_phone_and_its_call_is_the_dialers(self):
         _phone, events, asked, dial = await self.dialing()
+        told = await events.until("dialing")
+        self.assertEqual(told, call("dialing", "you", id="c9"))
+        self.assertEqual(told["hold_key"], "dial-key")
+        self.assertEqual(told["dial_key"], "dial-key")
         self.assertEqual(
             dial,
             {
@@ -112,26 +109,17 @@ class Placing(Dialing):
                 "number": NUMBER,
                 "state": "placed",
                 "call": "c9",
+                "hold": told["hold"],
+                "run": self.run,
                 "reason": None,
             },
         )
-        self.assertEqual(
-            await events.until("dialing"),
-            {
-                "id": "c9",
-                "number": NUMBER,
-                "caller": "listed",
-                "state": "dialing",
-                "held_by": "you",
-                "why": None,
-            },
-        )
         self.assertEqual(await self.call(self.second), ("dialing", "another"))
-        self.assertEqual(await self.first.get(f"/v1/dials/{dial['id']}"), (200, dial))
+        self.assertEqual(await self.first.dialed(dial["id"]), (200, dial))
 
     async def test_a_client_reads_no_dial_of_another(self):
         _, _, _, dial = await self.dialing()
-        status, _ = await self.third.get(f"/v1/dials/{dial['id']}")
+        status, _ = await self.third.dialed(dial["id"])
         self.assertEqual(status, 404)
 
     async def test_the_same_key_gives_the_same_dial_and_dials_once(self):
@@ -152,10 +140,53 @@ class Placing(Dialing):
         self.assertEqual(first[1]["state"], "placed")
         await self.quiet(phone)
 
+    async def test_a_waiter_that_goes_takes_no_dial_from_the_other(self):
+        phone, _ = await self.started()
+        waiters = [
+            asyncio.create_task(self.desk.dial("first", NUMBER, "key-1"))
+            for _ in range(2)
+        ]
+        asked = await self.sent(phone)
+        waiters[0].cancel()
+        await asyncio.wait({waiters[0]})
+        self.shows(phone, asked, "dialing")
+        self.assertEqual((await waiters[1]).state, "placed")
+
+    async def test_a_late_word_on_a_dial_that_is_settled_leaves_the_next_one_alone(
+        self,
+    ):
+        phone, events = await self.started()
+        told, asks = asyncio.Event(), calls.dial
+
+        async def late(*args: Any, **named: Any) -> Any:
+            outcome = await asks(*args, **named)
+            await told.wait()
+            return outcome
+
+        self.enterContext(mock.patch.object(calls, "dial", late))
+        placing = asyncio.create_task(self.first.dial(NUMBER, "key-1"))
+        asked = await self.sent(phone)
+        self.shows(phone, asked, "dialing")
+        self.shows(phone, asked, "ended", cause="remote", ms=None)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        _, one = await placing
+        await events.until("ended")
+        placing = asyncio.create_task(self.first.dial(NUMBER, "key-2"))
+        asked = await self.sent(phone)
+        told.set()
+        await asyncio.sleep(0.1)
+        phone.send(type="result", id=asked["id"], outcome="executed")
+        marked = described("c10", "dialing", NUMBER, dialed=True)
+        phone.send(type="call", **marked, request=asked["request"])
+        status, two = await asyncio.wait_for(placing, WAIT)
+        self.assertEqual((status, two["state"], two["call"]), (200, "placed", "c10"))
+        self.assertEqual((await self.first.dialed(one["id"]))[1]["call"], "c9")
+        await self.quiet(phone)
+
     async def test_the_same_key_with_another_number_is_refused(self):
         phone, _, _, _ = await self.dialing(self.third)
         self.assertEqual(
-            await self.third.dial(STRANGER), (409, {"error": "idempotency_conflict"})
+            await self.third.dial(STRANGER), (409, error("idempotency_conflict"))
         )
         await self.quiet(phone)
 
@@ -187,13 +218,13 @@ class Refusals(Dialing):
     async def test_a_client_without_the_right_dials_nothing(self):
         self.assertEqual(
             await self.refused(self.second, NUMBER),
-            (403, {"error": "dial_not_allowed"}),
+            (403, error("dial_not_allowed")),
         )
 
     async def test_a_listed_client_dials_no_other_number(self):
         self.assertEqual(
             await self.refused(self.first, STRANGER),
-            (403, {"error": "number_not_allowed"}),
+            (403, error("number_not_allowed")),
         )
 
     async def test_no_client_dials_a_blocked_number(self):
@@ -214,7 +245,7 @@ class Refusals(Dialing):
             with self.subTest(number=number):
                 self.assertEqual(
                     await self.third.dial(number),
-                    (403, {"error": "number_not_allowed"}),
+                    (403, error("number_not_allowed")),
                 )
         await self.quiet(phone)
         self.assertEqual(self.count(), 0)
@@ -223,37 +254,35 @@ class Refusals(Dialing):
         self.numbers.allow(ABROAD)
         self.assertEqual(
             await self.refused(self.first, ABROAD),
-            (403, {"error": "number_not_allowed"}),
+            (403, error("number_not_allowed")),
         )
 
     async def test_a_listed_client_dials_no_other_number_without_a_country_code(self):
         self.assertEqual(
             await self.refused(self.first, SHORT),
-            (403, {"error": "number_not_allowed"}),
+            (403, error("number_not_allowed")),
         )
 
     async def test_what_is_no_number_is_refused(self):
         for number in ("11", "*21*5550100#", "+82 010 0000 0001", "call me"):
             with self.subTest(number=number):
-                status, error = await self.third.dial(number)
-                self.assertEqual((status, error["error"]), (422, "invalid_number"))
+                answer = await self.third.dial(number)
+                self.assertEqual(answer, (422, error("invalid_number")))
 
     async def test_a_request_without_a_number_and_a_key_is_refused(self):
         for body in ({"number": NUMBER}, {"client_key": "k"}, [], "x", None):
             with self.subTest(body=body):
-                status, error = await self.third.post("/v1/dials", body)
-                self.assertEqual((status, error["error"]), (400, "invalid_request"))
+                answer = await self.third.post("/v1/dials", body)
+                self.assertEqual(answer, (400, error("invalid_request")))
 
     async def test_no_dial_beside_a_call_that_the_service_shows(self):
         phone, _events = await self.ringing()
-        self.assertEqual(await self.third.dial(STRANGER), (409, {"error": "busy"}))
+        self.assertEqual(await self.third.dial(STRANGER), (409, error("busy")))
         await self.quiet(phone)
         self.assertEqual(self.count(), 0)
 
     async def test_no_dial_without_the_owner(self):
-        self.assertEqual(
-            await self.third.dial(STRANGER), (503, {"error": "not_connected"})
-        )
+        self.assertEqual(await self.third.dial(STRANGER), (503, error("not_connected")))
         self.assertEqual(self.count(), 0)
 
 
@@ -303,7 +332,7 @@ class Never(Dialing):
         ):
             with self.subTest(client=client, number=number):
                 self.assertEqual(
-                    await client.dial(number), (403, {"error": "number_not_allowed"})
+                    await client.dial(number), (403, error("number_not_allowed"))
                 )
         await self.quiet(phone)
         self.assertEqual(self.count(), 0)
@@ -321,7 +350,7 @@ class Long(Dialing):
     async def test_a_number_that_is_too_long_with_its_country_is_refused(self):
         phone, _ = await self.started()
         self.assertEqual(
-            await self.third.dial("0" + "1" * 14), (422, {"error": "invalid_number"})
+            await self.third.dial("0" + "1" * 14), (422, error("invalid_number"))
         )
         await self.quiet(phone)
         self.assertEqual(self.count(), 0)
@@ -336,15 +365,14 @@ class Limit(Dialing):
         phone.send(type="result", id=asked["id"], outcome="executed")
         status, dial = await placing
         self.assertEqual((status, dial["state"]), (200, "unknown"))
+        await asyncio.sleep(LATER_S)
 
     async def test_the_clients_together_dial_so_often_in_a_day(self):
         phone, _ = await self.started()
         await self.gets_no_answer(phone, "a")
         await self.gets_no_answer(phone, "b")
         for client in (self.third, self.first):
-            self.assertEqual(
-                await client.dial(NUMBER, "c"), (429, {"error": "dial_limit"})
-            )
+            self.assertEqual(await client.dial(NUMBER, "c"), (429, error("dial_limit")))
         await self.quiet(phone)
         status, dial = await self.third.dial(STRANGER, "a")
         self.assertEqual((status, dial["state"]), (200, "unknown"))
@@ -362,6 +390,8 @@ class Limit(Dialing):
                 (status, dial["state"], dial["reason"]), (200, "failed", "rejected")
             )
         self.assertEqual(self.count(), 0)
+        await self.starts_again()
+        self.assertEqual(self.count(), 0)
 
     def counted_on_disk(self) -> list[tuple[str, str]]:
         path = f"file:{self.state / 'state.db'}?mode=ro"
@@ -377,7 +407,7 @@ class Limit(Dialing):
         placing = asyncio.create_task(self.third.dial(STRANGER))
         asked = await self.sent(phone, STRANGER)
         self.assertEqual(self.counted_on_disk(), [(asked["request"], "sent")])
-        _, dial = await self.third.get(f"/v1/dials/{asked['request']}")
+        _, dial = await self.third.dialed(asked["request"])
         self.assertEqual(dial["state"], "sent")
         placing.cancel()
 
@@ -408,15 +438,27 @@ class Outcomes(Dialing):
         self.assertEqual(await self.first.dial(NUMBER), (200, dial))
         await self.quiet(phone)
 
+    async def test_a_dial_beside_a_call_that_no_client_sees_fails_as_busy(self):
+        phone, _ = await self.started()
+        phone.call("c1", "ringing", STRANGER)
+        await self.said("a call rings that no client is served")
+        status, dial = await self.first.dial(NUMBER)
+        self.assertEqual(
+            (status, dial["state"], dial["reason"]), (200, "failed", "busy")
+        )
+        await self.quiet(phone)
+
     async def test_the_call_of_an_unknown_dial_that_shows_late_is_ended(self):
         phone, _ = await self.started()
         placing = asyncio.create_task(self.first.dial(NUMBER))
         asked = await self.sent(phone)
-        await placing
+        await asyncio.sleep(companion.DIAL_WAIT + 1)
+        self.assertTrue(placing.done())
         self.shows(phone, asked, "dialing")
         await self.hung_up(phone, asked)
-        self.assertEqual((await self.first.get("/v1/calls/c9"))[0], 404)
-        _, dial = await self.first.get(f"/v1/dials/{asked['request']}")
+        self.assertEqual((await placing)[1]["state"], "unknown")
+        self.assertEqual((await self.first.show("c9"))[0], 404)
+        _, dial = await self.first.dialed(asked["request"])
         self.assertEqual(dial["state"], "unknown")
 
     async def test_a_lost_owner_makes_the_dial_unknown(self):
@@ -449,11 +491,62 @@ class Outcomes(Dialing):
         await self.quiet(phone)
 
 
+class Lost(Dialing):
+    async def dials_again(self, phone: Phone) -> None:
+        placing = asyncio.create_task(self.first.dial(NUMBER, "the next"))
+        asked = await self.sent(phone)
+        phone.send(type="result", id=asked["id"], outcome="failed", reason="x")
+        self.assertEqual((await placing)[1]["state"], "failed")
+
+    async def comes_back(self, named: bool) -> None:
+        phone, events, asked, dial = await self.dialing()
+        request = asked["request"] if named else None
+        phone.call("c10", "dialing", NUMBER, dialed=True, request=request)
+        await self.hangs_up(phone, "c10")
+        self.assertEqual(await self.call(), ("dialing", "you"))
+        phone.calls()
+        self.assertEqual((await events.until("ended", "c9"))["why"], "other")
+        self.assertEqual(await self.first.calls(), [])
+        self.assertEqual((await self.first.show("c10"))[0], 404)
+        self.assertEqual(await self.first.dial(NUMBER), (200, dial | {"hold": None}))
+        await self.dials_again(phone)
+        await self.quiet(phone)
+
+    async def test_a_call_that_comes_back_under_another_id_is_nobodys(self):
+        await self.comes_back(named=False)
+
+    async def test_a_second_call_with_the_name_of_a_dial_is_nobodys(self):
+        await self.comes_back(named=True)
+
+    async def test_a_list_that_drops_the_call_first_ends_the_one_that_came_back(self):
+        phone, events, _, _ = await self.dialing()
+        phone.close()
+        phone = await self.up()
+        phone.calls(described("c10", "active", NUMBER, dialed=True))
+        self.assertEqual((await events.until("ended", "c9"))["why"], "other")
+        await self.hangs_up(phone, "c10")
+        await self.dials_again(phone)
+        self.assertEqual(await self.first.calls(), [])
+
+    async def test_a_dial_whose_call_lost_its_name_leaves_nothing_behind(self):
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.first.dial(NUMBER))
+        await self.sent(phone)
+        phone.close()
+        phone = await self.up()
+        phone.calls(described("c10", "dialing", NUMBER, dialed=True))
+        self.assertEqual((await placing)[1]["state"], "unknown")
+        await self.hangs_up(phone, "c10")
+        await asyncio.sleep(LATER_S)
+        await self.dials_again(phone)
+
+
 class Disk(Dialing):
     async def is_told(self, id: str, state: str) -> None:
         for asked in (
             self.first.dial(NUMBER),
-            self.first.get(f"/v1/dials/{id}"),
+            self.first.get("/v1/dials?client_key=dial-key"),
+            self.first.dialed(id),
         ):
             status, dial = await asked
             self.assertEqual((status, dial["id"], dial["state"]), (200, id, state))
@@ -547,14 +640,17 @@ class Restart(Dialing):
         await self.starts_again()
         placing.cancel()
         await self.hung_up(phone, asked)
-        _, dial = await self.first.get(f"/v1/dials/{asked['request']}")
+        _, dial = await self.first.dialed(asked["request"])
         self.assertEqual(dial["state"], "unknown")
 
     async def test_a_placed_call_is_ended_after_a_restart_while_it_rings(self):
         phone, _, asked, dial = await self.dialing()
         await self.starts_again()
         await self.hung_up(phone, asked)
-        self.assertEqual(await self.first.dial(NUMBER), (200, dial))
+        self.assertEqual(
+            await self.first.dial(NUMBER),
+            (200, dial | {"hold": None, "run": self.run}),
+        )
         await self.quiet(phone)
 
     async def test_a_placed_call_is_ended_after_a_restart_once_it_was_picked_up(self):
@@ -572,8 +668,10 @@ class Restart(Dialing):
         asked = await self.sent(phone)
         _, unknown = await placing
         await self.starts_again()
-        self.assertEqual(await self.first.dial(NUMBER, "failed"), (200, failed))
-        self.assertEqual(await self.first.dial(NUMBER, "unknown"), (200, unknown))
+        for key, dial in (("failed", failed), ("unknown", unknown)):
+            self.assertEqual(
+                await self.first.dial(NUMBER, key), (200, dial | {"run": self.run})
+            )
         await self.quiet(phone)
 
 
@@ -594,16 +692,20 @@ class Ringing(Dialing):
 
     async def test_the_dialer_cancels_before_the_other_party_picks_up(self):
         phone, events, asked, _ = await self.dialing()
-        ending = asyncio.create_task(self.first.post("/v1/calls/c9/end"))
+        ending = asyncio.create_task(self.first.end("c9"))
         await self.hung_up(phone, asked)
         self.assertEqual((await ending)[0], 200)
         self.assertEqual((await events.until("ended"))["why"], "client")
 
     async def test_no_other_client_ends_or_answers_the_dialed_call(self):
         phone, _, _, _ = await self.dialing()
-        for path in ("/v1/calls/c9/end", "/v1/calls/c9/answer"):
-            status, error = await self.third.post(path)
-            self.assertEqual((status, error["error"]), (409, "held_by_another"))
+        hold = await self.first.hold("c9")
+        for asked, name in (
+            (self.third.end("c9", hold), "not_held"),
+            (self.third.answer("c9"), "not_ringing"),
+            (self.third.decline("c9"), "not_ringing"),
+        ):
+            self.assertEqual(await asked, (409, error(name)))
         await self.quiet(phone)
 
     async def test_the_owner_ends_a_call_that_nobody_picks_up(self):
@@ -629,16 +731,15 @@ class Talking(Dialing):
     async def test_a_dialed_call_is_taken_only_once_it_was_picked_up(self):
         link = await self.sounding()
         phone, events, asked, _ = await self.dialing()
-        url = f"{self.url}/v1/calls/c9/audio?take=true"
-        async with self.second.session.get(url, headers=UPGRADE) as response:
-            self.assertEqual(
-                (response.status, await response.json()), (409, {"error": "not_active"})
-            )
+        self.assertEqual(
+            await self.second.refused_take("c9"), (409, error("not_active"))
+        )
         old = await self.joined(self.first)
         self.shows(phone, asked, "active")
         await events.until("active")
         await self.starts(link, old)
-        new = await self.joined(self.second, "?take=true")
+        new = await self.second.take("c9")
+        self.addAsyncCleanup(new.close)
         self.assertEqual(await self.closing(old), (4005, "taken"))
         await self.starts(link, new)
         self.assertEqual(await self.call(self.second), ("active", "you"))
@@ -648,16 +749,12 @@ class Talking(Dialing):
         await self.sounding()
         phone, events, asked, _ = await self.dialing()
         await self.opened(await self.agent(), "c9")
-        url = f"{self.url}/v1/calls/c9/audio"
-        opening = asyncio.create_task(self.first.session.get(url, headers=UPGRADE))
+        opening = asyncio.create_task(self.first.refused_talk("c9"))
         await asyncio.sleep(0.1)
         self.shows(phone, asked, "active")
         await events.until("active")
         picked_up = asyncio.get_running_loop().time()
-        async with await opening as response:
-            self.assertEqual(
-                (response.status, await response.json()), (409, {"error": "busy"})
-            )
+        self.assertEqual(await opening, (409, error("busy")))
         async with asyncio.timeout(4 * desk.REOPEN_S):
             while True:
                 with contextlib.suppress(TimeoutError):
@@ -681,7 +778,8 @@ class Talking(Dialing):
 
 
 class Logged(Dialing):
-    def line(self, call: str = "c9") -> str:
+    async def line(self, call: str = "c9") -> str:
+        await self.said(f"call {call} audio:")
         (line,) = [line for line in self.logs if f"call {call} audio:" in line]
         return line
 
@@ -689,7 +787,35 @@ class Logged(Dialing):
         phone, events, _, ws = await self.conversing()
         await ws.send_json({"type": "end"})
         await self.ends(phone, events, "client")
-        self.assertIn("the client sent 0.0 s that were not silent", self.line("c7"))
+        self.assertIn(
+            "the client sent 0.0 s that were not silent", await self.line("c7")
+        )
+
+    async def test_a_line_says_how_much_audio_arrived_after_the_end(self):
+        read = calls.CallAudio.read
+        slow, over = asyncio.Event(), asyncio.Event()
+        self.addCleanup(over.set)
+
+        async def reads_late(audio: calls.CallAudio) -> Frame | None:
+            frame = await read(audio)
+            if slow.is_set() and isinstance(frame, Audio):
+                await over.wait()
+            return frame
+
+        self.enterContext(mock.patch.object(calls.CallAudio, "read", reads_late))
+        phone, events, link, ws = await self.conversing()
+        slow.set()
+        await link.exchange(bytes(320))
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+        await events.until("ended")
+        over.set()
+        self.assertEqual(await self.told(ws), bytes(320))
+        self.assertTrue(
+            (await self.line("c7")).endswith(
+                "the client sent 0.0 s that were not silent,"
+                " 160 samples arrived after the end with remote"
+            )
+        )
 
     async def test_a_line_says_when_the_audio_was_open_and_how_long_the_client_spoke(
         self,
@@ -710,10 +836,11 @@ class Logged(Dialing):
         self.shows(phone, asked, "ended", cause="remote", ms=None)
         await events.until("ended")
         self.assertEqual(
-            self.line(),
+            await self.line(),
             "INFO:puppetroid.adapter.call_service.desk:call c9 audio:"
             " opened 1970-01-12T13:46:40+00:00, closed 1970-01-12T13:47:40+00:00,"
-            " the client sent 1.0 s that were not silent",
+            " the client sent 1.0 s that were not silent,"
+            " 0 samples arrived after the end with remote",
         )
         self.assertFalse([line for line in self.logs if NUMBER in line])
 
@@ -738,18 +865,10 @@ class Logged(Dialing):
         phone, events, asked = await self.picked_up()
         self.shows(phone, asked, "ended", cause="remote", ms=None)
         await events.until("ended")
-        self.assertTrue(self.line().endswith("call c9 audio: never opened"))
+        self.assertTrue((await self.line()).endswith("call c9 audio: never opened"))
 
 
-UPGRADE = {
-    "Connection": "Upgrade",
-    "Upgrade": "websocket",
-    "Sec-WebSocket-Version": "13",
-    "Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA==",
-}
-
-
-del Service
+del Timed
 
 if __name__ == "__main__":
     unittest.main()

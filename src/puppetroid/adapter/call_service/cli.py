@@ -8,6 +8,7 @@ import signal
 import sqlite3
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from puppetroid.adapter import COMMAND_FD, SOCKET
@@ -17,8 +18,10 @@ from puppetroid.adapter.stderr import STDERR
 
 from . import store
 from .api import Api, bound
-from .desk import LONGEST_S, LONGEST_TAKEN_S, Client, Desk, Right
+from .call import Client, Right
+from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk
 from .dials import PER_DAY, Dials
+from .holds import Holds, Past
 from .numbers import COUNTRY, Numbers, Standing, start, written
 from .store import NotAStore, Store, UnknownVersion
 
@@ -142,6 +145,27 @@ def parser() -> argparse.ArgumentParser:
             help="the number with its country code, such as +82 10 0000 0001, or a"
             " number that has none, such as 15880000",
         )
+    over = commands.add_parser(
+        "holds",
+        help="print who held which call, once the hold is over: the ID of the call,"
+        " the client, incoming or outgoing, whether an answer, a take or a dial began"
+        " the hold, its start and its end in UTC, why it ended, and the samples that"
+        " the client got and sent",
+    )
+    over.add_argument("--client", metavar="NAME", help="print only this client's")
+    over.add_argument(
+        "--since",
+        type=_moment,
+        metavar="TIME",
+        help="print only the holds that began at this time or later, such as"
+        " 2026-01-31 or 2026-01-31T09:00, in UTC",
+    )
+    over.add_argument(
+        "--until",
+        type=_moment,
+        metavar="TIME",
+        help="print only the holds that began before this time",
+    )
     listing = commands.add_parser("list", help="print each allowed number")
     listing.add_argument(
         "--blocked", action="store_true", help="print each blocked number instead"
@@ -231,6 +255,9 @@ def _run(args: argparse.Namespace, kept: Store) -> int:
             standing = Standing.BLOCKED if args.blocked else Standing.LISTED
             for number in numbers.numbers(standing):
                 print(number)
+        case "holds":
+            for past in Holds(kept).find(args.client, args.since, args.until):
+                print(_told(past))
     return 0
 
 
@@ -245,7 +272,6 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
     ]
     async with bound(args.listen) as listener:
         with contextlib.closing(Store(path)) as kept:
-            kept.start()
             desk = Desk(
                 Numbers(kept),
                 args.country,
@@ -255,13 +281,37 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
                 args.others,
                 clients,
                 args.longest_taken,
+                run=kept.start(),
                 dials=Dials(kept),
+                holds=Holds(kept),
                 dials_per_day=args.dials_per_day,
                 never_dial=args.never_dial,
             )
             async with listener.serving(Api(desk, dict(args.clients))) as port:
                 log.info("the API listens on port %d", port)
                 await desk.run()
+
+
+def _told(past: Past) -> str:
+    started, ended = (
+        datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+        for at in (past.started, past.ended)
+    )
+    return (
+        f"{past.call} {past.client} {past.direction} {past.began} {started} {ended}"
+        f" {past.why} {past.samples_in} {past.samples_out}"
+    )
+
+
+def _moment(value: str) -> float:
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "a time is a date such as 2026-01-31, or a date and a time of day such as"
+            " 2026-01-31T09:00"
+        ) from None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).timestamp()
 
 
 def _seconds(value: str) -> int:

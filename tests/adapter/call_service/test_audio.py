@@ -4,43 +4,34 @@ import json
 import math
 import time
 import unittest
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from unittest import mock
 
-from aiohttp import ClientWebSocketResponse, WSServerHandshakeError, web
-from bench import NUMBER, RATE, WAIT, Phone, Service
+from aiohttp import ClientWebSocketResponse, web
+from bench import NUMBER, RATE, WAIT, Phone, Service, call, error
 
 from puppetroid import audio, companion
 from puppetroid.adapter import Connection, calls
 from puppetroid.adapter.call_service import desk, talk
+from puppetroid.adapter.call_service.call import Open
 
 TONE = b"\x11\x22" * RATE
 CHUNK = 320
 
 
-class Open(Service):
+class Opening(Service):
     reopen_s = 0.4
 
-    async def refused(self) -> tuple[int, object]:
-        with self.assertRaises(WSServerHandshakeError) as refused:
-            await self.first.talk()
-        return refused.exception.status, await self.why()
-
-    async def why(self) -> object:
-        headers = {
-            "Connection": "Upgrade",
-            "Upgrade": "websocket",
-            "Sec-WebSocket-Version": "13",
-            "Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA==",
-        }
-        url = f"{self.url}/v1/calls/c7/audio"
-        async with self.first.session.get(url, headers=headers) as response:
-            return (await response.json())["error"]
+    async def refused(self, hold: str | None = None) -> tuple[int, object]:
+        status, refused = await self.first.refused_talk(hold=hold)
+        return status, refused["error"]
 
     async def test_a_request_that_is_no_upgrade(self):
         await self.held()
         self.assertEqual(
             await self.first.get("/v1/calls/c7/audio"),
-            (426, {"error": "upgrade_required"}),
+            (426, error("upgrade_required")),
         )
 
     async def test_a_call_that_nobody_answered(self):
@@ -59,9 +50,10 @@ class Open(Service):
 
     async def test_a_call_that_ended(self):
         phone, events, _, _ = await self.conversing()
+        hold = await self.first.hold()
         phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
         await events.until("ended")
-        self.assertEqual(await self.refused(), (409, "ended"))
+        self.assertEqual(await self.refused(hold), (409, "ended"))
 
 
 class Carry(Service):
@@ -152,8 +144,70 @@ class Over(Service):
         self.lose_the_owner()
         await events.until("ended")
         await link.exchange(b"\x01\x00")
+        await self.welcomed(ws)
         self.assertEqual(await self.told(ws), {"type": "ended", "why": "owner"})
         self.assertEqual(await self.told(ws), (1000, "ended"))
+
+    async def test_what_the_other_party_says_after_the_owner_is_lost_reaches_nobody(
+        self,
+    ):
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 60))
+        self.enterContext(mock.patch.object(talk, "OVER_S", 0.3))
+        self.the_owner_learns_late_that_a_connection_ended()
+        _, events, link, ws = await self.conversing()
+        self.lose_the_owner()
+        self.assertEqual((await events.until("ended"))["why"], "owner")
+        hearing = asyncio.create_task(self.hears(ws))
+        for _ in range(5):
+            await link.exchange(TONE[:CHUNK])
+            await asyncio.sleep(0.02)
+        self.assertEqual(await hearing, (b"", (1000, "ended")))
+
+    async def test_what_waited_for_a_slow_client_is_dropped_with_the_owner(self):
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 60))
+        self.enterContext(mock.patch.object(talk, "OVER_S", 0.3))
+        self.the_owner_learns_late_that_a_connection_ended()
+        _, events, link, ws = await self.conversing()
+        send, reads = web.WebSocketResponse.send_bytes, asyncio.Event()
+        self.addCleanup(reads.set)
+
+        async def waits(self: web.WebSocketResponse, samples: bytes) -> None:
+            await reads.wait()
+            await send(self, samples)
+
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", waits):
+            for _ in range(3):
+                await link.exchange(TONE[:CHUNK])
+            await asyncio.sleep(0.05)
+            self.lose_the_owner()
+            self.assertEqual((await events.until("ended"))["why"], "owner")
+            reads.set()
+            self.assertEqual(await self.hears(ws), (b"", (1000, "ended")))
+
+    async def test_what_waited_when_the_call_ended_is_dropped_with_the_owner_too(self):
+        self.enterContext(mock.patch.object(desk, "RETRY_S", 60))
+        self.enterContext(mock.patch.object(talk, "OVER_S", 60))
+        phone, events, link, ws = await self.conversing()
+        send, reads = web.WebSocketResponse.send_bytes, asyncio.Event()
+        sent: list[bytes] = []
+        self.addCleanup(reads.set)
+
+        async def waits(self: web.WebSocketResponse, samples: bytes) -> None:
+            await reads.wait()
+            sent.append(samples)
+            await send(self, samples)
+
+        with mock.patch.object(web.WebSocketResponse, "send_bytes", waits):
+            for _ in range(talk.SLOW_S * RATE * 2 // CHUNK + 10):
+                await link.exchange(TONE[:CHUNK])
+            await asyncio.sleep(0.05)
+            phone.call("c7", "ended", NUMBER, cause="remote", ms=9)
+            self.assertEqual((await events.until("ended"))["why"], "remote")
+            await self.loses_the_owner()
+            await asyncio.sleep(0.05)
+            reads.set()
+            self.assertEqual(await self.hears(ws), (b"", (1000, "ended")))
+        self.assertEqual(sent, [])
 
     async def test_a_client_that_reads_slowly_is_told_the_end_once(self):
         self.enterContext(mock.patch.object(talk, "OVER_S", 0.05))
@@ -186,7 +240,9 @@ class SecondsLeft(Service):
             self.assertGreaterEqual(left, math.floor(60 - (told - asked)))
             self.assertLessEqual(left, math.floor(60 - (opened - answered)))
 
-    async def test_before_the_answer_is_done_the_whole_time_is_left(self):
+    async def test_the_time_runs_from_active_while_the_phone_has_not_said_it_answered(
+        self,
+    ):
         answer, late = calls.answer, asyncio.Event()
 
         async def answer_late(
@@ -199,12 +255,13 @@ class SecondsLeft(Service):
         self.enterContext(mock.patch.object(calls, "answer", answer_late))
         link = await self.sounding()
         phone, _ = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         await self.settle(phone, "answer")
         phone.call("c7", "active", NUMBER)
+        await asyncio.sleep(1.1)
         ws = await self.first.talk()
         self.addAsyncCleanup(ws.close)
-        self.assertEqual(await self.starts(link, ws), 60)
+        self.assertEqual(await self.starts(link, ws), 58)
         self.assertFalse(answering.done())
         late.set()
         self.assertEqual((await answering)[0], 200)
@@ -274,7 +331,7 @@ class Leave(Service):
     async def refused(self, *said: str) -> tuple[Phone, ClientWebSocketResponse]:
         await self.sounding()
         phone, _ = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         request = await self.asked(phone, "answer", "c7")
         ws = await self.first.talk()
         self.addAsyncCleanup(ws.close)
@@ -287,12 +344,12 @@ class Leave(Service):
 
     async def test_a_client_whose_answer_was_refused_ends_no_call(self):
         phone, _ = await self.refused('{"type": "end"}')
-        phone.call("c7", "active", NUMBER)
         await self.quiet(phone)
+        self.assertEqual(await self.first.calls(), [call("ringing")])
 
     async def test_an_end_of_a_refused_client_leaves_the_next_one_its_rules(self):
         phone, _ = await self.refused('{"type": "end"}')
-        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.second.answer())
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         await self.quiet(phone)
@@ -301,7 +358,7 @@ class Leave(Service):
     async def test_a_client_that_left_before_it_was_refused_changes_nothing(self):
         await self.sounding()
         phone, events = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         request = await self.asked(phone, "answer", "c7")
         ws = await self.first.talk()
         await ws.close()
@@ -310,34 +367,47 @@ class Leave(Service):
         self.assertEqual((await answering)[0], 502)
         await asyncio.sleep(self.reopen_s + 0.1)
         phone.call("c7", "ended", NUMBER, cause="remote", ms=None)
-        self.assertEqual((await events.next())["state"], "ended")
+        self.assertEqual((await events.until("ended"))["why"], "remote")
 
-    async def test_a_websocket_that_waited_hears_no_call_of_another(self):
+    @asynccontextmanager
+    async def waits_while_its_answer_is_refused(self) -> AsyncGenerator[Phone]:
         await self.sounding()
         phone, _ = await self.ringing()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         request = await self.asked(phone, "answer", "c7")
-        async with self.desk.attend("first", "c7") as (_, seat, _):
+        opening = Open(self.run, await self.first.hold())
+        async with self.desk.attend("first", "c7", opening) as (_, seat, _, _):
             waiting = asyncio.ensure_future(
-                self.desk.attend("first", "c7").__aenter__()
+                self.desk.attend("first", "c7", opening).__aenter__()
             )
-            await asyncio.wait_for(seat.replaced.wait(), WAIT)
+            await asyncio.wait_for(seat.shut.wait(), WAIT)
             phone.send(type="result", id=request["id"], outcome="failed")
             self.assertEqual((await answering)[0], 502)
-            answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
-            await self.settle(phone, "answer")
-            self.assertEqual((await answering)[0], 200)
+            yield phone
         with self.assertRaises(desk.Declined) as declined:
             await waiting
-        self.assertEqual(declined.exception.error, "held_by_another")
+        self.assertEqual(declined.exception.error, "not_held")
+
+    async def test_a_websocket_that_waited_hears_no_call_of_another(self):
+        async with self.waits_while_its_answer_is_refused() as phone:
+            answering = asyncio.create_task(self.second.answer())
+            await self.settle(phone, "answer")
+            self.assertEqual((await answering)[0], 200)
+
+    async def test_a_websocket_that_waited_for_a_call_that_nobody_holds_is_refused(
+        self,
+    ):
+        async with self.waits_while_its_answer_is_refused():
+            pass
 
     async def test_a_client_whose_answer_was_refused_ends_no_call_of_another(self):
         phone, ws = await self.refused()
-        answering = asyncio.create_task(self.second.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.second.answer())
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         await ws.send_str('{"type": "end"}')
         await self.quiet(phone)
+        self.assertEqual(await self.closing(ws), (4006, "released"))
 
     async def test_a_service_that_lost_the_owner_lets_the_call_go(self):
         self.enterContext(mock.patch.object(audio, "UNATTENDED", 0.2))

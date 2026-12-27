@@ -24,8 +24,9 @@ async def follow(session, seen, listening):
         listening.set()
         async for line in events.content:
             if line.startswith(b"data: "):
-                call = json.loads(line.removeprefix(b"data: "))
-                seen.put_nowait((time.monotonic(), call))
+                told = json.loads(line.removeprefix(b"data: "))
+                for call in told.get("calls", [told]):
+                    seen.put_nowait((time.monotonic(), call))
 
 
 async def until(seen, state):
@@ -85,14 +86,21 @@ async def settled(seen):
             return call, round(at - began, 3)
 
 
-async def taken_over(first, second, id, seen):
-    turn = Turn(await first.ws_connect(f"/v1/calls/{id}/audio"), VOICES[0])
+def held(dialed):
+    return {"run": dialed["run"], "hold": dialed["hold"]}
+
+
+async def taken_over(first, second, call, seen):
+    path, run = f"/v1/calls/{call['id']}", call["run"]
+    ws = await first.ws_connect(f"{path}/audio?run={run}&hold={call['hold']}")
+    turn = Turn(ws, VOICES[0])
     await asyncio.wait_for(turn.started.wait(), 30)
     await asyncio.sleep(2)
-    taken = Turn(await second.ws_connect(f"/v1/calls/{id}/audio?take=true"), VOICES[1])
+    ws = await second.ws_connect(f"{path}/audio?run={run}&take=true&client_key=a-take")
+    taken = Turn(ws, VOICES[1])
     closed = await asyncio.wait_for(turn.following, 5)
     await asyncio.wait_for(taken.started.wait(), 5)
-    async with first.post(f"/v1/calls/{id}/end") as ended:
+    async with first.post(f"{path}/end", json=held(call)) as ended:
         end = [ended.status, (await ended.json())["error"]]
     print(json.dumps({"closed": closed, "end": end}), flush=True)
     while not END.exists():
@@ -116,7 +124,7 @@ async def main():
         print(json.dumps({"dials": dials, "dialing": dialing, "others": others}))
         print(json.dumps({"became": call, "after": after}), flush=True)
         if call["state"] == "active":
-            print(json.dumps({"ended": await taken_over(first, second, id, seen)}))
+            print(json.dumps({"ended": await taken_over(first, second, call, seen)}))
         took = []
         for n in range(1, ROUNDS + 1):
             await asyncio.sleep(3)
@@ -128,7 +136,8 @@ async def main():
             assert (status, answer["call"]) == (200, dialing["id"]), answer
             call, _ = await settled(seen)
             if call["state"] == "active":
-                async with first.post(f"/v1/calls/{dialing['id']}/end") as ended:
+                path = f"/v1/calls/{call['id']}/end"
+                async with first.post(path, json=held(call)) as ended:
                     assert ended.status == 200, await ended.text()
                 await until(seen, "ended")
         print(json.dumps({"to_dialing": took}), flush=True)

@@ -1,8 +1,18 @@
 import asyncio
 import contextlib
 import logging
+import secrets
+import sqlite3
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
+from collections import defaultdict
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Mapping,
+)
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -14,7 +24,30 @@ from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, calls, conn
 from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
 
 from . import dials
-from .dials import DAY_S, PER_DAY, Dial, Dials
+from .call import (
+    Answer,
+    Call,
+    Cause,
+    Client,
+    Decline,
+    End,
+    Error,
+    GiveUp,
+    Go,
+    Hold,
+    Moment,
+    Name,
+    Open,
+    Request,
+    State,
+    Take,
+    View,
+    Why,
+    judged,
+    view,
+)
+from .dials import DAY_S, PER_DAY, Dial, Dials, Placed
+from .holds import Began, Holds, Past
 from .numbers import PREFIXED, Numbers, Standing, shown
 
 log = logging.getLogger(__name__)
@@ -23,51 +56,22 @@ RETRY_S = 1.0
 REOPEN_S = 5.0
 LONGEST_S = 180
 LONGEST_TAKEN_S = 3600
-ENDING_S = 5.0
 BUSY_S = 0.05
 BUSY_TRIES = 20
 KEPT = 100
 MAX_NEWS = 100
 
-type State = Literal["dialing", "ringing", "active", "ended"]
-type Shown = State | Literal["withdrawn"]
-type Caller = Literal["listed", "stranger"]
 type Others = Literal["ring", "decline", "serve"]
-type Right = Literal["none", "listed", "any"]
-type Cause = Literal["client", "unattended", "time_limit"]
-type Why = Cause | Literal["remote", "link", "audio_link", "owner", "other"]
-type Error = Literal[
-    "not_found",
-    "held_by_another",
-    "not_held",
-    "not_ringing",
-    "not_active",
-    "ending",
-    "ended",
-    "busy",
-    "no_audio_link",
-    "rejected",
-    "not_connected",
-    "unknown",
-    "dial_not_allowed",
-    "number_not_allowed",
-    "invalid_number",
-    "idempotency_conflict",
-    "dial_limit",
-]
+type Gone = Literal["taken", "released", "ended"]
 type Op[T] = Callable[[Connection, str], Awaitable[T]]
 
-
-ERRORS: dict[calls.Reason, Error] = {
+ERRORS: Mapping[calls.Reason, Error] = {
     "not_connected": "not_connected",
-    "unknown_call": "ended",
-    "not_ringing": "not_ringing",
-    "not_holder": "not_held",
     "busy": "busy",
     "no_audio_link": "no_audio_link",
-    "rejected": "rejected",
+    "not_ringing": "not_ringing",
 }
-REASONS: dict[calls.Reason, dials.Reason] = {
+REASONS: Mapping[calls.Reason, dials.Reason] = {
     "busy": "busy",
     "not_connected": "not_connected",
     "no_audio_link": "no_audio_link",
@@ -75,47 +79,84 @@ REASONS: dict[calls.Reason, dials.Reason] = {
 }
 
 
-async def _hang_up(connection: Connection, id: str) -> calls.Outcome:
-    return await calls.end(connection, id, held=True)
-
-
-async def _turn_away(connection: Connection, id: str) -> calls.Outcome:
-    return await calls.end(connection, id, ref="not_allowed")
-
-
 def _by(client: str | None) -> str | None:
     return None if client is None else f"client:{client}"
 
 
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    error: str
+    run: int | None = None
+    rev: int | None = None
+    call: View | None = None
+
+
 class Declined(Exception):
-    def __init__(self, error: Error) -> None:
+    def __init__(self, error: Error, refusal: Refusal) -> None:
         super().__init__(error)
         self.error: Error = error
+        self.refusal = refusal
 
 
 @dataclass(frozen=True, slots=True)
-class Client:
-    name: str
-    take: bool = False
-    dial: Right = "none"
+class Listing:
+    run: int
+    rev: int
+    calls: list[View]
 
 
-@dataclass(frozen=True, slots=True)
-class Seen:
-    id: str
-    number: str | None
-    caller: Caller | None
-    state: Shown
-    holder: str | None = None
-    why: Why | None = None
+type Word = View | Declined
+
+
+@dataclass(eq=False)
+class Ending:
+    cause: Cause | None = None
+    ref: str | None = None
+    wanted: bool = False
+    phone: Literal["unasked", "asked", "may have it"] = "unasked"
+
+    @property
+    def lasts(self) -> bool:
+        return self.wanted or self.phone == "may have it"
+
+
+@dataclass(eq=False)
+class Held:
+    hold: Hold
+    at: float
+    word: asyncio.Future[Word] | None = None
+    gone: Gone | None = None
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+    samples_in: int = 0
+    samples_out: int = 0
+
+    @property
+    def client(self) -> str:
+        return self.hold.name.client
+
+    @property
+    def answering(self) -> bool:
+        return self.word is not None and not self.word.done()
+
+    def ends(self, gone: Gone) -> None:
+        self.gone = gone
+        self.over.set()
 
 
 @dataclass(eq=False)
 class Seat:
-    replaced: asyncio.Event = field(default_factory=asyncio.Event)
+    held: Held
+    audio: CallAudio | None = None
+    shut: asyncio.Event = field(default_factory=asyncio.Event)
     left: asyncio.Event = field(default_factory=asyncio.Event)
-    taken: bool = False
     open: bool = False
+    lost: bool = False
+
+    def lose(self) -> None:
+        self.lost = True
+        self.shut.set()
+        if self.audio is not None:
+            self.audio.abort()
 
 
 @dataclass(eq=False)
@@ -123,6 +164,7 @@ class Sound:
     opened: float | None = None
     closed: float | None = None
     spoken_s: float = 0.0
+    late: int = 0
 
 
 @dataclass(eq=False)
@@ -132,32 +174,21 @@ class Sending:
 
 
 @dataclass(eq=False)
-class Call:
-    id: str
-    number: str | None
-    state: State = "ringing"
-    holder: str | None = None
-    why: Why | None = None
-    cause: Cause | None = None
-    answering: asyncio.Task[None] | None = None
-    answered: float = 0.0
-    ending: bool = False
-    ends: int = 0
+class Live:
+    call: Call
+    held: Held | None = None
     seat: Seat | None = None
+    since: float | None = None
     vacant: asyncio.TimerHandle | None = None
     longest: asyncio.TimerHandle | None = None
-    over: asyncio.Event = field(default_factory=asyncio.Event)
     sound: Sound = field(default_factory=Sound)
-
-
-type News = asyncio.Queue[Seen | None]
 
 
 @dataclass(eq=False)
 class Watcher:
     client: str
-    news: News = field(default_factory=asyncio.Queue)
-    shown: dict[str, Seen] = field(default_factory=dict)
+    news: asyncio.Queue[View | None] = field(default_factory=asyncio.Queue)
+    shown: set[str] = field(default_factory=set)
 
 
 class Desk:
@@ -172,13 +203,18 @@ class Desk:
         clients: Iterable[Client] = (),
         longest_taken_s: float = LONGEST_TAKEN_S,
         *,
+        run: int,
         dials: Dials,
+        holds: Holds,
         dials_per_day: int = PER_DAY,
         never_dial: Iterable[str] = (),
         clock: Callable[[], float] = time.time,
     ) -> None:
+        self._run = run
+        self._rev = 0
         self._numbers = numbers
         self._dials = dials
+        self._holds = holds
         self._dials_per_day = dials_per_day
         self._never_dial = tuple(never_dial)
         self._clock = clock
@@ -191,10 +227,13 @@ class Desk:
         self._longest_taken_s = max(longest_s, longest_taken_s)
         self._owner: Connection | None = None
         self._failure: str | None = None
-        self._calls: dict[str, Call] = {}
-        self._orphans: dict[str, asyncio.Event] = {}
+        self._calls: dict[str, Live] = {}
+        self._seats: set[Seat] = set()
+        self._used: dict[str, set[Name]] = {}
+        self._gone: set[str] = set()
         self._declining: dict[str, asyncio.Event] = {}
-        self._strays: dict[str, asyncio.Event] = {}
+        self._endings: defaultdict[str, list[Ending]] = defaultdict(list)
+        self._until_over: dict[str, asyncio.Event] = {}
         self._sending: Sending | None = None
         self._watchers: set[Watcher] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -224,89 +263,82 @@ class Desk:
 
     def _forsake(self) -> None:
         self._declining.clear()
-        self._strays.clear()
-        for call in list(self._calls.values()):
-            if call.state != "ended":
-                if call.holder is not None:
-                    self._orphans[call.id] = asyncio.Event()
-                self._over(call, "owner")
+        for over in self._until_over.values():
+            over.set()
+        self._until_over.clear()
+        for id in self._endings:
+            self._want_no_end(id)
+        for seat in self._seats:
+            seat.lose()
+        for live in list(self._calls.values()):
+            if not live.call.over:
+                self._over(live, "owner")
 
     def _told(self, event: calls.AnyEvent) -> None:
         id = event.call
-        if id in self._orphans:
-            if isinstance(event, calls.Ended | calls.DialedEnded):
-                self._orphans.pop(id).set()
-            else:
-                log.info("call %s outlived the last owner connection", id)
-                self._orphans[id].set()
-                over = self._orphans[id] = asyncio.Event()
-                self._spawn(self._end_orphan(event, over))
-            return
         if (declining := self._declining.pop(id, None)) is not None:
             declining.set()
             if event == calls.Ended(id, "adapter"):
                 log.info("call %s was declined, its number is not allowed", id)
-        call = self._calls.get(id)
-        if call is not None and call.state == "ended":
-            call = None
+        live = self._calls.get(id)
+        if live is None:
+            live = self._placed(event)
+        elif live.call.over:
+            live = None
         match event:
-            case calls.Ringing(number=given):
-                number = shown(given, self._country)
-                if self._meant_for(self._numbers.standing(number)) != "serve":
-                    log.info("a call rings that no client is served")
-                    if self._declines(number):
-                        over = self._declining[id] = asyncio.Event()
-                        self._spawn(
-                            self._end_until(
-                                id, over, _turn_away, lambda: self._declines(number)
-                            )
-                        )
-                    return
-                log.info("call %s rings", id)
-                call = self._calls[id] = Call(id, number)
-                self._publish(call)
-            case calls.Active() if call is not None:
-                call.state = "active"
-                self._publish(call)
-            case calls.Ended(why=why) if call is not None:
-                if why == "adapter":
-                    self._over(call, call.cause or "other")
-                else:
-                    self._over(call, why)
-            case calls.Dialing() | calls.DialedActive() | calls.DialedEnded():
-                self._told_of_a_dial(event, call)
-
-    def _told_of_a_dial(
-        self,
-        event: calls.Dialing | calls.DialedActive | calls.DialedEnded,
-        call: Call | None,
-    ) -> None:
-        id, sending = event.call, self._sending
-        if id not in self._calls and sending and sending.dial.id == event.request:
-            call = self._place(sending, id)
-        match event:
-            case calls.DialedEnded() if call is None:
-                if (over := self._strays.pop(id, None)) is not None:
+            case calls.Ended(why=why) | calls.DialedEnded(why=why):
+                self._gone.add(id)
+                if (over := self._until_over.pop(id, None)) is not None:
                     over.set()
-            case _ if call is None:
-                if id not in self._calls and id not in self._strays:
-                    log.info("call %s was dialed for no dial that waits", id)
-                    over = self._strays[id] = asyncio.Event()
-                    self._spawn(self._end_until(id, over, _hang_up))
-            case calls.DialedActive() if call.state == "dialing":
-                call.state = "active"
-                call.answered = asyncio.get_running_loop().time()
-                self._limit(call, self._longest_s)
-                if call.seat is None or not call.seat.open:
-                    self._vacate(call)
-                self._publish(call)
-            case calls.DialedEnded(why=why):
-                if why == "adapter":
-                    self._over(call, call.cause or "other")
-                elif why == "limit":
-                    self._over(call, "time_limit")
-                else:
-                    self._over(call, why)
+                if live is not None:
+                    self._over(live, self._why(id, why))
+                self._endings.pop(id, None)
+                return
+            case calls.Ringing(number=given):
+                if live is None and id not in self._gone:
+                    self._rings(id, shown(given, self._country))
+                return
+            case calls.Active() | calls.DialedActive() if live is not None:
+                self._connects(live)
+        if live is None or live.held is None:
+            self._end_unheld(id)
+
+    def _why(self, id: str, why: calls.DialedWhy) -> Why:
+        if why == "adapter":
+            asked = (one.cause for one in self._endings[id] if one.phone != "unasked")
+            return next(asked, None) or "other"
+        return "time_limit" if why == "limit" else why
+
+    def _rings(self, id: str, number: str | None) -> None:
+        self._end_until_over(id)
+        if self._meant_for(self._numbers.standing(number)) == "serve":
+            log.info("call %s rings", id)
+            self._begin(id, number, "ringing")
+            return
+        log.info("a call rings that no client is served")
+        if self._declines(number):
+            over = self._declining[id] = asyncio.Event()
+            ending = Ending(ref="not_allowed")
+            self._spawn(
+                self._end_until(
+                    id, over, lambda: ending if self._declines(number) else None
+                )
+            )
+
+    def _connects(self, live: Live) -> None:
+        if live.call.state == "active":
+            return
+        if live.held is not None:
+            self._count(live)
+            if not live.held.answering:
+                self._leave_vacant(live)
+        self._change(live, state="active")
+
+    def _end_unheld(self, id: str) -> None:
+        if self._lasting(id) is None:
+            log.info("nobody holds call %s, so the service ends it", id)
+            self._endings[id].append(Ending(wanted=True))
+        self._end_until_over(id)
 
     def _meant_for(self, standing: Standing | None) -> Others:
         match standing:
@@ -320,111 +352,188 @@ class Desk:
     def _declines(self, number: str | None) -> bool:
         return self._meant_for(self._numbers.standing(number)) == "decline"
 
-    def _stop_timers(self, call: Call) -> None:
-        for timer in (call.vacant, call.longest):
-            if timer is not None:
-                timer.cancel()
-        call.vacant = call.longest = None
+    def _now(self, number: str | None) -> tuple[bool, bool]:
+        standing = self._numbers.standing(number)
+        return self._meant_for(standing) == "serve", standing is Standing.LISTED
 
-    def _let_go(self, call: Call) -> None:
-        self._stop_timers(call)
-        call.holder, call.ending, call.cause = None, False, None
-        log.info("no client holds call %s any more", call.id)
-        self._publish(call)
+    def _begin(
+        self, id: str, number: str | None, state: State, dial: Name | None = None
+    ) -> Live:
+        call = Call(id, self._run, self._rev, number, state, dial=dial)
+        live = Live(call)
+        self._calls.pop(id, None)
+        self._calls[id] = live
+        if dial is None:
+            self._change(live)
+        else:
+            self._make_hold(live, dial, "dial")
+        return live
 
-    def _over(self, call: Call, why: Why) -> None:
-        self._stop_timers(call)
-        call.state, call.why = "ended", why
-        call.over.set()
-        log.info("call %s ended: %s", call.id, why)
-        if call.holder is not None or call.sound.opened is not None:
-            log.info("call %s audio: %s", call.id, self._sounded(call))
-        self._publish(call)
-        self._calls[call.id] = self._calls.pop(call.id)
-        ended = [id for id, other in self._calls.items() if other.state == "ended"]
-        for id in ended[:-KEPT]:
-            del self._calls[id]
-
-    def _sounded(self, call: Call) -> str:
-        sound = call.sound
-        if sound.opened is None:
-            return "never opened"
-        closed = self._clock() if call.seat else sound.closed or sound.opened
-        opened, closed = (
-            datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
-            for at in (sound.opened, closed)
+    def _change(self, live: Live, **new: Any) -> None:
+        served, listed = self._now(live.call.number)
+        self._rev += 1
+        live.call = replace(
+            live.call, rev=self._rev, served=served, listed=listed, **new
         )
-        return (
-            f"opened {opened}, closed {closed},"
-            f" the client sent {sound.spoken_s:.1f} s that were not silent"
-        )
+        self._publish(live.call)
 
-    def _publish(self, call: Call, refused: str | None = None) -> None:
-        seen = self._seen(call)
+    def _notice(self, live: Live) -> None:
+        if self._now(live.call.number) != (live.call.served, live.call.listed):
+            self._change(live)
+
+    def _notice_all(self) -> None:
+        for live in list(self._calls.values()):
+            self._notice(live)
+
+    def _publish(self, call: Call) -> None:
         for watcher in list(self._watchers):
-            last = watcher.shown.get(call.id)
-            if seen.state == "withdrawn" and last is None:
-                continue
-            if watcher.client == refused and last == seen:
-                continue
-            if seen.state not in ("ended", "withdrawn"):
-                watcher.shown[call.id] = seen
+            if call.visible:
+                watcher.shown.add(call.id)
+            elif call.id in watcher.shown:
+                watcher.shown.discard(call.id)
             else:
-                watcher.shown.pop(call.id, None)
+                continue
             if watcher.news.qsize() >= MAX_NEWS:
                 self._watchers.discard(watcher)
                 watcher.news.put_nowait(None)
             else:
-                watcher.news.put_nowait(seen)
+                watcher.news.put_nowait(view(call, watcher.client))
 
     @contextmanager
-    def watch(self, client: str) -> Generator[News]:
-        watcher = Watcher(client)
-        for seen in self.now():
-            watcher.shown[seen.id] = seen
-            watcher.news.put_nowait(seen)
+    def watch(
+        self, client: str
+    ) -> Generator[tuple[Listing, asyncio.Queue[View | None]]]:
+        listing = self.now(client)
+        watcher = Watcher(client, shown={call.id for call in listing.calls})
         self._watchers.add(watcher)
         try:
-            yield watcher.news
+            yield listing, watcher.news
         finally:
             self._watchers.discard(watcher)
 
-    def now(self) -> list[Seen]:
-        live = (call for call in self._calls.values() if call.state != "ended")
-        return [
-            seen for call in live if (seen := self._seen(call)).state != "withdrawn"
-        ]
+    def now(self, client: str) -> Listing:
+        self._notice_all()
+        on = (live.call for live in self._calls.values() if not live.call.over)
+        views = [view(call, client) for call in on if call.visible]
+        return Listing(self._run, self._rev, views)
 
-    def _seen(self, call: Call) -> Seen:
-        standing = self._numbers.standing(call.number)
-        if call.holder is None and self._meant_for(standing) != "serve":
-            return Seen(call.id, None, None, "withdrawn")
-        caller = "listed" if standing is Standing.LISTED else "stranger"
-        return Seen(call.id, call.number, caller, call.state, call.holder, call.why)
+    def show(self, client: str, id: str) -> View:
+        live = self._calls.get(id)
+        if live is not None:
+            self._notice(live)
+            if live.call.visible:
+                return view(live.call, client)
+        raise self._declined("not_found")
 
-    def show(self, id: str) -> Seen:
-        return self._seen(self._find(id))
+    def refusal(
+        self, error: str, live: Live | None = None, client: str = ""
+    ) -> Refusal:
+        seen = None if live is None else view(live.call, client)
+        return Refusal(error, self._run, self._rev, seen)
 
-    def _find(self, id: str) -> Call:
-        call = self._calls.get(id)
-        if call is None or self._seen(call).state == "withdrawn":
-            raise Declined("not_found")
-        return call
+    def _declined(
+        self, error: Error, live: Live | None = None, client: str = ""
+    ) -> Declined:
+        return Declined(error, self.refusal(error, live, client))
 
-    async def _ask[T](self, op: Op[T], id: str) -> T:
+    def _judged(self, client: str, id: str, request: Request) -> tuple[Live, Go]:
+        live = self._calls.get(id)
+        if live is not None:
+            self._notice(live)
+        held = None if live is None else live.held
+        used = self._used.get(id, set())
+        verdict = judged(
+            Moment(
+                self._run,
+                None if live is None else live.call,
+                used,
+                held is not None and held.answering,
+                bool(self._endings.get(id)),
+            ),
+            self._rights(client),
+            request,
+        )
+        if verdict == "another_run" or verdict == "not_found" or live is None:
+            raise self._declined("not_found" if isinstance(verdict, Go) else verdict)
+        if isinstance(request, GiveUp):
+            self._used.setdefault(id, set()).add(Name(client, request.key))
+        if not isinstance(verdict, Go):
+            raise self._declined(verdict, live, client)
+        return live, verdict
+
+    async def _ask[T](self, op: Op[T], id: str) -> T | Error:
         if self._owner is None:
-            raise Declined("not_connected")
+            return "not_connected"
         try:
             return await op(self._owner, id)
         except NotSent:
-            raise Declined("not_connected") from None
+            return "not_connected"
         except ConnectionError:
-            raise Declined("unknown") from None
+            return "unknown"
         except OSError:
-            raise Declined("not_connected") from None
+            return "not_connected"
         except Refused as e:
             log.warning("the owner refused an op: %s", e)
-            raise Declined("rejected") from None
+            return "rejected"
+
+    async def _ask_for[T](self, live: Live, held: Held, op: Op[T]) -> T | Error:
+        answered = not held.answering
+        outcome = await self._ask(op, live.call.id)
+        if answered and _reason(outcome) == "not_holder":
+            if live.held is held and not live.call.over:
+                self._release(live, "refused")
+            return "not_held"
+        return outcome
+
+    async def _ask_to_end(self, id: str, ending: Ending) -> calls.Outcome | Error:
+        endings = self._endings[id]
+        if ending not in endings:
+            endings.append(ending)
+        if ending.phone == "unasked":
+            ending.phone = "asked"
+        live = self._calls.get(id)
+        held = None if live is None else live.held
+        op = partial(calls.end, ref=ending.ref, held=held is not None)
+        if live is None or held is None:
+            outcome = await self._ask(op, id)
+        else:
+            outcome = await self._ask_for(live, held, op)
+        if _error(outcome) in (None, "unknown"):
+            ending.phone = "may have it"
+        elif ending.phone == "asked":
+            ending.phone = "unasked"
+            if ending in endings:
+                endings.remove(ending)
+                if ending.wanted:
+                    endings.append(ending)
+        return outcome
+
+    def _lasting(self, id: str) -> Ending | None:
+        endings = self._endings.get(id, ())
+        return next((ending for ending in endings if ending.lasts), None)
+
+    def _want_no_end(self, id: str) -> None:
+        endings = self._endings[id]
+        for ending in endings:
+            ending.wanted = False
+        endings[:] = [ending for ending in endings if ending.phone != "unasked"]
+
+    def _end_until_over(self, id: str, pause_s: float = 0) -> None:
+        if (
+            self._owner is not None
+            and id not in self._until_over
+            and self._lasting(id) is not None
+        ):
+            over = self._until_over[id] = asyncio.Event()
+            self._spawn(self._see_it_end(id, over, pause_s))
+
+    async def _see_it_end(self, id: str, over: asyncio.Event, pause_s: float) -> None:
+        live = self._calls.get(id)
+        if live is not None and live.held is not None and live.held.word is not None:
+            await asyncio.wait({live.held.word})
+        await self._end_until(id, over, lambda: self._lasting(id), pause_s)
+        if self._until_over.get(id) is over:
+            del self._until_over[id]
 
     def _spawn[T](self, work: Awaitable[T]) -> asyncio.Task[T]:
         task = asyncio.ensure_future(work)
@@ -432,177 +541,279 @@ class Desk:
         task.add_done_callback(self._tasks.discard)
         return task
 
-    async def answer(self, client: str, id: str) -> Seen:
-        call = self._find(id)
-        if call.holder is None and call.state == "ringing":
-            call.holder = client
-            call.answering = self._spawn(self._answer(call))
-        if call.holder is None and call.state == "active":
-            raise Declined("not_ringing")
-        self._check(client, call)
-        if call.answering is not None and (
-            call.state == "ringing" or not call.answering.done()
-        ):
-            await asyncio.shield(call.answering)
-        return self._seen(call)
+    def _make_hold(self, live: Live, name: Name, began: Began) -> Held:
+        hold = Hold(secrets.token_hex(16), name, began)
+        held = live.held = Held(hold, self._clock())
+        self._used.setdefault(live.call.id, set()).add(name)
+        self._change(live, hold=hold)
+        return held
 
-    def _check(self, client: str, call: Call) -> None:
-        if call.state == "ended":
-            raise Declined("ended")
-        if call.holder is None:
-            raise Declined("not_held")
-        if call.holder != client:
-            raise Declined("held_by_another")
+    def _part(self, live: Live, gone: Gone, why: str) -> None:
+        held = live.held
+        assert held is not None
+        live.held = None
+        held.ends(gone)
+        self._keep(live, held, why)
 
-    async def _answer(self, call: Call) -> None:
-        error: Error | None = None
-        try:
-            outcome = await self._ask(
-                partial(calls.answer, ref=_by(call.holder)), call.id
+    def _release(self, live: Live, why: str) -> None:
+        self._stop_timers(live)
+        live.since = None
+        self._want_no_end(live.call.id)
+        self._part(live, "released", why)
+        log.info("no client holds call %s any more", live.call.id)
+        self._change(live, hold=None)
+        if live.call.state == "active":
+            self._end_unheld(live.call.id)
+
+    def _keep(self, live: Live, held: Held, why: str) -> None:
+        past = Past(
+            live.call.id,
+            held.client,
+            "incoming" if live.call.dial is None else "outgoing",
+            held.hold.began,
+            held.at,
+            self._clock(),
+            why,
+            held.samples_in,
+            held.samples_out,
+        )
+        self._holds.add(past)
+
+    def _over(self, live: Live, why: Why) -> None:
+        self._stop_timers(live)
+        id = live.call.id
+        self._change(live, state="ended", why=why)
+        log.info("call %s ended: %s", id, why)
+        self._tell_sound(live)
+        self._calls[id] = self._calls.pop(id)
+        ended = [id for id, other in self._calls.items() if other.call.over]
+        for forgotten in ended[:-KEPT]:
+            del self._calls[forgotten]
+            for watcher in self._watchers:
+                watcher.shown.discard(forgotten)
+        if live.held is not None:
+            self._part(live, "ended", why)
+
+    def _tell_sound(self, live: Live) -> None:
+        call, sound = live.call, live.sound
+        held = call.hold is not None or sound.opened is not None
+        if call.over and live.seat is None and held:
+            log.info("call %s audio: %s", call.id, self._sounded(live))
+
+    def _sounded(self, live: Live) -> str:
+        sound = live.sound
+        if sound.opened is None:
+            return "never opened"
+        opened, closed = (
+            datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+            for at in (sound.opened, sound.closed or sound.opened)
+        )
+        return (
+            f"opened {opened}, closed {closed},"
+            f" the client sent {sound.spoken_s:.1f} s that were not silent,"
+            f" {sound.late} samples arrived after the end with {live.call.why}"
+        )
+
+    async def answer(self, client: str, id: str, request: Answer) -> View:
+        live, go = self._judged(client, id, request)
+        if go is Go.ACT:
+            held = self._make_hold(live, Name(client, request.key), "answer")
+            held.word = asyncio.get_running_loop().create_future()
+            self._spawn(self._answer(live, held, held.word))
+        held = live.held
+        assert held is not None
+        if held.word is None:
+            return view(live.call, client)
+        if held.answering:
+            word = await asyncio.shield(held.word)
+            if isinstance(word, Declined):
+                raise word
+            return word
+        word = held.word.result()
+        if isinstance(word, Declined):
+            raise self._declined(word.error, live, client)
+        return view(live.call, client)
+
+    async def _answer(self, live: Live, held: Held, word: asyncio.Future[Word]) -> None:
+        op = partial(calls.answer, ref=_by(held.client))
+        error = _error(await self._ask(op, live.call.id))
+        if live.call.over:
+            error = "ended"
+        elif error in (None, "unknown"):
+            self._count(live)
+            self._leave_vacant(live)
+            self._change(live)
+        else:
+            self._release(live, "refused")
+        word.set_result(
+            view(live.call, held.client)
+            if error is None
+            else self._declined(error, live, held.client)
+        )
+
+    def _count(self, live: Live) -> None:
+        if live.since is None:
+            live.since = asyncio.get_running_loop().time()
+            self._limit(live, self._longest_s)
+
+    def _limit(self, live: Live, longest_s: float) -> None:
+        assert live.since is not None
+        if live.longest is not None:
+            live.longest.cancel()
+        live.longest = asyncio.get_running_loop().call_at(
+            live.since + longest_s, self._hang_up, live, "time_limit"
+        )
+
+    def _leave_vacant(self, live: Live) -> None:
+        if live.vacant is None and (live.seat is None or not live.seat.open):
+            live.vacant = asyncio.get_running_loop().call_later(
+                REOPEN_S, self._hang_up, live, "unattended"
             )
-            error = _error(outcome)
-        except Declined as e:
-            error = e.error
-        if error not in (None, "unknown"):
-            refused, call.holder = call.holder, None
-            if call.state != "ended":
-                self._publish(call, refused)
-            raise Declined(error)
-        if call.state == "ended":
-            raise Declined("ended")
-        call.answered = asyncio.get_running_loop().time()
-        self._limit(call, self._longest_s)
-        if call.seat is None or not call.seat.open:
-            self._vacate(call)
-        self._publish(call)
-        if error is not None:
-            raise Declined(error)
 
-    def _limit(self, call: Call, longest_s: float) -> None:
-        if call.longest is not None:
-            call.longest.cancel()
-        call.longest = asyncio.get_running_loop().call_at(
-            call.answered + longest_s, self._hang_up, call, "time_limit"
-        )
+    def _stop_vacant(self, live: Live) -> None:
+        if live.vacant is not None:
+            live.vacant.cancel()
+            live.vacant = None
 
-    def _vacate(self, call: Call) -> None:
-        call.vacant = asyncio.get_running_loop().call_later(
-            REOPEN_S, self._hang_up, call, "unattended"
-        )
+    def _stop_timers(self, live: Live) -> None:
+        self._stop_vacant(live)
+        if live.longest is not None:
+            live.longest.cancel()
+            live.longest = None
 
-    async def end(self, client: str, id: str) -> Seen:
-        call = self._find(id)
-        held = call.holder == client
-        if held and call.answering is not None:
-            await asyncio.wait({call.answering})
-        if call.state == "ended":
-            return self._seen(call)
-        if held or call.state != "ringing" or call.holder is not None:
-            self._check(client, call)
-        if not call.ending:
-            call.cause = "client"
-        op = partial(calls.end, ref=_by(client), held=call.holder == client)
-        error: Error | None = "rejected"
-        call.ends += 1
+    async def end(self, client: str, id: str, request: End | GiveUp) -> View:
+        live, go = self._judged(client, id, request)
+        if go is Go.OVER:
+            return view(live.call, client)
+        held = live.held
+        assert held is not None
+        ending = Ending("client", _by(client))
+        self._endings[id].append(ending)
         try:
-            error = _error(await self._ask(op, id))
+            if held.word is not None and held.answering:
+                await asyncio.wait({held.word})
+                live, go = self._judged(client, id, request)
+                if go is Go.OVER:
+                    return view(live.call, client)
+            error = _error(await self._ask_to_end(id, ending))
         finally:
-            if error in (None, "unknown"):
-                asyncio.get_running_loop().call_later(
-                    ENDING_S, self._end_is_spent, call
-                )
-            else:
-                self._end_is_spent(call)
+            if ending.phone == "unasked" and ending in self._endings.get(id, ()):
+                self._endings[id].remove(ending)
+        self._end_until_over(id, RETRY_S)
+        if live.call.over:
+            return view(live.call, client)
+        self._notice(live)
         if error is not None:
-            raise Declined(error)
-        return self._seen(call)
+            raise self._declined(error, live, client)
+        return view(live.call, client)
 
-    def _end_is_spent(self, call: Call) -> None:
-        call.ends -= 1
+    async def decline(self, client: str, id: str, request: Decline) -> View:
+        live, go = self._judged(client, id, request)
+        if go is Go.ACT:
+            ending = Ending("client", _by(client))
+            error = _error(await self._ask_to_end(id, ending))
+            self._end_until_over(id, RETRY_S)
+            self._notice(live)
+            if live.call.over or error is not None:
+                live, go = self._judged(client, id, request)
+            if go is Go.ACT and error is not None:
+                raise self._declined(error, live, client)
+        return view(live.call, client)
 
-    def seconds_left(self, call: Call) -> int:
-        if call.ending or call.over.is_set():
+    def seconds_left(self, live: Live) -> int:
+        if live.call.over or self._lasting(live.call.id) is not None:
             return 0
-        if call.longest is None:
+        if live.longest is None:
             return int(self._longest_s)
-        left = call.longest.when() - asyncio.get_running_loop().time()
+        left = live.longest.when() - asyncio.get_running_loop().time()
         return max(0, int(left))
 
-    def hang_up(self, client: str, call: Call) -> None:
-        if call.holder == client:
-            self._hang_up(call, "client")
+    def hang_up(self, live: Live, held: Held) -> None:
+        if live.held is held:
+            self._hang_up(live, "client")
 
-    def _hang_up(self, call: Call, cause: Cause) -> None:
-        if not call.ending:
-            call.ending, call.cause = True, cause
-            self._spawn(self._end_held(call, call.holder))
-
-    async def _end_held(self, call: Call, holder: str | None) -> None:
-        if call.answering is not None:
-            await asyncio.wait({call.answering})
-        if call.holder != holder:
-            call.ending, call.cause = False, None
+    def _hang_up(self, live: Live, cause: Cause) -> None:
+        held, id = live.held, live.call.id
+        if held is None or live.call.over or self._lasting(id) is not None:
             return
-        client = holder if call.cause == "client" else None
-        op = partial(calls.end, ref=_by(client), held=True)
-        if await self._end_until(call.id, call.over, op) == "not_holder":
-            self._let_go(call)
-
-    async def _end_orphan(
-        self,
-        event: calls.Ringing | calls.Active | calls.Dialing | calls.DialedActive,
-        over: asyncio.Event,
-    ) -> None:
-        reason = await self._end_until(event.call, over, _hang_up)
-        if reason == "not_holder" and not over.is_set():
-            self._orphans.pop(event.call, None)
-            self._told(event)
+        by = held.client if cause == "client" else None
+        self._endings[id].append(Ending(cause, _by(by), wanted=True))
+        self._end_until_over(id)
 
     async def _end_until(
         self,
         id: str,
         over: asyncio.Event,
-        op: Op[calls.Outcome],
-        wanted: Callable[[], bool] = lambda: True,
-    ) -> calls.Reason | None:
+        wanted: Callable[[], Ending | None],
+        pause_s: float = 0,
+    ) -> None:
         owner = self._owner
-        while (
-            owner is not None
-            and self._owner is owner
-            and not over.is_set()
-            and wanted()
-        ):
-            with contextlib.suppress(Declined):
-                match await self._ask(op, id):
-                    case Failed(reason=("unknown_call" | "not_holder") as reason):
-                        return reason
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(over.wait(), RETRY_S)
-        return None
+        while True:
+            if pause_s:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(over.wait(), pause_s)
+            if owner is None or self._owner is not owner or over.is_set():
+                return
+            if (ending := wanted()) is None:
+                return
+            if _reason(await self._ask_to_end(id, ending)) == "unknown_call":
+                return
+            pause_s = RETRY_S
 
     def _rights(self, client: str) -> Client:
         return self._clients.get(client) or Client(client)
 
-    def dialed(self, client: str, id: str) -> Dial:
-        dial = self._dials.named(client, id)
-        if dial is None:
-            raise Declined("not_found")
-        return dial
+    def dialed(self, client: str, id: str) -> Placed:
+        sending = self._sending
+        if sending and (sending.dial.client, sending.dial.id) == (client, id):
+            return self._shown_dial(sending.dial)
+        return self._shown_dial(self._dials.named(client, id))
 
-    async def dial(self, client: str, number: str, key: str) -> Dial:
+    def dialed_with(self, client: str, key: str) -> Placed:
+        sending = self._sending_with(client, key)
+        known = sending.dial if sending else self._dials.keyed(client, key)
+        return self._shown_dial(known)
+
+    def _sending_with(self, client: str, key: str) -> Sending | None:
+        sending = self._sending
+        if sending and (sending.dial.client, sending.dial.key) == (client, key):
+            return sending
+        return None
+
+    def _shown_dial(self, dial: Dial | None) -> Placed:
+        if dial is None:
+            raise self._declined("not_found")
+        live = None if dial.call is None else self._calls.get(dial.call)
+        held = None if live is None else live.held
+        made = held is not None and held.hold.began == "dial"
+        return Placed(
+            dial.id,
+            dial.number,
+            dial.state,
+            dial.call,
+            held.hold.value if held is not None and made else None,
+            self._run,
+            dial.reason,
+        )
+
+    async def dial(self, client: str, number: str, key: str) -> Placed:
+        sending = self._sending_with(client, key)
+        known = sending.dial if sending else self._dials.keyed(client, key)
+        if known is None:
+            sending = self._place_dial(client, number, key)
+        elif known.number != shown(number, known.country or self._country):
+            raise self._declined("idempotency_conflict")
+        elif sending is None:
+            return self._shown_dial(known)
+        return self._shown_dial(await asyncio.shield(sending.done))
+
+    def _place_dial(self, client: str, number: str, key: str) -> Sending:
         right = self._rights(client).dial
         if right == "none" or self._country is None:
-            raise Declined("dial_not_allowed")
+            raise self._declined("dial_not_allowed")
         plain = shown(number, self._country)
         if plain is None or PREFIXED.fullmatch(plain):
-            raise Declined("invalid_number")
-        known = self._dials.keyed(client, key)
-        if known is not None:
-            if known.number != shown(number, known.country or self._country):
-                raise Declined("idempotency_conflict")
-            if self._sending is not None and self._sending.dial.id == known.id:
-                return await asyncio.shield(self._sending.done)
-            return known
+            raise self._declined("invalid_number")
         standing = self._numbers.standing(plain)
         within = plain.startswith(self._country) or (
             right == "listed" and not plain.startswith("+")
@@ -613,23 +824,31 @@ class Desk:
             or standing is Standing.BLOCKED
             or (right == "listed" and standing is not Standing.LISTED)
         ):
-            raise Declined("number_not_allowed")
+            raise self._declined("number_not_allowed")
         if self._owner is None:
-            raise Declined("not_connected")
-        if self._sending or any(call.state != "ended" for call in self._calls.values()):
-            raise Declined("busy")
+            raise self._declined("not_connected")
+        if self._sending or any(not live.call.over for live in self._calls.values()):
+            raise self._declined("busy")
         now = self._clock()
         if self._dials.since(now - DAY_S) >= self._dials_per_day:
-            raise Declined("dial_limit")
+            raise self._declined("dial_limit")
         dial = Dial(calls.new_request(), client, key, plain, self._country, "sent")
-        self._dials.add(dial, now)
         done: asyncio.Future[Dial] = asyncio.get_running_loop().create_future()
         sending = self._sending = Sending(dial, done)
-        self._spawn(self._send(sending, self._owner))
-        return await asyncio.shield(done)
+        self._spawn(self._send(sending, self._owner, now))
+        return sending
 
-    async def _send(self, sending: Sending, owner: Connection) -> None:
+    async def _send(self, sending: Sending, owner: Connection, at: float) -> None:
         dial = sending.dial
+        try:
+            await asyncio.to_thread(self._dials.add, dial, at)
+        except sqlite3.Error as e:
+            log.error(
+                "the disk did not take dial %s, so it is not sent: %s", dial.id, e
+            )
+            self._sending = None
+            sending.done.set_exception(e)
+            return
         outcome: calls.Dialed | Failed | Unknown
         try:
             outcome = await calls.dial(
@@ -665,78 +884,94 @@ class Desk:
         self._dials.settle(dial)
         sending.done.set_result(dial)
 
-    def _place(self, sending: Sending, id: str) -> Call:
+    def _placed(self, event: calls.AnyEvent) -> Live | None:
+        match event:
+            case (
+                calls.Dialing(request=request)
+                | calls.DialedActive(request=request)
+                | calls.DialedEnded(request=request)
+            ) if self._sending is not None and self._sending.dial.id == request:
+                return self._place(self._sending, event.call)
+        return None
+
+    def _place(self, sending: Sending, id: str) -> Live:
         dial = replace(sending.dial, state="placed", call=id)
         self._settle(sending, dial)
-        call = self._calls[id] = Call(id, dial.number, "dialing", dial.client)
         log.info("call %s is dialed for client %s", id, dial.client)
-        self._publish(call)
-        return call
+        return self._begin(id, dial.number, "dialing", Name(dial.client, dial.key))
 
-    def _take(self, client: str, call: Call) -> None:
-        if call.state != "active" or call.longest is None:
-            raise Declined("not_active")
-        if call.ending or call.ends:
-            raise Declined("ending")
-        call.holder = client
-        if call.seat is not None:
-            call.seat.taken = True
-        self._limit(call, self._longest_taken_s)
-        log.info("client %s took call %s", client, call.id)
-        self._publish(call)
+    def _take(self, live: Live, name: Name) -> None:
+        self._part(live, "taken", "taken")
+        self._limit(live, self._longest_taken_s)
+        log.info("client %s took call %s", name.client, live.call.id)
+        self._make_hold(live, name, "take")
 
     @asynccontextmanager
     async def attend(
-        self, client: str, id: str, take: bool = False
-    ) -> AsyncGenerator[tuple[Call, Seat, CallAudio]]:
-        call = self._find(id)
-        others = call.state != "ended" and call.holder not in (None, client)
-        if take and others and self._rights(client).take:
-            self._take(client, call)
-        self._check(client, call)
-        while call.seat is not None:
-            call.seat.replaced.set()
-            await call.seat.left.wait()
-        self._check(client, call)
-        seat = call.seat = Seat()
+        self, client: str, id: str, request: Open | Take
+    ) -> AsyncGenerator[tuple[Live, Seat, CallAudio, View]]:
+        live, go = self._judged(client, id, request)
+        if go is Go.ACT and isinstance(request, Take):
+            self._take(live, Name(client, request.key))
+        held, taken = live.held, view(live.call, client)
+        assert held is not None
+        while live.seat is not None:
+            live.seat.shut.set()
+            await live.seat.left.wait()
+            self._judged(client, id, request)
+        seat = live.seat = Seat(held)
+        self._seats.add(seat)
         try:
-            audio = await self._open(call, client)
+            audio = seat.audio = await self._open(live, client, request)
             try:
-                if call.sound.opened is None:
-                    call.sound.opened = self._clock()
-                if seat.taken:
-                    self._check(client, call)
+                self._judged(client, id, request)
+                if live.sound.opened is None:
+                    live.sound.opened = self._clock()
                 seat.open = True
-                if call.vacant is not None:
-                    call.vacant.cancel()
-                    call.vacant = None
-                yield call, seat, audio
+                self._stop_vacant(live)
+                yield live, seat, audio, taken
             finally:
-                call.sound.closed = self._clock()
+                if seat.open:
+                    live.sound.closed = self._clock()
                 await audio.close()
         finally:
-            call.seat = None
+            live.seat = None
             seat.left.set()
-            if call.state != "ended" and call.longest and call.vacant is None:
-                self._vacate(call)
+            self._seats.discard(seat)
+            self._tell_sound(live)
+            if (
+                live.since is not None
+                and live.held is not None
+                and not live.held.answering
+                and not live.call.over
+            ):
+                self._leave_vacant(live)
 
-    async def _open(self, call: Call, client: str) -> CallAudio:
-        tries = BUSY_TRIES
-        while True:
-            opened = await self._ask(partial(calls.audio, ref=_by(client)), call.id)
+    async def _open(self, live: Live, client: str, request: Open | Take) -> CallAudio:
+        held, op = live.held, partial(calls.audio, ref=_by(client))
+        assert held is not None
+        for _ in range(BUSY_TRIES):
+            opened = await self._ask_for(live, held, op)
             if isinstance(opened, CallAudio):
                 return opened
-            tries -= 1
-            if opened != Failed("busy") or tries == 0:
-                raise Declined(_error(opened) or "unknown")
+            self._judged(client, live.call.id, request)
+            if _reason(opened) != "busy":
+                break
             await asyncio.sleep(BUSY_S)
+        raise self._declined(_error(opened) or "unknown", live, client)
 
 
-def _error(outcome: calls.Outcome) -> Error | None:
+def _reason(outcome: object) -> calls.Reason | None:
+    return outcome.reason if isinstance(outcome, Failed) else None
+
+
+def _error(outcome: calls.Outcome | Error) -> Error | None:
     match outcome:
         case Executed():
             return None
         case Unknown():
             return "unknown"
         case Failed(reason=reason):
-            return ERRORS[reason]
+            return ERRORS.get(reason, "rejected")
+        case _:
+            return outcome
