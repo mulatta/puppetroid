@@ -375,6 +375,7 @@ class Service(Linked):
 
     async def listen(self) -> None:
         self.run = self.store.start(lambda: self.today)
+        self.numbers.keep_home(self.home)
         self.dials = Dials(self.store)
         records = self.records or {}
         self.recordings = None

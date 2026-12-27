@@ -24,7 +24,7 @@ from .call import Client, Right
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk, tell
 from .dials import DAY_S, PER_DAY, Dials
 from .holds import Holds, Past
-from .numbers import COUNTRY, PREFIX, Home, Numbers, Standing, start, written
+from .numbers import COUNTRY, PREFIX, Home, Numbers, Standing, start
 from .recordings import (
     CLOSE_S,
     ENCODER,
@@ -182,9 +182,9 @@ def parser() -> argparse.ArgumentParser:
     ):
         commands.add_parser(command, help=does).add_argument(
             "number",
-            type=_number,
-            help="the number with its country code, such as +82 10 0000 0001, or a"
-            " number that has none, such as 15880000",
+            help="the number with its country code, such as +82 10 0000 0001, in the"
+            " national form of the --country that the service started with, or a"
+            " number that has no country code, such as 15880000",
         )
     over = commands.add_parser(
         "holds",
@@ -325,6 +325,13 @@ def _serves(args: argparse.Namespace, path: Path) -> int:
 
 def _run(args: argparse.Namespace, kept: Store) -> int:
     numbers = Numbers(kept)
+    if "number" in args:
+        off = {"deny": Standing.LISTED, "unblock": Standing.BLOCKED}.get(args.command)
+        try:
+            args.number = numbers.read(args.number, off)
+        except ValueError as e:
+            print(f"puppetroid-{NAME} {args.command}: {e}", file=sys.stderr)
+            return 2
     match args.command:
         case "allow":
             numbers.allow(args.number)
@@ -368,9 +375,11 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
     async with bound(args.listen) as listener:
         with contextlib.closing(Store(path)) as kept:
             files.mkdir(mode=0o700, exist_ok=True)
+            numbers, home = Numbers(kept), _home(args)
+            numbers.keep_home(home)
             desk = Desk(
-                Numbers(kept),
-                _home(args),
+                numbers,
+                home,
                 args.longest_call,
                 args.adapter,
                 args.socket,
@@ -574,13 +583,6 @@ def _home(args: argparse.Namespace) -> Home | None:
     if args.country is None:
         return None
     return Home.of(args.country, args.national_prefix)
-
-
-def _number(value: str) -> str:
-    try:
-        return written(value)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(str(e)) from None
 
 
 if __name__ == "__main__":

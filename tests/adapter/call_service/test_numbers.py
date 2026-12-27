@@ -31,6 +31,24 @@ class Forms(unittest.TestCase):
             with self.subTest(given=given), self.assertRaises(ValueError):
                 written(given)
 
+    def test_a_number_is_written_as_the_country_of_the_service_reads_it(self):
+        for given, home, number in (
+            ("010-0000-0001", Home.of("+82"), "+821000000001"),
+            ("1 202 555 0123", Home("+1", "1"), "+12025550123"),
+            ("1588-0000", Home("+1", "1"), "+15880000"),
+            ("1588-0000", Home.of("+82"), "15880000"),
+            ("+82 010 0000 0001", Home("+82", ""), "+8201000000001"),
+        ):
+            with self.subTest(given=given, home=home):
+                self.assertEqual(written(given, home), number)
+        for given, home in (
+            ("+82 010 0000 0001", Home.of("+82")),
+            ("010-0000-0001", Home("+82", "")),
+            ("0202 555 0123", Home("+1", "1")),
+        ):
+            with self.subTest(given=given, home=home), self.assertRaises(ValueError):
+                written(given, home)
+
     def test_a_country_code_with_the_national_prefix_after_it(self):
         for given in ("+82 010 0000 0001", "+82 (0)10-0000-0001", "+44 020 0000 0001"):
             with (
@@ -162,6 +180,21 @@ class Standings(unittest.TestCase):
         self.assertFalse(command.unblock(NUMBER))
         self.assertIsNone(service.standing(NUMBER))
 
+    def test_a_command_reads_a_number_as_the_service_that_ran_last(self):
+        service, command = self.opened(), self.opened()
+        self.assertEqual(command.read(NUMBER), NUMBER)
+        for given in ("1588-0000", "1 202 555 0123"):
+            with self.assertRaisesRegex(ValueError, "start the service"):
+                command.read(given)
+        for home, given, number in (
+            (Home("+1", "1"), "1 202 555 0123", "+12025550123"),
+            (Home("+82", ""), "+82 010 0000 0001", "+8201000000001"),
+            (None, "1588-0000", "15880000"),
+        ):
+            with self.subTest(home=home):
+                service.keep_home(home)
+                self.assertEqual(command.read(given), number)
+
     def test_a_number_has_one_standing(self):
         numbers = self.opened()
         for put, standing, other in (
@@ -173,6 +206,17 @@ class Standings(unittest.TestCase):
             self.assertEqual(numbers.standing(NUMBER), standing)
             self.assertEqual(numbers.numbers(standing), [NUMBER])
             self.assertEqual(numbers.numbers(other), [])
+
+    def test_a_number_goes_off_as_the_list_shows_it(self):
+        numbers = self.opened()
+        numbers.block("15880000")
+        numbers.block("+15880000")
+        numbers.keep_home(Home("+1", "1"))
+        for given in ("15880000", "1588-0000"):
+            with self.subTest(given=given):
+                self.assertEqual(numbers.read(given, BLOCKED), "15880000")
+        self.assertEqual(numbers.read("+1 588 0000", BLOCKED), "+15880000")
+        self.assertEqual(numbers.read("15880000", LISTED), "+15880000")
 
     def test_deny_and_unblock_change_no_other_standing(self):
         numbers = self.opened()

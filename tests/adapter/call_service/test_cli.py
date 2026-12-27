@@ -26,11 +26,13 @@ from bench import CLIENTS, DIALS, NUMBER, TOKENS, WAIT, Service, error
 
 from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD, calls
-from puppetroid.adapter.call_service import cli, store
+from puppetroid.adapter.call_service import cli, numbers, store
 from puppetroid.adapter.call_service.holds import Holds, Past
+from puppetroid.adapter.call_service.numbers import Home
 from puppetroid.adapter.call_service.recordings import UNTOLD, Recording, Recordings
 from puppetroid.adapter.state import alone
 
+BLOCKED = ("--blocked",)
 EXAMPLE = Path(__file__).parents[3] / "docs" / "guide" / "calls-client.py"
 
 
@@ -62,6 +64,36 @@ class Numbers(Commands):
     def setUp(self):
         super().setUp()
         self.run_cli("list")
+        self.starts(None)
+
+    def starts(self, home: Home | None) -> None:
+        path = Path(self.state) / store.NAME
+        with contextlib.closing(store.Store(path)) as opened:
+            numbers.Numbers(opened).keep_home(home)
+
+    def test_a_number_is_taken_off_as_the_list_prints_it(self):
+        for put, off, flags in (("allow", "deny", ()), ("block", "unblock", BLOCKED)):
+            with self.subTest(put=put):
+                self.starts(None)
+                self.assertEqual(self.run_cli(put, "1588-0000")[0], 0)
+                self.starts(Home("+1", "1"))
+                self.assertEqual(self.run_cli("list", *flags)[1], "15880000\n")
+                self.assertEqual(self.run_cli(off, "15880000"), (0, "", ""))
+                self.assertEqual(self.run_cli("list", *flags)[1], "")
+
+    def test_a_number_is_taken_off_as_it_was_just_put_on(self):
+        for put, off, other, flags in (
+            ("allow", "deny", "block", ()),
+            ("block", "unblock", "allow", BLOCKED),
+        ):
+            with self.subTest(put=put):
+                self.starts(None)
+                self.assertEqual(self.run_cli(other, "15880000")[0], 0)
+                self.starts(Home("+1", "1"))
+                self.assertEqual(self.run_cli(put, "15880000")[0], 0)
+                self.assertEqual(self.run_cli("list", *flags)[1], "+15880000\n")
+                self.assertEqual(self.run_cli(off, "15880000"), (0, "", ""))
+                self.assertEqual(self.run_cli("list", *flags)[1], "")
 
     def test_allow_deny_and_list(self):
         for number in ("+82 10-0000-0001", "1588-0000", "+821000000001"):
@@ -598,6 +630,12 @@ class Process(Service):
         assert asked is not None
         self.assertEqual((asked["type"], asked["number"]), ("dial", NUMBER))
         placing.cancel()
+        block = ["--state-dir", str(self.home), "block", "1 (555) 010-0123"]
+        self.assertEqual(cli.main(block), 0)
+        self.assertEqual(
+            await self.first.dial("1 555 010 0123", "blocked"),
+            (403, error("number_not_allowed")),
+        )
 
     async def read(self, process: asyncio.subprocess.Process, text: bytes) -> bytes:
         assert process.stderr is not None

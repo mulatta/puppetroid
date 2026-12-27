@@ -1060,6 +1060,12 @@ the owner connection to a thread and back. The token check is shared, in
   wrong. The rows were once written when the call was over, so that no write came between
   two holders. A crash then lost every hold of a call that had passed through several
   clients. The row now goes to the thread of the store, and the take does not wait for it.
+- **The commands read a number with the country of the service.** `allow`, `block` and a
+  dial turn a number into its one form with one function, `written`. The commands are
+  programs of their own and do not have the options of the service, so the service writes
+  its `country` and its national prefix into the store when it starts. A command that read
+  `1 202 555 0123` without them took it for a number without a country code. The block then
+  held for no call, and nothing said so.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.

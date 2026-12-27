@@ -48,7 +48,7 @@ from .call import (
 )
 from .dials import DAY_S, PER_DAY, Dial, Dials, Placed
 from .holds import Began, Holds, Past
-from .numbers import Home, Numbers, Standing, prefixed, shown
+from .numbers import Home, Numbers, Standing, shown, written
 from .recordings import KEEP_DAYS, Recording, Recordings, Sides, Tape, seconds
 
 log = logging.getLogger(__name__)
@@ -825,9 +825,10 @@ class Desk:
         right = self._rights(client).dial
         if right == "none" or self._home is None:
             raise self._declined("dial_not_allowed")
-        plain = shown(number, self._home)
-        if plain is None or prefixed(plain, self._home):
-            raise self._declined("invalid_number")
+        try:
+            plain = written(number, self._home)
+        except ValueError:
+            raise self._declined("invalid_number") from None
         standing = self._numbers.standing(plain)
         within = plain.startswith(self._home.country) or (
             right == "listed" and not plain.startswith("+")

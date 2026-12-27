@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import io
 import json
 import sqlite3
 import unittest
@@ -27,7 +28,7 @@ from test_call_audio import LINKED
 
 from puppetroid import companion
 from puppetroid.adapter import calls
-from puppetroid.adapter.call_service import desk
+from puppetroid.adapter.call_service import cli, desk
 from puppetroid.adapter.call_service.dials import DAY_S
 from puppetroid.adapter.call_service.numbers import Home
 from puppetroid.adapter.call_service.store import Store
@@ -343,14 +344,23 @@ class Never(Dialing):
 
 
 class Prefixes(Dialing):
+    def blocks(self, number: str) -> int:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return cli.main(["--state-dir", str(self.state), "block", number])
+
     async def reaches(self, number: str, dialed: str) -> None:
         phone, _ = await self.started()
         placing = asyncio.create_task(self.third.dial(number))
         await self.sent(phone, dialed)
         placing.cancel()
+        self.assertEqual(self.blocks(number), 0)
+        self.assertEqual(
+            await self.third.dial(number, "blocked"), (403, error("number_not_allowed"))
+        )
 
     async def invalid(self, number: str) -> None:
         phone, _ = await self.started()
+        self.assertEqual(self.blocks(number), 2)
         self.assertEqual(await self.third.dial(number), (422, error("invalid_number")))
         await self.quiet(phone)
         self.assertEqual(self.count(), 0)

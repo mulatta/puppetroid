@@ -77,11 +77,18 @@ brings the number of a call to that form and compares it as a whole:
 | `1588-0000`, a number of 3 to 15 digits that starts with no `0` and is not in the national form | `15880000` |
 | `00821000000001`, a number of more than 15 digits with its country code, a word, or no number | Nothing. The caller counts as a stranger |
 
-- The commands refuse a number with a leading `0`, because it does not say
-  its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
-  `+82 010-0000-0001`, because no Korean number has that `0` after the country
-  code and no call would match. They know 102 calling codes with this rule, and
-  take a `0` after any other one, such as `+39 06 0000 0001`.
+- The commands read a number as a dial does, with the `country` and the
+  `nationalPrefix` of the last start of the service. With `country = "+82"` they take
+  `+82 10-0000-0001`, `010-0000-0001` and `1588-0000`. Without `country` they refuse a
+  number with a leading `0`, because it does not say its country.
+- On a store with which no service has started yet, the commands take only numbers with a
+  country code.
+- The commands and the dials refuse `+82 010-0000-0001`, because no Korean number has that
+  `0` after the country code and no call would match. The service knows 102 calling codes
+  with this rule, and takes a `0` after any other one, such as `+39 06 0000 0001`. It takes
+  the `0` after `country` too when `nationalPrefix` is set to something other than `0`.
+- `deny` and `unblock` also take a number exactly as `list` prints it, whatever `country`
+  is now.
 - `nationalPrefix` names the digits that the national form has in place of the
   country code. The service takes them off and puts `country` there, when a digit
   from 1 to 9 and at least 5 more digits follow them. A number with a `+` stays as
@@ -98,9 +105,6 @@ brings the number of a call to that form and compares it as a whole:
   service compares `1588-0000` as `+15880000`.
 - With no prefix, a number without a `+` gets no country code. The service compares
   it as it is, and cannot read one that starts with `0`.
-- The commands do not read `nationalPrefix`. With a prefix other than `0`, they
-  take the national form, such as `1 555 010 0123`, for a number without a country
-  code, and no call matches it. Write the number with its country code.
 - The network tells the phone the number, and a caller can forge it. The list
   says whose calls ring for an agent. It does not prove who speaks.
 - A block holds only for a number that the service can read. A blocked caller who
@@ -209,7 +213,7 @@ runs on`. The commands work beside the service.
 | One row for each [dial](#placing-a-call) that the service did not refuse: the number in clear, the client, its `client_key`, the time, and what became of the dial with the id of its call | For good |
 | One row for each time that a client held a call | For good |
 | One row for each [recording](#recordings), and its file in `recordings/` beside `state.db` | `calls.keepRecordings` days after its end |
-| The `run` of the last start | Always |
+| The `run`, the `country` and the `nationalPrefix` of the last start | Always |
 
 The calls that ring or are on are only in memory, because the service learns them from
 the phone again.
@@ -323,8 +327,10 @@ old file, so a command such as `block` then changes a store that the service doe
    clock of the host was wrong, make each client forget the `run` too.
 3. When you have an old copy, print its numbers with
    `puppetroid calls --state-dir <directory> list`, and with `list --blocked`.
-4. Allow and block the numbers again. The commands make a store that is missing too.
-5. Start the service.
+4. Allow and block the numbers again, each with its country code. The commands make a store
+   that is missing too.
+5. Start the service, and then allow and block the numbers that have no country code, such
+   as `15880000`.
 
 ## API
 
