@@ -136,6 +136,20 @@ messages to it.
   service starts, says so in its log, and fails the client's queued replies.
   No client answers in the chat then. The chat keeps the client as the one that
   answers, so it answers again when the host turns `send` on.
+- A client with `interject = true` in the host's configuration also sends to each
+  allowed chat that it reads, whichever client answers there. It needs `send = true`,
+  and it is off unless the host sets it. Give it to the client of a person's own
+  commands, and leave it out for a bot:
+
+  ```nix
+  puppetroid.adapters.example.chat.clients.laptop = {
+    tokenHash = "sha256:<hex>";
+    send = true;
+    interject = true;
+  };
+  ```
+
+  Then `chats allow <chat> --reader laptop` lets it read the chat and send to it.
 - A client keeps the message from which it reads for as long as it is a
   reader of the chat. `--client` and `--reader` for a client that already
   reads the chat change only whether it answers.
