@@ -4,8 +4,11 @@ import copy
 import hashlib
 import json
 import logging
+import shutil
+import sqlite3
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -19,11 +22,13 @@ from test_call_ops import NUMBER
 
 from puppetroid.adapter.call_service import api
 from puppetroid.adapter.call_service import desk as desk_module
+from puppetroid.adapter.call_service import store as store_module
 from puppetroid.adapter.call_service.api import Api, listening
 from puppetroid.adapter.call_service.desk import Client as Rights
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.numbers import Numbers
+from puppetroid.adapter.call_service.store import NAME, Store
 
 STRANGER = "+15550100199"
 RING = 40
@@ -88,6 +93,13 @@ class Events:
         return told
 
 
+SPILLS = "CREATE TABLE spilled (data BLOB);" + "".join(
+    f"CREATE TEMP TRIGGER {what}_{table} AFTER {what} ON {table}"
+    " BEGIN INSERT INTO spilled VALUES (zeroblob(100000)); END;"
+    for what, table in (("INSERT", "dials"), ("UPDATE", "dials"))
+)
+
+
 class Service(Linked):
     loop_factory = None
     longest_s: float = 60
@@ -103,11 +115,13 @@ class Service(Linked):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         self.enterContext(mock.patch.object(desk_module, "RETRY_S", 0.02))
+        self.enterContext(mock.patch.object(store_module, "RETRY_S", 0.02))
         self.enterContext(mock.patch.object(desk_module, "REOPEN_S", self.reopen_s))
         self.logs = self.enterContext(self.assertLogs(level=logging.INFO)).output
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.numbers = Numbers(self.state / "state.db")
-        self.addCleanup(self.numbers.close)
+        self.store = Store(self.state / NAME)
+        self.addCleanup(self.store.close)
+        self.numbers = Numbers(self.store)
         self.numbers.allow(NUMBER)
         self.today = 1000000.0
         self.enterContext(mock.patch.object(api, "STOP_S", 0.1))
@@ -116,9 +130,38 @@ class Service(Linked):
         self.second = await self.client("second")
         self.third = await self.client("third")
 
+    def write_through(self) -> None:
+        with contextlib.suppress(sqlite3.Error):
+            self.store.do(lambda _: None)
+
+    def comes_true(self, true: Callable[[], bool]) -> None:
+        until = time.monotonic() + WAIT * 5
+        while not true():
+            self.assertLess(time.monotonic(), until)
+            time.sleep(0.005)
+
+    def fill_the_disk(self) -> None:
+        self.write_through()
+        writing = self.store._writer._db
+        writing.executescript(SPILLS)
+        (pages,) = writing.execute("PRAGMA page_count").fetchone()
+        writing.execute(f"PRAGMA max_page_count = {pages}")
+
+    def free_the_disk(self) -> None:
+        self.store._writer._db.execute(f"PRAGMA max_page_count = {1 << 30}")
+
+    def after_a_crash(self) -> Store:
+        there = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.write_through()
+        shutil.copytree(self.state, there, dirs_exist_ok=True)
+        store = Store(there / NAME)
+        self.addCleanup(store.close)
+        store.start()
+        return store
+
     async def listen(self) -> None:
-        self.dials = Dials(self.state / "state.db")
-        self.addCleanup(self.dials.close)
+        self.store.start()
+        self.dials = Dials(self.store)
         self.desk = Desk(
             self.numbers,
             self.country,
@@ -151,7 +194,6 @@ class Service(Linked):
     async def starts_again(self) -> None:
         await self.stop()
         await self.door.aclose()
-        self.dials.close()
         self.logs.clear()
         await self.listen()
         self.serve()

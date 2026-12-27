@@ -74,11 +74,13 @@ The code is in `puppetroid.adapter.call_service`:
 
 | Module | Holds |
 | --- | --- |
+| `store` | `state.db`: its schema with a version and the steps to it, and the one thread that writes |
 | `numbers` | The allowed and the blocked numbers, and the one form of a number |
+| `dials` | The dials on the disk |
 | `desk` | The calls: their state, which client holds each, and the times after which one ends. It knows nothing of HTTP |
 | `talk` | One WebSocket and one `call.audio` connection, joined |
 | `api` | The routes, the tokens, and the errors |
-| `cli` | `serve`, `allow`, `deny`, `block`, `unblock` and `list` |
+| `cli` | The lock of the state directory, and `serve`, `allow`, `deny`, `block`, `unblock` and `list` |
 
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
@@ -88,6 +90,39 @@ A take changes the holder at once and in one step, and then closes the WebSocket
 the client that had the call. The owner gives a call one audio connection, so the new
 one opens after the old one closed. The take looks at the state of the call and not at
 the `answer` that began it, because a call can have a holder without one.
+
+### Writing to the disk
+
+Two services on one store would both write the dials of the other as `unknown` at their
+start. So a service locks its state directory for as long as its process lives. The order
+of a start is the lock, the port, the dials that the service before had sent, and then the
+first request. A service that cannot have the lock or the port has written nothing. A
+process that the service starts does not inherit the lock, so one that outlives the
+service does not keep the next service out.
+
+A command of the operator or a backup can lock `state.db`, and a writer waits up to 5
+seconds for such a lock. A thread of the store has a connection of its own and does all
+writes, one after the other, in the order in which they came:
+
+- `do` gives the thread a write and waits for it. The row of a dial goes this way, before
+  the phone is asked. A dial whose row the disk refuses is not sent, and its request gets
+  a 500.
+- `keep` gives the thread a write and does not wait. The result of a dial goes this
+  way, because nobody can do anything about a refusal. The thread keeps what the disk
+  refuses, tries it again every second, and lets no later write go ahead.
+
+A store that closes writes what it was given before, and refuses what comes later. A `do`
+gets an error then and does not wait for a thread that has gone.
+
+Several programs can open the store at once, and the first ones make it or change its
+form. Each reads the version and the tables in one transaction, so none takes a store that
+another is making for the file of another program. SQLite refuses the change to the
+write-ahead log at once when another program has the file open, so an opening that finds the
+file locked begins again for up to 5 seconds.
+
+The loop reads with the first connection. With the write-ahead log of SQLite, a read
+waits for no writer. The service keeps the result of each dial since its start in memory,
+so a request sees it before the disk has it.
 
 ### Android versions
 
@@ -336,6 +371,16 @@ the owner connection to a thread and back. The token check is shared, in
 - **A refusal of the service is an error, and a failure at the phone is a dial.** What
   the service decides itself answers at once and writes nothing. What the owner or the
   phone refuses comes after the dial was written, so it is a dial that `failed`.
+- **A repeated dial is compared in the country of the first one.** The row has the
+  `country` that was set when the dial was written. The service would otherwise read the
+  same national number as another one after the operator changed `country`, and refuse
+  the client the result of its own dial. A row from before the column existed has none,
+  and is compared in the country that is set now.
+- **A result that the disk refuses is still the result.** The phone has placed the call,
+  whatever the disk says. The service answers each later request with what it knows, and
+  [tries the disk again](#writing-to-the-disk). A service that is killed before the disk took it finds the
+  dial as `sent` when it starts again. It calls such a dial `unknown`, as any other whose
+  result it does not have.
 - **A number is allowed, blocked, or neither.** One table has one row for each number.
   Two lists could both have a number, and each reader would have to know which one
   wins.

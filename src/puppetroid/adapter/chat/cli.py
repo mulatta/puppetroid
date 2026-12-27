@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import fcntl
 import json
 import logging
 import os
@@ -11,8 +10,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Collection, Generator, Iterable, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +52,7 @@ from puppetroid.adapter.clients import (
     declared_client,
     listen_address,
 )
+from puppetroid.adapter.state import alone
 from puppetroid.adapter.stderr import STDERR
 
 log = logging.getLogger(__name__)
@@ -76,17 +75,6 @@ def database(state_dir: Path) -> Path:
 
 def files(state_dir: Path) -> Files:
     return Files(state_dir / "files")
-
-
-@contextmanager
-def alone(state_dir: Path) -> Generator[bool]:
-    with (state_dir / "state.lock").open("w") as file:
-        try:
-            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
 
 
 def parser(app: Adapter) -> argparse.ArgumentParser:

@@ -34,7 +34,8 @@ puppetroid.adapters.calls = {
 
 [The options reference](../reference/options.md) lists each option of `calls`
 with its type, its default and its rule. With `enable`, the module runs
-`puppetroid-calls serve` as the service `puppetroid-calls`.
+`puppetroid-calls serve` as the service `puppetroid-calls`. The service makes
+[its store](#the-store) when it finds none.
 
 [Pair the audio link](audio-link.md) says how the phone gets its bond with the
 host.
@@ -87,9 +88,8 @@ brings the number of a call to that form and compares it as a whole:
   hides the number counts as a stranger. So does one whose number the phone shows in
   the national form while `country` is not set.
 
-The numbers are in the file `state.db` in `/var/lib/puppetroid-calls`. It holds them
-in clear, each with whether it is allowed or blocked, and nothing else. No log line
-holds a number or audio.
+The numbers are in [the store](#the-store), in clear. No log line holds a number or
+audio.
 
 ### Calls of others
 
@@ -117,9 +117,7 @@ it hears of the call, also of one that already rings when the service starts. It
 asks again every second while the call still rings.
 
 - Everybody who is not on the list is declined, such as a doctor, a courier, or
-  emergency services that call back. An empty list declines every call, and so
-  does a lost one: the service makes a new list when `state.db` is gone. The
-  blocked numbers are then lost too.
+  emergency services that call back. An empty list declines every call.
 - Allow the numbers first and let each of them call once with `ring`. The log says
   `call <id> rings` for a call that is allowed, and `a call rings that no client is
   served` for one that `decline` would decline. A wrong `country` makes an allowed
@@ -159,6 +157,84 @@ seconds the audio that the clients sent was not silent. It has no number and no 
 call c9 audio: opened 2026-01-01T09:00:05+00:00, closed 2026-01-01T09:01:05+00:00, the client sent 12.5 s that were not silent
 call c7 audio: never opened
 ```
+
+## The store
+
+The service keeps one SQLite file, `state.db` in `/var/lib/puppetroid-calls`, that only
+its user can read. It makes the file when there is none, and refuses a file that is not
+its store. The service or the command that made it says so in one line:
+
+```text
+/var/lib/puppetroid-calls/state.db is a new store: no number is allowed or blocked, and no dial is known
+```
+
+On a host whose service ran before, that line means that [the store was
+lost](#a-lost-store). The service writes it to its journal, and a command prints it. One
+service at a time uses the directory, and a second one stops and says `another service
+runs on`. The commands work beside the service.
+
+| What | Kept |
+| --- | --- |
+| The allowed and the blocked numbers, in clear | Until you deny or unblock them |
+| One row for each [dial](#placing-a-call) that the service did not refuse: the number in clear, the client, its `client_key`, the time, and what became of the dial with the id of its call | For good |
+
+The calls that ring or are on are only in memory, because the service learns them from
+the phone again.
+
+An update of the service that needs another form of the store changes the store when
+the service or a command first opens it. The service before the update cannot read it
+then.
+
+### Copying the store
+
+While the service runs, a part of the store is in the file `state.db-wal` beside
+`state.db`. A copy of `state.db` alone lacks that part. The copy of a store that was made
+a short time ago can lack everything. So do not copy `state.db` alone, and do not copy
+the files one after the other while the service runs.
+
+Let SQLite make the copy. It works beside the running service, stops no call, and writes
+one whole file:
+
+```sh
+install -d -m 0700 -o puppetroid-calls -g puppetroid-calls /var/backup/puppetroid-calls
+nix shell nixpkgs#sqlite -c setpriv --reuid puppetroid-calls --regid puppetroid-calls --clear-groups \
+  sqlite3 /var/lib/puppetroid-calls/state.db ".backup /var/backup/puppetroid-calls/state.db"
+```
+
+Without `sqlite3`, stop the service, copy the whole directory `/var/lib/puppetroid-calls`
+with `cp -a`, and start the service again. A call that is on ends with the service.
+
+Check the copy by its numbers, with `puppetroid-calls --state-dir <directory> list` as
+root. The user of the service has to be able to write the directory of the copy. When the
+command says that the copy [is a new store](#the-store) and prints no number, the copy was
+empty, and the command has made a store of it. Make the copy again. A copy that is not
+empty but lacks the last changes prints its older numbers and says nothing.
+
+The copy names everybody whom a client called, in clear.
+
+### A lost store
+
+A service that finds no `state.db` starts with an empty one, and
+[says so](#the-store). An older copy that you put back lacks what came after it, and
+nothing says so. Both lose this:
+
+| Lost | Until you act |
+| --- | --- |
+| The dials and their keys | A client that repeats a dial from before rings the other party again. `GET /v1/dials/<id>` answers `not_found` for it. The dials of the last 24 hours do not count for `dialsPerDay` |
+| The allowed and the blocked numbers | No number is allowed and none is blocked. With `others = "decline"` every call is declined, and with `others = "serve"` the clients see the calls of the blocked numbers |
+
+A client goes on with its token.
+
+Do not remove or replace `state.db` while the service runs. The service goes on with the
+old file, so a command such as `block` then changes a store that the service does not read.
+
+1. Stop the service.
+2. Stop each client from repeating a dial from before. The author of a client knows
+   where it keeps the `client_key` of a dial whose reply it still waits for.
+3. When you have an old copy, print its numbers with
+   `puppetroid calls --state-dir <directory> list`, and with `list --blocked`.
+4. Allow and block the numbers again. The commands make a store that is missing too.
+5. Start the service.
 
 ## API
 
@@ -296,7 +372,7 @@ no number, and the phone refuses emergency numbers.
   service does not start with an entry that keeps the `0`, such as `+82060`.
 - The clients together place at most `dialsPerDay` calls in 24 hours. A dial that
   failed does not count.
-- The service writes a dial to its state directory before it sends anything to the
+- The service writes a dial to [its store](#the-store) before it sends anything to the
   phone. A request that comes again with the same `client_key` gets the dial that is
   there, and the phone dials once.
 - When no answer comes from the phone, or the service starts again while it waits,

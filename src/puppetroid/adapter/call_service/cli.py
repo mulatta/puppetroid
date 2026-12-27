@@ -5,18 +5,22 @@ import logging
 import os
 import re
 import signal
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from puppetroid.adapter import COMMAND_FD, SOCKET
 from puppetroid.adapter.clients import client_name, declared_client, listen_address
+from puppetroid.adapter.state import alone
 from puppetroid.adapter.stderr import STDERR
 
-from .api import Api, listening
+from . import store
+from .api import Api, bound
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Client, Desk, Right
 from .dials import PER_DAY, Dials
 from .numbers import COUNTRY, Numbers, Standing, start, written
+from .store import NotAStore, Store, UnknownVersion
 
 NAME = "calls"
 
@@ -29,7 +33,7 @@ def parser() -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         default=Path(f"/var/lib/puppetroid-{NAME}"),
-        help="the directory of the numbers (default: %(default)s)",
+        help="the directory of the store (default: %(default)s)",
     )
     commands = root.add_subparsers(dest="command", required=True)
     serve = commands.add_parser(
@@ -175,37 +179,62 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--others serve needs --country, or it shows a blocked number that"
                 " the phone writes in the national form"
             )
-    with contextlib.closing(Numbers(args.state_dir / "state.db")) as numbers:
-        match args.command:
-            case "serve":
-                logging.basicConfig(
-                    level=logging.INFO,
-                    format="%(levelname)s: %(message)s",
-                    stream=STDERR,
-                )
-                with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
-                    asyncio.run(_serve(args, numbers))
-                log.info("stopped")
-            case "allow":
-                numbers.allow(args.number)
-            case "deny":
-                if not numbers.deny(args.number):
-                    print("this number was not allowed", file=sys.stderr)
-                    return 1
-            case "block":
-                numbers.block(args.number)
-            case "unblock":
-                if not numbers.unblock(args.number):
-                    print("this number was not blocked", file=sys.stderr)
-                    return 1
-            case "list":
-                standing = Standing.BLOCKED if args.blocked else Standing.LISTED
-                for number in numbers.numbers(standing):
-                    print(number)
+    if not args.state_dir.is_dir():
+        print(f"{args.state_dir} is no directory", file=sys.stderr)
+        return 1
+    path = args.state_dir / store.NAME
+    try:
+        if args.command == "serve":
+            return _serves(args, path)
+        with contextlib.closing(Store(path)) as kept:
+            return _run(args, kept)
+    except (NotAStore, UnknownVersion) as e:
+        print(e, file=sys.stderr)
+        return 1
+    except sqlite3.OperationalError as e:
+        if not store.is_locked(e):
+            raise
+        print(f"{path}: {e}", file=sys.stderr)
+        return 1
+
+
+def _serves(args: argparse.Namespace, path: Path) -> int:
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s: %(message)s", stream=STDERR
+    )
+    with alone(args.state_dir) as only:
+        if not only:
+            log.error("another service runs on %s", args.state_dir)
+            return 1
+        with contextlib.suppress(asyncio.CancelledError, KeyboardInterrupt):
+            asyncio.run(_serve(args, path))
+        log.info("stopped")
     return 0
 
 
-async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
+def _run(args: argparse.Namespace, kept: Store) -> int:
+    numbers = Numbers(kept)
+    match args.command:
+        case "allow":
+            numbers.allow(args.number)
+        case "deny":
+            if not numbers.deny(args.number):
+                print("this number was not allowed", file=sys.stderr)
+                return 1
+        case "block":
+            numbers.block(args.number)
+        case "unblock":
+            if not numbers.unblock(args.number):
+                print("this number was not blocked", file=sys.stderr)
+                return 1
+        case "list":
+            standing = Standing.BLOCKED if args.blocked else Standing.LISTED
+            for number in numbers.numbers(standing):
+                print(number)
+    return 0
+
+
+async def _serve(args: argparse.Namespace, path: Path) -> None:
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
@@ -214,23 +243,25 @@ async def _serve(args: argparse.Namespace, numbers: Numbers) -> None:
         Client(name, name in args.takers, rights.get(name, "none"))
         for name, _ in args.clients
     ]
-    with contextlib.closing(Dials(args.state_dir / "state.db")) as dials:
-        desk = Desk(
-            numbers,
-            args.country,
-            args.longest_call,
-            args.adapter,
-            args.socket,
-            args.others,
-            clients,
-            args.longest_taken,
-            dials=dials,
-            dials_per_day=args.dials_per_day,
-            never_dial=args.never_dial,
-        )
-        async with listening(Api(desk, dict(args.clients)), args.listen) as port:
-            log.info("the API listens on port %d", port)
-            await desk.run()
+    async with bound(args.listen) as listener:
+        with contextlib.closing(Store(path)) as kept:
+            kept.start()
+            desk = Desk(
+                Numbers(kept),
+                args.country,
+                args.longest_call,
+                args.adapter,
+                args.socket,
+                args.others,
+                clients,
+                args.longest_taken,
+                dials=Dials(kept),
+                dials_per_day=args.dials_per_day,
+                never_dial=args.never_dial,
+            )
+            async with listener.serving(Api(desk, dict(args.clients))) as port:
+                log.info("the API listens on port %d", port)
+                await desk.run()
 
 
 def _seconds(value: str) -> int:

@@ -1,10 +1,9 @@
-import contextlib
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from puppetroid.adapter.call_service.numbers import Numbers, Standing, shown, written
+from puppetroid.adapter.call_service.store import Store
 
 NUMBER = "+821000000001"
 LISTED, BLOCKED = Standing.LISTED, Standing.BLOCKED
@@ -58,9 +57,9 @@ class Standings(unittest.TestCase):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "state.db"
 
     def opened(self) -> Numbers:
-        numbers = Numbers(self.path)
-        self.addCleanup(numbers.close)
-        return numbers
+        store = Store(self.path)
+        self.addCleanup(store.close)
+        return Numbers(store)
 
     def test_the_service_sees_what_the_command_changes(self):
         service, command = self.opened(), self.opened()
@@ -100,20 +99,6 @@ class Standings(unittest.TestCase):
         numbers.allow(NUMBER)
         self.assertFalse(numbers.unblock(NUMBER))
         self.assertEqual(numbers.standing(NUMBER), LISTED)
-
-    def test_the_list_of_an_older_version_is_kept_and_read_once(self):
-        with contextlib.closing(sqlite3.connect(self.path, autocommit=True)) as old:
-            old.execute("CREATE TABLE allowed (number TEXT PRIMARY KEY)")
-            old.executemany(
-                "INSERT INTO allowed VALUES (?)", [(NUMBER,), ("15880000",)]
-            )
-        numbers = self.opened()
-        self.assertEqual(numbers.numbers(LISTED), [NUMBER, "15880000"])
-        numbers.deny(NUMBER)
-        numbers.block("15880000")
-        numbers = self.opened()
-        self.assertEqual(numbers.numbers(LISTED), [])
-        self.assertEqual(numbers.numbers(BLOCKED), ["15880000"])
 
 
 if __name__ == "__main__":

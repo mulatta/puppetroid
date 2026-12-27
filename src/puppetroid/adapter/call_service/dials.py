@@ -1,7 +1,8 @@
-import sqlite3
-from dataclasses import dataclass
-from pathlib import Path
+import json
+from dataclasses import astuple, dataclass, field
 from typing import Literal
+
+from .store import Store
 
 DAY_S = 86400
 PER_DAY = 20
@@ -11,34 +12,34 @@ type Reason = Literal[
     "busy", "not_connected", "no_audio_link", "not_enabled", "rejected"
 ]
 
-DIAL = "SELECT id, client, client_key, number, state, call, reason FROM dials"
+DIAL = "id, client, client_key, number, country, state, call, reason"
 
 
 @dataclass(frozen=True, slots=True)
 class Dial:
     id: str
     client: str
-    key: str
-    number: str
+    key: str = field(repr=False)
+    number: str = field(repr=False)
+    country: str | None
     state: State
     call: str | None = None
     reason: Reason | None = None
 
 
 class Dials:
-    def __init__(self, path: Path) -> None:
-        self._db = sqlite3.connect(path, autocommit=True)
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS dials ("
-            "id TEXT PRIMARY KEY, client TEXT NOT NULL, client_key TEXT NOT NULL,"
-            " number TEXT NOT NULL, state TEXT NOT NULL, call TEXT, reason TEXT,"
-            " at REAL NOT NULL, UNIQUE (client, client_key))"
-        )
-        self._db.execute("UPDATE dials SET state = 'unknown' WHERE state = 'sent'")
+    def __init__(self, store: Store) -> None:
+        self._store = store
+        self._db = store.db
+        self._settled: dict[str, Dial] = {}
 
     def _one(self, where: str, *values: str) -> Dial | None:
-        row = self._db.execute(f"{DIAL} WHERE {where}", values).fetchone()
-        return None if row is None else Dial(*row)
+        query = f"SELECT {DIAL} FROM dials WHERE {where}"
+        row = self._db.execute(query, values).fetchone()
+        if row is None:
+            return None
+        dial = Dial(*row)
+        return self._settled.get(dial.id, dial)
 
     def keyed(self, client: str, key: str) -> Dial | None:
         return self._one("client = ? AND client_key = ?", client, key)
@@ -47,31 +48,29 @@ class Dials:
         return self._one("client = ? AND id = ?", client, id)
 
     def since(self, at: float) -> int:
+        failed = [dial.id for dial in self._settled.values() if dial.state == "failed"]
         (count,) = self._db.execute(
-            "SELECT COUNT(*) FROM dials WHERE at > ? AND state != 'failed'", (at,)
+            "SELECT COUNT(*) FROM dials WHERE at > ? AND state != 'failed'"
+            " AND id NOT IN (SELECT value FROM json_each(?))",
+            (at, json.dumps(failed)),
         ).fetchone()
         return count
 
     def add(self, dial: Dial, at: float) -> None:
-        self._db.execute(
-            "INSERT INTO dials VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                dial.id,
-                dial.client,
-                dial.key,
-                dial.number,
-                dial.state,
-                dial.call,
-                dial.reason,
-                at,
-            ),
+        row = (*astuple(dial), at)
+        self._store.do(
+            lambda db: db.execute(
+                f"INSERT INTO dials ({DIAL}, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                row,
+            )
         )
 
     def settle(self, dial: Dial) -> None:
-        self._db.execute(
-            "UPDATE dials SET state = ?, call = ?, reason = ? WHERE id = ?",
-            (dial.state, dial.call, dial.reason, dial.id),
+        self._settled[dial.id] = dial
+        row = (dial.state, dial.call, dial.reason, dial.id)
+        self._store.keep(
+            f"that dial {dial.id} is {dial.state}",
+            lambda db: db.execute(
+                "UPDATE dials SET state = ?, call = ?, reason = ? WHERE id = ?", row
+            ),
         )
-
-    def close(self) -> None:
-        self._db.close()
