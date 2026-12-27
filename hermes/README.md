@@ -72,12 +72,13 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | `require_mention` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_REQUIRE_MENTION` | The default is `true`: a group message must match a pattern. `false` answers every group message |
 | `mention_patterns` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MENTION_PATTERNS` | The regular expressions that call the bot in a group, such as `["^bot,", "@invented bot"]`. The default is none, and then no group gets an answer |
 | `free_response_chats` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_FREE_RESPONSE_CHATS` | The groups that get an answer to every message, each named as Hermes knows it: by its alias, or by its chat ID when it has none. The default is none |
+| `strip_markdown` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_STRIP_MARKDOWN` | The default is `true`: the plugin takes [Markdown](#markdown) out of a reply. `false`, `0`, `no` and `off` send the text as the model wrote it |
 
 Under a gateway that serves several profiles, Hermes reads some of these
 lines from another profile than the one that holds the platform. See
 [Profile routes](#profile-routes).
 
-The last three settings have the names and the meaning that Hermes' own
+The last three settings before `strip_markdown` have the names and the meaning that Hermes' own
 adapters for Telegram and WhatsApp give them:
 
 - A direct chat is never gated.
@@ -207,6 +208,9 @@ type as `failed` with `unsupported_type`.
 - `send` succeeds when the adapter stored the outbox item, whatever the
   item's state becomes. An `unknown` outcome never reaches Hermes as a
   failure.
+- Before a text goes out, the plugin takes the Markdown out of it, and cuts it into pieces
+  after that. Every platform of this plugin shows plain text only, and a model writes
+  Markdown also when the hint forbids it. See [Markdown](#markdown).
 - Each `send` makes one key. The `client_key` of a piece is that key and the place of
   the piece. When the adapter does not answer, the plugin repeats the request once with
   the same `client_key`, so a lost response gives one item.
@@ -293,6 +297,55 @@ do not wait for it.
   minutes by default, fails as `expired`, so of more than 100 messages at once the last
   ones do not arrive.
 
+## Markdown
+
+Unless [`strip_markdown`](#settings) is off, the plugin takes Markdown out of a reply.
+It removes a mark only when it can be nothing else. A mark that stays is
+ugly, and a file name, an expression, or code that changes is wrong.
+
+| Markdown | Goes out as |
+| --- | --- |
+| `**bold**`, `***both***`, `__two words__`, one inside another | The words |
+| `# Title`, `## Title ##` | `Title` |
+| The two lines of a code fence, of backticks or tildes | Nothing. What stands behind the opening marks stays as a line when it holds a letter outside ASCII, since that is a title and not the name of a language |
+| `[title](https://example.com)`, `[title](./guide.md)` | `title (https://example.com)`, `title (./guide.md)` |
+
+The plugin changes nothing inside code. Code is what stands between the two lines of a
+fence, in an indented block, or between two rows of backticks of the same length.
+
+These stay as they are:
+
+- Inline code with its backticks, such as `` `f(**kwargs)` ``, also inside bold. Any two
+  rows of backticks of the same length in one paragraph count as code, so the plugin does
+  not guess which backticks a person meant as apostrophes.
+- Emphasis with a single `*` or `_`, such as `*two words*` or `_중요_를`. The same marks
+  stand in `ls *cache*`, `2*3*4` and `_draft_.txt`, and no rule tells them apart.
+- `**` without words right inside it, such as a row of asterisks, and `**` that touches a
+  Latin letter or a digit outside it, as in `2**10`, or a slash, as in `**/build/**`.
+  Beside Korean it goes: `이것은**중요**합니다` loses its marks.
+- `__` around one ASCII word, such as `__init__` or `__main__.py`, and `__` that touches a
+  letter or a digit outside it, as in `__결과__는`.
+- Outside a list, a line that is indented by four spaces or more, with the indented lines
+  after it. A line that begins with a list mark, as in an example of YAML, is code only
+  behind a blank line.
+- Inside a list, a line behind a blank one that is indented by four spaces more than the
+  text of its item, and the lines of the same depth after it. A nested item is no code.
+- Marks inside more than seven others.
+- A fence of tildes that never closes, a URL, and bold over more than 500 characters or
+  over a line break.
+- List marks, quotes, and tables.
+
+The plugin reads code by a few rules and not by the whole grammar of Markdown, so
+some rare shapes of code lose a mark, and `strip_markdown: false` is the way out:
+
+- A row of backticks that is indented by four spaces inside a fence ends that fence, and a
+  fence line inside an indented block goes.
+- An indented block that begins the reply and starts with a list mark is read as a list.
+- Inline code over several lines, and inline code behind a backtick that a backslash
+  escapes.
+
+A text of which nothing would be left goes out unchanged.
+
 ## Profile routes
 
 One gateway of Hermes can serve several profiles. A profile route then sends
@@ -336,7 +389,7 @@ others were seen once by hand.
 | Setting | Read from |
 | --- | --- |
 | `gateway.multiplex_profiles`, `gateway.profile_routes` | The default profile |
-| The API's address, the token, `max_message_length`, `require_mention`, `mention_patterns`, `free_response_chats` | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
+| The API's address, the token, `max_message_length`, `require_mention`, `mention_patterns`, `free_response_chats`, `strip_markdown` | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
 | `<PREFIX>_ALLOW_ALL_USERS`, `<PREFIX>_ALLOWED_USERS` | The `.env` of the profile that holds the platform, also for a routed chat |
 | `allow_admin_from`, `group_allow_admin_from` | The profile that holds the platform, also for a routed chat |
 | `unauthorized_dm_behavior` | The default profile, for every chat: `gateway.unauthorized_dm_behavior`, or the line in `platforms.<platform>` there when the default profile enables the plugin. Hermes does not read the line of another profile that holds the platform |

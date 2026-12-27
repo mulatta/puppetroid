@@ -38,8 +38,9 @@ from .client import (
     finish,
     follow,
 )
-from .gate import read_gate, read_length
+from .gate import is_on, read_gate, read_length
 from .pieces import split
+from .text import plain
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ class ChatAdapter(BasePlatformAdapter):
         self._length = read_length(
             _setting(config, "max_message_length"), CHANNEL.max_message_length
         )
+        self._strips_markdown = is_on(_setting(config, "strip_markdown"))
         self._lines: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
         self._gate = read_gate(
@@ -157,6 +159,8 @@ class ChatAdapter(BasePlatformAdapter):
         return SendResult(success=True, message_id=str(item.id))
 
     def _pieces(self, text: str) -> list[str]:
+        if self._strips_markdown:
+            text = plain(text)
         return [text] if self._length is None else split(text, self._length) or [text]
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:

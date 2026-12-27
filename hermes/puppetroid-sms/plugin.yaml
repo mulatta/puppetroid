@@ -39,3 +39,7 @@ optional_env:
     description: "The length above which a reply leaves as several messages, a number or off (default off)"
     prompt: "Longest message (number or off)"
     password: false
+  - name: PUPPETROID_SMS_STRIP_MARKDOWN
+    description: "Take Markdown out of a reply, since the channel shows plain text only (true/false, default true)"
+    prompt: "Take Markdown out of replies? (true/false)"
+    password: false
