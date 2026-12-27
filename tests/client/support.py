@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import socket
@@ -208,6 +209,7 @@ class Losing:
     def __init__(self, port):
         self.port = port
         self.lose = {"POST": 0, "GET": 0}
+        self.drops_store = False
         self.lost = 0
         self.passed = []
         self.server = socket.create_server(("127.0.0.1", 0))
@@ -228,6 +230,8 @@ class Losing:
             while not self.whole(asked):
                 asked += near.recv(65536)
             method = asked.split()[0].decode()
+            if self.drops_store:
+                asked = re.sub(rb"\r\nStore-Generation:[^\r]*", b"", asked)
             with socket.create_connection(("127.0.0.1", self.port)) as far:
                 far.sendall(asked.replace(b"\r\n", b"\r\nConnection: close\r\n", 1))
                 answer = b"".join(iter(lambda: far.recv(65536), b""))

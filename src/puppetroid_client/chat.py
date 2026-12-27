@@ -10,9 +10,17 @@ from urllib.parse import quote
 
 from .command import Command, table
 from .failure import Exit, Failure, Unsure, WrongUse
-from .feed import Place, follow, generation, newest, place, placed
+from .feed import NAME, Place, follow, generation, newest, place, placed
 from .http import Api, Body, NotTheApi, Refused, as_body, part
-from .outbox import NotQueued, find, outcome, queue, until_done
+from .outbox import (
+    Interrupted,
+    NotQueued,
+    find,
+    outcome,
+    queue,
+    store_at_start,
+    until_done,
+)
 from .output import discard, note, read_or_not
 from .save import check_place, save
 from .show import as_json, as_time, row
@@ -45,14 +53,19 @@ STOPPED = (
     ("143", "SIGTERM came then, and this send sent nothing"),
 )
 SENDING = """\
-After 3, look at the chat before you send the text again. send prints a key when
-it got no answer: the same chat and text with --key KEY go on with that message,
-and without it they are a new one. With --key, a send that the service refuses
-ends with 3 too, because an earlier one with that key may have arrived. 2, 130
-and 143 say nothing about an earlier send.
+After 3, look at the chat before you send the text again. send prints a key and
+the store of the service when it got no answer: the same chat and text with
+--key KEY --store STORE go on with that message, and without --key they are a
+new one. With --key, a send that the service refuses ends with 3 too, because an
+earlier one with that key may have arrived. 2, 130 and 143 say nothing about an
+earlier send.
 
 Ctrl-C ends the wait and does not take the message back. While the service keeps
-its store, it sends the text once for each key, however often send runs."""
+its store, it sends the text once for each key, however often send runs. Every
+send names a store, the one of --store or the one that the service has when send
+starts, before it asks for the text. A service that got a new store since then
+knows no key, so it gets nothing. send looks at the store before each request,
+and the service refuses a request that names another one."""
 SENT = """\
 examples:
   puppetroid NAME send CHAT 'on my way'
@@ -118,8 +131,16 @@ def _outbox(api: Api, args: argparse.Namespace) -> Exit:
 
 
 def _send(api: Api, args: argparse.Namespace) -> Exit:
-    text = _typed() if args.text is None else args.text
     key = args.key or uuid.uuid4().hex
+    used_before = args.key is not None
+    store = args.store
+    if args.text is None:
+        if store is None:
+            started = store_at_start(api, used_before)
+            store = _taken(api, args.chat, key, started)
+        text = _typed()
+    else:
+        text = args.text
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     item = None
     try:
@@ -129,24 +150,18 @@ def _send(api: Api, args: argparse.Namespace) -> Exit:
             lambda: part(_chat(api, args.chat), "chat_id", str),
             text,
             key,
-            used_before=args.key is not None,
+            used_before=used_before,
+            store=store,
         )
         if isinstance(queued, NotQueued):
-            if isinstance(queued.cause, Unsure):
-                raise queued.cause
-            why = _why_not(api, args.chat, queued.cause)
-            if queued.sure:
-                raise Failure(f"nothing was sent: {why}")
-            if isinstance(queued.cause, Refused):
-                why += ". That says nothing about an earlier send with the same key"
-            raise Unsure(f"{why}. Repair that first. {_go_on(key)}")
-        at, item = queued
+            store = queued.store
+        at, item = _taken(api, args.chat, key, queued)
         if args.wait:
             for seen in until_done(api, at, item):
                 item = seen
     except KeyboardInterrupt:
         if item is None:
-            raise Unsure(f"interrupted. {_go_on(key)}") from None
+            raise Unsure(f"interrupted. {_go_on(key, store)}") from None
         if outcome(item) is Exit.WAITING:
             note(
                 f"interrupted, which does not take the message back. It is item"
@@ -154,6 +169,21 @@ def _send(api: Api, args: argparse.Namespace) -> Exit:
                 f" {item['item']} tells what becomes of it"
             )
     return _tell(item, args.json, _item_rows if args.wait else _item_id)
+
+
+def _taken[Found](api: Api, chat: str, key: str, found: Found | NotQueued) -> Found:
+    if not isinstance(found, NotQueued):
+        return found
+    if isinstance(found.cause, Unsure):
+        raise found.cause
+    why = _why_not(api, chat, found.cause)
+    if found.sure:
+        raise Failure(f"nothing was sent: {why}")
+    if isinstance(found.cause, Interrupted):
+        raise Unsure(f"{why}. {_go_on(key, found.store)}")
+    if isinstance(found.cause, Refused):
+        why += ". That says nothing about an earlier send with the same key"
+    raise Unsure(f"{why}. Repair that first. {_go_on(key, found.store)}")
 
 
 def _why_not(api: Api, chat: str, cause: Failure) -> str:
@@ -171,11 +201,12 @@ def _why_not(api: Api, chat: str, cause: Failure) -> str:
     return str(cause)
 
 
-def _go_on(key: str) -> str:
+def _go_on(key: str, store: str | None) -> str:
+    named = f"--key {key}" if store is None else f"--key {key} --store {store}"
     return (
         "Whether the message was sent is not known. While the service keeps its store,"
         " the same chat and text with the same key are not sent twice. To go on, give"
-        f" them again with --key {key}"
+        f" them again with {named}"
     )
 
 
@@ -454,6 +485,13 @@ def _message(parser: argparse.ArgumentParser) -> None:
         help="go on with the send that had this key, or choose a key before the first"
         " try (default: a new key)",
     )
+    parser.add_argument(
+        "--store",
+        type=_store,
+        metavar="STORE",
+        help="send only while the service has this store, as send printed it beside"
+        " the key (default: the store that the service has when send starts)",
+    )
 
 
 def _wanted_file(parser: argparse.ArgumentParser) -> None:
@@ -486,6 +524,14 @@ def _key(value: str) -> str:
         raise argparse.ArgumentTypeError(
             "a key is one word of ASCII letters, digits and ._@-, and starts with a"
             " letter or a digit, so that a shell leaves it whole"
+        )
+    return value
+
+
+def _store(value: str) -> str:
+    if not re.fullmatch(NAME, value):
+        raise argparse.ArgumentTypeError(
+            "a store is one word of ASCII letters, digits and ._-, as send prints it"
         )
     return value
 
