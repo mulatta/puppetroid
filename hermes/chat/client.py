@@ -2,9 +2,16 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +24,7 @@ ATTEMPTS = 2
 IDLE_S = 45.0
 UNANSWERED = 64
 OWNER = "me"
+LINE_END = re.compile(rb"\r\n|\r|\n")
 
 
 class Unreachable(Exception):
@@ -144,7 +152,7 @@ class Client:
                     raise Renewed(generation)
                 log.info("reading the adapter's events")
                 fields: dict[str, str] = {}
-                async for line in response.aiter_lines():
+                async for line in lines_of(response.aiter_bytes()):
                     if line:
                         name, _, value = line.partition(":")
                         fields[name] = value.removeprefix(" ")
@@ -188,6 +196,18 @@ class Client:
                 return await http.request(method, path, json=json)
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
+
+
+async def lines_of(chunks: AsyncIterable[bytes]) -> AsyncGenerator[str]:
+    begun, after_cr = b"", False
+    async for chunk in chunks:
+        if after_cr and chunk[:1] == b"\n":
+            chunk, after_cr = chunk[1:], False
+        if chunk:
+            after_cr = chunk[-1:] == b"\r"
+            *lines, begun = LINE_END.split(begun + chunk)
+            for line in lines:
+                yield line.decode(errors="replace")
 
 
 async def finish[Result](work: Awaitable[Result]) -> Result:
