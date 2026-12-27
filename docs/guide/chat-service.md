@@ -238,6 +238,24 @@ first message. The file holds no message, no `seq` and no token.
 - [The CLI socket](../design/adapters.md#adapter-options) hands over no standard input, so
   `chats import` runs as root or as the adapter's user.
 
+## Updating the service and its clients
+
+Update the service before the programs that send through it.
+
+- The client's command `puppetroid NAME send` names the store in each request,
+  and a service from before that check takes the request for whichever store it
+  has. The command also reads the store before each request and stops when it
+  changed, so an older service gets no text a second time either. Only the
+  newer service refuses a request whose store was replaced between that read
+  and the request.
+- The MCP tool `send` is called in another way than before. It needs `store`,
+  which `messages` returns beside `position`. The tools have no version. An
+  agent that lists the tools when it starts gets the new call from the list. A
+  program that calls `send` with fixed arguments is refused with a sentence
+  that names what to change, and sends nothing until then.
+- The [Hermes plugin](../../hermes/README.md) sends as before, without the
+  store.
+
 ## Reading and sending on the host
 
 `messages` prints one line for each message: the time, the chat ID, the

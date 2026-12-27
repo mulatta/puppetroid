@@ -751,6 +751,17 @@ The chat, the text and `after` make the item's `client_key`. A second call with
 the same three returns the item in its present state and sends nothing. It does
 so also after a newer message came or the chat was taken away.
 
+A position and a `client_key` count in one store. `messages` therefore names
+the store's generation in `store` beside `position`, and `send` takes both.
+When the service has another store by then, as after `account reset`, `send`
+answers with `isError` and sends nothing, in the transaction that would keep
+the item. Without that, a repeated call would send its text a second time,
+because the new store knows no item of before. `store` is required, so that
+no agent leaves it out. The tools have no version, so a caller that was written
+for `send` without `store` is refused with `store is missing` until it is
+changed. [Updating the service](../guide/chat-service.md#updating-the-service-and-its-clients)
+says what that means for a deploy.
+
 `position` does not move when an answer leaves. An agent that lost the answer to
 its `send` and reads the chat again therefore gets the same `position`, and the
 same text is still the same item. With `chat.notification`, no message shows what
