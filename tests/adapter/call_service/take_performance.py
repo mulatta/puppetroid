@@ -16,7 +16,7 @@ def shown(gaps: list[float]) -> str:
     )
 
 
-class HandedOver(InTurn):
+class Measured(InTurn):
     async def measured(self, what: str, opened: list[Open]) -> Record:
         record = await self.handed_over(opened, turn_s=0.307)
         phone, clients = record.phone, record.clients
@@ -32,9 +32,12 @@ class HandedOver(InTurn):
         for each in gaps.values():
             self.assertEqual(len(each), TIMES)
             self.assertLessEqual(max(each), LONGEST_MS)
-        self.assertEqual((phone.strange, clients.strange), (0, 0))
+        self.assertEqual((phone.strange, phone.skipped), (0, 0))
+        self.assertEqual((clients.strange, clients.skipped), (0, 0))
         return record
 
+
+class HandedOver(Measured):
     async def test_two_clients_take_the_call_from_each_other(self):
         record = await self.measured("take", self.takes(TIMES))
         self.assertEqual({turn.ended for turn in record.turns[:-1]}, {4005})
