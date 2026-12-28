@@ -195,52 +195,6 @@ length of each wait, a second call, the USB link, and the four cases above. It a
 leaves out the declines by the service, of a blocked number and of `others`, which
 the owner and the phone treat as the decline of a client that the model has.
 
-The check `calls-replay` plays runs of the model against the service.
-[`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
-action ran. Quint writes 40 runs that begin with a ringing call, 40 that begin in
-an answered call with audio, 40 that begin with a free line, 40 that begin in a
-dialed call, and the 28 of `spec/call_service_replay_test.qnt`. Each of the 28 must
-play to its end. For a dial, the replay holds the answer of the owner and its event
-of the call until the model says that the result arrives.
-`tests/adapter/call_service/replay.py` plays each action with three clients over
-HTTP and WebSocket, the owner, a fake phone, and a clock that only the test moves.
-It holds a request of the service to the owner until the model says that it
-arrives. After each step it compares what `GET /v1/calls/{id}` shows each client,
-who hears the other party, whose WebSocket is open, and whether the service asks
-to end the call. The model also names the requests that the service refuses, and
-the replay sends them.
-
-A run stops where the test cannot make the service follow the model:
-
-- The model lets a WebSocket stay after another took its place. The service
-  closes it at once.
-- The model lets a WebSocket send `end` before its audio is open. The service
-  finishes the handshake only once the audio is open.
-- The model has no clock, so it lets the time limit pass before the 5 seconds
-  without a WebSocket do.
-
-The replay found four places where the model was wrong, and the model follows
-the service and the owner there now:
-
-- A service that dies with an answer on its way leaves the call with the owner.
-  The owner refuses every other answer with `busy` until the phone says who
-  answered. A phone that took nothing frees the call for the next answer. A phone
-  that took the call keeps it, and the owner ends it because no client carries
-  its audio.
-- When the owner refuses the `end` of a holder, because a person answered the
-  call, the service still shows the holder. It lets go when the owner refuses
-  its own `end`, which it sends after the 5 seconds without a WebSocket or at
-  the time limit.
-- The owner ends an answered call that no client carries the audio of only once
-  the result of the answer has reached it.
-- An `end` of a client that holds nothing is no decline for a call that the owner
-  counts as the adapter's own while no client holds it. That is the call of a
-  service that died after it sent an answer. The model had said that such an `end`
-  declines and leaves an answered call alone. The service passes it on, and the
-  owner ends the call. For a call that a client holds by the time the `end` is
-  judged, the model keeps the decline, because the service sends the `end` before
-  that client's answer and the owner judges it when it arrives.
-
 ### The audio
 
 The service holds no audio of its own. It passes each message on in both directions
