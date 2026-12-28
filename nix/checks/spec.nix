@@ -65,13 +65,13 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   quint verify call.qnt --main call_as_coded --backend tlc --invariants "''${invariants[@]}"
   quint verify call.qnt --main call_with_one_break --backend tlc --invariants "''${invariants[@]}" \
     --temporal noCallThatNothingEnds,noCallWithoutALink,noCallIsLeftOnHold,noConnectionWithoutThePhone,noRingWithoutAnEnd
-  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio held_end_declines anyone_takes take_from_nobody take_beside_an_end old_websocket_stays take_starts_the_wait_anew each_take_adds_time sent_end_stays anyone_dials same_key_dials_again restart_dials_again silence_is_a_failure dialing_waits websocket_spares_the_wait dialed_call_is_nobodys stray_call_stays end_is_judged_late as_coded; do
+  for m in last_answer_wins anyone_ends end_overtakes_the_answer one_end_ever lost_owner_keeps_the_audio lost_owner_keeps_the_tail held_end_declines anyone_takes take_from_nobody ending_call_is_somebodys end_goes_with_its_hold old_websocket_stays take_leaves_the_audio take_starts_the_wait_anew each_take_adds_time refused_end_stays end_is_taken_back anyone_dials same_key_dials_again restart_dials_again silence_is_a_failure dialing_waits websocket_spares_the_wait dialed_call_is_nobodys unheld_call_stays end_declines old_websocket_ends as_coded; do
     quint test call_service_test.qnt --main $m
   done
   reached call_service.qnt call_service_as_coded 200000 either
   quint verify call_service.qnt --main call_service_as_coded --init either --backend tlc \
-    --invariants oneHolder onlyTheHolderHears onlyWhoAnsweredEnds onlyWhoMayTakesAHeldCall onlyAudioStopsTheWait aHeldCallIsServed oneSendForOneDial onlyWhoMayDials aFailedDialPlacedNoCall aDialedCallIsItsDialersFromTheStart onlyAnAnsweredCallWaits \
-    --temporal anAnsweredCallGetsAudioOrEnds,everyAnsweredCallEnds,noEndKeepsACallFromBeingTaken
+    --invariants oneHolder onlyTheHolderHears noAudioWithoutTheOwner noTailWithoutTheOwner onlyWhoAnsweredEnds anEndDeclinesNothing noEndOvertakesItsAnswer onlyWhoMayTakesAHeldCall onlyAudioStopsTheWait aHeldCallIsServed oneSendForOneDial onlyWhoMayDials aFailedDialPlacedNoCall aDialedCallIsItsDialersFromTheStart onlyAnAnsweredCallWaits \
+    --temporal aConnectedCallGetsAudioOrEnds,everyConnectedCallEnds,noCallIsKeptByAnEnd
   quint test call_service_replay_test.qnt --main replayed --max-samples 1
   quint run call_service_replay.qnt --main call_service_replayed --init beganEither --step replayed \
     --max-samples 20000 --max-steps 40 --seed 1 --verbosity 1 | tee reached

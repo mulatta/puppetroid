@@ -11,6 +11,7 @@ module call_service_replayed {
     | Began
     | Answer
     | PhoneDecides
+    | PhoneRefuses
     | ResultArrives
     | ResultNeverComes
     | BecomesActive
@@ -20,14 +21,15 @@ module call_service_replayed {
     | WebsocketCloses
     | EndOverTheWebsocket
     | EndByRequest
+    | DeclineByRequest
     | RequestEndsTheCall
     | RequestHasNoEffect
-    | PhoneSaysWhoAnswered
+    | PhoneSaysWhatItTook
     | NobodyCame
     | TimePasses
     | TimeIsUp
     | EndWorks
-    | OwnerRefusesTheEnd
+    | PhoneTookNothing
     | EndHasNoEffect
     | OtherPartyEnds
     | OwnerEnds
@@ -41,6 +43,7 @@ module call_service_replayed {
     | ConnectIsRefused
     | TakeIsRefused
     | EndRequestIsRefused
+    | DeclineIsRefused
     | EndOverTheWebsocketIsIgnored
     | Dials
     | PhoneDials
@@ -74,6 +77,7 @@ module call_service_replayed {
   action does(d: Did, c: Client): bool = all {
     if (d == Answer) answer(c)
     else if (d == PhoneDecides) phoneDecides
+    else if (d == PhoneRefuses) phoneRefuses
     else if (d == ResultArrives) resultArrives
     else if (d == ResultNeverComes) resultNeverComes
     else if (d == BecomesActive) becomesActive
@@ -83,14 +87,15 @@ module call_service_replayed {
     else if (d == WebsocketCloses) websocketCloses
     else if (d == EndOverTheWebsocket) endOverTheWebsocket
     else if (d == EndByRequest) endByRequest(c)
+    else if (d == DeclineByRequest) declineByRequest(c)
     else if (d == RequestEndsTheCall) requestEndsTheCall
     else if (d == RequestHasNoEffect) requestHasNoEffect
-    else if (d == PhoneSaysWhoAnswered) phoneSaysWhoAnswered
+    else if (d == PhoneSaysWhatItTook) phoneSaysWhatItTook
     else if (d == NobodyCame) nobodyCame
     else if (d == TimePasses) timePasses
     else if (d == TimeIsUp) timeIsUp
     else if (d == EndWorks) endWorks
-    else if (d == OwnerRefusesTheEnd) ownerRefusesTheEnd
+    else if (d == PhoneTookNothing) phoneTookNothing
     else if (d == EndHasNoEffect) endHasNoEffect
     else if (d == OtherPartyEnds) otherPartyEnds
     else if (d == OwnerEnds) ownerEnds
@@ -104,6 +109,7 @@ module call_service_replayed {
     else if (d == ConnectIsRefused) connectIsRefused(c)
     else if (d == TakeIsRefused) takeIsRefused(c)
     else if (d == EndRequestIsRefused) endRequestIsRefused(c)
+    else if (d == DeclineIsRefused) declineIsRefused(c)
     else if (d == EndOverTheWebsocketIsIgnored) endOverTheWebsocketIsIgnored
     else if (d == Dials) dial(c)
     else if (d == PhoneDials) phoneDials
@@ -125,6 +131,7 @@ module call_service_replayed {
     any {
       does(Answer, c),
       happens(PhoneDecides),
+      happens(PhoneRefuses),
       happens(ResultArrives),
       happens(ResultNeverComes),
       happens(BecomesActive),
@@ -134,14 +141,15 @@ module call_service_replayed {
       happens(WebsocketCloses),
       happens(EndOverTheWebsocket),
       does(EndByRequest, c),
+      does(DeclineByRequest, c),
       happens(RequestEndsTheCall),
       happens(RequestHasNoEffect),
-      happens(PhoneSaysWhoAnswered),
+      happens(PhoneSaysWhatItTook),
       happens(NobodyCame),
       happens(TimePasses),
       happens(TimeIsUp),
       happens(EndWorks),
-      happens(OwnerRefusesTheEnd),
+      happens(PhoneTookNothing),
       happens(EndHasNoEffect),
       happens(OtherPartyEnds),
       happens(OwnerEnds),
@@ -155,6 +163,7 @@ module call_service_replayed {
       does(ConnectIsRefused, c),
       does(TakeIsRefused, c),
       does(EndRequestIsRefused, c),
+      does(DeclineIsRefused, c),
       happens(EndOverTheWebsocketIsIgnored),
       does(Dials, c),
       happens(PhoneDials),
@@ -184,6 +193,7 @@ module call_service_replayed {
 
   observation reachedByAnswer = did == Answer
   observation reachedByPhoneDecides = did == PhoneDecides
+  observation reachedByPhoneRefuses = did == PhoneRefuses
   observation reachedByResultArrives = did == ResultArrives
   observation reachedByResultNeverComes = did == ResultNeverComes
   observation reachedByBecomesActive = did == BecomesActive
@@ -193,14 +203,15 @@ module call_service_replayed {
   observation reachedByWebsocketCloses = did == WebsocketCloses
   observation reachedByEndOverTheWebsocket = did == EndOverTheWebsocket
   observation reachedByEndByRequest = did == EndByRequest
+  observation reachedByDeclineByRequest = did == DeclineByRequest
   observation reachedByRequestEndsTheCall = did == RequestEndsTheCall
   observation reachedByRequestHasNoEffect = did == RequestHasNoEffect
-  observation reachedByPhoneSaysWhoAnswered = did == PhoneSaysWhoAnswered
+  observation reachedByPhoneSaysWhatItTook = did == PhoneSaysWhatItTook
   observation reachedByNobodyCame = did == NobodyCame
   observation reachedByTimePasses = did == TimePasses
   observation reachedByTimeIsUp = did == TimeIsUp
   observation reachedByEndWorks = did == EndWorks
-  observation reachedByOwnerRefusesTheEnd = did == OwnerRefusesTheEnd
+  observation reachedByPhoneTookNothing = did == PhoneTookNothing
   observation reachedByEndHasNoEffect = did == EndHasNoEffect
   observation reachedByOtherPartyEnds = did == OtherPartyEnds
   observation reachedByOwnerEnds = did == OwnerEnds
@@ -214,6 +225,7 @@ module call_service_replayed {
   observation reachedByConnectIsRefused = did == ConnectIsRefused
   observation reachedByTakeIsRefused = did == TakeIsRefused
   observation reachedByEndRequestIsRefused = did == EndRequestIsRefused
+  observation reachedByDeclineIsRefused = did == DeclineIsRefused
   observation reachedByEndOverTheWebsocketIsIgnored = did == EndOverTheWebsocketIsIgnored
   observation reachedByDials = did == Dials
   observation reachedByPhoneDials = did == PhoneDials

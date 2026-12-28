@@ -27,6 +27,17 @@ class Dial:
     reason: Reason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Placed:
+    id: str
+    number: str = field(repr=False)
+    state: State
+    call: str | None
+    hold: str | None = field(repr=False)
+    run: int
+    reason: Reason | None
+
+
 class Dials:
     def __init__(self, store: Store) -> None:
         self._store = store

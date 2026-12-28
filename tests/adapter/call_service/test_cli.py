@@ -16,11 +16,12 @@ from pathlib import Path
 from unittest import mock
 
 from aiohttp import ClientConnectionError
-from bench import CLIENTS, DIALS, NUMBER, TOKENS, WAIT, Service
+from bench import CLIENTS, DIALS, NUMBER, TOKENS, WAIT, Service, error
 
 from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.call_service import cli, store
+from puppetroid.adapter.call_service.holds import Holds, Past
 from puppetroid.adapter.state import alone
 
 EXAMPLE = Path(__file__).parents[3] / "docs" / "guide" / "calls-client.py"
@@ -154,7 +155,7 @@ class Numbers(Commands):
 
 class Stores(Commands):
     def test_each_command_makes_the_store_that_is_missing(self):
-        for argv in (("allow", NUMBER), ("list",)):
+        for argv in (("allow", NUMBER), ("list",), ("holds",)):
             with self.subTest(argv=argv):
                 status, _, error = self.run_cli(*argv)
                 self.assertEqual(status, 0)
@@ -184,6 +185,39 @@ class Stores(Commands):
                     self.run_cli("block", NUMBER),
                     (1, "", f"{path}: database is locked\n"),
                 )
+
+    def test_holds_prints_each_hold_of_a_client_and_of_a_period(self):
+        day = 86400.0
+        with contextlib.closing(store.Store(Path(self.state) / store.NAME)) as opened:
+            for past in (
+                Past("c1", "a", "incoming", "answer", 5.0, 65.5, "taken", 80, 40),
+                Past("c1", "b", "incoming", "take", 65.5, 70.0, "remote", 8, 0),
+                Past("c2", "a", "outgoing", "dial", day, day + 1, "client", 0, 0),
+            ):
+                Holds(opened).add(past)
+        first = (
+            "c1 a incoming answer 1970-01-01T00:00:05+00:00"
+            " 1970-01-01T00:01:05+00:00 taken 80 40\n"
+        )
+        second = (
+            "c1 b incoming take 1970-01-01T00:01:05+00:00"
+            " 1970-01-01T00:01:10+00:00 remote 8 0\n"
+        )
+        third = (
+            "c2 a outgoing dial 1970-01-02T00:00:00+00:00"
+            " 1970-01-02T00:00:01+00:00 client 0 0\n"
+        )
+        for flags, printed in (
+            ((), first + second + third),
+            (("--client=a",), first + third),
+            (("--since=1970-01-02",), third),
+            (("--until=1970-01-02",), first + second),
+            (("--since=1970-01-01T00:01", "--until=1970-01-01T00:02Z"), second),
+            (("--client=c",), ""),
+        ):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.run_cli("holds", *flags), (0, printed, ""))
+        self.assertEqual(self.run_cli("holds", "--since=yesterday")[0], 2)
 
 
 LEAVES_A_CHILD = """
@@ -250,13 +284,8 @@ class Process(Service):
         async with asyncio.timeout(WAIT * 5):
             while b"tells of calls" not in await process.stderr.readline():
                 pass
-        self.run = self.run_of_the_store()
+        self.run = (await self.first.get("/v1/calls"))[1]["run"]
         return process
-
-    def run_of_the_store(self) -> int:
-        with contextlib.closing(store.Store(Path(self.home) / store.NAME)) as opened:
-            (run,) = opened.db.execute("SELECT run FROM service").fetchone()
-        return run
 
     async def stopped(self, process: asyncio.subprocess.Process) -> str:
         async with asyncio.timeout(WAIT * 5):
@@ -276,12 +305,15 @@ class Process(Service):
             )
             told = await self.stopped(await self.launched(self.home, self.free_port()))
             self.assertIn(f"another service runs on {self.home}", told)
-            self.assertEqual(self.run_of_the_store(), self.run)
+            self.assertEqual(
+                opened.db.execute("SELECT run FROM service").fetchall(), [(self.run,)]
+            )
             self.assertEqual(
                 opened.db.execute("SELECT state FROM dials").fetchall(), [("sent",)]
             )
         phone.call("c7", "ringing", NUMBER)
         await self.rung()
+        self.assertEqual((await self.first.get("/v1/calls"))[1]["run"], self.run)
 
     async def test_a_service_starts_after_one_that_was_killed(self):
         await self.up()
@@ -294,10 +326,10 @@ class Process(Service):
         async with asyncio.timeout(WAIT * 5):
             while True:
                 with contextlib.suppress(ClientConnectionError):
-                    await self.first.get("/v1/calls")
+                    _, listing = await self.first.get("/v1/calls")
                     break
                 await asyncio.sleep(0.05)
-        self.assertGreater(self.run_of_the_store(), self.run)
+        self.assertGreater(listing["run"], self.run)
 
     async def test_the_commands_go_on_beside_a_service(self):
         phone = await self.up()
@@ -332,7 +364,7 @@ class Process(Service):
         process = await self.serving()
         phone.call("c7", "ringing", NUMBER)
         await self.rung()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         phone.call("c7", "active", NUMBER)
@@ -357,7 +389,7 @@ class Process(Service):
         )
         phone.call("c7", "ringing", NUMBER)
         await self.rung()
-        answering = asyncio.create_task(self.first.post("/v1/calls/c7/answer"))
+        answering = asyncio.create_task(self.first.answer())
         await self.settle(phone, "answer")
         self.assertEqual((await answering)[0], 200)
         phone.call("c7", "active", NUMBER)
@@ -378,7 +410,7 @@ class Process(Service):
             "--dials-per-day=1",
         )
         self.assertEqual(
-            await self.first.dial(NUMBER), (403, {"error": "dial_not_allowed"})
+            await self.first.dial(NUMBER), (403, error("dial_not_allowed"))
         )
         placing = asyncio.create_task(self.second.dial(NUMBER))
         asked = await phone.receive()
@@ -411,7 +443,7 @@ class Process(Service):
             while await self.second.calls():
                 await asyncio.sleep(0.01)
         self.assertEqual(
-            await self.second.dial(NUMBER, "k2"), (429, {"error": "dial_limit"})
+            await self.second.dial(NUMBER, "k2"), (429, error("dial_limit"))
         )
 
     async def test_no_client_dials_what_the_host_says_is_never_dialed(self):
@@ -426,7 +458,7 @@ class Process(Service):
         )
         for number in (NUMBER, "+19005550100"):
             self.assertEqual(
-                await self.first.dial(number), (403, {"error": "number_not_allowed"})
+                await self.first.dial(number), (403, error("number_not_allowed"))
             )
         placing = asyncio.create_task(self.first.dial("+12025550100"))
         asked = await phone.receive()

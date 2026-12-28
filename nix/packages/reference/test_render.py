@@ -104,6 +104,27 @@ RING = {"id": "c7", "held_by": None}
 CALLS: dict[str, Any] = {
     "steps": ["Open the stream.", "Answer the call."],
     "rules": ["Ignore a field that you do not know."],
+    "revisions": ["Keep the larger pair."],
+    "holds": ["A hold is yours when its key is."],
+    "restart": ["The dials outlive a restart."],
+    "ends": {
+        "give_up": {
+            "rule": "Name the key.",
+            "answers": [{"answer": "`not_held`", "meaning": "You are done."}],
+        },
+        "meet": {
+            "rule": "The first one counts:",
+            "cases": [{"end": "Is on its way", "take": "Gets `ending`"}],
+        },
+    },
+    "checks": {
+        "rule": "The first row that fits gives the answer.",
+        "order": [
+            {"requests": "every", "when": "No token", "answer": "`unauthorized`"},
+            {"requests": "`answer`", "when": "The call is over", "answer": "`ended`"},
+        ],
+        "notes": ["Two requests are two."],
+    },
     "errors": {"ended": {"status": 409, "description": "The call is over."}},
     "values": {"held_by": {"you": "You hold it.", "another": "Another client does."}},
     "shapes": {
@@ -462,6 +483,68 @@ class CallsApi(unittest.TestCase):
             section(self.page, "## How the API may grow"),
         )
 
+    def test_the_order_the_holds_and_the_restart_have_a_section_each(self):
+        for heading, sentence in (
+            ("## Revisions", "- Keep the larger pair."),
+            ("## Holds and keys", "- A hold is yours when its key is."),
+            ("## What outlives a restart", "- The dials outlive a restart."),
+        ):
+            with self.subTest(heading=heading):
+                self.assertIn(sentence, section(self.page, heading))
+
+    def test_the_checks_are_one_numbered_table_with_its_notes(self):
+        self.assertIn(
+            lines(
+                "The first row that fits gives the answer.",
+                "",
+                "|  | Requests | When | Answer |",
+                "| --- | --- | --- | --- |",
+                "| 1 | every | No token | `unauthorized` |",
+                "| 2 | `answer` | The call is over | `ended` |",
+                "",
+                "- Two requests are two.",
+            ),
+            section(self.page, "## The order of the checks"),
+        )
+
+    def test_a_word_of_a_check_that_the_generator_does_not_know_fails(self):
+        row = {"requests": "every", "when": "No token", "answer": "x", "status": 401}
+        checks = CALLS["checks"] | {"order": [row]}
+        with self.assertRaisesRegex(ValueError, "status"):
+            render.calls_api(CALLS | {"checks": checks})
+
+    def test_the_ends_have_a_table_for_each_question(self):
+        self.assertIn(
+            lines(
+                "Name the key.",
+                "",
+                "| Answer | What it says |",
+                "| --- | --- |",
+                "| `not_held` | You are done. |",
+            ),
+            section(self.page, "### To give up a request"),
+        )
+        self.assertIn(
+            lines(
+                "The first one counts:",
+                "",
+                "| The `end` | An `answer` or a take |",
+                "| --- | --- |",
+                "| Is on its way | Gets `ending` |",
+            ),
+            section(self.page, "### When a take and an end meet"),
+        )
+
+    def test_a_message_without_an_example_shows_its_fields_alone(self):
+        start = CALLS["websocket"]["messages"]["to_client"]["start"]
+        bare = {name: said for name, said in start.items() if name != "example"}
+        messages = CALLS["websocket"]["messages"] | {"to_client": {"start": bare}}
+        websocket = CALLS["websocket"] | {"messages": messages}
+        page = render.calls_api(CALLS | {"websocket": websocket})
+        shown = section(page, "#### Message `start` to the client")
+        self.assertIn("| `seconds_left` | `integer` | yes |", shown)
+        self.assertNotIn("```", shown)
+
     def test_a_route_that_upgrades_links_to_the_websocket(self):
         self.assertIn(
             "Answers 101 with [the WebSocket](#the-websocket).",
@@ -532,12 +615,14 @@ class CallsApi(unittest.TestCase):
         )
 
     def test_a_failure_may_come_without_a_body_of_the_api(self):
-        for page in (self.page, render.chat_api(API)):
+        for page, body in (
+            (self.page, "an object of [the shape `error`](#shape-error)"),
+            (render.chat_api(API), '`{"error": "<name>"}`'),
+        ):
             self.assertIn(
-                "A request that fails has a status of 400 or more. Its body is"
-                ' `{"error": "<name>"}` with one of these errors. A malformed request'
-                " and other failures of HTTP itself can have another status and no such"
-                " body.",
+                f"A request that fails has a status of 400 or more. Its body is {body}"
+                " with one of these errors. A malformed request and other failures of"
+                " HTTP itself can have another status and no such body.",
                 section(page, "## Errors"),
             )
 

@@ -2,15 +2,23 @@ import asyncio
 import contextlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from aiohttp import WSMsgType, web
 
 from puppetroid.adapter.calls import CallAudio
-from puppetroid.adapter.frames import MAX_MARK, SAMPLE, Audio, Mark, Start
+from puppetroid.adapter.frames import (
+    MAX_MARK,
+    MAX_SAMPLES,
+    SAMPLE,
+    Audio,
+    Mark,
+    Start,
+)
 
-from .desk import Call, Desk, Seat
+from .call import Open, Take, View
+from .desk import Desk, Live, Seat
 
 log = logging.getLogger(__name__)
 
@@ -34,24 +42,35 @@ TOO_MUCH = Close(4002, "too_much_audio")
 AUDIO_LOST = Close(4003, "audio_lost")
 TOO_SLOW = Close(4004, "too_slow")
 TAKEN = Close(4005, "taken")
+RELEASED = Close(4006, "released")
+GONE = {"taken": TAKEN, "released": RELEASED, "ended": OVER}
+HEARS = (None, "ended")
 
 
 class Invalid(Exception):
     pass
 
 
-async def carry(
-    desk: Desk, client: str, id: str, request: web.Request
-) -> web.WebSocketResponse:
+def handshake(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(
         heartbeat=HEARTBEAT_S, compress=False, max_msg_size=MAX_MESSAGE, timeout=CLOSE_S
     )
     if not ws.can_prepare(request):
         raise web.HTTPUpgradeRequired
-    take = request.query.get("take") == "true"
-    async with desk.attend(client, id, take) as (call, seat, audio):
+    return ws
+
+
+async def carry(
+    desk: Desk,
+    client: str,
+    id: str,
+    asked: Open | Take,
+    request: web.Request,
+    ws: web.WebSocketResponse,
+) -> None:
+    async with desk.attend(client, id, asked) as (live, seat, audio, held):
         await ws.prepare(request)
-        close = await Talk(desk, client, call, audio, ws).run(seat)
+        close = await Talk(desk, live, seat, audio, ws).run(held)
     if close is not None:
         log.info("call %s: closing the websocket: %s", id, close.reason)
         try:
@@ -60,56 +79,65 @@ async def carry(
         except TimeoutError:
             if request.transport is not None:
                 request.transport.abort()
-    return ws
 
 
 @dataclass(eq=False)
 class Talk:
     desk: Desk
-    client: str
-    call: Call
+    live: Live
+    seat: Seat
     audio: CallAudio
     ws: web.WebSocketResponse
     rate: int | None = None
     unsent: int = 0
 
-    async def run(self, seat: Seat) -> Close | None:
-        hearing = asyncio.create_task(self._hear())
+    async def run(self, held: View) -> Close | None:
+        hearing = asyncio.create_task(self._hear(held))
         speaking = asyncio.create_task(self._speak())
         outliving = asyncio.create_task(self._outlive())
-        replaced = asyncio.create_task(seat.replaced.wait())
-        tasks = (hearing, speaking, outliving, replaced)
+        shut = asyncio.create_task(self.seat.shut.wait())
+        works = (hearing, speaking, outliving)
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            works = (hearing, speaking, outliving)
-            gone = TAKEN if seat.taken else REPLACED
-            close = next((work.result() for work in works if work.done()), gone)
+            await asyncio.wait((*works, shut), return_when=asyncio.FIRST_COMPLETED)
+            done = [work.result() for work in works if work.done()]
+            if self.seat.held.gone is not None:
+                close = GONE[self.seat.held.gone]
+            else:
+                close = done[0] if done else REPLACED
         finally:
-            for task in tasks:
+            for task in (*works, shut):
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*works, shut, return_exceptions=True)
         if close is OVER:
             with contextlib.suppress(ConnectionError, TimeoutError):
                 async with asyncio.timeout(SLOW_S):
-                    await self._tell(type="ended", why=self.call.why)
+                    await self._tell(type="ended", why=self.live.call.why)
         return close
+
+    def _hears(self) -> bool:
+        return not self.seat.lost and self.seat.held.gone in HEARS
 
     async def _tell(self, **message: Any) -> None:
         await self.ws.send_json(message)
 
-    async def _hear(self) -> Close | None:
+    async def _hear(self, held: View) -> Close | None:
         try:
+            async with asyncio.timeout(SLOW_S):
+                await self._tell(type="held", call=asdict(held))
             while (frame := await self.audio.read()) is not None:
+                if not self._hears():
+                    return None
                 async with asyncio.timeout(SLOW_S):
                     match frame:
-                        case Start() if self.call.over.is_set():
-                            return OVER
                         case Start(rate=rate):
                             self.rate = rate
-                            left = self.desk.seconds_left(self.call)
+                            left = self.desk.seconds_left(self.live)
                             await self._tell(type="start", rate=rate, seconds_left=left)
                         case Audio(samples=samples):
+                            if self.live.call.over:
+                                self.live.sound.late += len(samples) // SAMPLE
                             self.unsent = max(0, self.unsent - len(samples))
+                            self.seat.held.samples_in += len(samples) // SAMPLE
                             await self.ws.send_bytes(samples)
                         case Mark(name=name):
                             await self._tell(type="mark", name=name)
@@ -118,30 +146,41 @@ class Talk:
         except ConnectionError:
             return None
         try:
-            await asyncio.wait_for(self.call.over.wait(), OVER_S)
+            await asyncio.wait_for(self.seat.held.over.wait(), OVER_S)
         except TimeoutError:
             return AUDIO_LOST
-        return OVER
+        return None
 
-    async def _outlive(self) -> Close:
-        await self.call.over.wait()
-        await asyncio.sleep(OVER_S)
-        return OVER
+    async def _outlive(self) -> None:
+        await self.seat.held.over.wait()
+        if self.seat.held.gone == "ended":
+            await asyncio.sleep(OVER_S)
 
     async def _speak(self) -> Close | None:
         async for message in self.ws:
+            if self.seat.held.gone is not None:
+                continue
             try:
                 with contextlib.suppress(ConnectionError):
                     if message.type is WSMsgType.BINARY:
                         if not self._fits(message.data):
                             return TOO_MUCH
                         self._count(message.data)
-                        await self.audio.play(message.data)
+                        await self._play(message.data)
                     elif message.type is WSMsgType.TEXT:
                         await self._obey(message.data)
             except Invalid as e:
                 return Close(1008, str(e))
         return None
+
+    async def _play(self, samples: bytes) -> None:
+        held = self.seat.held
+        for at in range(0, len(samples), MAX_SAMPLES):
+            if held.gone is not None:
+                return
+            piece = samples[at : at + MAX_SAMPLES]
+            held.samples_out += len(piece) // SAMPLE
+            await self.audio.play(piece)
 
     def _started(self) -> int:
         if self.rate is None:
@@ -158,7 +197,7 @@ class Talk:
     def _count(self, samples: bytes) -> None:
         if samples.count(0) < len(samples):
             spoken = len(samples) / (SAMPLE * self._started())
-            self.call.sound.spoken_s += spoken
+            self.live.sound.spoken_s += spoken
 
     async def _obey(self, text: str) -> None:
         try:
@@ -167,7 +206,7 @@ class Talk:
             message = None
         match message:
             case {"type": "end"}:
-                self.desk.hang_up(self.client, self.call)
+                self.desk.hang_up(self.live, self.seat.held)
             case {"type": "clear"}:
                 self._started()
                 self.unsent = 0

@@ -87,7 +87,7 @@ class Dialed(Service):
                 call["id"],
             )
             await told(calls.Dialing)
-            ending = await self.first.post(f"/v1/calls/{call['id']}/end")
+            ending = await self.first.end(call["id"], call["hold"])
             self.assertEqual(ending[0], 200)
             await events.until("ended")
             await told(calls.DialedEnded)

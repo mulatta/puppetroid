@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
 
+from contract import CONTRACT
 from puppetroid.adapter.call_service.call import (
     Answer,
     Call,
@@ -151,6 +152,15 @@ class Checks(unittest.TestCase):
             for moment, client, request, verdict in cases:
                 with self.subTest(row=row, moment=moment, request=request):
                     self.assertEqual(judged(moment, client, request), verdict)
+
+    def test_the_rows_are_the_ones_of_the_contract(self):
+        rows = CONTRACT["checks"]["order"]
+        of_calls = [
+            at
+            for at, row in enumerate(rows, 1)
+            if at > 5 and "dials" not in row["requests"] and at != len(rows)
+        ]
+        self.assertEqual(list(ROWS), of_calls)
 
     def test_a_request_that_no_row_refuses_acts(self):
         for moment, client, request in ACTS:

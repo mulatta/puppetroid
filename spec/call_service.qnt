@@ -9,6 +9,7 @@ module call_service {
   const LEFT_OUT: Set[Rule]
 
   pure val NOBODY: Client = "nobody"
+  pure val DECLINER: Client = "a client that holds nothing"
 
   type Phase = Absent | Dialing | Ringing | Active | Ended
   type Dial = NotDialed | Sent | Placed | Failed | Unknown
@@ -29,7 +30,6 @@ module call_service {
     moved: bool,
     vacant: bool,
     ending: str,
-    orphan: bool,
     seat: Client,
     next: Client,
     audio: Client,
@@ -38,6 +38,7 @@ module call_service {
     intruded: bool,
     asked: str,
     asker: Client,
+    standing: Client,
     usurped: bool,
     spared: bool,
     dial: Dial,
@@ -45,11 +46,15 @@ module call_service {
     order: Order,
     sends: int,
     trespassed: bool,
+    stale: bool,
+    tail: bool,
   }
 
   var s: World
 
   pure def rule(name: Rule): bool = not(LEFT_OUT.contains(name))
+
+  pure def trails(w: World): bool = w.tail or w.audio != NOBODY
 
   pure def left(w: World): World = {
     val on = w.seen == "on"
@@ -58,7 +63,9 @@ module call_service {
       seat: if (on and w.next == w.holder) w.next else NOBODY,
       next: NOBODY,
       audio: NOBODY,
+      tail: w.trails(),
       vacant: w.vacant or (on and w.timed),
+      stale: false,
     }
   }
 
@@ -90,31 +97,50 @@ module call_service {
 
   pure def unasked(w: World): World = { ...w, asked: "nothing", asker: NOBODY }
 
+  pure def stood(w: World): World =
+    if (w.asked == "nothing") w
+    else { ...w, standing: if (w.asked == "an end") w.asker else DECLINER }.unasked()
+
+  pure def kept(w: World): str =
+    if (w.standing != NOBODY and rule("an_end_is_the_calls")) "asking" else "no"
+
   pure def ended(w: World): World =
-    { ...w, phase: Ended, audio: NOBODY, orphan: false }.unasked()
+    { ...w, phase: Ended, audio: NOBODY, tail: w.trails(), standing: NOBODY }.unasked()
 
   pure def isLive(w: World): bool = w.phase != Absent and w.phase != Ended
 
-  pure def isUnanswered(w: World): bool = not(w.taken) and not(w.unsure)
+  pure def isAnswered(w: World): bool = w.taken or w.unsure
 
-  pure def nobodyAnswered(w: World): bool = w.request == "none" and w.isUnanswered()
+  pure def isHeld(w: World): bool = w.seen == "on" and w.holder != NOBODY
+
+  pure def isFree(w: World): bool = w.request == "none" and not(w.isAnswered())
+
+  pure def isNobodys(w: World): bool = and {
+    w.running,
+    w.phase == Dialing or w.phase == Active,
+    w.request == "none",
+    w.seen == "over" or w.holder == NOBODY,
+    w.dial != Sent,
+    rule("a_call_that_nobody_holds_is_ended"),
+  }
 
   pure def letGo(w: World): World =
     {
       ...w,
+      request: "none",
       holder: NOBODY,
       timed: false,
       late: false,
       moved: false,
       vacant: false,
-      ending: "no",
-      orphan: false,
+      ending: w.kept(),
+      audio: NOBODY,
+      tail: w.trails(),
+      stale: w.stale or w.seat != NOBODY,
     }
 
   pure def ringsAgain(w: World): World =
-    if (w.phase == Ringing and w.allowed and not(w.orphan) and w.seat == NOBODY)
-      { ...w, seen: "on", holder: NOBODY }
-    else w
+    if (w.phase == Ringing and w.allowed) { ...w.letGo(), seen: "on" } else w
 
   pure val RINGS: World = {
     phase: Ringing,
@@ -131,7 +157,6 @@ module call_service {
     moved: false,
     vacant: false,
     ending: "no",
-    orphan: false,
     seat: NOBODY,
     next: NOBODY,
     audio: NOBODY,
@@ -140,6 +165,7 @@ module call_service {
     intruded: false,
     asked: "nothing",
     asker: NOBODY,
+    standing: NOBODY,
     usurped: false,
     spared: false,
     dial: NotDialed,
@@ -147,6 +173,8 @@ module call_service {
     order: NotGiven,
     sends: 0,
     trespassed: false,
+    stale: false,
+    tail: false,
   }
 
   action init = s' = RINGS
@@ -160,8 +188,9 @@ module call_service {
     s.seen == "on",
     s.phase == Ringing,
     s.allowed,
+    not(isEnding) or not(rule("an_ending_call_is_nobodys")),
     or {
-      s.holder == NOBODY and s.nobodyAnswered(),
+      s.holder == NOBODY and s.isFree(),
       s.request == "sent" and s.holder != c and not(rule("first_answer_holds")),
     },
   }
@@ -173,16 +202,21 @@ module call_service {
 
   action phoneDecides: bool = all {
     s.request == "sent",
-    s.asked != "a decline" or not(rule("the_phone_takes_requests_in_order")),
-    s' = if (s.phase == Ringing) { ...s, request: "taken", taken: true }
-      else { ...s, request: "refused" },
+    s.phase == Ringing,
+    s' = { ...s, request: "taken", taken: true },
   }
+
+  action phoneRefuses: bool = all {
+    s.request == "sent",
+    s' = { ...s, request: "refused" },
+  }
+
+  action phoneSays: bool = any { phoneDecides, phoneRefuses }
 
   action resultArrives: bool = all {
     s.request == "taken" or s.request == "refused",
     s.owner,
-    s' = if (s.request == "taken") s.counted()
-      else { ...s, request: "none", holder: NOBODY, audio: NOBODY, ending: "no" },
+    s' = if (s.request == "taken") s.counted() else s.letGo(),
   }
 
   action resultNeverComes: bool = all {
@@ -213,23 +247,27 @@ module call_service {
     s.timed or (s.holder == NOBODY and not(rule("take_needs_a_holder"))),
     s.holder != c,
     TAKERS.contains(c) or not(rule("take_needs_the_right")),
-    not(isEnding) or not(rule("take_spares_an_ending_call")),
+    not(isEnding) or not(rule("an_ending_call_is_nobodys")),
   }
 
   action take(c: Client): bool = all {
     mayTake(c),
     val old = s.seat != NOBODY and rule("take_closes_the_old_websocket")
     val waits = s.vacant and rule("take_keeps_the_wait")
+    val cuts = old and rule("a_take_cuts_the_audio")
     s' = {
       ...s,
       holder: c,
       seat: if (s.seat == NOBODY) c else s.seat,
       next: if (old) c else s.next,
+      audio: if (cuts) NOBODY else s.audio,
+      tail: if (cuts) s.trails() else s.tail,
       vacant: waits,
       late: s.late and s.moved and rule("no_later_take_adds_time"),
       moved: true,
       usurped: s.usurped or not(TAKERS.contains(c)) or s.holder == NOBODY,
       spared: s.spared or (s.vacant and not(waits)),
+      stale: s.stale or s.seat != NOBODY,
     },
   }
 
@@ -241,7 +279,7 @@ module call_service {
     s.holder == s.seat,
     s.audio == NOBODY,
     s.isLive(),
-    s.phase == Active or not(s.nobodyAnswered()),
+    not(s.isFree()),
     s' = { ...s, audio: s.seat, vacant: false },
   }
 
@@ -261,33 +299,60 @@ module call_service {
     websocketCloses,
   }
 
+  action tailIsRead: bool = all {
+    s.tail,
+    s' = { ...s, tail: false },
+  }
+
   action forsakenCloses: bool = all {
     s.seen == "over",
     rule("lost_owner_closes_the_audio"),
     websocketCloses,
   }
 
+  def seatHolds: bool =
+    s.seat == s.holder and (not(s.stale) or not(rule("a_websocket_ends_only_its_hold")))
+
   def mayEndOverTheWebsocket: bool = and {
     s.seat != NOBODY,
     s.seen == "on",
-    s.seat == s.holder or not(rule("end_needs_the_hold")),
+    seatHolds or not(rule("end_needs_the_hold")),
     s.ending == "no",
   }
 
   action endOverTheWebsocket: bool = all {
     mayEndOverTheWebsocket,
-    s' = { ...s, ending: "asking", intruded: s.intruded or s.seat != s.holder },
+    s' = {
+      ...s,
+      ending: "asking",
+      intruded: s.intruded or s.seat != s.holder or s.stale,
+    },
   }
 
-  action endByRequest(c: Client): bool = all {
+  def rings: bool = s.seen == "on" and s.holder == NOBODY and s.phase == Ringing and s.allowed
+
+  def isAsked: bool = and {
     s.owner,
     s.seen == "on",
     answerIsKnown,
     s.asked == "nothing",
-    s.holder == c or (s.holder == NOBODY and s.phase == Ringing and s.allowed),
-    s' = if (s.holder == c) { ...s, asked: "an end", asker: c }
-      else { ...s, asked: "a decline" },
   }
+
+  action endByRequest(c: Client): bool = all {
+    isAsked,
+    s.holder == c or (rings and not(rule("an_end_declines_nothing"))),
+    s' = if (s.holder == c) { ...s, asked: "an end", asker: c }
+      else { ...s, asked: "a decline", asker: c },
+  }
+
+  action declineByRequest(c: Client): bool = all {
+    isAsked,
+    rings,
+    s' = { ...s, asked: "a decline" },
+  }
+
+  def endIsRefused: bool =
+    s.phase == Ringing and s.isFree() and rule("a_held_end_declines_nothing")
 
   def requestIsRefused: bool = s.asked == "an end" and endIsRefused
 
@@ -299,25 +364,42 @@ module call_service {
       ...s.ended(),
       intruded: or {
         s.intruded,
-        s.asked == "an end" and s.moved and s.asker != s.holder,
-        s.asked == "an end" and s.phase == Ringing and s.isUnanswered(),
-        s.asked == "a decline" and s.taken and s.holder != NOBODY,
+        s.asked == "an end" and s.holder != NOBODY and s.asker != s.holder,
+        s.asked == "an end" and s.phase == Ringing and not(s.isAnswered()),
+        s.asked == "a decline" and s.taken and s.isHeld(),
       },
     },
   }
 
   action requestHasNoEffect: bool = all {
     s.asked != "nothing",
-    rule("an_end_without_effect_is_over"),
+    rule("a_refused_end_is_over"),
     s' = s.unasked(),
   }
 
-  action phoneSaysWhoAnswered: bool = all {
+  action requestStands: bool = all {
+    s.owner,
+    s.asked != "nothing",
+    s' = { ...s.stood(), ending: if (rule("an_end_is_not_taken_back")) "asking" else s.ending },
+  }
+
+  action standingEndWorks: bool = all {
+    s.standing != NOBODY,
+    s.isLive(),
+    s' = { ...s.ended(), intruded: s.intruded or (s.isHeld() and s.standing != s.holder) },
+  }
+
+  action requestIsDecided: bool = any { requestHasNoEffect, requestStands }
+
+  action phoneSaysWhatItTook: bool = all {
     s.unsure,
+    val counts = s.taken or s.phase == Active
     s' = {
       ...s,
       unsure: false,
-      audio: if (s.taken or s.phase == Active) s.audio else NOBODY,
+      taken: counts,
+      audio: if (counts) s.audio else NOBODY,
+      tail: if (counts) s.tail else s.trails(),
     },
   }
 
@@ -341,43 +423,47 @@ module call_service {
 
   def answerIsKnown: bool = s.request == "none" or not(rule("end_waits_for_the_answer"))
 
-  def strays: bool = and {
-    s.running,
-    s.seen == "over",
-    s.dialer != NOBODY,
-    s.dial != Sent,
-    rule("a_stray_call_is_ended"),
-  }
-
   def asks: bool = and {
     s.owner,
     s.isLive(),
     answerIsKnown,
-    s.ending == "asking" or s.orphan or strays,
+    s.ending == "asking" or s.isNobodys(),
   }
 
-  def endIsRefused: bool =
-    s.phase == Ringing and s.nobodyAnswered() and rule("a_held_end_declines_nothing")
+  def isTheServicesToEnd: bool =
+    asks and (not(endIsRefused) or s.holder == NOBODY)
 
   action endWorks: bool = all {
-    asks,
-    not(endIsRefused),
-    s' = {
-      ...s.ended(),
-      intruded: s.intruded or (s.phase == Ringing and s.isUnanswered()),
-    },
+    isTheServicesToEnd,
+    val declines = s.phase == Ringing and s.isFree() and s.standing == NOBODY
+    s' = { ...s.ended(), intruded: s.intruded or declines },
   }
 
-  action ownerRefusesTheEnd: bool = all {
-    asks,
-    endIsRefused,
-    s' = s.letGo().ringsAgain(),
+  action endStands: bool = all {
+    isTheServicesToEnd,
+    s.standing == NOBODY,
+    s.isHeld(),
+    s' = { ...s, standing: s.holder },
+  }
+
+  def opensAudio: bool = s.seat == s.holder and s.next == NOBODY and s.audio == NOBODY
+
+  action phoneTookNothing: bool = all {
+    s.owner,
+    s.seen == "on",
+    s.phase == Ringing or s.phase == Active,
+    s.holder != NOBODY,
+    s.isFree(),
+    or {
+      s.phase == Ringing and (s.ending == "asking" or s.asked == "an end"),
+      opensAudio,
+    },
+    s' = s.letGo().unasked(),
   }
 
   action endHasNoEffect: bool = all {
     asks,
-    not(endIsRefused),
-    s' = if (rule("asks_until_it_ends")) s else { ...s, ending: "gave up", orphan: false },
+    s' = if (rule("asks_until_it_ends")) s else { ...s, ending: "gave up" },
   }
 
   action otherPartyEnds: bool = all {
@@ -407,10 +493,11 @@ module call_service {
       owner: false,
       drops: s.drops + 1,
       dial: if (s.dial == Sent) Unknown else s.dial,
+      audio: if (rule("lost_owner_closes_the_audio")) NOBODY else s.audio,
+      tail: s.tail and not(rule("lost_owner_drops_the_tail")),
     }
     s' = if (s.seen == "on") {
         ...w.over(),
-        orphan: s.holder != NOBODY,
         unsure: s.unsure or s.request != "none",
       }
       else w,
@@ -419,7 +506,7 @@ module call_service {
   action ownerIsBack: bool = all {
     s.running,
     not(s.owner),
-    s' = { ...s, owner: true }.ringsAgain(),
+    s' = { ...s, owner: true }.stood().ringsAgain(),
   }
 
   action serviceDies: bool = all {
@@ -431,18 +518,20 @@ module call_service {
       owner: false,
       drops: s.drops + 1,
       holder: NOBODY,
-      orphan: false,
       seat: NOBODY,
       next: NOBODY,
       audio: NOBODY,
+      tail: false,
+      standing: NOBODY,
       unsure: s.unsure or s.request != "none",
+      stale: false,
     },
   }
 
   pure def started(w: World): World = {
     val again = w.dial == Sent and not(rule("a_restart_sends_nothing_again"))
     {
-      ...w,
+      ...w.unasked(),
       running: true,
       dial: if (w.dial == Sent and not(again)) Unknown else w.dial,
       order: if (again) Given else w.order,
@@ -559,7 +648,12 @@ module call_service {
   action endRequestIsRefused(c: Client): bool = all {
     serviceJudges,
     s.holder != c,
-    not(s.seen == "on" and s.holder == NOBODY and s.phase == Ringing and s.allowed),
+    s' = s,
+  }
+
+  action declineIsRefused(c: Client): bool = all {
+    serviceJudges,
+    not(rings),
     s' = s,
   }
 
@@ -588,6 +682,7 @@ module call_service {
     any {
       answer(c),
       phoneDecides,
+      phoneRefuses,
       resultArrives,
       resultNeverComes,
       becomesActive,
@@ -595,16 +690,21 @@ module call_service {
       take(c),
       audioOpens,
       websocketCloses,
+      tailIsRead,
       endOverTheWebsocket,
       endByRequest(c),
+      declineByRequest(c),
       requestEndsTheCall,
       requestHasNoEffect,
-      phoneSaysWhoAnswered,
+      requestStands,
+      standingEndWorks,
+      phoneSaysWhatItTook,
       nobodyCame,
       timePasses,
       timeIsUp,
       endWorks,
-      ownerRefusesTheEnd,
+      endStands,
+      phoneTookNothing,
       endHasNoEffect,
       otherPartyEnds,
       ownerEnds,
@@ -624,9 +724,12 @@ module call_service {
   }
 
   val oneHolder: bool = not(s.rivals)
-  val onlyTheHolderHears: bool =
-    s.audio != NOBODY implies s.holder != NOBODY and (s.audio == s.holder or s.next == s.holder)
+  val onlyTheHolderHears: bool = s.audio != NOBODY implies s.audio == s.holder
+  val noAudioWithoutTheOwner: bool = s.audio != NOBODY implies s.owner
+  val noTailWithoutTheOwner: bool = s.tail implies s.owner
   val onlyWhoAnsweredEnds: bool = not(s.intruded)
+  val anEndDeclinesNothing: bool = not(s.asked == "a decline" and s.asker != NOBODY)
+  val noEndOvertakesItsAnswer: bool = s.asked == "an end" implies s.request == "none"
   val onlyWhoMayTakesAHeldCall: bool = not(s.usurped)
   val onlyAudioStopsTheWait: bool = not(s.spared)
   val aHeldCallIsServed: bool = and {
@@ -641,40 +744,49 @@ module call_service {
   val onlyAnAnsweredCallWaits: bool = s.vacant implies s.phase != Dialing
 
   temporal serviceAndOwnerGoOn = and {
-    weakFair(phoneDecides, s),
+    weakFair(phoneSays, s),
     weakFair(resultArrives, s),
     weakFair(replacedCloses, s),
     weakFair(idleCloses, s),
     weakFair(forsakenCloses, s),
     weakFair(nobodyCame, s),
-    weakFair(requestHasNoEffect, s),
+    weakFair(requestIsDecided, s),
+    weakFair(phoneTookNothing, s),
     strongFair(endWorks, s),
     weakFair(ownerEnds, s),
     weakFair(endIsTold, s),
   }
 
-  val answered: bool = s.phase == Active
+  val connected: bool = s.phase == Active
 
-  temporal anAnsweredCallGetsAudioOrEnds = serviceAndOwnerGoOn implies
-    always((answered and s.audio == NOBODY) implies
+  temporal aConnectedCallGetsAudioOrEnds = serviceAndOwnerGoOn implies
+    always((connected and s.audio == NOBODY) implies
       eventually(s.audio != NOBODY or s.phase == Ended))
 
   temporal timeGoesOn = weakFair(timePasses, s) and weakFair(timeIsUp, s)
 
-  temporal everyAnsweredCallEnds = (serviceAndOwnerGoOn and timeGoesOn) implies
-    always(answered implies eventually(s.phase == Ended))
+  temporal everyConnectedCallEnds = (serviceAndOwnerGoOn and timeGoesOn) implies
+    always(connected implies eventually(s.phase == Ended))
 
-  temporal noEndKeepsACallFromBeingTaken = serviceAndOwnerGoOn implies
-    always((answered and isEnding) implies eventually(not(isEnding) or s.phase == Ended))
+  temporal noCallIsKeptByAnEnd = serviceAndOwnerGoOn implies
+    always((s.seen == "on" and s.isLive() and isEnding) implies eventually(not(isEnding) or s.phase == Ended))
 
   val reachedReplacement: bool = s.seat != NOBODY and s.next != NOBODY
-  val reachedOrphan: bool = s.orphan and s.owner and answered
+  val reachedCallThatOutlivesTheOwner: bool =
+    s.seen == "over" and s.owner and s.running and connected
+  val reachedCallThatNobodyAnswered: bool =
+    s.seen == "on" and s.phase == Active and s.holder == NOBODY and s.isFree()
+  val reachedEndThatOutlivesItsHold: bool =
+    s.seen == "on" and s.standing != NOBODY and s.holder == NOBODY and s.phase == Ringing
+  val reachedDeclineThatOutlivesTheOwner: bool =
+    s.drops == 1 and s.running and s.standing == DECLINER and rings
   val reachedLateDecline: bool =
-    s.asked == "a decline" and s.phase == Active and s.isUnanswered()
-  val reachedEndWithoutAHoldOfTheOwnersCall: bool =
-    s.asked == "a decline" and s.isLive() and s.holder == NOBODY and not(s.isUnanswered())
-  val reachedLostAnswerOfAnActiveCall: bool =
-    s.timed and s.phase == Active and s.unsure and not(s.taken)
+    s.asked == "a decline" and s.phase == Active and not(s.isAnswered())
+  val reachedDeclineOfTheOwnersCall: bool =
+    s.asked == "a decline" and s.isLive() and s.isAnswered() and s.holder == NOBODY
+  val reachedDecline: bool = s.asked == "a decline" and s.phase == Ringing and not(s.isAnswered())
+  val reachedOldWebsocketOfTheHolder: bool = s.stale and s.seat == s.holder
+  val reachedHoldThatThePhoneDidNotTake: bool = s.timed and s.phase == Active and s.isFree()
   val reachedTake: bool = s.next != NOBODY and s.next != s.seat
   val reachedTakeWithoutAudio: bool = s.moved and s.vacant and s.seat != NOBODY
   val reachedDeniedTalk: bool = not(s.allowed) and s.audio != NOBODY

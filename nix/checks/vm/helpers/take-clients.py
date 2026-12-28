@@ -23,9 +23,10 @@ async def ringing(session):
         print("listening", flush=True)
         async for line in events.content:
             if line.startswith(b"data: "):
-                call = json.loads(line.removeprefix(b"data: "))
-                if call["state"] == "ringing":
-                    return call["id"]
+                told = json.loads(line.removeprefix(b"data: "))
+                for call in told.get("calls", [told]):
+                    if call["state"] == "ringing":
+                        return call
 
 
 async def speak(ws, voice, rate):
@@ -42,6 +43,7 @@ class Turn:
         self.ws = ws
         self.voice = voice
         self.heard = set()
+        self.held = asyncio.get_running_loop().create_future()
         self.started = asyncio.Event()
         self.following = asyncio.create_task(self.follow())
 
@@ -52,7 +54,9 @@ class Turn:
                 self.heard.update(array("h", message.data))
                 continue
             told = json.loads(message.data)
-            if told["type"] == "start":
+            if told["type"] == "held":
+                self.held.set_result(told["call"]["hold"])
+            elif told["type"] == "start":
                 speaking = asyncio.create_task(speak(self.ws, self.voice, told["rate"]))
                 self.started.set()
             elif told["type"] == "ended":
@@ -66,18 +70,25 @@ class Turn:
 async def main():
     async with client("FIRST") as first, client("SECOND") as second:
         sessions = (first, second)
-        id = await ringing(first)
-        async with first.post(f"/v1/calls/{id}/answer") as answered:
+        call = await ringing(first)
+        path, run = f"/v1/calls/{call['id']}", call["run"]
+        asked = {"run": run, "client_key": "the answer"}
+        async with first.post(f"{path}/answer", json=asked) as answered:
             answered.raise_for_status()
-        turn = Turn(await first.ws_connect(f"/v1/calls/{id}/audio"), VOICES[0])
+            hold = (await answered.json())["hold"]
+        ws = await first.ws_connect(f"{path}/audio?run={run}&hold={hold}")
+        turn = Turn(ws, VOICES[0])
         await turn.started.wait()
         for n in range(TAKES):
             await asyncio.sleep(1)
             old, holder = turn, sessions[(n + 1) % 2]
-            ws = await holder.ws_connect(f"/v1/calls/{id}/audio?take=true")
+            ws = await holder.ws_connect(
+                f"{path}/audio?run={run}&take=true&client_key=take-{n}"
+            )
             turn = Turn(ws, VOICES[(n + 1) % 2])
             closed = await asyncio.wait_for(old.following, 5)
-            async with sessions[n % 2].post(f"/v1/calls/{id}/end") as ended:
+            asked = {"run": run, "hold": await old.held}
+            async with sessions[n % 2].post(f"{path}/end", json=asked) as ended:
                 end = [ended.status, (await ended.json())["error"]]
             named = {OTHER_PARTY: "the other party", 0: "silence"}
             heard = sorted(named.get(one, str(one)) for one in old.heard)
