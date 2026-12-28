@@ -548,10 +548,10 @@ class Process(Service):
         self.assertEqual((await answering)[0], 200)
         phone.call("c7", "active", NUMBER)
         old = await self.first.talk()
-        self.assertLessEqual(await self.starts(link, old), 180)
+        self.assertLessEqual(await self.starts(link, old), 200)
         new = await self.second.take()
         self.assertEqual(await self.closing(old), (4005, "taken"))
-        self.assertGreater(await self.starts(link, new), 180)
+        self.assertGreater(await self.starts(link, new), 200)
 
     async def test_a_client_with_the_right_dials_and_the_others_do_not(self):
         self.path.write_text(json.dumps(DIALS))

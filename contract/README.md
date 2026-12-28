@@ -25,17 +25,19 @@ clients that were built before it.
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `calls-api.json` | the API of the call service: what a client does, the rules under which the API grows, how a client orders what it learns, how a program knows its own hold and gives one up, what outlives a restart, the order in which the service judges a request, each route with the shape of its answer and an example, each value of a call and what it means, the messages of the WebSocket with their fields and their order, each close code and what the client does next, the status of each error, and the limits | `tests/adapter/call_service/test_contract_calls_api.py` for the service |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
+| `voice-api.json` | the API between an agent and the voice program that carries its voice in a call: what an agent does, the rules under which the API grows, how the events are ordered, how an answer is given in pieces, what a second agent, an agent that is gone and a restart mean, each route with its request and an example of its answer, each event, each value and what it means, each error and what the agent does then, and the limits | `tests/voice/session/test_api.py` for the program, and `tests/voice/session/small_agent.py`, an agent that is written from this file alone |
 | `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the adapter |
 
 A public file owes its clients two things. One is a version. The other is a
 rule that says which changes raise the version and which changes an older
-client reads over. `owner.json` and `calls-api.json` have both. The other three
-have a version at most, and no rule:
+client reads over. `owner.json`, `calls-api.json` and `voice-api.json` have both.
+The other three have a version at most, and no rule:
 
 | File | Its version | When the version rises |
 | --- | --- | --- |
 | `owner.json` | `version`, the protocol of the socket | when a peer of the last version would be refused or misread. [owner.json](#ownerjson) lists the changes that raise it and the ones that keep it |
 | `calls-api.json` | `/v1` in the path of each route | after the first release, when a client of the last version would be refused or misread. Its `rules` list the changes that raise it and the ones that keep it |
+| `voice-api.json` | `version`, which the agent and the program tell each other when the agent connects | when an agent of the last version would be refused or misread. Its `rules` list the changes that raise it and the ones that keep it |
 | `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
 | `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
 | `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
@@ -426,6 +428,22 @@ checks that:
 - each example has its shape, and each named thing has a `description`.
 
 Beyond these points, the test does not check a `description` or a sentence.
+
+### voice-api.json
+
+The voice program serves this API on a Unix socket to one agent, such as a
+plugin of Hermes. The program hears and speaks in a call, and the agent
+thinks. The two can come from different builds, because an agent's plugin is
+installed on its own. So both say their version when the agent connects, and
+the program refuses another one with a sentence for the operator.
+
+`version` counts up from 1 and is one number, because the two sides work
+together only when they have the same. `/v1` in the paths stays as it is.
+
+The file describes a cascade, in which one vendor writes down what it hears
+and another speaks. The program refuses a realtime model until it can carry
+one. That needs one more event and one more route, and changes none that is
+here.
 
 ### chat-mcp.json
 

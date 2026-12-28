@@ -110,6 +110,10 @@
     name = "voice-session-breakages";
     arguments = "breakages.py";
   };
+  voice-api-breakages = voice-session.override {
+    name = "voice-api-breakages";
+    arguments = "api_breakages.py";
+  };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {

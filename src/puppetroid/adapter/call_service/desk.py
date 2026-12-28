@@ -55,7 +55,7 @@ log = logging.getLogger(__name__)
 
 RETRY_S = 1.0
 REOPEN_S = 5.0
-LONGEST_S = 180
+LONGEST_S = 200
 LONGEST_TAKEN_S = 3600
 BUSY_S = 0.05
 BUSY_TRIES = 20

@@ -1,6 +1,7 @@
 {
   lib,
   runCommand,
+  curl,
   flac,
   python3,
   voice-bench,
@@ -42,6 +43,7 @@ in
 runCommand name
   {
     nativeBuildInputs = [
+      curl
       flac
       python
       ty

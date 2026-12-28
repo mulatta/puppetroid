@@ -23,6 +23,7 @@ KINDS = {
     "chat_or_alias": "a string that names a chat by its chat ID or its alias",
 }
 CALL_KINDS = ("string", "integer", "null")
+VOICE_KINDS = ("string", "integer", "boolean", "null")
 SIDES = {"to_client": "to the client", "to_service": "to the service"}
 MESSAGE_WORDS = {"description", "fields", "example"}
 CLOSE_WORDS = {"reason", "description"}
@@ -338,11 +339,12 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
     yield f"### `{route['method']} {route['path']}`"
     if "description" in route:
         yield route["description"]
-    yield (
-        "The request needs `Authorization: Bearer <token>`."
-        if route["token"]
-        else "The request needs no token."
-    )
+    if "token" in route:
+        yield (
+            "The request needs `Authorization: Bearer <token>`."
+            if route["token"]
+            else "The request needs no token."
+        )
     rows = list(request_rows(route, link))
     if rows:
         yield table(["Field", "In", "Kind", "Required", "Limits", "Description"], rows)
@@ -359,12 +361,13 @@ def failures(body: str) -> str:
 
 def routes_blocks(routes: Sequence[Contract], link: Link) -> Iterator[str]:
     yield "## Routes"
+    tokens = any("token" in route for route in routes)
     yield table(
-        ["Route", "Needs a token", "Answers"],
+        ["Route", *(["Needs a token"] if tokens else []), "Answers"],
         (
             [
                 f"[{code(name)}](#{slug(name)})",
-                "yes" if route["token"] else "no",
+                *(["yes" if route["token"] else "no"] if tokens else []),
                 route["response"]["status"],
             ]
             for route in routes
@@ -870,14 +873,60 @@ def end_blocks(ends: Contract) -> Iterator[str]:
     )
 
 
-def calls_api(contract: Contract) -> str:
-    shapes, values = contract["shapes"], contract["values"]
-    shape = local(shapes)
+def linked(contract: Contract) -> Link:
+    shape = local(contract["shapes"])
 
     def link(name: str) -> str:
-        if name in values:
+        if name in contract["values"]:
             return f"[{code(name)}](#{slug(f'Values of {name}')})"
         return shape(name)
+
+    return link
+
+
+def kind_blocks(contract: Contract, link: Link, kinds: Sequence[str]) -> Iterator[str]:
+    yield "## Kinds"
+    yield legend(("Kind", "A value that is"), {kind: KINDS[kind] for kind in kinds})
+    yield (
+        "A linked name is a [shape](#shapes) or a string with one of the listed values."
+    )
+    yield "## Shapes"
+    for name, fields in contract["shapes"].items():
+        yield f"### Shape {code(name)}"
+        yield field_table(fields, f"the shape {name}", link)
+    for name, words in contract["values"].items():
+        yield f"### Values of {code(name)}"
+        yield legend(("Value", "Meaning"), words)
+
+
+def error_blocks(errors: Contract) -> Iterator[str]:
+    yield "## Errors"
+    yield failures(SHAPED)
+    yield table(
+        ["Error", "Status", "What it means"],
+        (
+            [code(name), error["status"], error["description"]]
+            for name, given in errors.items()
+            for error in [rendered(given, ERROR_WORDS, f"the error {name}")]
+        ),
+    )
+
+
+def limit_blocks(limits: Contract) -> Iterator[str]:
+    yield "## Limits"
+    yield "The name of a limit ends with its unit, or says what the limit counts."
+    yield table(
+        ["Limit", "Value", "Meaning"],
+        (
+            [code(name), limit["value"], limit["description"]]
+            for name, given in limits.items()
+            for limit in [rendered(given, LIMIT_WORDS, f"the limit {name}")]
+        ),
+    )
+
+
+def calls_api(contract: Contract) -> str:
+    link = linked(contract)
 
     def blocks() -> Iterator[str]:
         yield "# The API of the call service"
@@ -895,42 +944,35 @@ def calls_api(contract: Contract) -> str:
         yield bullets(contract["restart"])
         yield from check_blocks(contract["checks"])
         yield from routes_blocks(contract["routes"], link)
-        yield "## Kinds"
-        yield legend(
-            ("Kind", "A value that is"), {kind: KINDS[kind] for kind in CALL_KINDS}
-        )
-        yield (
-            "A linked name is a [shape](#shapes) or a string with one of the listed"
-            " values."
-        )
-        yield "## Shapes"
-        for name, fields in shapes.items():
-            yield f"### Shape {code(name)}"
-            yield field_table(fields, f"the shape {name}", link)
-        for name, words in values.items():
-            yield f"### Values of {code(name)}"
-            yield legend(("Value", "Meaning"), words)
+        yield from kind_blocks(contract, link, CALL_KINDS)
         yield from websocket_blocks(contract["websocket"], link)
-        yield "## Errors"
-        yield failures(SHAPED)
-        yield table(
-            ["Error", "Status", "What it means"],
-            (
-                [code(name), error["status"], error["description"]]
-                for name, given in contract["errors"].items()
-                for error in [rendered(given, ERROR_WORDS, f"the error {name}")]
-            ),
-        )
-        yield "## Limits"
-        yield "The name of a limit ends with its unit, or says what the limit counts."
-        yield table(
-            ["Limit", "Value", "Meaning"],
-            (
-                [code(name), limit["value"], limit["description"]]
-                for name, given in contract["limits"].items()
-                for limit in [rendered(given, LIMIT_WORDS, f"the limit {name}")]
-            ),
-        )
+        yield from error_blocks(contract["errors"])
+        yield from limit_blocks(contract["limits"])
+
+    return page(blocks())
+
+
+def voice_api(contract: Contract) -> str:
+    link = linked(contract)
+
+    def blocks() -> Iterator[str]:
+        yield "# The API of the voice program"
+        yield notice("voice-api.json")
+        yield f"This page is version {contract['version']} of the API."
+        yield "## What an agent does"
+        yield numbered(contract["steps"])
+        yield "## How the API may grow"
+        yield bullets(contract["rules"])
+        yield "## Places"
+        yield bullets(contract["places"])
+        yield "## Answers"
+        yield bullets(contract["answers"])
+        yield "## Who is there"
+        yield bullets(contract["absence"])
+        yield from routes_blocks(contract["routes"], link)
+        yield from kind_blocks(contract, link, VOICE_KINDS)
+        yield from error_blocks(contract["errors"])
+        yield from limit_blocks(contract["limits"])
 
     return page(blocks())
 
@@ -1063,6 +1105,7 @@ def pages(root: Path) -> dict[str, str]:
         "chat-mcp.md": chat_mcp(read(root, "chat-mcp.json"), api),
         "mcp.md": mcp(read(root, "mcp.json")),
         "owner.md": owner(read(root, "owner.json")),
+        "voice-api.md": voice_api(read(root, "voice-api.json")),
     }
 
 
