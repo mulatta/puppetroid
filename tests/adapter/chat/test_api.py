@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from invented import APP, CUT_AT, PICTURE, ingest, parse, picture, posted
+from invented import APP, CUT_AT, PICTURE, ingest, parse, picture, posted, rights
 
 from puppetroid.adapter.chat import api as api_module
 from puppetroid.adapter.chat.api import Api, Server
@@ -65,7 +65,7 @@ class ApiCase(unittest.TestCase):
         self.files = Files(root / "files")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
-        self.store.declare([CLIENT, OTHER])
+        self.store.declare(rights(CLIENT, OTHER))
         for chat_id in ("2002", "2003", "2004", "2005"):
             self.store.assign(chat_id, CLIENT)
         self.feed = Feed()
@@ -504,13 +504,13 @@ class Clients(ApiCase):
 
     def test_client_that_the_host_lets_only_read_is_refused(self):
         self.notify("2002")
-        self.store.declare([OTHER], [CLIENT])
+        self.store.declare(rights(OTHER, none=[CLIENT]))
         self.assertEqual(self.send(), (403, {"error": "chat_not_allowed"}))
         chats = self.request("GET", "/v1/chats")[1]["chats"]
         self.assertEqual([chat["can_reply"] for chat in chats], [False])
 
-    def test_client_that_interjects_sends_to_a_chat_that_another_answers(self):
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+    def test_client_that_sends_to_any_chat_sends_where_another_answers(self):
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         self.store.add_reader("2002", OTHER)
         self.notify("2002")
         self.assertEqual(
@@ -531,8 +531,8 @@ class Clients(ApiCase):
             sender.send_next(lambda: self.now_ms)
         self.assertEqual(owner.texts, ["invented aside", "invented answer", *pieces])
 
-    def test_client_that_interjects_is_refused_where_it_does_not_read(self):
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+    def test_client_that_sends_to_any_chat_is_refused_where_it_does_not_read(self):
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         self.store.add_reader("2004", OTHER)
         self.notify("2002")
         for chat_id in ("2002", "2004", "2009"):

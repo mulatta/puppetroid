@@ -22,7 +22,17 @@ ROOT = Path(__file__).resolve().parents[2]
 ADAPTER_TESTS = ROOT / "tests" / "adapter" / "chat"
 sys.path[:0] = [str(ROOT / "src"), str(ADAPTER_TESTS)]
 
-from invented import APP, RIGHTS, SCHEMA, ingest, picture, posted, ready, unready
+from invented import (
+    APP,
+    RIGHTS,
+    SCHEMA,
+    ingest,
+    picture,
+    posted,
+    ready,
+    rights,
+    unready,
+)
 
 from puppetroid.adapter.chat.cli import database
 from puppetroid.adapter.chat.cli import main as operate
@@ -89,7 +99,7 @@ class Service:
 
     def let_read(self, *chat_ids, client="first"):
         def change(store):
-            store.declare(["first", "second"])
+            store.declare(rights("first", "second"))
             for chat_id in chat_ids:
                 store.allow(chat_id)
                 store.assign(chat_id, client)
@@ -126,8 +136,9 @@ class Service:
                 *(sys.executable, str(ADAPTER_TESTS / "adapter.py")),
                 *("--state-dir", str(self.state), "serve"),
                 *("--listen", f"127.0.0.1:{self.port}"),
-                *("--client", f"first={token_hash(TOKEN)}"),
+                *("--client", f"first={token_hash(TOKEN)}", "--send", "first=listed"),
                 *("--client", f"second={token_hash('invented-second-token')}"),
+                *("--send", "second=listed"),
                 *("--socket", str(self.owner.path)),
             ],
             env=os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)},

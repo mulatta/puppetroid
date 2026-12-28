@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from invented import rights
+
 from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
     Access,
@@ -27,7 +29,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor
 from puppetroid.adapter.chat.outbox import Sender, enqueue, item
-from puppetroid.adapter.chat.store import FileCounts, Store, UnknownVersion
+from puppetroid.adapter.chat.store import VERSION, FileCounts, Store, UnknownVersion
 
 CLIENT = "first"
 OTHER = "second"
@@ -541,7 +543,7 @@ class StoreCase(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
         self.store = self.open()
-        self.store.declare([CLIENT, OTHER])
+        self.store.declare(rights(CLIENT, OTHER))
         for chat_id in self.chats:
             self.store.assign(chat_id, CLIENT)
 
@@ -571,7 +573,7 @@ class OldLayout(StoreCase):
         self.assertEqual(self.store.generation(), "00112233445566778899aabbccddeeff")
         self.assertEqual(self.store.account_id(), "1001")
         self.assertEqual(cursor(self.store), Cursor("s1", 7))
-        self.assertEqual(self.store.declared(), {CLIENT: True})
+        self.assertEqual(self.store.declared(), rights(CLIENT))
         self.assertEqual(
             self.store.assigned(),
             {"2002": ChatClients(CLIENT), "2003": ChatClients(CLIENT)},
@@ -603,7 +605,9 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -645,7 +649,9 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         self.assertEqual(
             targets(self.store),
             [
@@ -684,7 +690,9 @@ class EleventhLayout(StoreCase):
         self.store = self.open()
 
     def test_store_moves_to_this_version_and_keeps_its_rows(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
 
@@ -720,7 +728,9 @@ class TwelfthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -920,7 +930,9 @@ class ThirteenthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -966,7 +978,9 @@ class FourteenthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 16)
+        self.assertEqual(
+            self.store.db.execute("PRAGMA user_version").fetchone()[0], VERSION
+        )
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -1014,7 +1028,7 @@ class FourteenthLayout(StoreCase):
         self.assertEqual(queued.id, 4)
 
     def test_store_of_the_next_version_is_refused(self):
-        self.store.db.execute("PRAGMA user_version = 17")
+        self.store.db.execute(f"PRAGMA user_version = {VERSION + 1}")
         with self.assertRaises(UnknownVersion):
             self.open()
 
@@ -1668,16 +1682,16 @@ class Clients(SendersCase):
         self.assertEqual(new.declared(), {})
 
     def test_declared_clients_are_those_of_the_last_declaration(self):
-        self.store.declare(["first", "second"])
-        self.store.declare(["second"], ["third"])
-        self.assertEqual(self.store.declared(), {"second": True, "third": False})
+        self.store.declare(rights("first", "second"))
+        self.store.declare(rights("second", none=["third"]))
+        self.assertEqual(self.store.declared(), rights("second", none=["third"]))
 
     def test_declaration_survives_a_restart_and_a_reset(self):
-        self.store.declare(["first"], ["second"])
+        self.store.declare(rights("first", none=["second"]))
         self.store.reset()
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.declared(), {"first": True, "second": False})
+        self.assertEqual(self.store.declared(), rights("first", none=["second"]))
 
 
 class ServedToClients(SendersCase):
@@ -1850,17 +1864,19 @@ class ServedToClients(SendersCase):
             ]
 
         self.assertEqual(can_reply(), [True, False])
-        self.store.declare([OTHER], [CLIENT])
+        self.store.declare(rights(OTHER, none=[CLIENT]))
         self.assertEqual(can_reply(), [False, False])
         self.assertFalse(self.store.may_send(CLIENT, "2002"))
         self.assertEqual(self.served(), ["3001"])
-        self.store.declare([OTHER])
+        self.store.declare(rights(OTHER))
         self.assertFalse(self.store.may_send(CLIENT, "2002"))
-        self.store.declare([CLIENT, OTHER])
+        self.store.declare(rights(CLIENT, OTHER))
         self.assertEqual(can_reply(), [True, False])
 
-    def test_client_that_interjects_can_reply_in_each_allowed_chat_that_it_reads(self):
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+    def test_client_that_sends_to_any_chat_can_reply_in_each_allowed_one_that_it_reads(
+        self,
+    ):
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         for number, chat_id in enumerate(("2002", "2003", "2004", "2005"), 1):
             self.store.allow(chat_id)
             self.store.assign(chat_id, CLIENT)
@@ -1895,18 +1911,18 @@ class ServedToClients(SendersCase):
         )
         self.assertEqual(self.served(OTHER), [])
 
-    def test_right_to_interject_is_the_one_of_the_last_declaration(self):
+    def test_right_to_send_to_any_chat_is_the_one_of_the_last_declaration(self):
         self.store.allow("2002")
         self.store.add_reader("2002", CLIENT)
         for declared, allowed in (
-            ({"clients": [CLIENT]}, False),
-            ({"clients": [CLIENT], "interjecting": [CLIENT]}, True),
-            ({"clients": [CLIENT, OTHER], "interjecting": [OTHER]}, False),
-            ({"clients": [CLIENT], "interjecting": [CLIENT]}, True),
-            ({"clients": [OTHER], "readers": [CLIENT]}, False),
+            (rights(CLIENT), False),
+            (rights(any=[CLIENT]), True),
+            (rights(CLIENT, any=[OTHER]), False),
+            (rights(any=[CLIENT]), True),
+            (rights(OTHER, none=[CLIENT]), False),
         ):
             with self.subTest(declared=declared):
-                self.store.declare(**declared)
+                self.store.declare(declared)
                 self.assertEqual(self.store.may_send(CLIENT, "2002"), allowed)
 
     def test_chat_that_gave_its_client_up_starts_anew_with_it(self):

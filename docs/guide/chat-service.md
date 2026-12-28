@@ -27,7 +27,7 @@ puppetroid.adapters.example = {
     listen = "127.0.0.1:7441";
     clients.first = {
       tokenHash = "sha256:<hex>";
-      send = true;
+      send = "listed";
     };
   };
 };
@@ -98,8 +98,8 @@ The `chats` command on the host decides what the API serves.
 | --- | --- |
 | `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, its other clients, joined by commas, and its name |
 | `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
-| `chats allow <chat> --client <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
-| `chats allow <chat> --reader <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--reader` can be given several times, and beside `--client` |
+| `chats allow <chat> --send <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
+| `chats allow <chat> --read <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--read` can be given several times, and beside `--send` |
 | `chats allow <chat> --alias <alias>` | Also gives the chat this alias, as `chats alias` does |
 | `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
 | `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
@@ -116,9 +116,8 @@ The `chats` command on the host decides what the API serves.
 | `account reset` | Empties the store and the files while the service is stopped |
 
 Any number of clients may read a chat, and at most one of them answers in it.
-The one that answers is always a reader too. A reader that the host lets
-[interject](../design/chat.md#two-clients-that-send-to-one-chat) sends to the chat
-beside it.
+The one that answers is always a reader too. A reader with `send = "any"` on the
+host [sends to the chat beside it](../design/chat.md#two-clients-that-send-to-one-chat).
 
 A client is served a message when the chat is allowed, the client is a reader
 of the chat, the message arrived after both, and a restricted chat allows its
@@ -127,35 +126,37 @@ given to a client is ever served. A lookup, the stream and a file follow
 this one rule, so giving a chat to a client does not open the chat's earlier
 messages to it.
 
-- The host states with `send` of each client whether it may send, and passes
-  `serve` the client as `--client` or as `--reader`. A client without `send`
-  can be a reader of any chat and is refused by `chats allow --client`.
-- When the host turns `send` off for a client that answers in a chat, the
+- The host states with `send` of each client where it may send, and passes it to
+  `serve` as `--send <client>=<value>`:
+
+  | `send` | The client sends to |
+  | --- | --- |
+  | `"none"` | No chat. It can be a reader of any chat and is refused by `chats allow --send` |
+  | `"listed"` | Each chat in which `chats allow --send` lets it answer |
+  | `"any"` | Every chat that it reads, whichever client answers there |
+
+- When the host sets `send = "none"` for a client that answers in a chat, the
   service starts, says so in its log, and fails the client's queued replies.
   No client answers in the chat then. The chat keeps the client as the one that
-  answers, so it answers again when the host turns `send` on.
-- A client with `interject = true` in the host's configuration also sends to each
-  allowed chat that it reads, whichever client answers there. It needs `send = true`,
-  and it is off unless the host sets it. Give it to the client of a person's own
-  commands, and leave it out for a bot:
+  answers, so it answers again when the host gives `send` back.
+- Give `"any"` to the client of a person's own commands, and `"listed"` to a bot:
 
   ```nix
   puppetroid.adapters.example.chat.clients.laptop = {
     tokenHash = "sha256:<hex>";
-    send = true;
-    interject = true;
+    send = "any";
   };
   ```
 
-  Then `chats allow <chat> --reader laptop` lets it read the chat and send to it.
+  Then `chats allow <chat> --read laptop` lets it read the chat and send to it.
 - A client keeps the message from which it reads for as long as it is a
-  reader of the chat. `--client` and `--reader` for a client that already
+  reader of the chat. `--send` and `--read` for a client that already
   reads the chat change only whether it answers.
 - A client that is taken off a chat gets nothing of it from then on, neither
   new messages nor the ones that it was served before. When the chat is given
   to it again, it reads from that moment on.
-- `--reader` for the client that answers leaves the chat without a client
-  that answers, until `--client` names one.
+- `--read` for the client that answers leaves the chat without a client
+  that answers, until `--send` names one.
 - `chats deny <chat>` forgets the clients of the chat. `chats allow` after it
   serves the chat to nobody until the command names a client. A chat whose last
   allowed sender was taken away keeps its clients, and `chats allow` names the

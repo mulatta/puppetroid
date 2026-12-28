@@ -74,8 +74,8 @@ examples:
 READS_ONLY = (
     "this token only reads that chat. One client answers in a chat, and the operator"
     " of the service names it with chats allow on the phone's host. The host's"
-    " configuration can let another client interject there. chats lists the chats"
-    " where this token sends"
+    " configuration can let another client send to every chat that it reads. chats"
+    " lists the chats where this token sends"
 )
 KEY_USED = (
     "a message to another chat, or with another text, has this key already. Leave --key"

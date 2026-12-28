@@ -80,7 +80,7 @@ Then install KakaoTalk on the phone and log in by hand with
            enable = true;
            clients.first = {
              tokenHash = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-             send = true;
+             send = "listed";
            };
          };
        };
@@ -97,7 +97,7 @@ Then install KakaoTalk on the phone and log in by hand with
 
    ```sh
    puppetroid-kakaotalk chats list
-   puppetroid-kakaotalk chats allow <chat> --client first
+   puppetroid-kakaotalk chats allow <chat> --send first
    ```
 
    The program gets the messages that arrive from then on. It

@@ -23,6 +23,7 @@ from invented import (
     picture,
     posted,
     ready,
+    rights,
     unready,
 )
 
@@ -60,7 +61,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.files = Files(root / "files")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
-        self.store.declare(["first"])
+        self.store.declare(rights("first"))
         self.store.assign("2002", "first")
         self.owner = FakeOwner("invented", RIGHTS, root / "owner.sock")
         await self.owner.start()

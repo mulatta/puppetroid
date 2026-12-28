@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +30,8 @@ from puppetroid.adapter.chat.model import (
     Item,
     Operator,
     Query,
+    Rights,
+    Send,
     StoredMessage,
 )
 from puppetroid.adapter.chat.outbox import (
@@ -97,26 +99,18 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         default=[],
         dest="clients",
         metavar="NAME=sha256:HEX",
-        help="a client of the API that may send: its name and the SHA-256 hash of"
-        " its token. Give it once for each client",
+        help="a client of the API: its name and the SHA-256 hash of its token. Give"
+        " it once for each client, with a --send that names the client",
     )
     serve.add_argument(
-        "--reader",
+        "--send",
         action="append",
-        type=declared_client,
+        type=_sender,
         default=[],
-        dest="readers",
-        metavar="NAME=sha256:HEX",
-        help="a client of the API that never sends, whatever `chats allow` said",
-    )
-    serve.add_argument(
-        "--interject",
-        action="append",
-        type=client_name,
-        default=[],
-        metavar="NAME",
-        help="let this client, which --client declares, also send to the chats that"
-        " it only reads. Give it once for each client",
+        dest="senders",
+        metavar="NAME=none|listed|any",
+        help="where this client sends: nowhere, to the chats in which `chats allow"
+        " --send` lets it answer, or to every chat that it reads",
     )
     serve.add_argument(
         "--reply-lifetime",
@@ -198,21 +192,22 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         help="open a restricted chat to every sender again",
     )
     allow.add_argument(
-        "--client",
-        type=client_name,
-        metavar="CLIENT",
-        help="let this client of the API read the chat from now on and answer in"
-        " it. The client that answered before goes on reading",
-    )
-    allow.add_argument(
-        "--reader",
+        "--read",
         action="append",
         type=client_name,
         default=[],
         dest="readers",
         metavar="CLIENT",
-        help="let this client read the chat from now on and not answer in it, also"
-        " when it answered before. Give it once for each client",
+        help="let this client of the API read the chat from now on and not answer in"
+        " it, also when it answered before. Give it once for each client",
+    )
+    allow.add_argument(
+        "--send",
+        type=client_name,
+        dest="answers",
+        metavar="CLIENT",
+        help="let this client read the chat from now on and answer in it. The client"
+        " that answered before goes on reading",
     )
     allow.add_argument(
         "--alias",
@@ -380,16 +375,20 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
         case "serve":
             if args.max_file_bytes > args.max_total_bytes:
                 root.error("--max-file-bytes is above --max-total-bytes")
-            declared = [*args.clients, *args.readers]
-            if not declared:
-                root.error("serve needs a client, as --client or --reader")
-            if len(dict(declared)) < len(declared):
-                root.error("--client and --reader name one client twice")
-            if len(set(dict(declared).values())) < len(declared):
-                root.error("--client and --reader give two clients the same token")
-            for name in args.interject:
-                if name not in dict(args.clients):
-                    root.error(f"--interject names {name}, which no --client declares")
+            if not args.clients:
+                root.error("serve needs a client, as --client")
+            named = [name for name, _ in args.clients]
+            if len(set(named)) < len(named):
+                root.error("--client names one client twice")
+            if len({token for _, token in args.clients}) < len(named):
+                root.error("--client gives two clients the same token")
+            sending = [name for name, _ in args.senders]
+            if len(set(sending)) < len(sending):
+                root.error("--send names one client twice")
+            for name in sorted(set(sending) - set(named)):
+                root.error(f"--send names {name}, which no --client declares")
+            for name in sorted(set(named) - set(sending)):
+                root.error(f"no --send says where {name} sends")
             return _serve(app, args)
         case "account":
             return _reset(args.state_dir, app.schema)
@@ -407,8 +406,8 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
             case "senders":
                 _senders(store, args.chat_id)
             case "allow":
-                if args.client in args.readers:
-                    root.error(f"--client and --reader both name {args.client}")
+                if args.answers in args.readers:
+                    root.error(f"--read and --send both name {args.answers}")
                 with store.transaction():
                     return _allow(store, args)
             case "deny" if args.clients:
@@ -426,7 +425,7 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
 
 
 def _allow(store: Store, args: argparse.Namespace) -> int:
-    named = ChatClients(args.client, frozenset(args.readers))
+    named = ChatClients(args.answers, frozenset(args.readers))
     if not _fit(store, args.chat_id, named):
         return 1
     sender_keys = _sender_keys(store, args.chat_id, args.senders)
@@ -437,8 +436,8 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     if not store.allowed(args.chat_id):
         _tell_of_kept(store, args.chat_id, named)
     _open(store, args.chat_id, sender_keys, args.everyone)
-    if args.client is not None:
-        former = store.assign(args.chat_id, args.client)
+    if args.answers is not None:
+        former = store.assign(args.chat_id, args.answers)
         if former is not None:
             _tell_of_former(store, args.chat_id, former)
     for reader in args.readers:
@@ -447,8 +446,8 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     if not store.has_client(args.chat_id):
         print(
             "this chat has no client, so the API serves it to nobody."
-            f" `chats allow {args.chat_id} --client <client>` names one that reads"
-            " it and answers, and `--reader <client>` one that only reads it.",
+            f" `chats allow {args.chat_id} --send <client>` names one that reads"
+            " it and answers, and `--read <client>` one that only reads it.",
             file=sys.stderr,
         )
     return 0
@@ -465,10 +464,10 @@ def _fit(store: Store, chat_id: str, clients: ChatClients) -> bool:
                 file=sys.stderr,
             )
             return False
-    if clients.answers is not None and not declared[clients.answers]:
+    if clients.answers is not None and declared[clients.answers].send is Send.NONE:
         print(
             f"the service lets {clients.answers} only read, so it cannot answer in"
-            f" a chat. `chats allow {chat_id} --reader {clients.answers}` lets it"
+            f" a chat. `chats allow {chat_id} --read {clients.answers}` lets it"
             " read this one.",
             file=sys.stderr,
         )
@@ -496,7 +495,8 @@ def _tell_of_kept(store: Store, chat_id: str, named: ChatClients) -> None:
 
 def _tell_of_former(store: Store, chat_id: str, client: str) -> None:
     now = (
-        f"does not now. The host lets {client} interject, so {client} still sends to it."
+        f"does not now. The host lets {client} send to every chat that it reads, so"
+        f" {client} still sends to it."
         if store.may_send(client, chat_id)
         else f"only reads it now. A reply of {client} that still waits is not sent."
     )
@@ -787,13 +787,10 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             log.error("another process serves or resets this state directory")
             return 1
         path = database(args.state_dir)
-        clients = dict([*args.clients, *args.readers])
         _declare(
             path,
             app.schema,
-            set(dict(args.clients)),
-            set(dict(args.readers)),
-            set(args.interject),
+            {name: Rights(send) for name, send in args.senders},
         )
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
@@ -801,7 +798,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
         served = api.Api(
             path,
             app,
-            clients,
+            dict(args.clients),
             feed,
             wake,
             board,
@@ -833,22 +830,16 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
     return 0
 
 
-def _declare(
-    path: Path,
-    schema: Schema,
-    clients: set[str],
-    readers: set[str],
-    interjecting: set[str],
-) -> None:
+def _declare(path: Path, schema: Schema, clients: Mapping[str, Rights]) -> None:
     store = Store(path, schema)
     try:
-        store.declare(clients, readers, interjecting)
+        store.declare(clients)
         kept = store.assigned().values()
     finally:
         store.close()
     answered = Counter(chat.answers for chat in kept)
-    for client in sorted(readers):
-        if answered[client]:
+    for client in sorted(clients):
+        if clients[client].send is Send.NONE and answered[client]:
             log.warning(
                 "%d chats have %s as the client that answers, which this service"
                 " lets only read, so no client answers there",
@@ -856,7 +847,7 @@ def _declare(
                 client,
             )
     chats = Counter(client for chat in kept for client in chat.names())
-    for client in sorted(chats.keys() - clients - readers):
+    for client in sorted(chats.keys() - clients.keys()):
         log.warning(
             "%d chats have the client %s, which this service does not declare,"
             " so the API does not serve them to it",
@@ -893,8 +884,8 @@ def _list(store: Store) -> None:
         print(chat_id, state.value, kind, alias, answers, readers, name, sep="\t")
     declared = store.declared()
     answering = {clients.answers for clients in assigned.values()}
-    for client in sorted(name for name, send in declared.items() if not send):
-        if client in answering:
+    for client in sorted(declared):
+        if declared[client].send is Send.NONE and client in answering:
             print(
                 f"the service lets {client} only read, so no client answers in the"
                 f" chats where {client} is the one that does.",
@@ -943,6 +934,15 @@ def _start(sender_key: str, known: Collection[str]) -> str:
         if sum(other.startswith(start) for other in known) == 1:
             return start
     return sender_key
+
+
+def _sender(value: str) -> tuple[str, Send]:
+    name, _, send = value.partition("=")
+    if send not in Send:
+        raise argparse.ArgumentTypeError(
+            "a client sends as NAME=none, NAME=listed or NAME=any"
+        )
+    return client_name(name), Send(send)
 
 
 def _seconds(value: str) -> int:

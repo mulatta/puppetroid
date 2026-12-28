@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from invented import SCHEMA
+from invented import SCHEMA, rights
 from test_store import CLIENT, OLD_LAYOUT, OTHER, arrived, kept, targets
 
 from puppetroid.adapter.chat.model import (
@@ -110,7 +110,7 @@ class NinthVersion(unittest.TestCase):
             ],
         )
         self.assertEqual(self.store.resolve("invented-alias"), "2002")
-        self.assertEqual(self.store.declared(), {CLIENT: True, OTHER: True})
+        self.assertEqual(self.store.declared(), rights(CLIENT, OTHER))
         self.assertEqual(
             self.store.assigned(),
             {
@@ -120,10 +120,10 @@ class NinthVersion(unittest.TestCase):
             },
         )
 
-    def test_no_client_may_interject_before_the_service_declares_it(self):
+    def test_no_client_sends_to_any_chat_before_the_service_declares_it(self):
         self.store.add_reader("2004", CLIENT)
         self.assertFalse(self.store.may_send(CLIENT, "2004"))
-        self.store.declare([CLIENT], interjecting=[CLIENT])
+        self.store.declare(rights(any=[CLIENT]))
         self.assertTrue(self.store.may_send(CLIENT, "2004"))
 
     def test_reply_targets_survive_also_of_a_denied_chat(self):
@@ -182,6 +182,29 @@ class NinthVersion(unittest.TestCase):
         queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 1000, 1)
         assert isinstance(queued, Item)
         self.assertEqual(queued.id, 5)
+
+
+class SixteenthVersion(unittest.TestCase):
+    def test_each_client_sends_where_it_sent_before(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        Store(path, SCHEMA).close()
+        before = sqlite3.connect(path)
+        before.executescript("""
+DROP TABLE clients;
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY,
+    send INTEGER NOT NULL CHECK (send IN (0, 1)),
+    interject INTEGER NOT NULL DEFAULT 0 CHECK (interject IN (0, send))
+) STRICT;
+INSERT INTO clients VALUES ('first', 1, 0), ('second', 1, 1), ('third', 0, 0);
+PRAGMA user_version = 16;
+""")
+        before.close()
+        store = Store(path, SCHEMA)
+        self.addCleanup(store.close)
+        self.assertEqual(
+            store.declared(), rights("first", any=["second"], none=["third"])
+        )
 
 
 if __name__ == "__main__":

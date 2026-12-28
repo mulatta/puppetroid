@@ -78,7 +78,7 @@ testers.runNixOSTest {
             enable = true;
             clients = lib.mapAttrs (name: token: {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
-              send = name != "third";
+              send = if name == "third" then "none" else "listed";
             }) tokens;
           };
         };
@@ -129,7 +129,7 @@ testers.runNixOSTest {
             machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Invented --es chat 2003 --el message {message} >&2")
 
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone1: companion link up'", timeout=300)
-        machine.succeed("puppetroid-invented chats allow 2003 --client first --reader third")
+        machine.succeed("puppetroid-invented chats allow 2003 --send first --read third")
         write(1)
         machine.wait_until_succeeds("puppetroid-invented messages --chat 2003 | grep -q .", timeout=60)
 
@@ -171,7 +171,7 @@ testers.runNixOSTest {
     with subtest("a client reads a photo by the ID that its message lists"):
         socket = "/run/puppetroid/owner.sock"
         api = "curl -sf -H 'Authorization: Bearer ${tokens.first}' http://127.0.0.1:7441/v1"
-        machine.succeed("puppetroid-invented chats allow 2002 --client first --reader second --reader third")
+        machine.succeed("puppetroid-invented chats allow 2002 --send first --read second --read third")
         machine.succeed(f"mv {socket} {socket}.real")
         machine.succeed(f"systemd-run --unit photo-owner ${python} ${sources}/photo_owner.py {socket} /tmp/photo")
         machine.wait_for_file(socket)
@@ -218,8 +218,8 @@ testers.runNixOSTest {
         machine.fail("grep -q '^event: item' /tmp/stream-second /tmp/stream-third")
 
     with subtest("another client answers, and a client that the host lets only read does not"):
-        machine.fail("puppetroid-invented chats allow 2002 --client third")
-        machine.succeed("puppetroid-invented chats allow 2002 --client second")
+        machine.fail("puppetroid-invented chats allow 2002 --send third")
+        machine.succeed("puppetroid-invented chats allow 2002 --send second")
         row = machine.succeed("puppetroid-invented chats list").rstrip("\n").split("\t")
         assert row[4:6] == ["second", "first,third"], row
         assert answer(tokens["first"], "key-2") == refused

@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timedelta
 from unittest import mock
 
-from invented import PICTURE
+from invented import PICTURE, rights
 from test_api import (
     CLIENT,
     LIFETIME_MS,
@@ -120,7 +120,7 @@ class Protocol(McpCase):
 class Rights(McpCase):
     def setUp(self):
         super().setUp()
-        self.store.declare([CLIENT], [OTHER])
+        self.store.declare(rights(CLIENT, none=[OTHER]))
         self.store.add_reader("2002", OTHER)
         self.notify()
 
@@ -152,8 +152,8 @@ class Rights(McpCase):
                 )
         self.assertEqual(self.outbox(), 0)
 
-    def test_a_client_that_interjects_sends_where_another_answers(self):
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+    def test_a_client_that_sends_to_any_chat_sends_where_another_answers(self):
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         self.assertEqual(self.names(OTHER_TOKEN), READING + SENDING)
         after = self.use("messages", OTHER_TOKEN)["position"]
         asked = {"chat": "2002", "text": "invented aside", "after": after}

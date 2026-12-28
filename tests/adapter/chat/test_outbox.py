@@ -6,6 +6,8 @@ import time
 import unittest
 from pathlib import Path
 
+from invented import rights
+
 from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
 from puppetroid.adapter.chat.model import (
@@ -36,7 +38,7 @@ LOSSES = {
     "move": lambda store: store.assign("2002", OTHER),
     "unassign": lambda store: store.unassign("2002", CLIENT),
     "read only": lambda store: store.add_reader("2002", CLIENT),
-    "send taken by the host": lambda store: store.declare([OTHER], [CLIENT]),
+    "send taken by the host": lambda store: store.declare(rights(OTHER, none=[CLIENT])),
     "deny the last sender": lambda store: store.deny_senders("2002", ["key-a"]),
 }
 
@@ -79,7 +81,7 @@ class OutboxCase(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
         self.store = self.open()
-        self.store.declare([CLIENT, OTHER])
+        self.store.declare(rights(CLIENT, OTHER))
         self.store.assign("2002", CLIENT)
         self.message_id = 3000
 
@@ -621,7 +623,9 @@ class Clients(OutboxCase):
     def test_reply_of_a_client_that_the_store_does_not_let_send_never_leaves(self):
         self.live("2002")
         enqueue(self.store, "2002", "invented answer", "key-1")
-        self.store.db.execute("UPDATE clients SET send = 0 WHERE name = ?", (CLIENT,))
+        self.store.db.execute(
+            "UPDATE clients SET send = 'none' WHERE name = ?", (CLIENT,)
+        )
         self.assertEqual(self.sent(), [])
         self.store.db.execute("DELETE FROM clients WHERE name = ?", (CLIENT,))
         self.assertEqual(self.sent(), [])
@@ -730,7 +734,7 @@ class Unserved(OutboxCase):
     def test_queued_reply_fails_when_its_chat_is_no_longer_its_clients(self):
         for name, lose in LOSSES.items():
             with self.subTest(name):
-                self.store.declare([CLIENT, OTHER])
+                self.store.declare(rights(CLIENT, OTHER))
                 self.live("2002")
                 self.store.allow("2003")
                 self.store.assign("2003", OTHER)
@@ -745,17 +749,20 @@ class Unserved(OutboxCase):
                 assert kept is not None
                 self.assertEqual(kept.state, State.QUEUED)
 
-    def test_interjected_reply_fails_when_one_of_its_rights_goes(self):
-        both = [CLIENT, OTHER]
+    def test_reply_beside_the_answers_fails_when_one_of_its_rights_goes(self):
         changes = {
             "deny": lambda: self.store.deny("2002"),
             "unassign": lambda: self.store.unassign("2002", OTHER),
-            "interject taken by the host": lambda: self.store.declare(both),
-            "send taken by the host": lambda: self.store.declare([CLIENT], [OTHER]),
+            "any chat taken by the host": lambda: self.store.declare(
+                rights(CLIENT, OTHER)
+            ),
+            "send taken by the host": lambda: self.store.declare(
+                rights(CLIENT, none=[OTHER])
+            ),
         }
         for name, change in changes.items():
             with self.subTest(name):
-                self.store.declare(both, interjecting=[OTHER])
+                self.store.declare(rights(CLIENT, any=[OTHER]))
                 self.live("2002")
                 self.store.add_reader("2002", OTHER)
                 queued = enqueue(
@@ -770,15 +777,15 @@ class Unserved(OutboxCase):
 
     def test_reply_of_the_client_that_answers_outlives_the_right_of_another(self):
         self.live("2002")
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         self.store.add_reader("2002", OTHER)
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        self.store.declare([CLIENT, OTHER])
+        self.store.declare(rights(CLIENT, OTHER))
         self.assertEqual(self.shown(queued), (State.QUEUED, None))
 
-    def test_interjected_reply_waits_on_when_another_client_answers(self):
+    def test_reply_to_any_chat_waits_on_when_another_client_answers(self):
         self.live("2002")
-        self.store.declare([CLIENT, OTHER], interjecting=[CLIENT])
+        self.store.declare(rights(OTHER, any=[CLIENT]))
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.store.assign("2002", OTHER)
         self.assertEqual(self.shown(queued), (State.QUEUED, None))
@@ -959,7 +966,7 @@ class Pieces(OutboxCase):
         self.assertEqual(owner.texts(), [FIRST, SECOND])
 
     def test_pieces_of_two_clients_in_one_chat_do_not_mix(self):
-        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.declare(rights(CLIENT, any=[OTHER]))
         self.store.add_reader("2002", OTHER)
         pieces(self.store, "2002", ["aa1", "aa2", "aa3"], "key-1")
         owner = FakeChannel(EXECUTED, NOT_CONNECTED)
@@ -1121,7 +1128,7 @@ class Pieces(OutboxCase):
     def test_pieces_behind_one_that_lost_its_chat_fail_for_that_piece(self):
         for name, lose in LOSSES.items():
             with self.subTest(name):
-                self.store.declare([CLIENT, OTHER])
+                self.store.declare(rights(CLIENT, OTHER))
                 self.live("2002")
                 self.store.allow_senders("2002", ["key-a"])
                 begun = pieces(self.store, "2002", [FIRST, SECOND, THIRD], f"a-{name}")

@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-from invented import APP, PICTURE
+from invented import APP, PICTURE, rights
 from test_api import CLIENT, OTHER, OTHER_TOKEN, TOKEN
 from test_chat_mcp import JPEG, McpCase
 from test_contract_chat_api import SHAPES as API_SHAPES
@@ -29,7 +29,7 @@ ARGUMENTS = [
 class Contract(McpCase):
     def setUp(self):
         super().setUp()
-        self.store.declare([CLIENT], [OTHER])
+        self.store.declare(rights(CLIENT, none=[OTHER]))
 
     def test_each_client_is_offered_the_tools_the_contract_lists(self):
         sending = CONTRACT["tools"]
@@ -96,7 +96,7 @@ class Contract(McpCase):
 class Limits(McpCase):
     def setUp(self):
         super().setUp()
-        self.store.declare([CLIENT], [OTHER])
+        self.store.declare(rights(CLIENT, none=[OTHER]))
         picture = Kept(hashlib.sha256(JPEG).hexdigest(), "image/jpeg", len(JPEG))
         self.files.write(picture.sha256, JPEG)
         stored = self.notify(files=[picture], text=PICTURE)[0]

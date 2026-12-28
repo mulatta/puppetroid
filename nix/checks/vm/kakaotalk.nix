@@ -30,11 +30,11 @@ testers.runNixOSTest {
             clients = {
               first = {
                 tokenHash = "sha256:${builtins.hashString "sha256" token}";
-                send = true;
+                send = "listed";
               };
               second = {
                 tokenHash = "sha256:${builtins.hashString "sha256" otherToken}";
-                send = false;
+                send = "none";
               };
             };
           };
@@ -84,11 +84,11 @@ testers.runNixOSTest {
         machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\t-\t-\t$'")
         body = json.dumps({"chat_id": "100", "text": "hello", "client_key": "first"})
         machine.succeed(f"{status} {authorized} -d '{body}' {api}/v1/outbox | grep -x 403")
-        undeclared = machine.fail("puppetroid-kakaotalk chats allow 100 --client third 2>&1")
+        undeclared = machine.fail("puppetroid-kakaotalk chats allow 100 --send third 2>&1")
         assert "first, second" in undeclared, undeclared
-        reader = machine.fail("puppetroid-kakaotalk chats allow 100 --client second 2>&1")
+        reader = machine.fail("puppetroid-kakaotalk chats allow 100 --send second 2>&1")
         assert "lets second only read" in reader, reader
-        machine.succeed("puppetroid-kakaotalk chats allow 100 --client first --reader second")
+        machine.succeed("puppetroid-kakaotalk chats allow 100 --send first --read second")
         machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t$'")
         machine.succeed(f"{status} {other} -d '{body}' {api}/v1/outbox | grep -x 403")
         machine.succeed(f"test -z \"$(find {state} ! -user puppetroid-kakaotalk)\"")

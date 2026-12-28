@@ -76,7 +76,7 @@ let
             enable = true;
             clients.first = {
               tokenHash = hash "0";
-              send = true;
+              send = "listed";
             };
           }
           settings
@@ -88,7 +88,7 @@ let
     listen = "10.0.0.1:7441";
     clients.second = {
       tokenHash = hash "1";
-      send = false;
+      send = "none";
     };
   };
 
@@ -174,11 +174,11 @@ let
         listen = "10.0.0.1:7441";
         clients.first = {
           tokenHash = hash "0";
-          send = true;
+          send = "listed";
         };
         clients.second = {
           tokenHash = hash "1";
-          send = false;
+          send = "none";
         };
       };
     };
@@ -207,7 +207,7 @@ let
         enable = true;
         clients.first = {
           tokenHash = hash "0";
-          send = true;
+          send = "listed";
         };
       };
     };
@@ -228,7 +228,7 @@ let
               enable = true;
               clients.first = {
                 tokenHash = hash "0";
-                send = true;
+                send = "listed";
               };
             };
           };
@@ -306,7 +306,7 @@ let
         enable = true;
         clients.first = {
           tokenHash = hash "0";
-          send = true;
+          send = "listed";
         };
       };
     };
@@ -764,8 +764,12 @@ assert expect "a chat adapter's unit"
       "10.0.0.1:7441"
       "--client"
       "first=${hash "0"}"
-      "--reader"
+      "--send"
+      "first=listed"
+      "--client"
       "second=${hash "1"}"
+      "--send"
+      "second=none"
       "--reply-lifetime"
       "600"
       "--max-file-bytes"
@@ -782,7 +786,7 @@ assert expect "the sends per minute that a host sets"
     listen = "10.0.0.1:7441";
     clients.second = {
       tokenHash = hash "1";
-      send = false;
+      send = "none";
     };
     sendsPerMinute = 45;
   }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
@@ -801,21 +805,21 @@ assert lib.all
     1
     60000
   ];
-assert expect "the client of a chat adapter that the host lets interject, and none unless it does"
+assert expect "where the client of a chat adapter sends"
   (map
     (
       settings:
-      lib.match ".*(\"--interject\" \"[^\"]*\").*" (chat settings)
+      lib.match ".*(\"--send\" \"first=[^\"]*\").*" (chat settings)
       .systemd.services.puppetroid-invented.serviceConfig.ExecStart
     )
     [
       { }
-      { clients.first.interject = true; }
+      { clients.first.send = lib.mkForce "any"; }
     ]
   )
   [
-    null
-    [ ''"--interject" "first"'' ]
+    [ ''"--send" "first=listed"'' ]
+    [ ''"--send" "first=any"'' ]
   ];
 assert lib.all
   (
@@ -916,13 +920,6 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
     (chat { clients.Second.tokenHash = hash "1"; })
     (chat { clients.second.tokenHash = hash "0"; })
     (chat {
-      clients.second = {
-        tokenHash = hash "1";
-        send = false;
-        interject = true;
-      };
-    })
-    (chat {
       maxFileBytes = 2;
       maxTotalBytes = 1;
     })
@@ -934,9 +931,6 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
     ]
     [
       "Two clients in puppetroid.adapters.invented.chat.clients have the same tokenHash, so a token would not name one client."
-    ]
-    [
-      "puppetroid.adapters.invented.chat.clients.second has interject without send, so the adapter would not start."
     ]
     [
       "puppetroid.adapters.invented.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start."
@@ -1281,7 +1275,7 @@ assert expect "a call service without clients, without the claim, or beside chat
           enable = true;
           clients.first = {
             tokenHash = hash "1";
-            send = false;
+            send = "none";
           };
         };
       };

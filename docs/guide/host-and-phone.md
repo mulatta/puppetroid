@@ -57,7 +57,7 @@ option.
       enable = true;
       clients.first = {
         tokenHash = "sha256:<hex>";
-        send = true;
+        send = "listed";
       };
     };
   };

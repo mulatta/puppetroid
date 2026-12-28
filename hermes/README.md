@@ -63,7 +63,7 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | Setting | Where | Value |
 | --- | --- | --- |
 | The API's address | `platforms.<platform>.url` in `config.yaml`, or `<PREFIX>_URL` | Such as `http://10.0.0.1:7442` |
-| The token | `<PREFIX>_TOKEN` in the profile's `.env` | The token whose hash the adapter holds for this [client](../docs/guide/chat-service.md#chats-senders-aliases-and-clients). The client needs `send = true` on the host, and each chat needs `chats allow <chat> --client <client>`. In a chat that the client only reads, Hermes still works on each message, and the adapter refuses its answer |
+| The token | `<PREFIX>_TOKEN` in the profile's `.env` | The token whose hash the adapter holds for this [client](../docs/guide/chat-service.md#chats-senders-aliases-and-clients). The client needs `send = "listed"` on the host, and each chat needs `chats allow <chat> --send <client>`. In a chat that the client only reads, Hermes still works on each message, and the adapter refuses its answer |
 | `<PREFIX>_ALLOW_ALL_USERS`, `<PREFIX>_ALLOWED_USERS` | The profile's `.env` | `true` for the first, or a list of sender keys for the second. Hermes answers only senders that it was told about. The adapter's allowlist already chose the chats |
 | `unauthorized_dm_behavior` | `platforms.<platform>` in `config.yaml` | `ignore`. With the default, a profile that allows no sender posts a pairing code into the chat |
 | `allow_admin_from`, `group_allow_admin_from` | `platforms.<platform>` in `config.yaml` | An ID that no sender has. Without the two lists, every person in a chat can run Hermes' slash commands, and Hermes posts a notice about a home channel into the first chat that writes |
