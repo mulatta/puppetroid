@@ -10,6 +10,22 @@ and may open the conversation.
 ops: who may call each, its claim, its arguments, its result and the refusals
 of its own.
 
+An adapter does not cut a file itself. `d` of
+[`screen`](adapters.md#a-macro) has a function for each op, and both work
+in the lease of the block:
+
+```python
+async with phone.screen("share", timeout=60) as d:
+    with open("receipt.pdf", "rb") as file:
+        await d.put_file("receipt.pdf", file)
+    result = await d.share(shortcut, {"receipt.pdf": "application/pdf"})
+```
+
+`put_file` reads the file a piece at a time, so no process holds the whole of
+it. It returns when the phone holds the file, and raises `Refused`
+with the reason when it does not. `share` returns the
+[outcome](#outcomes), because an `unknown` one must not be repeated.
+
 ## A file
 
 A file belongs to the lease of the connection that put it, and to the

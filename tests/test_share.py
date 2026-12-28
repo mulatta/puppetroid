@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import subprocess
 from collections.abc import Sequence
@@ -14,6 +15,7 @@ from test_companion import MSG, OwnerSocket
 from test_open_share import CHAT, SharePhone
 
 from puppetroid.adapter.nodes import Failed, Failure
+from puppetroid.adapter.screen import Device
 from puppetroid.phone import Done, Offered, Outcome, Unknown, open_share
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 1000
@@ -112,11 +114,7 @@ class Files(OwnerSocket):
     async def put(
         self, adapter: Adapter, file: str = "a.png", data: bytes = PNG
     ) -> None:
-        cuts = [data[at : at + 180000] for at in range(0, len(data), 180000)]
-        for n, cut in enumerate(cuts, 1):
-            await adapter.call(
-                "files.put", file=file, data=b64(cut), last=n == len(cuts)
-            )
+        await Device(adapter.call).put_file(file, io.BytesIO(data))
 
     async def piece(
         self,
@@ -156,6 +154,28 @@ class Put(Files):
         await self.put(adapter)
         self.assertEqual([*self.stored.values()], [PNG])
         self.assertEqual(self.whole, set(self.stored))
+
+    async def test_a_file_of_any_size_arrives_whole(self):
+        for size in (0, 1, 179999, 180000, 180001, 360000):
+            with self.subTest(size=size):
+                adapter = await self.leased()
+                data = bytes(n % 251 for n in range(size))
+                await self.put(adapter, data=data)
+                self.assertEqual([*self.stored.values()], [data])
+                self.assertEqual(self.whole, set(self.stored))
+                await adapter.close()
+                await self.owner.settle()
+
+    async def test_a_device_shares_what_it_put_to_the_app_of_its_grant(self):
+        device = Device((await self.leased()).call, MSG)
+        await device.put_file("a.png", io.BytesIO(PNG))
+        await device.put_file("b.pdf", io.BytesIO(b"%PDF"))
+        shared = await device.share(
+            CHAT, {"a.png": "image/png", "b.pdf": "application/pdf"}
+        )
+        self.assertEqual(shared, {"outcome": "executed"})
+        ((package, shortcut, files),) = self.started
+        self.assertEqual((package, shortcut, len(files)), (MSG, CHAT, 2))
 
     async def test_a_piece_after_the_last_is_refused(self):
         adapter = await self.leased()

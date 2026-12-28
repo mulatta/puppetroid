@@ -1,9 +1,11 @@
+import base64
 import inspect
 import math
-from collections.abc import Awaitable, Callable, Generator
-from typing import Any
+from collections.abc import Awaitable, Callable, Generator, Mapping
+from typing import Any, BinaryIO
 
 from .access import resource_id
+from .request import PIECE
 
 KEYS = {
     "text": "text",
@@ -206,6 +208,24 @@ class Device:
             self._call,
             "app.start",
             **{name: value for name, value in given.items() if value is not None},
+        )
+
+    async def put_file(self, name: str, file: BinaryIO) -> None:
+        piece = file.read(PIECE)
+        last = False
+        while not last:
+            following = file.read(PIECE)
+            last = not following
+            data = base64.b64encode(piece).decode()
+            await self._call("files.put", file=name, data=data, last=last)
+            piece = following
+
+    def share(self, shortcut: str, files: Mapping[str, str]) -> Any:
+        return self._call(
+            "share.send",
+            package=self._app,
+            shortcut=shortcut,
+            files=[{"file": name, "mime": mime} for name, mime in files.items()],
         )
 
     def press(self, key: str) -> Any:
