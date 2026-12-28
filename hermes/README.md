@@ -215,11 +215,8 @@ type as `failed` with `unsupported_type`.
   [`POST /v1/replies`](../docs/reference/chat-api.md#post-v1replies), with one
   `client_key` and the pieces of the reply as its texts. The adapter stores all of them
   or none. When the adapter does not answer, the plugin repeats the request once with
-  the same `client_key`, so a lost response adds no item while the adapter keeps its
-  store. A store that was replaced between the two requests, as after `account reset`,
-  knows no key of before and takes the repeat as a new reply, so the person gets the
-  text twice. That holds until the plugin sends the store's generation with
-  [each request](../docs/reference/chat-api.md#post-v1replies).
+  the same `client_key`, so a lost response adds no item.
+- Each request names [the store that it is for](#the-store-of-a-reply).
 - After two requests without an answer, `send` fails with a text that Hermes
   reads as a timeout. Hermes then neither repeats the call at once nor sends a
   plain-text copy.
@@ -229,7 +226,7 @@ type as `failed` with `unsupported_type`.
   duplicate. The ledger has an ID for each delivery and does not hand it to
   `send`. A copy has only the chat and the text of the first `send`, behind
   one of three fixed notices.
-- The plugin therefore remembers the key of each `send` that got no answer,
+- The plugin therefore remembers the key and the store of each `send` that failed,
   by chat and text, for the last 64 of them. A text that starts with one of
   the ledger's notices and continues with a remembered text goes out under
   that key, without the notice and in the same pieces. The adapter adds nothing for a
@@ -250,6 +247,24 @@ type as `failed` with `unsupported_type`.
 anyio before 4.16.0 can lose the cancellation that stops the stream
 (agronholm/anyio#1214). The plugin therefore checks before each connection
 whether its task was cancelled. Hermes 1.0.3 has anyio 4.15.1.
+
+### The store of a reply
+
+The chat IDs of an adapter count in one store. After `account reset` the adapter has
+another store, where the same ID can belong to another chat. The plugin therefore names
+the store of a reply in the header `Store-Generation`, and an adapter that has another
+store refuses the reply.
+
+- An answer is for the store that its question came from, also when the store was
+  replaced while the model worked.
+- A text that answers no message, such as the output of a scheduled job, is for the store
+  that the adapter has when Hermes sends the text.
+- When the store is replaced while Hermes still has a text to send, that text can in rare
+  cases reach the chat that has the same ID in the new store.
+- Before you give the adapter to another account, stop the gateway, and use a Hermes
+  profile that answered no chat of the old account. With [profile routes](#profile-routes),
+  do so for each profile that answers a chat. Hermes may otherwise continue a conversation
+  of the old account.
 
 ### A long reply
 

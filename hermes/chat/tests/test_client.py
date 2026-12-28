@@ -34,7 +34,6 @@ from support import (
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.model import Missing, NotKept
 from puppetroid.adapter.chat.status import Board, Down, Status
-from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.clients import read_token_hash
 
 WAIT = 5
@@ -88,7 +87,7 @@ class Follow(ClientCase):
         self.accepted = []
         self.arrived = asyncio.Condition()
 
-    async def accept(self, message):
+    async def accept(self, message, store):
         async with self.arrived:
             self.accepted.append(message)
             self.arrived.notify_all()
@@ -333,11 +332,11 @@ class Follow(ClientCase):
         seq = self.post()
         calls = []
 
-        async def refuse_once(message):
+        async def refuse_once(message, store):
             calls.append(self.cursor.read().seq)
             if len(calls) == 1:
                 raise RuntimeError("invented failure")
-            await self.accept(message)
+            await self.accept(message, store)
 
         with self.assertLogs("client", "WARNING") as logs:
             self.follow(accept=refuse_once)
@@ -452,13 +451,7 @@ class Follow(ClientCase):
         await self.stop(task)
         self.accepted.clear()
 
-        self.store.close()
-        for file in self.home.glob("db*"):
-            file.unlink()
-        self.store = Store(self.database, INVENTED.schema)
-        self.addCleanup(self.store.close)
-        self.allow(ALLOWED)
-        self.posted = 0
+        self.replace_store()
         first = self.post(text="invented after the reset")
         self.assertLess(first, last)
         with self.assertLogs("client", "WARNING"):
@@ -651,6 +644,74 @@ class SentAgain(ClientCase):
             self.outbox(),
             [(ALLOWED, "invented answer"), (ALLOWED, MARKER + "invented answer")],
         )
+
+
+class OtherStore(ClientCase):
+    async def asyncSetUp(self):
+        self.proxy = LossyProxy(self.server.server_address[1])
+        self.outbound = Outbound(self.client(await self.proxy.start()), (MARKER,))
+        self.addAsyncCleanup(self.proxy.close)
+
+    async def refused(self, text, store=""):
+        with self.assertRaises(Refused) as refused:
+            await self.outbound.deliver(ALLOWED, text, store)
+        return refused.exception.status, refused.exception.error
+
+    async def test_reply_for_a_store_that_was_replaced_is_refused_and_not_kept(self):
+        store = self.store.generation()
+        self.replace_store()
+        for text in ("invented answer", MARKER + "invented answer"):
+            self.assertEqual(await self.refused(text, store), (412, "store_replaced"))
+        self.assertEqual(self.proxy.requests, 2)
+        self.assertEqual(self.outbox(), [])
+
+    async def test_repeat_that_finds_a_new_store_leaves_the_outcome_open(self):
+        client = self.outbound.client
+        reply = client.reply
+
+        async def lose_response_and_store(*request):
+            client.reply = reply
+            await reply(*request)
+            self.replace_store()
+            raise Unreachable("invented")
+
+        client.reply = lose_response_and_store
+        with self.assertRaises(Unreachable):
+            await self.outbound.deliver(ALLOWED, "invented reminder")
+        self.assertEqual(
+            await self.refused(MARKER + "invented reminder"), (412, "store_replaced")
+        )
+        self.assertEqual(self.outbox(), [])
+
+    async def test_text_that_answers_nothing_is_for_the_store_that_is_there(self):
+        self.replace_store()
+        await self.outbound.deliver(ALLOWED, "invented reminder")
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented reminder")])
+
+    async def test_copy_of_a_text_of_an_earlier_run_does_not_reach_a_new_store(self):
+        self.outbound = Outbound(
+            self.outbound.client, (MARKER,), earlier_store=self.store.generation()
+        )
+        await self.outbound.deliver(ALLOWED, MARKER + "invented answer")
+        self.assertEqual(self.outbox(), [(ALLOWED, MARKER + "invented answer")])
+        self.replace_store()
+        for _ in range(2):
+            self.assertEqual(
+                await self.refused(MARKER + "invented answer"), (412, "store_replaced")
+            )
+        self.assertEqual(self.outbox(), [])
+
+    async def test_copy_of_an_unanswered_reply_does_not_reach_a_new_store(self):
+        self.proxy.lose = 2
+        with self.assertRaises(Unreachable):
+            await self.outbound.deliver(ALLOWED, "invented answer")
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
+        self.replace_store()
+        for _ in range(3):
+            self.assertEqual(
+                await self.refused(MARKER + "invented answer"), (412, "store_replaced")
+            )
+        self.assertEqual(self.outbox(), [])
 
 
 class Fetch(ClientCase):

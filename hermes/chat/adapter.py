@@ -2,6 +2,7 @@ import asyncio
 import logging
 import mimetypes
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from gateway.platforms.event import (
     MessageType,
     clean_attachment_filename,
 )
+from gateway.session_context import get_session_env
 from plugins.plugin_storage import plugin_data_dir
 from utils import fast_safe_load
 
@@ -45,6 +47,7 @@ log = logging.getLogger(__name__)
 
 NO_ANSWER = "the {label} adapter did not answer: timed out"
 REFUSED = "the {label} adapter refused the message: {error}"
+QUESTION = re.compile("puppetroid:([^:]*):")
 KINDS = {
     "photo": (MessageType.PHOTO, "a photo", "picture"),
     "photos": (MessageType.PHOTO, "{count} photos", "pictures"),
@@ -94,6 +97,8 @@ def read_channel(manifest: Path) -> Channel:
 
 CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
 
+ASKED: ContextVar[tuple[str, str]] = ContextVar("asked", default=("", ""))
+
 
 class ChatAdapter(BasePlatformAdapter):
     SUPPORTS_MESSAGE_EDITING = False
@@ -103,16 +108,17 @@ class ChatAdapter(BasePlatformAdapter):
     def __init__(self, config: PlatformConfig) -> None:
         super().__init__(config, Platform(CHANNEL.name))
         self._client = Client(_url(config), _token(config))
+        self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
         self._outbound = Outbound(
             self._client,
             (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER),
             self._pieces,
+            self._cursor.read().generation,
         )
         self._length = read_length(
             _setting(config, "max_message_length"), CHANNEL.max_message_length
         )
         self._strips_markdown = is_on(_setting(config, "strip_markdown"))
-        self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
         self._gate = read_gate(
             _setting(config, "require_mention"),
             _setting(config, "mention_patterns"),
@@ -144,7 +150,8 @@ class ChatAdapter(BasePlatformAdapter):
         metadata: dict[str, Any] | None = None,
     ) -> SendResult:
         try:
-            items = await self._outbound.deliver(chat_id, content)
+            store = _store_of_question(chat_id, reply_to)
+            items = await self._outbound.deliver(chat_id, content, store)
         except Unreachable:
             return SendResult(
                 success=False, error=NO_ANSWER.format(label=CHANNEL.label)
@@ -168,8 +175,9 @@ class ChatAdapter(BasePlatformAdapter):
             return {"name": chat_id, "type": "dm"}
         return {"name": chat.name, "type": _chat_type(chat.chat_kind)}
 
-    async def _accept(self, message: Inbound) -> None:
+    async def _accept(self, message: Inbound, store: str) -> None:
         chat = message.chat_alias or message.chat_id
+        message_id = f"puppetroid:{store}:{message.message_id}"
         chat_type = _chat_type(message.chat_kind)
         if not self._gate.answers(chat, chat_type == "group", message.text):
             if self._gate.mute and not self._told_mute:
@@ -185,7 +193,7 @@ class ChatAdapter(BasePlatformAdapter):
             chat_type=chat_type,
             user_id=message.sender_key or f"chat:{chat}",
             user_name=message.sender,
-            message_id=message.message_id,
+            message_id=message_id,
         )
         images, types, missing = [], [], {}
         for place, file in enumerate(message.files, 1):
@@ -198,12 +206,13 @@ class ChatAdapter(BasePlatformAdapter):
         message_type, text = _told(message, missing)
         if message.truncated:
             text = f"{text}\n\n{CUT.format(label=CHANNEL.label)}"
+        ASKED.set((chat, store))
         await self.handle_message(
             MessageEvent(
                 text=text,
                 message_type=message_type,
                 source=source,
-                message_id=message.message_id,
+                message_id=message_id,
                 media_urls=images,
                 media_types=types,
                 timestamp=datetime.fromtimestamp(message.time_ms / 1000, UTC),
@@ -237,6 +246,19 @@ def register(ctx: Any) -> None:
         allow_update_command=False,
         platform_hint=HINT.format(label=CHANNEL.label),
     )
+
+
+def _store_of_question(chat: str, reply_to: str | None) -> str:
+    turn = (
+        get_session_env("HERMES_SESSION_PLATFORM"),
+        get_session_env("HERMES_SESSION_CHAT_ID"),
+    )
+    if turn == (CHANNEL.name, chat):
+        reply_to = reply_to or get_session_env("HERMES_SESSION_MESSAGE_ID")
+    if question := QUESTION.match(reply_to or ""):
+        ASKED.set((chat, question[1]))
+    asked_in, store = ASKED.get()
+    return store if asked_in == chat else ""
 
 
 def _told(

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import importlib.util
 import os
 import sys
@@ -6,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+from contextvars import copy_context
 from pathlib import Path
 
 from support import (
@@ -43,6 +45,7 @@ try:
     from gateway.platform_registry import PlatformEntry, platform_registry
     from gateway.platforms.event import MessageType
     from gateway.run import _event_media_is_image
+    from gateway.session_context import set_session_vars
     from gateway.status import flush_runtime_status
     from hermes_cli.observability.shared_metrics_gateway import drain
     from hermes_cli.plugins_manifest import parse_manifest_file
@@ -340,6 +343,55 @@ class Send(HermesCase):
         self.assertIsNone(result.raw_response)
         self.assertEqual(self.outbox(), [])
 
+    async def test_reply_for_a_store_that_was_replaced_fails_and_is_not_kept(self):
+        events = []
+        adapter = await self.connect(events)
+        self.post()
+        await self.answered(1)
+        self.replace_store()
+        question = events[0].message_id
+        for text in ("invented answer", RECONNECTED_MARKER + "invented answer"):
+            result = await adapter._send_with_retry(ALLOWED, text, reply_to=question)
+            self.assertFalse(result.success)
+            self.assertIn("412 store_replaced", result.error)
+        self.assertEqual(self.outbox(), [])
+        reminder = asyncio.create_task(
+            adapter.send(ALLOWED, "invented reminder"), context=contextvars.Context()
+        )
+        self.assertTrue((await reminder).success)
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented reminder")])
+
+    async def test_later_text_of_a_turn_is_for_the_store_of_its_question(self):
+        events = []
+        adapter = await self.connect(events)
+        self.post()
+        await self.answered(1)
+        self.replace_store()
+
+        def in_a_turn(chat):
+            set_session_vars(
+                platform=self.channel, chat_id=chat, message_id=events[0].message_id
+            )
+            return asyncio.create_task(adapter.send(ALLOWED, "invented step"))
+
+        self.assertFalse((await copy_context().run(in_a_turn, ALLOWED)).success)
+        self.assertTrue((await copy_context().run(in_a_turn, DENIED)).success)
+        await adapter.send(ALLOWED, "invented answer", reply_to=events[0].message_id)
+        self.assertFalse((await adapter.send(ALLOWED, "invented picture")).success)
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented step")])
+
+    async def test_reply_from_before_the_stream_was_read_stays_in_its_store(self):
+        self.proxy.lose = 2
+        adapter = self.adapter(self.proxied)
+        await adapter._send_with_retry(ALLOWED, "early answer")
+        self.assertEqual(self.outbox(), [(ALLOWED, "early answer")])
+        self.replace_store()
+        for marker in (RECONNECTED_MARKER, RECOVERED_MARKER):
+            result = await adapter.send(ALLOWED, marker + "early answer")
+            self.assertFalse(result.success)
+            self.assertIn("412 store_replaced", result.error)
+        self.assertEqual(self.outbox(), [])
+
     async def test_markdown_is_taken_out_of_a_reply(self):
         adapter = self.adapter()
         answer = "## Title\n**bold** `code` [guide](https://example.com/a_b)"
@@ -426,7 +478,7 @@ class Receive(HermesCase):
         self.assertEqual(
             (source.user_id, source.user_name), ("invented-sender", "Invented Sender")
         )
-        self.assertEqual(events[0].message_id, "3001")
+        self.assertTrue(events[0].message_id.endswith(":3001"))
 
     async def test_hermes_knows_an_aliased_chat_by_its_alias_and_answers_there(self):
         self.post()

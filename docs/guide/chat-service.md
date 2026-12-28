@@ -255,8 +255,8 @@ Update the service before the programs that send through it.
   the list. A program that calls `send` with fixed arguments is refused with a
   sentence that names what to change, and sends nothing until then.
 - The [Hermes plugin](../../hermes/README.md) hands a reply over with
-  `POST /v1/replies`, without the store. A service from before that route
-  refuses each reply.
+  `POST /v1/replies` and names the store in the request. A service from before
+  that route refuses each reply.
 
 ## Reading and sending on the host
 

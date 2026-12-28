@@ -86,6 +86,7 @@ class Served:
 
     def serve(self, home, cleanup):
         self.home = home
+        self.cleanup = cleanup
         self.database = self.home / "db"
         self.files = Files(self.home / "files")
         self.store = Store(self.database, self.app.schema)
@@ -108,6 +109,16 @@ class Served:
             target=self.server.serve_forever, args=(0.01,), daemon=True
         ).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.allow(ALLOWED)
+        self.posted = 0
+
+    def replace_store(self):
+        self.store.close()
+        for file in self.home.glob("db*"):
+            file.unlink()
+        self.store = Store(self.database, self.app.schema)
+        self.cleanup(self.store.close)
+        self.store.declare([CLIENT])
         self.allow(ALLOWED)
         self.posted = 0
 
@@ -265,7 +276,8 @@ class LossyProxy:
                 if name.lower() == b"content-length":
                     length = int(value)
             body = await reader.readexactly(length)
-            self.requests += 1
+            is_write = head.startswith(b"POST ")
+            self.requests += is_write
             upstream_reader, upstream_writer = await asyncio.open_connection(
                 "127.0.0.1", self.port
             )
@@ -274,7 +286,7 @@ class LossyProxy:
             )
             answer = await upstream_reader.read()
             upstream_writer.close()
-            if self.lose:
+            if self.lose and is_write:
                 self.lose -= 1
             else:
                 writer.write(answer)

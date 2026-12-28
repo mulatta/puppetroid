@@ -99,6 +99,7 @@ class Adapter(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Answer)
         self.problems = []
+        self.named = []
         self.events = list(EVENTS.items())
         self.answers = {}
 
@@ -151,6 +152,8 @@ class Answer(BaseHTTPRequestHandler):
             field = listed.get("query", {}).get(name)
             if field is None or not text_within(value, field):
                 problems.append(f"{where} has the query {name}={value!r}")
+        for name in listed.get("headers", {}):
+            self.server.named.append(self.headers.get(name))
         length = int(self.headers["Content-Length"] or 0)
         if "body" in listed:
             body = json.loads(self.rfile.read(length))
@@ -254,17 +257,25 @@ class Contract(unittest.IsolatedAsyncioTestCase):
     async def test_stored_reply_is_its_queued_items(self):
         example = route("POST", "/v1/replies")["response"]["example"]["items"]
         texts = ["invented answer", "invented end"]
-        items = await self.client.reply(example[0]["chat_id"], texts, "key")
+        items = await self.client.reply(example[0]["chat_id"], texts, "key", GENERATION)
         self.assertEqual(
             items, tuple(Item(item["id"], item["state"]) for item in example)
         )
         for item in items:
             self.assert_typed(item)
 
+    async def test_reply_names_the_store_that_it_is_for(self):
+        await self.client.reply("2002", ["invented answer"], "key", GENERATION)
+        self.assertEqual(self.adapter.named, [GENERATION])
+
+    async def test_store_is_the_one_that_the_health_names(self):
+        example = route("GET", "/v1/health")["response"]["example"]
+        self.assertEqual(await self.client.store(), example["store"]["generation"])
+
     async def test_refused_reply_tells_its_error(self):
         self.adapter.answers[("POST", "/v1/replies")] = self.error("chat_not_allowed")
         with self.assertRaises(Refused) as refused:
-            await self.client.reply("2002", ["invented answer"], "key")
+            await self.client.reply("2002", ["invented answer"], "key", GENERATION)
         self.assertEqual(
             (refused.exception.status, refused.exception.error),
             (CONTRACT["errors"]["chat_not_allowed"], "chat_not_allowed"),

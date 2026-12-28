@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 MAX_AGE_MS = 10 * 60 * 1000
 ATTEMPTS = 2
 IDLE_S = 45.0
-UNANSWERED = 64
+FAILED = 64
 OWNER = "me"
 LINE_END = re.compile(rb"\r\n|\r|\n")
 
@@ -165,11 +165,18 @@ class Client:
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
 
+    async def store(self) -> str:
+        response = await self._request("GET", "/v1/health")
+        if response.status_code != 200:
+            raise _refusal(response)
+        return str(response.json()["store"]["generation"])
+
     async def reply(
-        self, chat_id: str, texts: Sequence[str], client_key: str
+        self, chat_id: str, texts: Sequence[str], client_key: str, store: str
     ) -> tuple[Item, ...]:
         body = {"chat_id": chat_id, "texts": list(texts), "client_key": client_key}
-        response = await self._request("POST", "/v1/replies", json=body)
+        named = {"Store-Generation": store}
+        response = await self._request("POST", "/v1/replies", body, named)
         if response.status_code != 202:
             raise _refusal(response)
         return tuple(
@@ -192,11 +199,15 @@ class Client:
         return response.content
 
     async def _request(
-        self, method: str, path: str, json: dict[str, object] | None = None
+        self,
+        method: str,
+        path: str,
+        json: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         try:
             async with self._http() as http:
-                return await http.request(method, path, json=json)
+                return await http.request(method, path, json=json, headers=headers)
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
 
@@ -228,48 +239,49 @@ class Outbound:
         client: Client,
         markers: Sequence[str] = (),
         cut: Callable[[str], Sequence[str]] = lambda text: [text],
+        earlier_store: str = "",
     ) -> None:
         self.client = client
         self._markers = tuple(markers)
         self._cut = cut
-        self._unanswered: dict[tuple[str, str], str] = {}
+        self._earlier_store = earlier_store
+        self._failed: dict[tuple[str, str], tuple[str, str]] = {}
 
-    async def deliver(self, chat_id: str, text: str) -> tuple[Item, ...]:
-        unanswered = self._unmarked(chat_id, text)
-        if unanswered is None:
-            client_key = uuid.uuid4().hex
-        else:
-            text, client_key = unanswered, self._unanswered.pop((chat_id, unanswered))
-        try:
-            return await self._ask(chat_id, self._cut(text), client_key)
-        except Unreachable:
-            self._unanswered[chat_id, text] = client_key
-            while len(self._unanswered) > UNANSWERED:
-                del self._unanswered[next(iter(self._unanswered))]
-            raise
+    async def deliver(
+        self, chat_id: str, text: str, store: str = ""
+    ) -> tuple[Item, ...]:
+        text, key, store = self._request(chat_id, text, store)
+        texts = self._cut(text)
+        attempt = 1
+        while True:
+            try:
+                store = store or await self.client.store()
+                return await self.client.reply(chat_id, texts, key, store)
+            except (Unreachable, Refused) as e:
+                if attempt < ATTEMPTS and isinstance(e, Unreachable):
+                    attempt += 1
+                    continue
+                self._failed[chat_id, text] = key, store
+                while len(self._failed) > FAILED:
+                    del self._failed[next(iter(self._failed))]
+                if attempt > 1 and isinstance(e, Refused):
+                    raise Unreachable(str(e)) from e
+                raise
 
-    def _unmarked(self, chat_id: str, text: str) -> str | None:
+    def _request(self, chat_id: str, text: str, store: str) -> tuple[str, str, str]:
         for marker in self._markers:
             original = text.removeprefix(marker)
-            if original != text and (chat_id, original) in self._unanswered:
-                return original
-        return None
-
-    async def _ask(
-        self, chat_id: str, texts: Sequence[str], client_key: str
-    ) -> tuple[Item, ...]:
-        for _ in range(ATTEMPTS - 1):
-            try:
-                return await self.client.reply(chat_id, texts, client_key)
-            except Unreachable:
-                pass
-        return await self.client.reply(chat_id, texts, client_key)
+            if original != text:
+                if failed := self._failed.pop((chat_id, original), None):
+                    return original, *failed
+                store = store or self._earlier_store
+        return text, uuid.uuid4().hex, store
 
 
 async def follow(
     client: Client,
     cursor: Cursor,
-    accept: Callable[[Inbound], Awaitable[None]],
+    accept: Callable[[Inbound, str], Awaitable[None]],
     retry_s: float = 5.0,
     now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
 ) -> None:
@@ -282,7 +294,7 @@ async def follow(
             and (event.sender, event.sender_key) != (OWNER, None)
             and now_ms() - event.time_ms <= MAX_AGE_MS
         ):
-            await accept(event)
+            await accept(event, position.generation)
         handled = Position(event.seq, position.generation)
         await finish(asyncio.to_thread(cursor.write, handled))
         position = handled
