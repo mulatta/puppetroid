@@ -19,6 +19,7 @@ let
         "aiohttp"
         "pipecat-ai"
       ];
+      scripts.puppetroid-voice = "puppetroid_voice.cli:main";
     };
     build-system = {
       requires = [ "setuptools>=77" ];
@@ -49,6 +50,7 @@ python3Packages.buildPythonPackage {
       fileset = lib.fileset.unions [
         ../../LICENSE
         ../../src/puppetroid_voice/__init__.py
+        ../../src/puppetroid_voice/answer.py
         ../../src/puppetroid_voice/brief.py
         ../../src/puppetroid_voice/session.py
         ../../src/puppetroid_voice/sound.py
@@ -57,6 +59,7 @@ python3Packages.buildPythonPackage {
       ];
     };
     domain = [
+      "puppetroid_voice.answer"
       "puppetroid_voice.brief"
       "puppetroid_voice.session"
       "puppetroid_voice.sound"
@@ -87,8 +90,11 @@ python3Packages.buildPythonPackage {
 
   pythonImportsCheck = [
     "puppetroid_voice.brief"
-    "puppetroid_voice.pipeline"
+    "puppetroid_voice.cli"
   ];
 
-  meta.license = lib.licenses.agpl3Plus;
+  meta = {
+    license = lib.licenses.agpl3Plus;
+    mainProgram = "puppetroid-voice";
+  };
 }
