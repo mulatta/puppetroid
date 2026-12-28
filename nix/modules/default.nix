@@ -141,6 +141,7 @@ let
           cliLeaseTimeout
           serverIdle
           media
+          share
           keepApps
           ;
         popups = lib.filterAttrs (_: p: p != { }) (

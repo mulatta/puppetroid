@@ -694,6 +694,24 @@ assert lib.assertMsg (fails (machine {
     requires.serverIdle = 10;
   };
 })) "an adapter's requires sets serverIdle";
+assert expect "the bytes that a lease puts on the phone"
+  {
+    plain = (json plain).devices.phone1.share;
+    more =
+      (json (machine {
+        devices.phone1.share.maxBytes = 10;
+      })).devices.phone1.share;
+  }
+  {
+    plain.maxBytes = 104857600;
+    more.maxBytes = 10;
+  };
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.share.maxBytes = 10;
+  };
+})) "an adapter's requires sets share";
 assert expect "the popups that a device knows"
   {
     plain = (json plain).devices.phone1.popups;

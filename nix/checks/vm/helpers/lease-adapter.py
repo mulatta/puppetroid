@@ -1,9 +1,13 @@
 import asyncio
+import base64
+import hashlib
 import json
+import random
 import sys
 import time
 
 from puppetroid.adapter import Refused, connect
+from puppetroid.adapter.request import PIECE
 
 
 def show(op, **answer):
@@ -25,12 +29,29 @@ async def answer(connection, op, args):
         return {"ok": False, "error": str(e)}
 
 
+async def put(connection, file, size):
+    data = random.Random(size).randbytes(size)
+    started = time.monotonic()
+    for at in range(0, size, PIECE):
+        end = at + PIECE
+        piece = base64.b64encode(data[at:end]).decode()
+        last = end >= size
+        await connection.call("files.put", file=file, data=piece, last=last)
+    return {
+        "seconds": time.monotonic() - started,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 async def main():
     connection = await connect(sys.argv[1])
     show("hello", ok=True, result={"device": connection.device})
     for op, args, *want in json.loads(sys.argv[2]):
         if op == "sleep":
             await asyncio.sleep(args)
+            continue
+        if op == "put":
+            show(op, **await put(connection, **args))
             continue
         got = await answer(connection, op, args)
         show(op, **got)

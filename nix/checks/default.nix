@@ -192,6 +192,10 @@
     module = nixosModules.default;
     inherit (packages) companion-test puppetroid-adapter;
   };
+  share = androidPkgs.callPackage ./vm/share.nix {
+    module = nixosModules.default;
+    inherit (packages) companion-test puppetroid-adapter;
+  };
   lease = androidPkgs.callPackage ./vm/lease.nix {
     module = nixosModules.default;
     inherit (packages) companion-test puppetroid puppetroid-adapter;

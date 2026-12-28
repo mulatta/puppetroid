@@ -26,7 +26,7 @@ MSG = "com.example.messenger"
 OTHER = "com.example.other"
 CLAIM = f"notifications/{MSG}"
 KEY = key(MSG, 1)
-AT = {"session": "s1", "key": KEY}
+AT = {"session": "s1", "key": KEY, "package": MSG}
 READS = {"notifications": [MSG, OTHER], "sms": True, "calls": True}
 
 
@@ -96,6 +96,8 @@ GROUPS = {
         "input.key",
         "input.swipe",
     ),
+    "files": ("files.put",),
+    "share": ("share.send",),
     "cli": (
         "device.observe",
         "device.plan",
@@ -155,6 +157,8 @@ def registered(name: str) -> Row:
         "calls": lacks(name, "calls"),
         "act on calls": lacks(name, "calls"),
         **on_screen(lacks(name, "screen")),
+        "files": lacks(name, "screen"),
+        "share": lacks(name, "screen"),
         "cli": Answer("{op} is for the CLI only"),
     }
 
@@ -182,12 +186,16 @@ TABLE: dict[str, Row] = {
         "calls": OK,
         "act on calls": unclaimed("reader", "calls"),
     },
-    "driver": registered("driver") | on_screen(OK),
+    "driver": registered("driver")
+    | on_screen(OK)
+    | {"files": OK, "share": unclaimed("driver", CLAIM)},
     "macros": registered("macros")
     | {
         "open": Answer("adapter 'macros' has to name a grant"),
         "close": OK,
-        "screen": Answer("this op needs lease.open first"),
+        **dict.fromkeys(
+            ("screen", "files", "share"), Answer("this op needs lease.open first")
+        ),
     },
     "unlinked": registered("unlinked"),
 }
@@ -199,6 +207,7 @@ NAMED: list[tuple[str, dict[str, Any], Answer]] = [
     ("messenger", {}, NO_SESSION),
     ("messenger", AT | {"key": 1}, NO_KEY),
     ("reader", AT, unclaimed("reader", CLAIM)),
+    ("other", AT | {"package": OTHER}, unclaimed("other", CLAIM)),
     ("reader", AT | {"key": key(MSG, 9)}, OK),
     ("reader", AT | {"session": "s0"}, OK),
     ("reader", {}, NO_SESSION),
@@ -275,6 +284,19 @@ class Decide(unittest.TestCase):
                 self.check(peer, op, args, UP, answer)
             for peer in ("messenger", "reader"):
                 self.check(peer, op, AT, DOWN, OK)
+
+    def test_a_share_needs_the_claim_of_the_package_that_it_names(self):
+        sharer = access.Adapter("sharer", claims=frozenset({CLAIM}), screen=Whole())
+        for args, answer in (
+            ({"package": MSG}, access.Allowed(CLAIM)),
+            (
+                {"package": OTHER} | {"session": "s1", "key": KEY},
+                access.Refused(*unclaimed("sharer", f"notifications/{OTHER}")),
+            ),
+            ({}, access.Refused("package is not a str")),
+        ):
+            with self.subTest(args):
+                self.assertEqual(decide(RULES, sharer, "share.send", args, UP), answer)
 
     def test_an_op_without_a_rule_is_refused_to_every_peer(self):
         for peer, who in WHO.items():

@@ -66,6 +66,7 @@ from .companion import (
 )
 from .config import ConfigError, only_device, rights_json
 from .contract import OWNER, RULES
+from .files import decoded
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
@@ -96,6 +97,7 @@ MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
 RECEIPTS = frozenset({"call.recording"})
+MIME = re.compile(r"[a-z0-9.+-]+/[a-z0-9.+-]+")
 NUMBER = re.compile(r"\+?[0-9]{1,32}")
 MAX_STDIN = 16384
 MAX_UNREAD = 160000
@@ -739,6 +741,28 @@ async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
     return {}
 
 
+async def files_put(connection: Connection, args: dict[str, Any]) -> Message:
+    data = decoded(_arg(args, "data", str))
+    name, last = _named(args, "file"), _flag(args, "last")
+    await connection.owner.put_file(connection.held(), name, data, last)
+    return {}
+
+
+async def share_send(connection: Connection, args: dict[str, Any]) -> Message:
+    package, shortcut = _named(args, "package"), _named(args, "shortcut")
+    files: list[tuple[str, str]] = []
+    for entry in _arg(args, "files", list):
+        if not isinstance(entry, dict):
+            raise RequestError("a file is not an object")
+        mime = _named(entry, "mime")
+        if MIME.fullmatch(mime) is None:
+            raise RequestError("mime is not a type and a subtype")
+        files.append((_named(entry, "file"), mime))
+    if not files:
+        raise RequestError("files is empty")
+    return await connection.owner.share(connection.held(), package, shortcut, files)
+
+
 async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
     owner = connection.owner
     if args.get("url") is None:
@@ -952,6 +976,8 @@ OPS: dict[object, Op] = {
     "call.recording": call_recording,
     "lease.open": lease_open,
     "lease.close": lease_close,
+    "files.put": files_put,
+    "share.send": share_send,
     "app.start": app_start,
     "screen.read": screen_read,
     "screen.wait": screen_wait,

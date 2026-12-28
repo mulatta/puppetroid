@@ -27,6 +27,7 @@ class Channel(StrEnum):
 class Rules:
     peers: Mapping[object, frozenset[Role]]
     claims: Mapping[object, Channel]
+    packages: frozenset[object] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,8 @@ def _home_or_back(grant: Grant, name: str, value: Any) -> bool:
 
 THEN: dict[str, Rule] = {"then": _any, "rest": _any}
 GRANTED: dict[str, dict[str, Rule]] = {
+    "files.put": {"file": _any, "data": _any, "last": _any},
+    "share.send": {"package": _app, "shortcut": _any, "files": _any},
     "app.start": {"package": _app, **THEN},
     "screen.read": {"within": _node_or_none, "all": _any},
     "screen.wait": {"selector": _node_or_none, "until": _any, "timeout": _any},
@@ -170,7 +173,9 @@ def decide(
         return Refused(_error(who, op, peers))
     if isinstance(who, Adapter) and isinstance(who.screen, Grants):
         if Role.SCREEN in peers:
-            return _granted(who.name, who.screen, op, args, state.macro)
+            granted = _granted(who.name, who.screen, op, args, state.macro)
+            if isinstance(granted, Refused):
+                return granted
     elif op == "lease.open" and args.get("grant") is not None:
         return Refused("grant is for an adapter with grants")
     channel = rules.claims.get(op)
@@ -178,6 +183,11 @@ def decide(
         return Allowed()
     if channel is not Channel.NOTIFICATIONS:
         return _claimed(who, channel.value)
+    if op in rules.packages:
+        package = args.get("package")
+        if not isinstance(package, str):
+            return Refused("package is not a str")
+        return _claimed(who, f"notifications/{package}")
     session, key = args.get("session"), args.get("key")
     if not isinstance(session, str):
         return Refused("session is not a str")

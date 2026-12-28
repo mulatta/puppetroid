@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import re
@@ -8,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -27,6 +30,7 @@ from puppetroid.adapter import frames
 from puppetroid.companion import Up
 from puppetroid.model import Desired
 from puppetroid.owner import Owner
+from puppetroid.phone import Done, Offered
 from puppetroid.reconcile import Outcome
 from puppetroid.socket import Op, listen
 
@@ -36,10 +40,12 @@ OPS: dict[str, dict[str, Any]] = CONTRACT["ops"]
 VERSION: int = CONTRACT["version"]
 SERIAL = "TESTSERIAL01"
 MSG = "com.example.messenger"
+CLUB = "com.example.club"
 PICTURE = b"\xff\xd8\xff\xe0" + bytes(64)
 NUMBER = "+15550100123"
 NAMESPACES: dict[str, dict[str, str]] = {"global": {}, "secure": {}, "system": {}}
 READS = {"notifications": [MSG], "sms": True, "calls": True}
+CHANNELS = READS | {"notifications": [MSG, CLUB]}
 KINDS_OF_CLAIM = {"notifications", "sms", "calls"}
 SCREEN = (
     "lease.open",
@@ -57,7 +63,7 @@ SCREEN = (
 )
 CONFIG = {
     "version": 1,
-    "devices": {"phone": READS | {"screen": True}},
+    "devices": {"phone": CHANNELS | {"screen": True}},
     "adapters": {
         "plain": {"device": "phone", "user": "plain"},
         "messenger": {
@@ -80,6 +86,12 @@ CONFIG = {
         },
         "reader": {"device": "phone", "user": "reader", "requires": READS},
         "driver": {"device": "phone", "user": "driver", "requires": {"screen": True}},
+        "sharer": {
+            "device": "phone",
+            "user": "sharer",
+            "requires": {"notifications": [MSG, CLUB], "screen": True},
+            "claims": [f"notifications/{CLUB}"],
+        },
         "macros": {
             "device": "phone",
             "user": "macros",
@@ -105,13 +117,22 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
         frozenset({"adapter", "notifications", "sms", "calls"}),
     ),
     "screen": ("driver", "driver", frozenset({"adapter", "screen"})),
+    "sharer": (
+        "sharer",
+        "sharer",
+        frozenset({"adapter", "notifications", "screen"}),
+    ),
 }
 GRANTED = {"grants": ("macros", "macros", frozenset({"adapter", "screen"}))}
 CLAIMED: dict[str, str] = {
-    "notifications": "notifications",
+    "notifications": f"notifications/{MSG}",
     "sms": "sms",
     "calls": "calls",
+    "sharer": f"notifications/{CLUB}",
 }
+WHOLE_SCREEN = {"screen", "sharer"}
+PUT = {"file": "a.png", "data": "iVBORw==", "last": True}
+BEFORE: dict[str, tuple[str, dict[str, Any]]] = {"share.send": ("files.put", PUT)}
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.FrameLayout"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
@@ -162,6 +183,14 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"grant": "watch"},
     ],
     "lease.close": [{}],
+    "files.put": [{"file": "a.png", "data": "iVBORw=="}, PUT],
+    "share.send": [
+        {
+            "package": CLUB,
+            "shortcut": "friend-7",
+            "files": [{"file": "a.png", "mime": "image/png"}],
+        }
+    ],
     "app.start": [
         {"package": PACKAGE},
         {"url": "https://example.org/a?b=c"},
@@ -258,14 +287,13 @@ def setUpModule() -> None:
 
 
 def allowed(op: str, peer: str) -> bool:
-    claim = OPS[op].get("claim")
-    held = claim is None or CLAIMED.get(peer) == claim
+    held = "claim" not in OPS[op] or CLAIMED.get(peer) == claim_of(op)
     return bool(PEERS[peer][2] & set(OPS[op]["peers"])) and held
 
 
 def claim_of(op: str) -> str:
-    claim = OPS[op]["claim"]
-    return f"notifications/{MSG}" if claim == "notifications" else claim
+    claim, package = OPS[op]["claim"], EXAMPLES[op][0].get("package", MSG)
+    return f"notifications/{package}" if claim == "notifications" else claim
 
 
 def permitted(op: str, example: dict[str, Any]) -> str:
@@ -288,6 +316,11 @@ def uncounted(result: dict[str, Any]) -> dict[str, Any]:
         for name, value in result.items()
         if name != "version"
     }
+
+
+def stored(piece: dict[str, Any]) -> dict[str, Any]:
+    data = base64.b64decode(piece["data"])
+    return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def with_argument(op: str, name: str) -> dict[str, Any]:
@@ -341,6 +374,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "agent",
             "reader",
             "driver",
+            "sharer",
             "macros",
             "alice",
         )
@@ -386,6 +420,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             uid_of=self.users.uid_of,
             audit=self.recorded.audit,
             shell=self.shell,
+            open_share=self.open_share,
         )
         self.owner.load()
         self.socket = root / "owner.sock"
@@ -418,7 +453,20 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.writes.append("shell")
         return subprocess.CompletedProcess(argv, 0, "35\n", "")
 
+    def open_share(
+        self,
+        name: str,
+        id: str,
+        package: str,
+        shortcut: str,
+        files: Sequence[Offered],
+    ) -> Done:
+        answer = partial(self.phone.send, type="shared", id=id, outcome="executed")
+        self.loop.call_soon_threadsafe(answer)
+        return Done()
+
     async def answer(self, phone: Phone) -> None:
+        self.loop = asyncio.get_running_loop()
         while line := await phone.reader.readline():
             asked = json.loads(line)
             self.asked.append({k: v for k, v in asked.items() if k != "id"})
@@ -432,6 +480,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
                     phone.send(type="result", id=asked["id"], outcome="executed")
                 case "send":
                     phone.send(type="sent", id=asked["id"], outcome="executed")
+                case "piece" if asked["last"]:
+                    phone.send(type="stored", id=asked["id"], **stored(asked))
 
     async def until(self, condition: Any) -> None:
         async with asyncio.timeout(5):
@@ -449,6 +499,9 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         connection = await self.connect(peer)
         if leases(op, peer, args):
             await connection.call("lease.open")
+            if op in BEFORE and peer in WHOLE_SCREEN:
+                before, given = BEFORE[op]
+                await connection.request(before, **given)
         response = await asyncio.wait_for(connection.request(op, **args), 5)
         await connection.close()
         await self.owner.settle()
@@ -469,11 +522,15 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         calls, asked = len(self.server.calls), len(self.asked)
         response = await self.ask(op, permitted(op, example), example)
         self.assertTrue(response["ok"], response)
+        if op == "files.put":
+            await self.until(
+                lambda: any(line["type"] == "piece" for line in self.asked[asked:])
+            )
         result = uncounted(response["result"])
         heard = [
-            {k: v for k, v in line.items() if k != "call"}
+            {k: v for k, v in line.items() if k not in ("call", "stream")}
             for line in self.asked[asked:]
-            if line != companion.PING
+            if line not in (companion.PING, companion.CLEAR)
         ]
         return result, self.server.calls[calls:], heard
 
@@ -535,7 +592,7 @@ class Contract(Owned):
         for op, claim in claims.items():
             with self.subTest(op=op):
                 self.assertIn(claim, KINDS_OF_CLAIM)
-                self.assertEqual(OPS[op]["peers"], [claim])
+                self.assertIn(OPS[op]["peers"], ([claim], ["screen"]))
 
     async def test_an_op_with_a_claim_answers_its_claimant_and_refuses_a_reader(self):
         for op, entry in OPS.items():
@@ -544,15 +601,17 @@ class Contract(Owned):
             with self.subTest(op=op):
                 example = EXAMPLES[op][0]
                 before = len(self.records(op))
-                response = await self.ask(op, "reader", example)
-                error = f"adapter 'reader' holds no claim {claim_of(op)}"
+                other = "screen" if entry["peers"] == ["screen"] else "reader"
+                name = PEERS[other][1]
+                response = await self.ask(op, other, example)
+                error = f"adapter {name!r} holds no claim {claim_of(op)}"
                 self.assertEqual(response, {"ok": False, "error": error})
                 [record] = self.records(op)[before:]
                 self.assertEqual(
                     (record["peer"], record["result"], record["claim"]),
-                    ("adapter:reader", f"error: {error}", claim_of(op)),
+                    (f"adapter:{name}", f"error: {error}", claim_of(op)),
                 )
-                response = await self.ask(op, entry["claim"], example)
+                response = await self.ask(op, permitted(op, example), example)
                 self.assertTrue(response["ok"], response)
                 self.assertEqual(self.records(op)[-1]["claim"], claim_of(op))
 
@@ -600,7 +659,7 @@ class Contract(Owned):
             for peer in PEERS:
                 if not allowed(op, peer):
                     continue
-                if entry["turn"] == "lease or alone" and peer == "screen":
+                if entry["turn"] == "lease or alone" and peer in WHOLE_SCREEN:
                     continue
                 with self.subTest(op=op, peer=peer):
                     connection = await self.connect(peer)

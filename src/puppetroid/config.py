@@ -50,6 +50,7 @@ APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\
 CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
 CLI_LEASE_TIMEOUT = 600
 MEBIBYTE = 1 << 20
+SHARE_BYTES = 100 * MEBIBYTE
 READS = ("notifications", "sms", "calls", "screen")
 
 
@@ -85,6 +86,7 @@ class Config:
     lease_timeouts: dict[str, int]
     cli_lease_timeouts: dict[str, int]
     media: dict[str, MediaLimits]
+    share_bytes: dict[str, int]
     operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
     server_idle: dict[str, int] = field(default_factory=dict)
@@ -389,6 +391,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     lease_timeouts: dict[str, int] = {}
     cli_lease_timeouts: dict[str, int] = {}
     media: dict[str, MediaLimits] = {}
+    share_bytes: dict[str, int] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
     server_idle: dict[str, int] = {}
     audio_links: dict[str, str] = {}
@@ -412,6 +415,10 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
             fields.pop("serverIdle", 0), f"{where}.serverIdle", 0
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
+        share = _fields(fields.pop("share", {}), f"{where}.share", {"maxBytes"})
+        share_bytes[name] = _bytes(
+            share.get("maxBytes", SHARE_BYTES), f"{where}.share.maxBytes"
+        )
         keep_apps = fields.pop("keepApps", [])
         popups[name] = _popups(fields.pop("popups", {}), f"{where}.popups")
         audio_link = fields.pop("audioLink", None)
@@ -478,6 +485,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         lease_timeouts,
         cli_lease_timeouts,
         media,
+        share_bytes,
         tuple(operators),
         popups,
         server_idle,

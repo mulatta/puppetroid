@@ -468,7 +468,7 @@ class Audit:
                 case Arg.SELECTOR:
                     kept[name] = self._selector(value)
                 case Arg.COUNT:
-                    kept[name] = len(value) if isinstance(value, list) else None
+                    kept[name] = len(value) if isinstance(value, list | str) else None
                 case Arg.DIGEST:
                     whole = isinstance(value, str) and SHA256.fullmatch(value)
                     kept[name] = value if whole else self.hash(value)

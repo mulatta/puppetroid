@@ -55,15 +55,16 @@ puppetroid does these things:
   and return the screen to its idle state after each lease.
 - Pass the notifications of chosen apps to adapters, with the files that their
   messages carry, and run a notification's reply action for them.
+- Put a file of an adapter on the phone and share it to one conversation of an
+  app.
 - Let adapters read and send SMS, and see, answer and end calls, with the
   audio of a call over Bluetooth.
 - Lock a phone when it loses USB power, if its declaration asks for that.
 - Let an operator and an agent drive the screen, each through the same ops as
   an adapter.
 
-Two more are designed and [not built yet](../plan/not-built.md#not-built-yet): handing a file to an
-app through a share, and handing a phone over to an operator who sees and
-controls its screen from another machine.
+One more is designed and [not built yet](../plan/not-built.md#not-built-yet): handing a phone over to an
+operator who sees and controls its screen from another machine.
 
 puppetroid does not do these things:
 

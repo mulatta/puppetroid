@@ -186,7 +186,7 @@ error `adapter '<name>' holds no claim <key>`:
 | --- | --- |
 | `sms` | `sms` |
 | `calls` | `calls` |
-| `notifications` | `notifications/<package>`, where the package is that of the notification that `session` and `key` name, as the companion posted it |
+| `notifications` | `notifications/<package>`, where the package is the argument `package` of an op that has one, and otherwise that of the notification that `session` and `key` name, as the companion posted it |
 
 The owner keeps the package of the 500 keys that the companion posted last,
 for the session of the link that is up. Each link starts with the keys that
@@ -223,7 +223,7 @@ record keeps of the argument:
 | `call` | the value as given when it is the ID of a call that this run of the owner recorded, and a keyed hash of any other value, so that nothing readable is left that was sent in place of an ID |
 | `request` | the value as given when it is 32 hex digits in lower case, as an adapter makes the ID of a dial, and a keyed hash of any other value |
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
-| `count` | the number of entries of the list |
+| `count` | the number of entries of the list, or of characters of the string |
 | `device` | nothing in `args`: the record's `device` holds it |
 
 `result` names each field of the op's result with the same words, without
@@ -250,8 +250,8 @@ that:
   fails, and the owner refuses such an op to every peer;
 - each op answers its example from each peer it lists, and refuses the same
   request from every other peer;
-- each op with a `claim` names one of the three kinds and lists that kind as
-  its only peer, refuses its example to an adapter that has the peer and not
+- each op with a `claim` names one of the three kinds and lists that kind or
+  `screen` as its only peer, refuses its example to an adapter that has the peer and not
   the claim with one record that carries `claim` and the error, and answers
   the claimant;
 - an op whose turn is `lease` or `lease or seen`, sent without `seen`, is

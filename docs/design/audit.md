@@ -56,13 +56,13 @@ The fields of an `op` record:
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
   | Plain | The value as given. A value of another kind than the argument's, or one that its `enum` does not list, is a keyed hash | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
-  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
   | Call | The value as given when it is the ID of a call that this run of the owner recorded, and otherwise the keyed hash | The `call` of `call.answer`, `call.end`, `call.audio` and `call.recording` |
   | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
   | Digest | The value as given when it is `sha256:` and 64 hex digits, and otherwise the keyed hash | The `pcm` and the `file` of `call.recording` |
-  | Count | The number of entries | The `findings` of `health.report` |
+  | Count | The number of entries of a list, or of characters of a string | The `findings` of `health.report`, the `files` of `share.send`, and the `data` of `files.put` |
   | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
   A test fails when an op of the socket has no entry.
@@ -171,6 +171,7 @@ The fields of an `adb` record:
   | `cmd wifi remove-suggestion` | The network's name |
   | `am broadcast`, `am start-foreground-service` | The value of the extras `--es token` and `--es address`: the token that the companion answers with and the address of the link's socket, wherever they stand among the extras |
   | `am start`, `cmd package resolve-activity` | The word after `-d`: the `url` of `app.start` |
+  | `am start` | The value of the extra `--es share`: the conversation, and the files with their names |
 
   `ADB` names each method of `Adb` that runs a command, `run_shell` of
   `device.shell` among them, and says whether its words are plain, looked up
@@ -271,7 +272,7 @@ screen, or acts on a channel:
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
-| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio`, `call.recording` |
+| Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `share.send`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio`, `call.recording` |
 
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The
