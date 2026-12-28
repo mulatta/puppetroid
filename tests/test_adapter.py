@@ -300,6 +300,44 @@ class Events(Owner):
         with self.assertRaises(NotSent):
             await asyncio.wait_for(connection.call("device.wait_ready"), WAIT)
 
+    async def test_a_request_that_was_made_before_the_close_still_leaves(self):
+        got: list[bytes] = []
+        ended = asyncio.Event()
+
+        async def handler(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            got.append(await reader.read())
+            ended.set()
+
+        connection = await self.connected(handler)
+        asking = asyncio.create_task(connection.call("sms.send"))
+        await connection.close()
+        with self.assertRaises(ConnectionError) as cut:
+            await asking
+        self.assertNotIsInstance(cut.exception, NotSent)
+        async with asyncio.timeout(WAIT):
+            await ended.wait()
+        self.assertEqual(json.loads(got[0])["op"], "sms.send")
+
+    async def test_a_close_that_is_cancelled_still_ends_the_connection(self):
+        ended = asyncio.Event()
+
+        async def handler(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            await reader.read()
+            ended.set()
+
+        connection = await self.connected(handler)
+        closing = asyncio.create_task(connection.close())
+        await asyncio.sleep(0)
+        closing.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await closing
+        async with asyncio.timeout(WAIT):
+            await ended.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

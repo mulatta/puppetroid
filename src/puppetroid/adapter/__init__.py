@@ -182,8 +182,10 @@ class Connection:
 
     async def close(self) -> None:
         self._reading.cancel()
-        await asyncio.wait([self._reading])
-        self._writer.close()
+        try:
+            await asyncio.wait([self._reading])
+        finally:
+            self._writer.close()
         with contextlib.suppress(OSError):
             await self._writer.wait_closed()
 
