@@ -25,6 +25,7 @@ let
           ../../src/puppetroid/adapter/kakaotalk
           ../../src/puppetroid/audio_helper
           ../../src/puppetroid/call_client
+          ../../src/puppetroid_voice
         ]
       );
 in
