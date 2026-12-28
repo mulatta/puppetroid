@@ -78,6 +78,24 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   if grep -q 'no trace reached' reached; then
     exit 1
   fi
+  for m in last_told_wins run_is_forgotten silent_change counter_of_a_call absence_without_a_revision list_is_forgotten end_under_a_list not_found_for_every_call earlier_run_stays run_is_used_again as_written three_runs_as_written; do
+    quint test call_order_test.qnt --main $m
+  done
+  reached call_order.qnt call_order_as_written
+  quint verify call_order.qnt --main call_order_as_written --backend tlc \
+    --invariants theNewestIsKept theNewestEndIsKept aLaterPairIsALaterChange
+  for m in token_is_enough end_turns_away websocket_outlives_its_hold key_holds_again hold_values_start_anew run_is_not_named given_up_key_holds used_keys_go_with_the_call hold_before_the_end any_hold_of_the_token dialing_call_is_mine dial_key_for_all as_written; do
+    quint test call_identity_test.qnt --main $m
+  done
+  reached call_identity.qnt call_identity_as_written
+  quint verify call_identity.qnt --main call_identity_as_written --backend tlc \
+    --invariants anOldHoldEndsNothingAndCarriesNoAudio anEndDeclinesNothing aKeyMakesOneHold aRequestActsInItsRunAlone aGivenUpKeyHoldsNothing anEndThatWorkedSaysSoAgain aProgramUsesItsOwnHold aDialIsItsProgramsAlone
+  for m in status_proves_a_hold dial_reply_is_the_call dial_key_is_a_hold audio_outlives_the_hold answer_is_written_late end_is_taken_back end_goes_with_its_hold as_written; do
+    quint test call_handover_test.qnt --main $m
+  done
+  reached call_handover.qnt call_handover_as_written
+  quint verify call_handover.qnt --main call_handover_as_written --backend tlc \
+    --invariants aHoldIsReadFromTheNewestFact aProgramUsesItsOwnHold noAudioPassesAnEarlierHold anEndEndsNoCallOfAnotherHold whatSaysHeldShowsItsHold
   for m in up_for_a_call_only up_in_an_apps_call radio_stays_on both_sides_open waits_for_good answers_at_once keeps_the_last_wish no_word_of_an_apps_call the_wish_lasts leaves_a_loose_call ends_the_held_call pairs_at_any_time waits_for_a_drop a_hold_counts_as_audio the_mode_explains_a_hold nobody_looks refuses_without_the_host forgets_the_bond dials_at_once dials_after_a_reload designed; do
     quint test audio_link_test.qnt --main $m
   done
