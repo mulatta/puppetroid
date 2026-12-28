@@ -741,6 +741,15 @@ class Store:
         )
         return {row["chat_id"] for row in rows}
 
+    def closed_to(self) -> dict[str, set[str]]:
+        closed: dict[str, set[str]] = {}
+        for row in self.db.execute(
+            "SELECT chat_id, client FROM denials WHERE client != ? AND until_seq IS NULL",
+            (EVERYONE,),
+        ):
+            closed.setdefault(row["chat_id"], set()).add(row["client"])
+        return closed
+
     def allow(self, chat_id: str) -> None:
         with self.transaction() as db:
             db.execute(

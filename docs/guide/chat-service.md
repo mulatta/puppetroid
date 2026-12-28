@@ -96,7 +96,7 @@ The `chats` command on the host decides what the API serves.
 
 | Command | Does |
 | --- | --- |
-| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, its other clients, joined by commas, and its name |
+| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, its other clients, the clients that `chats deny --client` closed it to, and its name. Several clients are joined by commas |
 | `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
 | `chats allow <chat> --send <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
 | `chats allow <chat> --read <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--read` can be given several times, and beside `--send` |
@@ -190,7 +190,8 @@ puppetroid.adapters.example.chat.clients.laptop = {
 - `chats deny <chat>` closes the chat to it too, and
   `chats deny <chat> --client <client>` closes it to this client alone, also
   after the chat is allowed again. `chats allow <chat> --read <client>` opens it.
-  Both can name a chat that has no message yet.
+  Both can name a chat that has no message yet. The command then says so, and
+  `chats list` prints the chat, so a wrong number shows.
 - What arrived while a chat was denied is not served later.
 - The other clients read none of these chats.
 - With `send = "any"` it sends to each of these chats too. A chat that has no

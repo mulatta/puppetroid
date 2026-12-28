@@ -81,7 +81,7 @@ testers.runNixOSTest {
 
     with subtest("the chats command runs as the adapter's user, and the service still writes afterwards"):
         machine.succeed("puppetroid-kakaotalk chats allow 100")
-        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\t-\t-\t$'")
+        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\t-\t-\t-\t$'")
         body = json.dumps({"chat_id": "100", "text": "hello", "client_key": "first"})
         machine.succeed(f"{status} {authorized} -d '{body}' {api}/v1/outbox | grep -x 403")
         undeclared = machine.fail("puppetroid-kakaotalk chats allow 100 --send third 2>&1")
@@ -89,7 +89,7 @@ testers.runNixOSTest {
         reader = machine.fail("puppetroid-kakaotalk chats allow 100 --send second 2>&1")
         assert "lets second only read" in reader, reader
         machine.succeed("puppetroid-kakaotalk chats allow 100 --send first --read second")
-        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t$'")
+        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t-\t$'")
         machine.succeed(f"{status} {other} -d '{body}' {api}/v1/outbox | grep -x 403")
         machine.succeed(f"test -z \"$(find {state} ! -user puppetroid-kakaotalk)\"")
         refused = machine.fail(
@@ -107,7 +107,7 @@ testers.runNixOSTest {
         machine.shutdown()
         machine.start()
         serves()
-        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t$'")
+        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t-\t$'")
         again = json.loads(
             machine.succeed(f"curl -sf {authorized} {api}/v1/outbox/{item['id']}")
         )
@@ -117,7 +117,7 @@ testers.runNixOSTest {
     with subtest("account reset is refused while the service runs and empties the store once it is stopped"):
         refused = machine.fail("puppetroid-kakaotalk account reset 2>&1")
         assert "Stop it" in refused, refused
-        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t$'")
+        machine.succeed("puppetroid-kakaotalk chats list | grep -P '^100\tallowed\tunknown\t-\tfirst\tsecond\t-\t$'")
         machine.succeed("systemctl stop puppetroid-kakaotalk")
         machine.succeed("puppetroid-kakaotalk account reset | grep -x 100")
         machine.succeed("test -z \"$(puppetroid-kakaotalk chats list)\"")

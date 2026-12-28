@@ -72,8 +72,17 @@ class Chats(ChatsCase):
         self.assertEqual(
             self.rows(),
             [
-                ["2002", "unlisted", "direct", "-", "-", "-", "Invented Chat 2002"],
-                ["2003", "unlisted", "group", "-", "-", "-", "Invented Chat 2003"],
+                [
+                    "2002",
+                    "unlisted",
+                    "direct",
+                    "-",
+                    "-",
+                    "-",
+                    "-",
+                    "Invented Chat 2002",
+                ],
+                ["2003", "unlisted", "group", "-", "-", "-", "-", "Invented Chat 2003"],
             ],
         )
 
@@ -94,7 +103,7 @@ class Chats(ChatsCase):
         self.assertEqual((code, out), (0, ""))
         self.assertIn("no message", err)
         self.assertEqual(
-            self.rows(), [["2004", "allowed", "unknown", "-", "-", "-", ""]]
+            self.rows(), [["2004", "allowed", "unknown", "-", "-", "-", "-", ""]]
         )
 
     def test_chat_id_that_is_no_number_is_refused(self):
@@ -364,6 +373,30 @@ class Clients(ChatsCase):
                 ingest(store, posted(1, 3001, "2004"))
                 self.assertEqual(len(arrived(store, "first")), 1)
                 self.assertEqual(arrived(store, "second"), [])
+
+    def closed_to(self, chat_id="2003"):
+        return [row[6] for row in self.rows() if row[0] == chat_id]
+
+    def test_chat_that_is_closed_to_some_clients_names_them(self):
+        self.assertEqual(self.closed_to(), ["-"])
+        self.run_chats("deny", "2003", "--client", "second", "--client", "first")
+        self.assertEqual(self.closed_to(), ["first,second"])
+        self.allow("--read", "second")
+        self.assertEqual(self.closed_to(), ["first"])
+        self.run_chats("deny", "2003")
+        self.assertEqual(self.closed_to(), ["first"])
+
+    def test_chat_that_is_closed_before_its_first_message_is_listed(self):
+        for chat_id, words, state, closed_to in (
+            ("2004", ("--client", "second"), "unlisted", "second"),
+            ("2005", (), "denied", "-"),
+        ):
+            with self.subTest(chat_id):
+                code, out, err = self.run_chats("deny", chat_id, *words)
+                self.assertEqual((code, out), (0, ""))
+                self.assertIn("no message", err)
+                self.assertEqual(self.clients(chat_id), [state, "-", "-"])
+                self.assertEqual(self.closed_to(chat_id), [closed_to])
 
     def test_client_that_nobody_declared_is_named_and_none_is_taken_off(self):
         self.allow("--send", "first")

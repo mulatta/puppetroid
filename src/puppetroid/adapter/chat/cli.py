@@ -399,6 +399,7 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                     return _take_off(store, args.chat_id, args.clients)
             case "deny":
                 store.deny(args.chat_id)
+                _tell_of_no_message(store, args.chat_id)
             case "alias":
                 return _name(store, args.chat_id, args.alias)
             case "show":
@@ -486,6 +487,10 @@ def _tell_of_former(store: Store, chat_id: str, client: str) -> None:
 
 def _open(store: Store, chat_id: str) -> None:
     store.allow(chat_id)
+    _tell_of_no_message(store, chat_id)
+
+
+def _tell_of_no_message(store: Store, chat_id: str) -> None:
     if store.chat(chat_id) is None:
         print(
             "no message has arrived in this chat yet,"
@@ -507,6 +512,7 @@ def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
             return 1
     for client in clients:
         store.unassign(chat_id, client)
+    _tell_of_no_message(store, chat_id)
     if kept.answers in clients:
         print(
             f"{kept.answers} answered in this chat, and no client does now. A reply"
@@ -811,8 +817,10 @@ def _list(store: Store) -> None:
     denied = store.denied()
     assigned = store.assigned()
     reading = store.reading_any()
+    closed_to = store.closed_to()
     for chat_id in sorted(
-        known.keys() | allowed | denied | assigned.keys(), key=_order
+        known.keys() | allowed | denied | assigned.keys() | closed_to.keys(),
+        key=_order,
     ):
         chat = known.get(chat_id)
         if chat_id in allowed:
@@ -828,7 +836,18 @@ def _list(store: Store) -> None:
         answers = clients.answers or "-"
         read = clients.names() | reading.get(chat_id, set())
         readers = ",".join(sorted(read - {clients.answers})) or "-"
-        print(chat_id, state.value, kind, alias, answers, readers, name, sep="\t")
+        closed = ",".join(sorted(closed_to.get(chat_id, ()))) or "-"
+        print(
+            chat_id,
+            state.value,
+            kind,
+            alias,
+            answers,
+            readers,
+            closed,
+            name,
+            sep="\t",
+        )
     declared = store.declared()
     answering = {clients.answers for clients in assigned.values()}
     for client in sorted(declared):
