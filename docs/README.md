@@ -12,6 +12,8 @@ says what is left.
 - [Read and answer KakaoTalk chats](../src/puppetroid/adapter/kakaotalk/README.md)
 - [Run the call service](guide/call-service.md), with
   [an example client](guide/calls-client.py)
+- [Write a program that talks on calls](guide/calls-line.md), with
+  [an example program](guide/calls-line.py)
 - [Write an adapter with a macro](guide/write-an-adapter.md)
 
 ## Design

@@ -11,6 +11,8 @@ let
     fileset = lib.fileset.unions [
       ../../contract
       ../../docs/guide/calls-client.py
+      ../../docs/guide/calls-line.md
+      ../../docs/guide/calls-line.py
       ../../src
       ../../tests/adapter/call_service
       ../../tests/audio_helper/clock.py

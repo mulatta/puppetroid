@@ -368,11 +368,12 @@ plugin `puppetroid-call` for Hermes.
 
 ### `Line`
 
-- [ ] Builds: `src/puppetroid/call_client/line.py`, one module with the client's side of
-      the contract: opening the event stream again, an answer that comes late or gets
-      lost, opening the WebSocket again, the pauses, `mark`, `clear` and hanging up. It
-      needs only the standard library and `aiohttp`, so that a client that does not
-      import puppetroid can copy the file.
+- [ ] Builds: `src/puppetroid/call_client`, a package with the client's side of the
+      contract: opening the event stream again, an answer that comes late or gets lost,
+      opening the WebSocket again, the pauses, `mark`, `clear` and hanging up. It needs
+      only the standard library and `aiohttp`, so that a client that does not import
+      puppetroid can copy the directory.
+      [Write a program that talks on calls](../guide/calls-line.md) says how to use it.
 - [ ] Builds: `take` and the close code 4005, once K6 is built.
 - [ ] Unit: the answer is lost and the event is late, each close code, one that the
       module does not know, and a service that starts again.
