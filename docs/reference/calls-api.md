@@ -25,6 +25,7 @@ This page is generated from [`contract/public/calls-api.json`](../../contract/pu
 - Take an error that you do not know by its status. After a status below 500, do not repeat the request unchanged. After 500 or above, the phone may have acted, so look before you go on. Take the call that the error brings, or read it with `GET /v1/calls/{id}`. After a `POST /v1/dials` you may know no call yet, so send it again, or read `GET /v1/dials` with its `client_key`. Do the same after a status of 400 or more that has no JSON body. The event stream is an exception: ask for it again after any status but 401. A refused WebSocket and a close code that you do not know have [a rule of their own](#when-to-open-it-again).
 - When a request failed or its connection ended, wait about half a second before you send it again. This holds for the event stream and the WebSocket too. Where this page gives another time, use that one.
 - The service ignores a field that it does not know, in a body, in a query and in a message. It answers a newer route with `not_found` or `method_not_allowed`, and closes the WebSocket with 1008 for a newer message.
+- The service may record a call: the audio that you sent, or both sides, as its host set it for your token. No route serves a recording, no field says whether a call is recorded, and a client cannot turn it on or off. Ask the operator of the service.
 
 ## Revisions
 

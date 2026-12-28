@@ -148,14 +148,17 @@ let
     country = "+82";
     others = "decline";
     dialsPerDay = 5;
+    keepRecordings = 7;
     neverDial = [
       "+8260"
       "+82505"
     ];
+    clients.first.record = "off";
     clients.second = {
       tokenHash = hash "1";
       take = true;
       dial = "listed";
+      record = "both";
     };
   };
 
@@ -1052,6 +1055,8 @@ assert expect "the call service's unit"
       "1200"
       "--dials-per-day"
       "5"
+      "--keep-recordings"
+      "7"
       "--country"
       "+82"
       "--others"
@@ -1062,12 +1067,16 @@ assert expect "the call service's unit"
       "+82505"
       "--client"
       "first=${hash "0"}"
+      "--record"
+      "first=off"
       "--client"
       "second=${hash "1"}"
       "--take"
       "second"
       "--dial"
       "second=listed"
+      "--record"
+      "second=both"
     ];
     User = "puppetroid-calls";
     StateDirectory = "puppetroid-calls";
@@ -1076,7 +1085,7 @@ assert expect "the call service's unit"
     CapabilityBoundingSet = "";
   };
 assert expect
-  "the longest calls, the country, the calls of others, the dials of a day, the numbers that are never dialed and the rights to take and to dial, unless the host sets them"
+  "the longest calls, the country, the calls of others, the dials of a day, the numbers that are never dialed, the days that a recording is kept, the rights to take and to dial and what is recorded, unless the host sets them"
   {
     inherit ((calls { }).puppetroid.adapters.calls.calls)
       longestCall
@@ -1085,15 +1094,22 @@ assert expect
       others
       dialsPerDay
       neverDial
+      keepRecordings
       ;
     args = lib.elem "--never-dial" (
       lib.splitString "\"" (calls { }).systemd.services.puppetroid-calls.serviceConfig.ExecStart
     );
-    inherit ((calls { }).puppetroid.adapters.calls.calls.clients.first) take dial;
+    recorded = lib.elem "--record" (
+      lib.splitString "\"" (calls { }).systemd.services.puppetroid-calls.serviceConfig.ExecStart
+    );
+    inherit ((calls { }).puppetroid.adapters.calls.calls.clients.first) take dial record;
   }
   {
     take = false;
     dial = "none";
+    record = "sent";
+    recorded = false;
+    keepRecordings = 30;
     dialsPerDay = 20;
     neverDial = [ ];
     args = false;
@@ -1145,6 +1161,25 @@ assert expect "a call service that never dials what is no start of numbers with 
     true
     false
     false
+    false
+    false
+  ];
+assert expect "a call service that records one of three things and keeps it for whole days"
+  (map
+    (
+      settings:
+      (builtins.tryEval (
+        builtins.deepSeq (calls settings).systemd.services.puppetroid-calls.serviceConfig.ExecStart true
+      )).success
+    )
+    [
+      { clients.first.record = "both"; }
+      { clients.first.record = "all"; }
+      { keepRecordings = 0; }
+    ]
+  )
+  [
+    true
     false
     false
   ];

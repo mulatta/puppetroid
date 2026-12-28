@@ -15,7 +15,7 @@ No call goes on without someone who attends it:
 | The client talks on | The service | `longestCall`, counted from the answer. After a take it is `longestTaken`, also counted from the answer, if that is longer |
 | A client takes the call and opens no audio | The service | 5 seconds after the last WebSocket closed |
 | The service dies | The owner, `unattended` in its audit | 10 seconds without an audio connection, for a connected call. A call that was dialed and that nobody picked up yet rings on until the device's `dial.ring` is over, or until 10 seconds after somebody picks up |
-| The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin |
+| The service hangs | The owner, `unattended` in its audit | About 18 seconds at 16 kHz and 23 at 8 kHz, measured on Linux. The audio connection stays open until the owner holds 160000 bytes that the service does not read, and only then do the 10 seconds begin. While audio of a recorded client still leaves, the owner sends twice the bytes, and that first part is shorter |
 | The owner dies | The companion on the phone | 30 seconds |
 | The USB link to the phone breaks and stays away | The companion on the phone | 30 seconds. The WebSocket closes after 32 |
 | The service lost the owner and finds it again | The service | At once |
@@ -109,8 +109,9 @@ The code is in `puppetroid.adapter.call_service`:
 | `call` | What a call, a hold and a request are, the one judgement of a request in the order of the contract, and the one view that a client gets of a call. It keeps nothing |
 | `desk` | The calls that are on: which hold each has, the times after which one ends, and what the phone answered to whom. It knows nothing of HTTP |
 | `talk` | One WebSocket and one `call.audio` connection, joined |
+| `recordings` | [The recordings](#the-recording): the thread and the encoder of each, their files, and their rows |
 | `api` | The routes, the tokens, and the errors |
-| `cli` | The lock of the state directory, and `serve`, `holds`, `allow`, `deny`, `block`, `unblock` and `list` |
+| `cli` | The lock of the state directory, and `serve`, `holds`, `recordings`, `allow`, `deny`, `block`, `unblock` and `list` |
 
 A call moves only forward, from `ringing` to `active` to `ended`, and either of the
 first two may end. Beside its state it has a holder or none, and a held call has a
@@ -127,16 +128,17 @@ call one audio connection, so the new one opens after the old one closed.
 
 A take, a refused `answer` and the end of the call end a hold in the same step, `_part` in
 `desk.py`. It writes the row of the hold. From then on, no message of the client goes to
-the phone.
+the phone. No recording begins after that either, with one exception: a first `start`
+that comes behind an end that the owner told still [begins one](#the-recording).
 
 A hold ends in one of three ways, and they differ in what the audio connection may still
 bring:
 
 | The hold | Why | The call | The audio connection of the hold |
 | --- | --- | --- | --- |
-| `taken` | Another request took the call | Goes on with the next hold, and the service controls it | The service closes it. The WebSocket passes nothing on |
+| `taken` | Another request took the call | Goes on with the next hold, and the service controls it | The service ends its sending side and reads up to 2 seconds for the owner's count, for [the recording](#the-recording). The WebSocket passes nothing on |
 | `released` | The phone did not take the answer, or the owner says that the client does not hold the call | Rings on, or ends because nobody holds it | The owner has closed it or refuses it. The WebSocket passes nothing on |
-| `ended` | The owner told the end of the call | Is over for the owner, which closed the audio connection before it told the end | The service reads what the owner had sent, for up to 2 seconds, and passes it on, also when its `start` is among it. It is audio from before the end |
+| `ended` | The owner told the end of the call | Is over for the owner, which closed the audio connection before it told the end | The service reads what the owner had sent, for up to 2 seconds, passes it on and records it, also when its `start` is among it. It is audio from before the end |
 
 These are ends that the service decided or that the owner told while the service follows
 the call. Losing the owner is none of them, and it is no state of a hold. An audio
@@ -145,17 +147,20 @@ follows its calls. When the service gives that connection up, because it broke o
 the service stops, `_forsake` in `desk.py` does two things in one step:
 
 - It drops every audio connection that the service has. The desk keeps them in one set,
-  `_seats`. A connection is in the set from the request for its WebSocket until the
-  service has closed it. So the step also finds a connection whose hold ended before, in
-  any of the three ways, and one whose call left the list of the last 100 ended calls.
+  `_seats`. A connection is in the set from the request for its WebSocket until its
+  reader is done. So the step also finds a connection whose hold ended before, in any of
+  the three ways, one whose call left the list of the last 100 ended calls, and one
+  whose WebSocket left or was cancelled.
 - It ends every call that is not over with `owner`. Such a call may go on at the phone.
   The clients see it as `ended`, because the service can say nothing more about it.
 
 A dropped connection reads nothing more, also not what had arrived. What the service had
-read and not yet sent on the WebSocket is dropped too. So an end that the owner told loses
-the rest of its 2 seconds when the service loses the owner in that time. What the service
-had already written to a WebSocket still reaches a client that reads it later, because the
-service cannot take it back without breaking the WebSocket before `ended`.
+read and not yet sent on the WebSocket is dropped too. Its recording is `cut` and has no
+count, also when the owner's count had been read already, because the service did not see
+the end of the connection. So an end that the owner told loses the rest of its 2 seconds
+when the service loses the owner in that time. What the service had already written to a
+WebSocket still reaches a client that reads it later, because the service cannot take it
+back without breaking the WebSocket before `ended`.
 [The owner drops the connection too](calls.md#the-audio-of-a-call) from its side, so
 neither end depends on the other to notice.
 
@@ -231,9 +236,11 @@ writes, one after the other, in the order in which they came:
 - `do` gives the thread a write and waits for it. The row of a dial goes this way, in a
   thread of its own, before the phone is asked. The request waits, and the loop does
   not. A dial whose row the disk refuses is not sent, and its request gets a 500.
-  Until the row is there, `GET /v1/dials` shows the dial from memory, as `sent`.
-- `keep` gives the thread a write and does not wait. The result of a dial and the row of
-  a hold go this way, because nobody can do anything about a refusal. The thread keeps
+  Until the row is there, `GET /v1/dials` shows the dial from memory, as `sent`. The
+  row of a recording goes this way too, from the thread of the recording.
+- `keep` gives the thread a write and does not wait. The result of a dial, the row of
+  a hold, and the length and the gaps of a recording go this way, because nobody can do
+  anything about a refusal. The thread keeps
   what the disk refuses, tries it again every second, and lets no later write go ahead.
 
 A store that closes writes what it was given before, and refuses what comes later. A `do`
@@ -515,11 +522,335 @@ every wait, and none of them plays its traces against the service yet.
 
 ### The audio
 
-The service holds no audio of its own. It passes each message on in both directions
-and counts how much of the client's audio has not left. It reads the client's next
+The service passes each message on in both directions and counts how much of
+the client's audio has not left. It keeps audio only as
+[a recording](#the-recording). It reads the client's next
 message once the owner took the last one, so a client that sends too fast is slowed
 down by its connection, and `clear` waits only for the bytes in front of it. The owner
 [drops what has not left](calls.md#the-audio-of-a-call).
+
+### The recording
+
+[The guide](../guide/call-service.md#recordings) says what an operator gets.
+This is how it is built, and why.
+
+A recording is one stretch of a call: one client, one open audio connection,
+one sample rate, one file. A take, an audio that opens again and a second
+`start` of the owner each close the stretch and begin the next. So no row has
+to say when a holder changed inside a file.
+
+A recording belongs to one hold, the one of its `call` and its `client` that
+was on when it `started`. A hold has a recording for each `start` that its client
+was told, and none when no `start` was told: an audio connection that opens
+and gets no sound before the call ends leaves no recording. The row does not point at the row of the
+hold, because [that row](#writing-to-the-disk) is written when the hold is
+over, and the recording begins before. A first `start` that comes with the
+end of a call begins its recording right after that end, and the recording
+belongs to that last hold.
+
+A recording begins with a `start` that the service tells its client, and with
+no other one. Told has one meaning here: the task that sends to the WebSocket
+gave the `start` to the send of the WebSocket, `send_json`. That task opens the
+recording in the same step, right before it gives the `start` over, and nothing
+else of the service runs between the two. So the two cannot come apart, whatever
+happens to the owner or to the WebSocket around them:
+
+- A `start` that was told has a recording.
+- A `start` that was not told has no file and no row.
+
+The reader of the audio connection stops at a `start` until then, and reads the
+audio behind it into that recording. It closes the recording, so it has to wait
+for each `start` that is told and for no other. Both tasks therefore ask the
+same question, `_records` in `talk.py`, whose answer never turns back to yes.
+Two tasks that each did one of the two
+steps could not keep both lines. When the recording was opened first, a file was
+left that no client had been told. When the `start` was sent first, a client had
+read it and the owner was lost before the other task opened the file.
+
+Told does not mean that the client read the `start`. The service cannot see
+that. So one case remains: a `start` that the service gave to a WebSocket whose
+client had already gone, or whose connection broke before the bytes left, still
+leaves its recording. It holds what the phone got until the service noticed, and
+it is `failed` when that is nothing. A thread of the recorder writes the row and
+the file, so a service that dies right behind a `start` can leave a client that
+read it without a row. What [can go wrong](../guide/call-service.md#recordings)
+with a recording can go wrong with this one too.
+
+| The `start` comes | A recording begins | Why |
+| --- | --- | --- |
+| While the hold is on | Yes, in the step that gives the `start` to the WebSocket | |
+| While the task that sends still waits for an earlier message to leave, because the client does not read | No | The WebSocket closes with `too_slow`, and then nobody is there to be told. A `start` that was given to the WebSocket before the client stopped reading has its recording |
+| After an end of the call that the owner told | Yes. It begins after its hold ended, and belongs to the last hold of the call | The first sound of a short call can still be on its way when the call ends. The client gets it, so the file holds it |
+| After a take or a refused answer | No | That client is told nothing more, and the next holder has an audio connection and a recording of its own |
+| Once the WebSocket has left | No | Nobody is there to be told |
+| Before the service loses the owner, and it was not given to the WebSocket by then | No | The service dropped the audio connection, and sends nothing that it had read |
+| Before the service loses the owner, and it was given to the WebSocket just before | Yes | The client may have read it. The recording is `cut`, or `failed` when no audio came behind the `start` |
+| After the service lost the owner | No | The service dropped the audio connection, and reads nothing more |
+
+What the phone got until the end of a stretch that has a recording is still
+written, also after a take.
+
+```python
+type Sides = Literal["sent", "both"]
+type State = Literal["open", "closed", "cut", "failed"]
+
+class Recording:  # one row of `recordings`, and the file `recordings/<id>.flac`
+    id: int; call: str; client: str; sides: Sides; rate: int
+    started: float; ended: float | None
+    state: State; reason: str | None
+    frames: int | None; gaps: tuple[tuple[int, int], ...]
+    told: int | None  # the owner's count of the stretch, in samples of one channel
+    pcm: str | None; sha: str | None; size: int | None
+    noted: float | None
+```
+
+| State | The file | Hashes | Becomes |
+| --- | --- | --- | --- |
+| `open` | Is written, or was left by a run that died and is not measured yet | None | `closed`, `cut` or `failed`, at the close, at the next start or in an hourly round. Deleted after the retention when none of these came |
+| `closed` | Holds the whole stretch: `told` is `frames` | Both | Deleted after the retention |
+| `cut` | Is not as long as the stretch, holds something else than was recorded, or the owner gave no final count | Both, of what the file holds | Deleted after the retention |
+| `failed` | None, an empty one, or one that decodes to no sample | None | Deleted after the retention |
+
+For each row with hashes, `flac -d` of the file gives samples with the hash
+`pcm`, and the file has the hash `sha`. `recordings verify` checks exactly
+that, also for a `cut` row.
+
+A row says what it does not know. `told` is the count that the owner sent
+as the last frame of the audio connection. It is null when the owner sent
+none, when a frame came behind it, when the reader was stopped before the
+end of the connection, and when the service dropped the connection because
+it lost the owner or stopped, also when it had read a count by then. A
+recording that had closed before that moment keeps its row as it is. What
+the phone got and the file lacks is `told` less
+`frames`. `closed` is written only when the two are equal. A row without
+`told` is `cut` even when its file is whole, because nothing shows that it
+is. A file that holds more than `told` is `cut` too, and then how much is
+missing is not known, because one of the two numbers is wrong.
+
+One function sets the state of a row, `_settle` in `recordings.py`, for the
+close of a stretch, for a retry and for a start. It holds the lock of the file,
+reads the row after it has the lock, decodes the file, and decides from what
+it finds then:
+
+| Fact | Where it is read |
+| --- | --- |
+| The owner's count | `told` of the row |
+| The length of the file | The samples that `flac -d` gives for the file |
+| The audio that was dropped | `gaps` of the row, cut off at the length of the file |
+
+The end of a stretch first writes what only this moment knows into the row,
+which is still `open`: the count, the time, the reason of a failure, and as
+`pcm` the hash of what the encoder was given, when it was given all. Only
+then does it settle the row. So a close that cannot read the file loses
+nothing, and the retry has the same facts and gives the same answer. While
+`state.db` takes no write, the service holds these values in memory and
+leaves the row `open`. They are lost when the service ends before
+`state.db` takes them, and the row then becomes `cut` without a count.
+
+The hash is there because two files can be equally long. A file whose samples
+have another hash than what was recorded is `cut`, and so is one that its
+decoder reports as damaged. A row that was closed after the service died has
+no such hash, and it is `cut` anyway, for it has no count.
+
+The clock of a file is the audio that comes from the phone. Only the owner
+knows which samples of the client the phone was given, so the service asks
+[the owner to say it](calls.md#the-audio-of-a-call) when it opens the audio
+of a client that it records. Before each chunk of the phone the owner then
+sends the samples of the client that the audio link got in exchange, in a
+`given` frame. `talk.py` hands the recorder the two together, and the
+recorder writes the given samples and silence behind them, up to the length
+of the chunk. The recorder keeps nothing that the client sent. A sample of
+the client is in the file only when the owner said that it left, so audio
+that the client cleared, or that still waited when the WebSocket closed, is
+not.
+
+```python
+class Given:  # a frame of the owner, before the `audio` of the same chunk
+    samples: bytes  # the client's samples that left, at most as many as the chunk has
+
+class Tape:  # the recorder of one stretch
+    def exchanged(self, given: bytes, heard: bytes) -> None: ...  # once for each chunk
+```
+
+One task of `talk.py` reads the owner's audio connection and gives each chunk
+to the recorder when it arrives. A second task passes the chunks on to the
+WebSocket. The first waits for the second at a `start`, until that `start` is
+given to the WebSocket. It also waits once 3 seconds of audio or 1000 marks
+stand before the WebSocket, until the client reads again or the WebSocket
+closes as `too_slow`. A chunk is with the recorder before the reader waits for
+room, so a client that stops reading keeps nothing out of the file that the
+phone got before its WebSocket closed.
+
+The task that reads the owner belongs to the desk and not to the handler of
+the WebSocket, so it outlives a WebSocket that ends or is cancelled. When the
+WebSocket ends, by a take, the end of the call or a slow client, the
+service shuts down its sending side of the audio connection
+and goes on reading. The owner then exchanges nothing more for that
+connection, sends what was on its way and, as the last frame, `carried` with
+its count. The reader gives those chunks to the recorder without passing
+them to anyone, takes the count, and only then closes the connection and the
+recording. The next client of a take opens its audio after that. A reader
+that has not reached the end after 2 seconds is stopped, and its row is
+`cut` without a count. The service then drops what the owner has not read of
+the client's audio and closes the connection at once, so an owner that stopped
+reading does not hold up the next WebSocket. A stop of the service and a lost
+owner do not wait for the count. They [drop the connection](#how-it-is-built)
+at once, also while this reading goes on, and the row is `cut`.
+
+A message that waits for the client longer than `slow_reader_seconds` closes
+the WebSocket with `too_slow`. Its wait begins when it arrived. When the task
+of the WebSocket had nothing to pass on and took up work only after that, the
+wait begins there. A message that arrives while that task still waits for
+the client counts from its arrival, so a client that falls further behind
+with each message loses the WebSocket too. The wait is counted on a clock
+that leaves out the time in which the event loop of the service did not run.
+A task sleeps in steps of a twentieth of `slow_reader_seconds`, takes the
+time by which a step came late off that clock, and closes the WebSocket when
+the message in hand has waited too long on it. So a standstill of the
+service, also one in the middle of a write, is not counted against a client
+that reads.
+
+Between the two tasks the service holds at most `slow_reader_seconds` of
+audio, counted in samples at the rate of the call, and at most 1000 marks,
+which is what the owner holds. The task that reads the owner waits until
+the next chunk fits, so the bound holds with that chunk counted. A single
+chunk that is longer than the bound passes when nothing else waits. Audio
+arrives as fast as it is spoken, so when that much waits, its oldest chunk
+has waited that long for the client, and the rule above closes the
+WebSocket. When the owner's frames arrive faster, as after a time in which
+the service stood still, the reader stops at the bound until the WebSocket
+took a chunk. The frames then wait in the owner, under
+[its limit of unread frames](calls.md#the-audio-of-a-call). A chunk is
+given to the recorder before the reader waits, and the chunks behind it
+reach the file when the reader goes on or when the WebSocket ends.
+
+What the file cannot show lies behind the owner. The service does not see
+what the helper, the Bluetooth link and the phone do with a sample after the
+owner wrote it to the helper's connection. When the owner dies, or drops an
+audio connection that left too much unread, no count arrives, and the row
+is `cut` and says that the length of what is missing is not known. The
+service still counts the client's unsent audio by itself, to refuse a client
+that sends too much, and that count plays no part in the file.
+
+Nothing of the recorder waits in the event loop. A message costs one append to
+a queue. A thread per stretch writes the row, starts `flac`, and feeds it. The
+queue holds 5 seconds. When it is full, the chunk is dropped and the thread
+later writes silence of the same length, so the file keeps its length and
+`gaps` names the silence. The thread makes that silence in pieces of 64 kB
+and outside the lock of the queue, so a drop of any length costs neither
+memory nor a wait in the event loop. The row is settled and the file hashed in
+a thread too, because a write to `state.db` waits for the disk, and at a take
+the old stretch closes while the new one opens.
+
+The thread of a stretch waits for `state.db` once, for the row that names the
+file. Until that row is committed, no byte goes into the file, so no file with
+audio is without an owner. While `state.db` refuses the row, as when another
+connection holds its lock, the audio stays in the queue and the thread asks
+again. The file then begins with the audio that waited, and what the queue had
+no room for is a gap. When the stretch ends first, the thread asks for up to
+10 seconds more. Then the audio is lost, and the log says so.
+
+Behind the row, nothing of `state.db` is on the way of the audio. The gaps and
+the count go to [the thread of the store](#writing-to-the-disk) with `keep`,
+which tries again when `state.db` refuses. An earlier build wrote both on the
+thread of the stretch, and a refused write made it drop the audio that waited,
+up to a whole short call. The price is that a service that dies while
+`state.db` refuses writes can leave silence in a file that the row does not
+name. Such a row has no count, because one statement writes the count and the
+gaps, so it is `cut` and never `closed`.
+
+Nothing but the retention deletes a file. To settle a row, the service opens
+the file once, hashes it, and gives the same open file to the decoder as its
+input.
+
+| The file | The decoder | The row |
+| --- | --- | --- |
+| Is gone, or is empty | Not run | `failed` |
+| Has bytes | Ends well with as many samples as the owner counted, also when that is none | `closed` |
+| Has bytes | Gives other samples, or gives samples and fails | `cut`, with the hashes of those samples |
+| Has bytes | Ends well with no sample | `failed` |
+| Has bytes | Fails with no sample, is killed, or cannot be started | Stays `open` for the next round |
+| Cannot be opened | Not run | Stays `open` for the next round |
+
+An earlier build let a decoder that had read the file to its end and given
+nothing decide that the file was worthless, and deleted it. `flac` 1.5.0
+reads a file with a damaged first frame to its end and gives nothing, where
+`flac -F` still finds audio, so how far a decoder read says nothing about
+what the file holds. A decoder that fails with no sample has therefore not
+measured the file. The file of a `failed` row stays until the retention too.
+
+The retention counts for a row of any state. For an `open` row it counts
+from the last write to the file, and it skips a file that somebody still
+locks, so a row that is never measured goes with its file after the same
+time as the others. A file that cannot be opened is no file in use. The
+service gives itself the permission to read an expired file and then asks
+for the lock. When it cannot open the file even so, the age of the last write
+decides, which is at least a day, and a file can be deleted without being
+read. A file that it can open stays while the system does not say whether it
+is locked, whatever the error. A file without a row goes at that age as well. A new
+recording never takes the id of such a file: when the next id of `state.db`
+has a file with bytes, as after a `state.db` that was lost, the service
+moves on past the highest id among the files.
+
+`flac` writes the file itself. The first build read the encoder's standard
+output and wrote the file, as the prototype proposed, so that the hash of the
+file could be made in passing. That lost audio when the service died: the
+encoder keeps up to 8192 bytes of output, and silence that the client sent as
+zeros fills them slowly. With the service killed after 30 seconds of audio, the
+file held all but the last 0.6 seconds of noise, all but the last 4.1 seconds
+of one second of noise in every five, and nothing of 30 seconds of silence
+(two runs each, with the same result). When `flac` writes the file, it reads
+what the service gave it to the end and closes the file, and all 30 seconds
+were there in the three cases. The file then also has its length in its
+header, which a player needs to seek. The price is that the service reads the
+closed file once to hash it and decodes it once to count what it holds.
+
+systemd stops a unit with SIGTERM to each of its processes, the encoder
+included, and the encoder would die before the service closed its input. The
+VM check showed it: a stop during a call left a recording `failed`. So the
+thread that starts the encoder blocks SIGTERM and SIGINT first, and the
+encoder inherits that. A SIGKILL to the whole unit still kills it, and then
+the file holds what the encoder had written.
+
+A start of the service closes the recordings that an earlier run left `open`,
+and so does each hourly round after it. Neither may touch a file that is still
+written. The lock of the state directory keeps a second service away, but it
+says nothing about an encoder. The encoder outlives a service that was killed,
+and it does not inherit that lock, or it would keep the next service out. So
+each file has a lock of its own. The service creates the file of a
+recording itself, takes `flock` on it, and hands the open file to the encoder,
+which writes the same file with `--force`. Such a lock belongs to the open
+file and not to a process. It lasts until the service closed the recording and
+the encoder is gone, and the kernel drops it when both died. No file with a
+process ID has to be cleaned up, and no lock outlives its holders. To close
+an `open` row, the service asks for the lock without waiting and leaves the
+row alone when it does not get it. The row and its locked file appear in one
+transaction of `state.db`, so a round never sees a row before its lock. That
+transaction does not wait for the lock, because every other write waits for the
+transaction. When an encoder from before a lost `state.db` still holds the file
+of the next id, the recording asks again, as it does for a refused row.
+
+The owner cannot write a recording into its audit by itself, because it never
+sees the file. The service sends both hashes with `call.recording` and marks
+the row `noted` when the owner answered. It sends what is not `noted` after
+each close, when the owner connects, and once an hour. A lost answer can leave
+two records of one recording, and never none. The owner answers only for a
+record that its audit file took, so a row is never `noted` without one.
+
+`recordings export` opens the file once and keeps it open while it checks
+it, while the owner writes the record of the export, and while it prints.
+A round that deletes the expired file in between takes its name away and
+not what the open file reads, so the record never names a file that was not
+printed.
+
+The service speaks version 2 of the owner's protocol, which came with these
+frames. An owner of version 1 would read over `given` and send neither
+frame, and the file would hold silence for the client. Such an owner refuses
+the `hello` of the service, the log names both versions, and the service
+serves no call until the owner is new.
+
+Recording adds no rule to [the model](#the-model): it changes neither who
+holds a call nor when a call ends, and a recording that fails ends nothing.
 
 ### What it adds in time
 
@@ -552,6 +883,34 @@ API adds 2.3 milliseconds. `tests/adapter/call_service/dial_performance.py` meas
 and fails above 50 milliseconds. The phone's host has a slower disk, and that is not
 measured yet.
 
+Recording adds less than a tenth of a millisecond to a chunk. On the same machine, in
+one process with the owner and a fake link, a chunk of 20 milliseconds went each way,
+and three kinds of call took turns: one that is not recorded, one with the client's
+side, one with both sides. The service from before the recordings ran at the same time
+on another core, and the two swapped cores after each of four runs. A run has 1200
+chunks of each kind:
+
+| A chunk from the link to the client | Medians of the runs | 99th percentiles of the runs |
+| --- | --- | --- |
+| The service before the recordings | 0.12 to 0.21 ms | 0.22 to 0.33 ms |
+| Not recorded | 0.12 to 0.22 ms | 0.24 to 0.34 ms |
+| The client's side | 0.17 to 0.29 ms | 0.42 to 1.27 ms |
+| Both sides | 0.17 to 0.29 ms | 0.42 to 1.00 ms |
+
+Within a run, recording added 0.02 to 0.07 milliseconds to the median. Other work ran on
+the machine. Without it, in three runs, the 99th percentile was 0.34 to 0.45 milliseconds
+with recording and 0.21 to 0.26 without. A second core for the encoder changed that by
+less than the runs differ.
+
+The task that reads the owner's audio connection hands each chunk to the task of the
+WebSocket, also in a call that is not recorded. The first two rows say that this costs
+less than the runs differ.
+
+`tests/adapter/call_service/record_performance.py` compares the three kinds of call and
+fails when recording adds more than 5 milliseconds to the median or 20 to the 99th
+percentile. It runs with the debug mode of asyncio, as the tests do, where a chunk takes
+about a millisecond. The phone's host is slower, and that is not measured yet.
+
 ### The gap of a take
 
 `tests/adapter/call_service/take_performance.py` compares every sample at both ends
@@ -575,6 +934,11 @@ same gap, also before the service could take calls. The chunk of the link sets t
 number: with chunks of 7.5 milliseconds the longest silence was 22.5, and with 40 it was
 80. The numbers leave out Bluetooth and the network. The new holder sends its first
 audio after `start`, so the phone is silent for one more round trip to the client.
+
+A take waits until the service has read what the phone got from the old holder, and the
+owner's count of it. That does not show in the gap: with both sides of each hold
+recorded, three runs beside the service from before the recordings had the same median
+silence of 20 milliseconds and the same longest of 40.
 
 A slow disk makes the gap longer. The new audio connection waits until the audit has
 two records on the disk, its `hello` and its `call.audio`. With 40 milliseconds more
@@ -677,6 +1041,9 @@ the owner connection to a thread and back. The token check is shared, in
   [tries the disk again](#writing-to-the-disk). A service that is killed before the disk took it finds the
   dial as `sent` when it starts again. It calls such a dial `unknown`, as any other whose
   result it does not have.
+- **A recording names its client, and not its hold.** The value of a hold is a secret of
+  its client, and the row of a hold comes after the recording began. The call, the client
+  and the start of the recording lead to one hold.
 - **A hold that is over leaves a row at once, and an open one leaves none.** The phone is
   the source of the calls that are on, and a copy of them on the disk could only be
   wrong. The rows were once written when the call was over, so that no write came between

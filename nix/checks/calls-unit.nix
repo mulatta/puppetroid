@@ -11,6 +11,7 @@ let
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../contract
+      ../../docs/guide/call-service.md
       ../../docs/guide/calls-client.py
       ../../docs/guide/calls-line.md
       ../../docs/guide/calls-line.py

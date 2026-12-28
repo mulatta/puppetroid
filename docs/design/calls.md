@@ -812,6 +812,8 @@ so its answer stands whatever the file did. Here the record is the act: when
 the file did not take this very record, the first that it refuses included,
 the owner answers `audit unavailable`. A request that got no answer may leave
 its record, and the second request then leaves the same record again.
+[The call service](../guide/call-service.md#recordings) is the adapter that
+uses it.
 
 ## Decisions
 

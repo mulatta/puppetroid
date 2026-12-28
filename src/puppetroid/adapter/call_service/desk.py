@@ -49,6 +49,7 @@ from .call import (
 from .dials import DAY_S, PER_DAY, Dial, Dials, Placed
 from .holds import Began, Holds, Past
 from .numbers import PREFIXED, Numbers, Standing, shown
+from .recordings import KEEP_DAYS, Recording, Recordings, Sides, Tape, seconds
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ LONGEST_TAKEN_S = 3600
 BUSY_S = 0.05
 BUSY_TRIES = 20
 KEPT = 100
+SWEEP_S = 3600.0
 MAX_NEWS = 100
 
 type Others = Literal["ring", "decline", "serve"]
@@ -147,6 +149,7 @@ class Held:
 class Seat:
     held: Held
     audio: CallAudio | None = None
+    hearing: asyncio.Task[None] | None = None
     shut: asyncio.Event = field(default_factory=asyncio.Event)
     left: asyncio.Event = field(default_factory=asyncio.Event)
     open: bool = False
@@ -208,6 +211,8 @@ class Desk:
         holds: Holds,
         dials_per_day: int = PER_DAY,
         never_dial: Iterable[str] = (),
+        recordings: Recordings | None = None,
+        keep_s: float = KEEP_DAYS * DAY_S,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._run = run
@@ -217,6 +222,12 @@ class Desk:
         self._holds = holds
         self._dials_per_day = dials_per_day
         self._never_dial = tuple(never_dial)
+        self._recordings = recordings
+        self._keep_s = keep_s
+        self._noting = asyncio.Lock()
+        self._taping = 0
+        self._rested = asyncio.Event()
+        self._rested.set()
         self._clock = clock
         self._country = country
         self._longest_s = longest_s
@@ -239,6 +250,8 @@ class Desk:
         self._tasks: set[asyncio.Task[Any]] = set()
 
     async def run(self) -> None:
+        if self._recordings is not None:
+            self._spawn(self._tend())
         while True:
             try:
                 await self._follow()
@@ -254,6 +267,7 @@ class Desk:
             await calls.subscribe(connection)
             self._owner, self._failure = connection, None
             log.info("the owner tells of calls")
+            self._spawn(self._note())
             while True:
                 self._told(await calls.any_event(connection))
         finally:
@@ -933,11 +947,17 @@ class Desk:
             finally:
                 if seat.open:
                     live.sound.closed = self._clock()
-                await audio.close()
+                if seat.hearing is None:
+                    await audio.close()
+                else:
+                    await asyncio.wait({seat.hearing})
         finally:
             live.seat = None
             seat.left.set()
-            self._seats.discard(seat)
+            if seat.hearing is None or seat.hearing.done():
+                self._seats.discard(seat)
+            else:
+                seat.hearing.add_done_callback(lambda _: self._seats.discard(seat))
             self._tell_sound(live)
             if (
                 live.since is not None
@@ -948,7 +968,8 @@ class Desk:
                 self._leave_vacant(live)
 
     async def _open(self, live: Live, client: str, request: Open | Take) -> CallAudio:
-        held, op = live.held, partial(calls.audio, ref=_by(client))
+        held, given = live.held, self._sides(client) is not None
+        op = partial(calls.audio, ref=_by(client), given=given)
         assert held is not None
         for _ in range(BUSY_TRIES):
             opened = await self._ask_for(live, held, op)
@@ -959,6 +980,131 @@ class Desk:
                 break
             await asyncio.sleep(BUSY_S)
         raise self._declined(_error(opened) or "unknown", live, client)
+
+    def _sides(self, client: str) -> Sides | None:
+        sides = self._rights(client).record
+        return None if self._recordings is None or sides == "off" else sides
+
+    def record(self, live: Live, held: Held, rate: int) -> Tape | None:
+        id, sides = live.call.id, self._sides(held.client)
+        if self._recordings is None or sides is None:
+            return None
+        try:
+            tape = self._recordings.start(id, held.client, sides, rate, self._clock())
+        except RuntimeError as e:
+            log.error("call %s is not recorded: %s", id, e)
+            return None
+        self._taping += 1
+        self._rested.clear()
+        return tape
+
+    def hears(self, reading: Awaitable[None]) -> asyncio.Task[None]:
+        return self._spawn(reading)
+
+    def recorded(self, tape: Tape, told: int | None) -> None:
+        self._spawn(self._close(tape, told))
+
+    async def rest(self) -> None:
+        await self._rested.wait()
+
+    async def _close(self, tape: Tape, told: int | None) -> None:
+        try:
+            await self._shelve(tape, told)
+        finally:
+            self._taping -= 1
+            if not self._taping:
+                self._rested.set()
+
+    async def _shelve(self, tape: Tape, told: int | None) -> None:
+        assert self._recordings is not None
+        at = self._clock()
+        recording = await asyncio.to_thread(self._recordings.end, tape, at, told)
+        if tape.said:
+            log.error("the encoder of a recording of call %s: %s", tape.call, tape.said)
+        if recording is None:
+            fate = "lost" if tape.id is None else "not closed"
+            log.error("a recording of call %s is %s: %s", tape.call, fate, tape.error)
+            return
+        log.log(
+            logging.INFO if recording.state == "closed" else logging.ERROR,
+            "recording %d of call %s: %s",
+            recording.id,
+            recording.call,
+            _taped(recording),
+        )
+        await self._note()
+
+    async def _note(self) -> None:
+        if self._recordings is None:
+            return
+        async with self._noting:
+            try:
+                unnoted = await asyncio.to_thread(self._recordings.unnoted)
+            except sqlite3.Error as e:
+                log.warning("the recordings without a note were not read: %s", e)
+                return
+            for recording in unnoted:
+                owner = self._owner
+                if owner is None:
+                    return
+                try:
+                    await tell(owner, recording, "closed")
+                except (OSError, Refused) as e:
+                    log.warning(
+                        "the owner did not take the hashes of recording %d: %s",
+                        recording.id,
+                        e,
+                    )
+                    return
+                self._recordings.note(recording.id, self._clock())
+
+    async def tend(self) -> None:
+        if self._recordings is None:
+            return
+        if cut := await asyncio.to_thread(self._recordings.recover):
+            log.warning("%d recordings were open when the service stopped", cut)
+        before = self._clock() - self._keep_s
+        swept = await asyncio.to_thread(self._recordings.sweep, before)
+        if swept:
+            log.info(
+                "deleted %d recordings that ended more than %d days ago",
+                swept,
+                self._keep_s // DAY_S,
+            )
+        await self._note()
+
+    async def _tend(self) -> None:
+        while True:
+            try:
+                await self.tend()
+            except (sqlite3.Error, OSError) as e:
+                log.error("the recordings were not tended: %s", e)
+            await asyncio.sleep(SWEEP_S)
+
+
+async def tell(owner: Connection, recording: Recording, event: calls.Noted) -> None:
+    assert recording.pcm is not None and recording.sha is not None
+    await calls.recording(
+        owner,
+        recording.call,
+        event,
+        recording.pcm,
+        recording.sha,
+        f"recording:{recording.id}",
+        "closed" if recording.state == "closed" else "cut",
+        recording.dropped,
+        recording.missing,
+    )
+
+
+def _taped(recording: Recording) -> str:
+    if recording.frames is None:
+        return f"failed, and nothing is kept: {recording.reason}"
+    return (
+        f"{recording.condition}, client {recording.client}, {recording.sides},"
+        f" {seconds(recording.frames, recording.rate)} s,"
+        f" pcm sha256:{recording.pcm}, file sha256:{recording.sha}"
+    )
 
 
 def _reason(outcome: object) -> calls.Reason | None:

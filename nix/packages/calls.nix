@@ -2,6 +2,7 @@
   lib,
   formats,
   python3Packages,
+  flac,
 }:
 let
   version = "0.1.0";
@@ -47,6 +48,13 @@ python3Packages.buildPythonApplication {
 
   build-system = [ python3Packages.setuptools ];
   dependencies = [ python3Packages.aiohttp ];
+
+  makeWrapperArgs = [
+    "--prefix"
+    "PATH"
+    ":"
+    (lib.makeBinPath [ flac ])
+  ];
 
   doCheck = false;
 
