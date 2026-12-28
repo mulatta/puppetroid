@@ -1,7 +1,6 @@
 import argparse
 import contextlib
 import io
-import itertools
 import os
 import tempfile
 import unittest
@@ -9,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from invented import APP, ingest, parse, posted
+from invented import APP, ingest, parse, posted, rights
 
 from puppetroid.adapter import COMMAND_FD
 from puppetroid.adapter.chat.cli import command, database, files, main, parser
@@ -21,6 +20,7 @@ from puppetroid.adapter.chat.model import (
     Kept,
     ParseFailure,
     Query,
+    Send,
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor, record
@@ -55,9 +55,9 @@ class ChatsCase(unittest.TestCase):
         ingest(store, posted(2, 3002, "2003", is_group=True))
         store.close()
 
-    def declare(self, *clients, readers=(), interjecting=()):
+    def declare(self, *listed, **others):
         store = Store(database(self.state), SCHEMA)
-        store.declare(clients, readers, interjecting)
+        store.declare(rights(*listed, **others))
         store.close()
 
 
@@ -79,7 +79,7 @@ class Chats(ChatsCase):
         self.notify()
         self.declare("first")
         self.assertEqual(
-            self.run_chats("allow", "2003", "--client", "first"), (0, "", "")
+            self.run_chats("allow", "2003", "--send", "first"), (0, "", "")
         )
         self.assertEqual([row[1] for row in self.rows()], ["denied", "allowed"])
         self.assertEqual(self.run_chats("allow", "2003"), (0, "", ""))
@@ -132,7 +132,7 @@ class Aliases(ChatsCase):
     def test_allow_gives_an_alias_with_the_rest(self):
         self.notify()
         self.declare("first")
-        words = ("allow", "2003", "--client", "first", "--alias", "invented-alias")
+        words = ("allow", "2003", "--send", "first", "--alias", "invented-alias")
         for _ in range(2):
             self.assertEqual(self.run_chats(*words), (0, "", ""))
             self.assertEqual(
@@ -148,7 +148,7 @@ class Aliases(ChatsCase):
         for chat_id, said in (("2002", "chats alias 2003 --clear"), ("2004", "alias")):
             with self.subTest(chat_id=chat_id):
                 code, out, err = self.run_chats(
-                    "allow", chat_id, "--client", "first", "--alias", "invented-alias"
+                    "allow", chat_id, "--send", "first", "--alias", "invented-alias"
                 )
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn(said, err)
@@ -206,58 +206,58 @@ class Clients(ChatsCase):
 
     def test_client_reads_the_chat_and_answers_in_it(self):
         for _ in range(2):
-            self.assertEqual(self.allow("--client", "first"), "")
+            self.assertEqual(self.allow("--send", "first"), "")
             self.assertEqual(self.clients(), ["allowed", "first", "-"])
 
     def test_readers_are_added_to_the_client_that_answers(self):
         self.declare("first", "second", "third")
-        self.allow("--client", "first")
+        self.allow("--send", "first")
         for _ in range(2):
-            self.assertEqual(self.allow("--reader", "third", "--reader", "second"), "")
+            self.assertEqual(self.allow("--read", "third", "--read", "second"), "")
             self.assertEqual(self.clients(), ["allowed", "first", "second,third"])
 
     def test_chat_may_have_only_a_reader(self):
-        self.assertEqual(self.allow("--reader", "first"), "")
+        self.assertEqual(self.allow("--read", "first"), "")
         self.assertEqual(self.clients(), ["allowed", "-", "first"])
 
     def test_client_that_answered_before_stays_a_reader_and_is_named(self):
-        self.allow("--client", "first")
-        err = self.allow("--client", "second")
+        self.allow("--send", "first")
+        err = self.allow("--send", "second")
         self.assertIn("first", err)
         self.assertIn("not sent", err)
         self.assertEqual(self.clients(), ["allowed", "second", "first"])
 
-    def test_client_that_answered_before_and_interjects_is_told_to_send_on(self):
-        self.declare("first", "second", interjecting=["first"])
-        for words in (("--client", "second"), ("--reader", "first")):
+    def test_client_that_answered_before_and_sends_to_any_chat_is_told_so(self):
+        self.declare("second", any=["first"])
+        for words in (("--send", "second"), ("--read", "first")):
             with self.subTest(words=words):
-                self.allow("--client", "first")
+                self.allow("--send", "first")
                 err = self.allow(*words)
                 self.assertIn("first", err)
                 self.assertNotIn("not sent", err)
                 self.assertIn("still sends", err)
 
     def test_client_that_answered_before_is_named_once_beside_its_reader_option(self):
-        self.allow("--client", "first")
-        err = self.allow("--client", "second", "--reader", "first")
+        self.allow("--send", "first")
+        err = self.allow("--send", "second", "--read", "first")
         self.assertEqual(err.count("not sent"), 1)
         self.assertEqual(self.clients(), ["allowed", "second", "first"])
 
     def test_client_named_as_a_reader_answers_no_longer_and_is_named(self):
-        self.allow("--client", "first")
-        err = self.allow("--reader", "first")
+        self.allow("--send", "first")
+        err = self.allow("--read", "first")
         self.assertIn("first", err)
         self.assertIn("not sent", err)
         self.assertEqual(self.clients(), ["allowed", "-", "first"])
 
     def test_one_client_is_named_to_answer_or_to_read(self):
         with self.assertRaises(SystemExit) as exit:
-            self.run_chats("allow", "2003", "--client", "first", "--reader", "first")
+            self.run_chats("allow", "2003", "--send", "first", "--read", "first")
         self.assertEqual(exit.exception.code, 2)
         self.assertEqual(self.clients(), ["denied", "-", "-"])
 
     def test_client_that_the_service_did_not_declare_is_refused(self):
-        for option in ("--client", "--reader"):
+        for option in ("--send", "--read"):
             with self.subTest(option=option):
                 code, out, err = self.run_chats("allow", "2003", option, "frist")
                 self.assertEqual((code, out), (1, ""))
@@ -265,19 +265,19 @@ class Clients(ChatsCase):
                 self.assertEqual(self.clients(), ["denied", "-", "-"])
 
     def test_client_that_the_host_lets_only_read_is_no_client_that_answers(self):
-        self.declare("first", readers=["second"])
-        self.allow("--client", "first")
-        code, out, err = self.run_chats("allow", "2003", "--client", "second")
+        self.declare("first", none=["second"])
+        self.allow("--send", "first")
+        code, out, err = self.run_chats("allow", "2003", "--send", "second")
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("--reader second", err)
+        self.assertIn("--read second", err)
         self.assertEqual(self.clients(), ["allowed", "first", "-"])
-        self.assertEqual(self.allow("--reader", "second"), "")
+        self.assertEqual(self.allow("--read", "second"), "")
         self.assertEqual(self.clients(), ["allowed", "first", "second"])
         self.assertEqual(self.run_chats("list")[2], "")
 
     def test_list_names_a_client_that_answers_and_may_no_longer_send(self):
-        self.allow("--client", "first")
-        self.declare("second", readers=["first"])
+        self.allow("--send", "first")
+        self.declare("second", none=["first"])
         code, _, err = self.run_chats("list")
         self.assertEqual(code, 0)
         self.assertIn("first", err)
@@ -285,7 +285,7 @@ class Clients(ChatsCase):
 
     def test_no_client_is_taken_before_the_service_declared_one(self):
         self.declare()
-        code, out, err = self.run_chats("allow", "2003", "--client", "first")
+        code, out, err = self.run_chats("allow", "2003", "--send", "first")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("none", err)
         self.assertEqual(self.clients(), ["denied", "-", "-"])
@@ -293,35 +293,35 @@ class Clients(ChatsCase):
     def test_allowed_chat_without_a_client_says_that_nobody_is_served(self):
         for words in ((), ("--everyone",)):
             with self.subTest(words=words):
-                self.assertIn("chats allow 2003 --client", self.allow(*words))
+                self.assertIn("chats allow 2003 --send", self.allow(*words))
 
     def test_restricted_chat_stays_restricted_for_a_new_client(self):
         store = Store(database(self.state), SCHEMA)
         store.allow_senders("2003", ["invented-sender"])
         store.close()
-        self.assertIn("--everyone", self.allow("--reader", "first"))
+        self.assertIn("--everyone", self.allow("--read", "first"))
         self.assertEqual(self.clients(), ["restricted", "-", "first"])
 
     def test_chat_takes_a_client_before_its_first_notification(self):
-        self.assertIn("no message", self.allow("--client", "first", chat_id="2004"))
+        self.assertIn("no message", self.allow("--send", "first", chat_id="2004"))
         self.assertEqual(self.clients("2004"), ["allowed", "first", "-"])
 
     def test_one_client_is_taken_off_the_chat(self):
-        self.allow("--client", "first", "--reader", "second")
+        self.allow("--send", "first", "--read", "second")
         self.assertEqual(
             self.run_chats("deny", "2003", "--client", "second"), (0, "", "")
         )
         self.assertEqual(self.clients(), ["allowed", "first", "-"])
 
     def test_client_that_answers_is_taken_off_the_chat_and_the_others_read_on(self):
-        self.allow("--client", "first", "--reader", "second")
+        self.allow("--send", "first", "--read", "second")
         code, out, err = self.run_chats("deny", "2003", "--client", "first")
         self.assertEqual((code, out), (0, ""))
         self.assertIn("not sent", err)
         self.assertEqual(self.clients(), ["allowed", "-", "second"])
 
     def test_last_client_is_taken_off_the_chat_and_nobody_is_served(self):
-        self.allow("--reader", "first", "--reader", "second")
+        self.allow("--read", "first", "--read", "second")
         code, out, err = self.run_chats(
             "deny", "2003", "--client", "first", "--client", "second"
         )
@@ -330,7 +330,7 @@ class Clients(ChatsCase):
         self.assertEqual(self.clients(), ["allowed", "-", "-"])
 
     def test_client_that_the_chat_does_not_have_is_named_and_none_is_taken_off(self):
-        self.allow("--client", "first")
+        self.allow("--send", "first")
         code, out, err = self.run_chats(
             "deny", "2003", "--client", "first", "--client", "frist"
         )
@@ -339,10 +339,10 @@ class Clients(ChatsCase):
         self.assertEqual(self.clients(), ["allowed", "first", "-"])
 
     def test_denied_chat_forgets_its_clients(self):
-        self.allow("--client", "first", "--reader", "second")
+        self.allow("--send", "first", "--read", "second")
         self.assertEqual(self.run_chats("deny", "2003"), (0, "", ""))
         self.assertEqual(self.clients(), ["denied", "-", "-"])
-        self.allow("--client", "first")
+        self.allow("--send", "first")
         self.assertEqual(self.clients(), ["allowed", "first", "-"])
 
     def test_closed_chat_that_opens_again_names_the_clients_it_kept(self):
@@ -350,16 +350,16 @@ class Clients(ChatsCase):
         store.assign("2003", "first")
         store.add_reader("2003", "second")
         store.close()
-        err = self.allow("--client", "first")
+        err = self.allow("--send", "first")
         self.assertIn("second", err)
         self.assertNotIn("first", err)
-        self.assertEqual(self.allow("--client", "first"), "")
+        self.assertEqual(self.allow("--send", "first"), "")
 
     def test_closed_chat_that_opens_for_a_reader_names_the_client_that_answers(self):
         store = Store(database(self.state), SCHEMA)
         store.assign("2003", "first")
         store.close()
-        self.assertIn("first answers", self.allow("--reader", "second"))
+        self.assertIn("first answers", self.allow("--read", "second"))
         self.assertEqual(self.clients(), ["allowed", "first", "second"])
 
     def test_allow_is_seen_whole_or_not_at_all(self):
@@ -376,12 +376,12 @@ class Clients(ChatsCase):
                 return done
 
             self.enterContext(mock.patch.object(Store, name, changed))
-        self.allow("--client", "second", "--reader", "first")
+        self.allow("--send", "second", "--read", "first")
         self.assertEqual(seen, [(False, "first")] * 3)
         self.assertEqual(self.clients(), ["allowed", "second", "first"])
 
     def test_list_names_a_client_that_the_service_declares_no_longer(self):
-        self.allow("--client", "first", "--reader", "second")
+        self.allow("--send", "first", "--read", "second")
         self.assertEqual(self.run_chats("list")[2], "")
         self.declare("first")
         code, _, err = self.run_chats("list")
@@ -392,8 +392,8 @@ class Clients(ChatsCase):
 
     def test_client_name_that_is_no_name_is_refused(self):
         for word, option in (
-            ("allow", "--client"),
-            ("allow", "--reader"),
+            ("allow", "--send"),
+            ("allow", "--read"),
             ("deny", "--client"),
         ):
             for client in ("2004", "First", "a" * 33, "", "@cli"):
@@ -421,7 +421,7 @@ class Senders(unittest.TestCase):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = Store(database(self.state), SCHEMA)
         self.addCleanup(self.store.close)
-        self.store.declare(["first"])
+        self.store.declare(rights("first"))
         self.store.assign("2003", "first")
         self.seq = 0
         self.say(KEY_A)
@@ -557,7 +557,7 @@ class Outbox(ChatsCase):
     def test_an_item_is_shown_with_its_chat_client_state_and_text(self):
         store = Store(database(self.state), SCHEMA)
         self.addCleanup(store.close)
-        store.declare(["first", "second"])
+        store.declare(rights("first", "second"))
         for chat_id, client in (("2002", "first"), ("2003", "second")):
             store.allow(chat_id)
             store.assign(chat_id, client)
@@ -591,7 +591,7 @@ class Reset(unittest.TestCase):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = Store(database(self.state), SCHEMA)
         self.addCleanup(self.store.close)
-        self.store.declare(["first"])
+        self.store.declare(rights("first"))
         self.store.allow("2002")
         self.store.allow("2004")
         self.store.assign("2002", "first")
@@ -679,7 +679,16 @@ class Reset(unittest.TestCase):
 
 
 FIRST = "first=sha256:" + "0" * 64
-SERVE = ["serve", "--listen", "10.0.0.1:7441", "--client", FIRST]
+SECOND = "second=sha256:" + "1" * 64
+SERVE = [
+    "serve",
+    "--listen",
+    "10.0.0.1:7441",
+    "--client",
+    FIRST,
+    "--send",
+    "first=listed",
+]
 
 
 class Defaults(unittest.TestCase):
@@ -705,14 +714,44 @@ class Defaults(unittest.TestCase):
             self.assertIn(said, err.getvalue())
         self.assertEqual(list(Path(state).iterdir()), [])
 
-    def test_serve_reads_each_client_s_name_and_token_hash(self):
-        second = "second=sha256:" + "1" * 64
-        reader = "third=sha256:" + "2" * 64
-        args = parser(APP).parse_args([*SERVE, "--client", second, "--reader", reader])
-        self.assertEqual(
-            args.clients, [("first", bytes(32)), ("second", bytes([0x11] * 32))]
+    def refused(self, *words):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        err = io.StringIO()
+        with (
+            contextlib.redirect_stderr(err),
+            self.assertRaises(SystemExit) as exit,
+        ):
+            main(APP, ["--state-dir", state, *words])
+        self.assertEqual(exit.exception.code, 2)
+        self.assertEqual(list(Path(state).iterdir()), [])
+        return err.getvalue()
+
+    def test_serve_reads_each_client_s_name_token_hash_and_right_to_send(self):
+        args = parser(APP).parse_args(
+            [
+                *SERVE,
+                *("--client", SECOND, "--send", "second=any"),
+                *("--client", "third=sha256:" + "2" * 64, "--send", "third=none"),
+            ]
         )
-        self.assertEqual(args.readers, [("third", bytes([0x22] * 32))])
+        self.assertEqual(
+            args.clients,
+            [
+                ("first", bytes(32)),
+                ("second", bytes([0x11] * 32)),
+                ("third", bytes([0x22] * 32)),
+            ],
+        )
+        self.assertEqual(
+            args.senders,
+            [("first", Send.LISTED), ("second", Send.ANY), ("third", Send.NONE)],
+        )
+
+    def test_serve_refuses_a_right_to_send_that_it_does_not_know(self):
+        for right in ("second", "second=", "second=all", "second=ANY", "=any"):
+            with self.subTest(right=right):
+                said = self.refused(*SERVE, "--client", SECOND, "--send", right)
+                self.assertIn("--send", said)
 
     def test_serve_refuses_a_client_that_is_no_name_and_a_token_hash(self):
         for client in (
@@ -733,42 +772,21 @@ class Defaults(unittest.TestCase):
             self.assertEqual(exit.exception.code, 2)
 
     def test_serve_refuses_two_clients_with_one_name_or_one_token(self):
-        state = self.enterContext(tempfile.TemporaryDirectory())
-        for option, client in itertools.product(
-            ("--client", "--reader"),
-            ("first=sha256:" + "1" * 64, "second=sha256:" + "0" * 64),
-        ):
-            err = io.StringIO()
-            with (
-                self.subTest(option=option, client=client),
-                contextlib.redirect_stderr(err),
-                self.assertRaises(SystemExit) as exit,
-            ):
-                main(APP, ["--state-dir", state, *SERVE, option, client])
-            self.assertEqual(exit.exception.code, 2)
-            self.assertIn("--client", err.getvalue())
-        self.assertEqual(list(Path(state).iterdir()), [])
-
-    def test_serve_refuses_to_let_a_client_interject_that_may_not_send(self):
-        state = self.enterContext(tempfile.TemporaryDirectory())
-        reader = "second=sha256:" + "1" * 64
-        for name in ("second", "third"):
-            err = io.StringIO()
-            with (
-                self.subTest(name=name),
-                contextlib.redirect_stderr(err),
-                self.assertRaises(SystemExit) as exit,
-            ):
-                main(
-                    APP,
-                    [
-                        *("--state-dir", state, *SERVE),
-                        *("--reader", reader, "--interject", name),
-                    ],
+        for client in ("first=sha256:" + "1" * 64, "second=sha256:" + "0" * 64):
+            with self.subTest(client=client):
+                said = self.refused(
+                    *SERVE, "--client", client, "--send", "second=listed"
                 )
-            self.assertEqual(exit.exception.code, 2)
-            self.assertIn(name, err.getvalue())
-        self.assertEqual(list(Path(state).iterdir()), [])
+                self.assertIn("--client", said)
+
+    def test_serve_wants_one_right_to_send_for_each_client(self):
+        for words, said in (
+            (("--client", SECOND), "no --send says where second sends"),
+            (("--send", "second=any"), "--send names second"),
+            (("--send", "first=any"), "--send names one client twice"),
+        ):
+            with self.subTest(words=words):
+                self.assertIn(said, self.refused(*SERVE, *words))
 
     def test_reply_lives_ten_minutes_unless_serve_is_told_otherwise(self):
         serve = SERVE

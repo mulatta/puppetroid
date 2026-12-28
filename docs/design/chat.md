@@ -236,7 +236,7 @@ A chat of one number can take a client's reply as soon as it is allowed with
 that client, also before the number ever wrote:
 
 ```sh
-puppetroid-sms chats allow +821000000009 --client first
+puppetroid-sms chats allow +821000000009 --send first
 ```
 
 The operator's `send` reaches any one number, with or without a client.
@@ -261,7 +261,7 @@ puppetroid.adapters.sms = {
     enable = true;
     clients.first = {
       tokenHash = "sha256:<hex>";
-      send = true;
+      send = "listed";
     };
   };
 };
@@ -277,7 +277,7 @@ gives the later messages of a national number another chat ID.
 
 Every request but `GET /healthz` carries `Authorization: Bearer <token>`. The
 service hashes the token with SHA-256 and compares it with each client's hash
-from `serve --client <name>=sha256:<hex>` and `--reader <name>=sha256:<hex>`.
+from `serve --client <name>=sha256:<hex>`.
 
 A token names a client program, not a channel. One program uses one token on
 every chat adapter that it reaches, and each of those adapters may declare
@@ -591,19 +591,20 @@ higher ID can leave before a lower one. When every item can leave and all
 expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
 
-The client that answers in a chat queues a reply to it. So does a reader of
-the chat that the host lets
-[interject](#two-clients-that-send-to-one-chat). For every other client
-`POST /v1/outbox` and `POST /v1/replies` are refused with `chat_not_allowed`.
-So is every request of a client that the host does not let send.
+The host gives each client one right to send, `none`, `listed` or `any`, with
+`serve --send <name>=<right>`. A client with `listed` or `any` queues a reply to
+a chat in which it answers, and one with `any` also to
+[each other chat that it reads](#two-clients-that-send-to-one-chat). Every other
+request of `POST /v1/outbox` and `POST /v1/replies` is refused with
+`chat_not_allowed`.
 
 An item stays its client's after the client may no longer answer in its chat.
 When a chat is denied or loses its last allowed sender, when a client is taken
-off it, or when the host takes `send` from a client, the client's queued
+off it, or when the host gives a client `none`, the client's queued
 replies fail as `chat_not_allowed` in the same change. So do those of a client
-that may not interject, when it becomes only a reader or another client
-answers in its place, and those of a reader, when the host takes `interject`
-from it. In a reply of several pieces, the first piece that waits fails so,
+with `listed`, when it becomes only a reader or another client answers in its
+place, and those of a reader, when the host gives it `listed` in place of
+`any`. In a reply of several pieces, the first piece that waits fails so,
 and each piece behind it fails as `predecessor_not_executed`. A reply that was
 already leaving keeps its outcome. The client still reads each of its items,
 through `GET /v1/outbox/<id>` and the stream, because an item holds what the
@@ -613,11 +614,10 @@ client and no allowlist, so none of these changes fails it.
 
 ### Two clients that send to one chat
 
-At most one client answers in a chat. A client with `interject` also sends to
-each allowed chat that it reads, such as a person's command beside a bot that
-answers there. The right gives it no chat to read, and the other client goes
-on answering. The host sets it, with `serve --interject <name>` for a client
-that `--client` declares. One query, `MAY_SEND` in `store.py`, holds the whole
+At most one client answers in a chat. A client with the right `any` also sends
+to each allowed chat that it reads, such as a person's command beside a bot
+that answers there. The right gives it no chat to read, and the other client
+goes on answering. One query, `MAY_SEND` in `store.py`, holds the whole
 rule. The refusal of a request on either route, `can_reply`, the next item
 that leaves, and the items that fail when a right goes all read it.
 
@@ -671,7 +671,7 @@ chat that does not exist. Errors are a status and `{"error": …}`:
 
 `POST /mcp` serves the same chats to an agent as MCP tools. It takes the tokens
 of the API, and every chat service has it. The operator opens a chat to an agent
-with `chats allow <chat> --reader <client>`, or with `--client <client>` to let
+with `chats allow <chat> --read <client>`, or with `--send <client>` to let
 it answer.
 
 The protocol is [the one of the MCP adapter](mcp.md#the-mcp-adapter): one JSON
@@ -688,7 +688,7 @@ MCP is for reading on demand. A program that has to react to each message uses t
 stream. The endpoint is always on, because it shows a token nothing that the API
 does not show it, and an agent there sees chats and nothing of the phone.
 
-- The host's `send` of the client decides the list. A client without it is not
+- The host's `send` of the client decides the list. A client with `none` is not
   offered `send` and `sent`, and a call of either is refused as an unknown tool.
 - Each answer is one JSON object in a text. What other people wrote stands inside
   its strings, so a message cannot end its string and pass for a word of the
@@ -775,8 +775,8 @@ can send a failed text again after it called `messages`.
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 16`.
-A store at version 0 is created at version 16. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 17`.
+A store at version 0 is created at version 17. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
@@ -791,8 +791,9 @@ One at version 14 has one outbox item for each `client_key`. Each item becomes
 a reply of one piece, with its state, its deadline and the time of its send.
 The upgrade writes the table again, because one key now names every item of a
 reply, and it keeps the count of the item IDs.
-One at version 15 gains the right to interject, which no client has until
-`serve` declares it.
+One at version 15 gains the right to send beside the client that answers. One at
+version 16 holds the two rights of a client to send as one, `none`, `listed` or
+`any`.
 A store at any other version is refused, so an adapter from before version 15
 does not open a store that holds a reply of several pieces. A lock file beside it keeps a
 second `serve` or a `reset` out.
@@ -815,7 +816,7 @@ crash leaves no half file and no message whose file is still to come.
 | `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
 | `files` | Each file of a message by its `id`: its name, and a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
-| `clients` | The clients that `serve` declared at its last start, and whether each may send and interject |
+| `clients` | The clients that `serve` declared at its last start, and where each may send |
 | `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
 | `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. A unique index allows one first item for each client and key, and one item after each item |
 

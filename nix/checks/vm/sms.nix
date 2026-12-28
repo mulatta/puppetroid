@@ -48,7 +48,7 @@ testers.runNixOSTest {
             enable = true;
             clients.first = {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
-              send = true;
+              send = "listed";
             };
           };
         };
@@ -215,7 +215,7 @@ testers.runNixOSTest {
         assert stored() == kept, stored()
 
     with subtest("an SMS reaches the adapter's event stream within two seconds"):
-        machine.succeed("puppetroid-sms chats allow ${sender} --client first")
+        machine.succeed("puppetroid-sms chats allow ${sender} --send first")
         machine.succeed(
             f"(curl -sfN -H 'Authorization: Bearer ${token}' 'http://127.0.0.1:7441/v1/events?after=0'"
             f" | while IFS= read -r line; do case $line in data:*) echo \"$(date +%s.%N) $line\";; esac; done > {stream}) >/dev/null 2>&1 &"

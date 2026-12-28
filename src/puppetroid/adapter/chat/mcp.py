@@ -17,6 +17,7 @@ from puppetroid.adapter.chat.model import (
     NotServed,
     Page,
     Query,
+    Send,
     State,
 )
 from puppetroid.adapter.chat.outbox import enqueue, item
@@ -395,7 +396,8 @@ def tools(api: "Api", store: Store, client: str) -> list[Tool]:
 
 
 def _may_send(store: Store, client: str) -> bool:
-    return store.declared().get(client, False)
+    rights = store.declared().get(client)
+    return rights is not None and rights.send is not Send.NONE
 
 
 def _tool(

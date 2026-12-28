@@ -78,8 +78,8 @@ runs as the adapter's `user`. For a chat adapter the module writes
 that service:
 
 - `ExecStart=` runs `puppetroid-<name> serve` with `--listen`,
-  `--client <client>=<hash>` for each client that may send,
-  `--reader <client>=<hash>` for each other client, `--reply-lifetime`,
+  `--client <client>=<hash>` and `--send <client>=none|listed|any` for each
+  client, `--reply-lifetime`,
   `--max-file-bytes`, `--max-total-bytes`, and `--sends-per-minute` when
   the host sets `chat.sendsPerMinute`.
 - `StateDirectory=puppetroid-<name>` with mode `0700`, the core's default

@@ -7,7 +7,7 @@ import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from invented import picture
+from invented import picture, rights
 
 from puppetroid.adapter.chat.channel import (
     Batch,
@@ -147,7 +147,7 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.store = Store(self.database, SCHEMA)
-        self.store.declare([CLIENT])
+        self.store.declare(rights(CLIENT))
         self.addCleanup(self.store.close)
         self.board = Board(Status(Down(1)))
         self.wake = threading.Event()

@@ -103,29 +103,26 @@ in
               type = types.attrsOf (
                 types.submodule {
                   options.send = mkOption {
-                    type = types.bool;
+                    type = types.enum [
+                      "none"
+                      "listed"
+                      "any"
+                    ];
                     description = ''
-                      Whether the client may send. It has no default, so
-                      evaluation fails with the client's name until the host
-                      states it. A message can carry instructions from a
-                      stranger, and a program that follows them must not
-                      answer unless the host says so. With `false`, the client
-                      only reads, whatever `chats allow` said: it cannot be the
-                      client that answers in a chat, and its replies are
-                      refused also in a chat where it answered before.
-                    '';
-                  };
-                  options.interject = mkOption {
-                    type = types.bool;
-                    default = false;
-                    description = ''
-                      Whether the client also sends to a chat that it reads and
-                      another client answers. The other client goes on
+                      Where the client may send. With `none`, nowhere: the
+                      client only reads, whatever `chats allow` said, and its
+                      replies are refused also in a chat where it answered
+                      before. With `listed`, in each chat where
+                      `chats allow <chat-id> --send` named it as the client that
+                      answers. With `any`, in every chat that it reads, also
+                      where another client answers. That client goes on
                       answering, and the adapter does not tell it of the
                       message. See
                       [Two clients that send to one chat](../design/chat.md#two-clients-that-send-to-one-chat).
-                      A client with `interject` and without `send` fails
-                      evaluation.
+                      The option has no default, so evaluation fails with the
+                      client's name until the host states it. A message can
+                      carry instructions from a stranger, and a program that
+                      follows them must not answer unless the host says so.
                     '';
                   };
                   options.tokenHash = mkOption {
@@ -150,7 +147,7 @@ in
               description = ''
                 The clients of the API, by name. A client is served only the
                 chats that `puppetroid-${name} chats allow <chat-id>` gave it on
-                this machine, with `--client` or `--reader`. At least one
+                this machine, with `--send` or `--read`. At least one
                 client is declared, and a name matches `[a-z][a-z0-9-]{0,31}`,
                 or evaluation fails.
               '';
@@ -180,10 +177,6 @@ in
               message = "${at}.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start.";
             }
           ]
-          ++ lib.mapAttrsToList (client: c: {
-            assertion = c.interject -> c.send;
-            message = "${at}.chat.clients.${client} has interject without send, so the adapter would not start.";
-          }) a.chat.clients
           ++ checkClients "${at}.chat" a.chat.clients
         ) adapters
       );
@@ -208,14 +201,12 @@ in
               ]
               ++ lib.concatLists (
                 lib.mapAttrsToList (client: c: [
-                  (if c.send then "--client" else "--reader")
+                  "--client"
                   "${client}=${c.tokenHash}"
+                  "--send"
+                  "${client}=${c.send}"
                 ]) a.chat.clients
               )
-              ++ lib.concatMap (client: [
-                "--interject"
-                client
-              ]) (lib.attrNames (lib.filterAttrs (_: c: c.interject) a.chat.clients))
               ++ [
                 "--reply-lifetime"
                 (toString a.chat.replyLifetime)

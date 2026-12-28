@@ -153,6 +153,17 @@ class Page:
     position: int
 
 
+class Send(Enum):
+    NONE = "none"
+    LISTED = "listed"
+    ANY = "any"
+
+
+@dataclass(frozen=True, slots=True)
+class Rights:
+    send: Send
+
+
 class Access(Enum):
     DENIED = "denied"
     ALLOWED = "allowed"

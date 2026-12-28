@@ -15,7 +15,15 @@ from client import Client, Replies, Reply
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
-from puppetroid.adapter.chat.model import Kept, Message, Parsed, Stored, StoredMessage
+from puppetroid.adapter.chat.model import (
+    Kept,
+    Message,
+    Parsed,
+    Rights,
+    Send,
+    Stored,
+    StoredMessage,
+)
 from puppetroid.adapter.chat.notification import App as NotificationApp
 from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, expire
 from puppetroid.adapter.chat.sms import App as SmsApp
@@ -95,7 +103,7 @@ class Served:
         self.files = Files(self.home / "files")
         self.store = Store(self.database, self.app.schema)
         cleanup(self.store.close)
-        self.store.declare([CLIENT])
+        self.store.declare({CLIENT: Rights(Send.LISTED)})
         self.feed = Feed()
         api = Api(
             self.database,
@@ -122,7 +130,7 @@ class Served:
             file.unlink()
         self.store = Store(self.database, self.app.schema)
         self.cleanup(self.store.close)
-        self.store.declare([CLIENT])
+        self.store.declare({CLIENT: Rights(Send.LISTED)})
         self.allow(ALLOWED)
         self.posted = 0
 

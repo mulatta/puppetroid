@@ -1,5 +1,5 @@
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +8,8 @@ from puppetroid.adapter.chat.model import (
     FailureReason,
     Parsed,
     ParseFailure,
+    Rights,
+    Send,
     Stored,
 )
 from puppetroid.adapter.chat.model import (
@@ -109,6 +111,16 @@ SCHEMA = APP.schema
 
 def ingest(store: Store, event: Message) -> Stored | AccountMismatch | ParseFailure:
     return record(store, Posted(event["session"], event["seq"], event), parse(event))
+
+
+def rights(
+    *listed: str, none: Iterable[str] = (), any: Iterable[str] = ()
+) -> dict[str, Rights]:
+    return (
+        {name: Rights(Send.LISTED) for name in listed}
+        | {name: Rights(Send.NONE) for name in none}
+        | {name: Rights(Send.ANY) for name in any}
+    )
 
 
 def picture(size: int = 64, fill: int = 0, signature: bytes = JPEG) -> bytes:

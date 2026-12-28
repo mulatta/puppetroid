@@ -64,7 +64,7 @@ testers.runNixOSTest {
             enable = true;
             clients.first = {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
-              send = true;
+              send = "listed";
             };
           };
         };
@@ -423,7 +423,7 @@ testers.runNixOSTest {
             f" && puppetroid-invented chats list | grep -q '^{chat}'",
             timeout=120,
         )
-        machine.succeed(as_user("alice", f"puppetroid-invented chats allow {chat} --client first"))
+        machine.succeed(as_user("alice", f"puppetroid-invented chats allow {chat} --send first"))
         body = json.dumps({"chat_id": chat, "text": text, "client_key": "audit-1"})
         queued = json.loads(machine.succeed(f"{api}/v1/outbox -H 'Content-Type: application/json' -d '{body}'"))
         machine.wait_until_succeeds(f"{api}/v1/outbox/{queued['id']} | grep -q '\"state\": *\"executed\"'", timeout=60)

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from invented import APP, ID, RIGHTS, picture, posted, ready, unready
+from invented import APP, ID, RIGHTS, picture, posted, ready, rights, unready
 
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import ChatClients, Kept
@@ -86,7 +86,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.owner.stop)
         self.port = free_port()
         store = Store(database(self.state), SCHEMA)
-        store.declare(["first"])
+        store.declare(rights("first"))
         store.allow("2002")
         store.assign("2002", "first")
         store.close()
@@ -98,7 +98,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
             sys.executable,
             *(str(ADAPTER), "--state-dir", str(self.state), "serve"),
             *("--listen", f"127.0.0.1:{port or self.port}"),
-            *(clients or ("--client", f"first={TOKEN_HASH}")),
+            *(clients or ("--client", f"first={TOKEN_HASH}", "--send", "first=listed")),
             *("--socket", str(self.owner.path)),
             *options,
             stderr=stderr,
@@ -149,14 +149,14 @@ class Declared(LiveCase):
             store.close()
 
     async def test_service_declares_its_clients_and_names_one_that_it_lacks(self):
-        self.in_store(lambda store: store.declare(["gone"]))
+        self.in_store(lambda store: store.declare(rights("gone")))
         self.in_store(lambda store: store.assign("2002", "gone"))
         adapter = await self.start_adapter(stderr=asyncio.subprocess.PIPE)
         async with asyncio.timeout(WAIT):
             while b"gone" not in (line := await adapter.stderr.readline()):
                 self.assertNotEqual(line, b"")
         self.assertIn(b"WARNING", line)
-        self.assertEqual(self.in_store(Store.declared), {"first": True})
+        self.assertEqual(self.in_store(Store.declared), rights("first"))
         self.assertEqual(
             self.in_store(Store.assigned),
             {"2002": ChatClients("gone", frozenset({"first"}))},
@@ -169,7 +169,8 @@ class Declared(LiveCase):
             )
         )
         adapter = await self.start_adapter(
-            clients=("--reader", f"first={TOKEN_HASH}"), stderr=asyncio.subprocess.PIPE
+            clients=("--client", f"first={TOKEN_HASH}", "--send", "first=none"),
+            stderr=asyncio.subprocess.PIPE,
         )
         async with asyncio.timeout(WAIT):
             refused = await self.answer("invented other answer", "key-2")
@@ -183,7 +184,7 @@ class Declared(LiveCase):
         self.assertEqual(
             (shown["state"], shown["reason"]), ("failed", "chat_not_allowed")
         )
-        self.assertEqual(self.in_store(Store.declared), {"first": False})
+        self.assertEqual(self.in_store(Store.declared), rights(none=["first"]))
         self.assertEqual(self.in_store(Store.assigned), {"2002": ChatClients("first")})
 
 
@@ -582,7 +583,7 @@ class Interjects(LiveCase):
 
     async def test_replies_of_two_clients_to_one_chat_arrive_whole_and_once(self):
         store = Store(database(self.state), SCHEMA)
-        store.declare(["first", "second"])
+        store.declare(rights("first", "second"))
         store.add_reader("2002", "second")
         store.close()
         sent = {
@@ -591,7 +592,7 @@ class Interjects(LiveCase):
         }
         async with asyncio.timeout(WAIT):
             await self.start_adapter(
-                *("--interject", "second"),
+                *("--send", "first=listed", "--send", "second=any"),
                 clients=(
                     *("--client", f"first={TOKEN_HASH}"),
                     *("--client", f"second={OTHER_HASH}"),

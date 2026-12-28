@@ -39,7 +39,9 @@ from puppetroid.adapter.chat.model import (
     Parsed,
     ParseFailure,
     Query,
+    Rights,
     Scope,
+    Send,
     State,
     Stored,
     StoredFile,
@@ -50,7 +52,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 16
+VERSION = 17
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
 
@@ -70,11 +72,14 @@ CREATE INDEX files_seq ON files (seq);
 CREATE INDEX files_sha256 ON files (sha256);
 """
 
-CLIENTS = """
+CLIENTS = f"""
 CREATE TABLE clients (
     name TEXT PRIMARY KEY,
-    send INTEGER NOT NULL CHECK (send IN (0, 1))
+    send TEXT NOT NULL CHECK (send IN ({", ".join(repr(s.value) for s in Send)}))
 ) STRICT;
+"""
+
+CHAT_CLIENTS = """
 CREATE TABLE chat_clients (
     client TEXT NOT NULL,
     chat_id TEXT NOT NULL,
@@ -155,7 +160,7 @@ CREATE TABLE allowed_senders (
     PRIMARY KEY (chat_id, sender_key)
 ) STRICT;
 {CLIENTS}
-{INTERJECT}
+{CHAT_CLIENTS}
 {OUTBOX}
 """
 
@@ -204,7 +209,11 @@ CREATE TABLE former_clients AS SELECT name FROM clients;
 CREATE TABLE former_chat_clients AS SELECT client, chat_id, since_seq FROM chat_clients;
 DROP TABLE clients;
 DROP TABLE chat_clients;
-{CLIENTS}
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY,
+    send INTEGER NOT NULL CHECK (send IN (0, 1))
+) STRICT;
+{CHAT_CLIENTS}
 INSERT INTO clients (name, send) SELECT name, 1 FROM former_clients;
 INSERT INTO chat_clients (client, chat_id, since_seq, answers)
     SELECT client, chat_id, since_seq, 1 FROM former_chat_clients;
@@ -230,6 +239,20 @@ DROP TABLE former_outbox;
 DROP TABLE former_item_ids;
 """
 
+TO_17 = f"""
+CREATE TABLE former_clients AS SELECT name, send, interject FROM clients;
+DROP TABLE clients;
+{CLIENTS}
+INSERT INTO clients (name, send)
+    SELECT name, CASE
+        WHEN interject THEN {Send.ANY.value!r}
+        WHEN send THEN {Send.LISTED.value!r}
+        ELSE {Send.NONE.value!r}
+    END
+    FROM former_clients;
+DROP TABLE former_clients;
+"""
+
 UPGRADES = {
     9: TO_10,
     10: TO_11,
@@ -238,6 +261,7 @@ UPGRADES = {
     13: TO_14,
     14: TO_15,
     15: INTERJECT,
+    16: TO_17,
 }
 
 
@@ -296,7 +320,10 @@ SELECT chat_id FROM (
 
 MAY_SEND = f"""
 SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
-WHERE d.send AND (c.answers OR d.interject) AND c.chat_id IN ({GRANTED})
+WHERE (
+        d.send = {Send.ANY.value!r} OR d.send = {Send.LISTED.value!r} AND c.answers
+    )
+    AND c.chat_id IN ({GRANTED})
 """
 
 LATEST = f"""
@@ -717,22 +744,16 @@ class Store:
             )
             fail_unserved(db)
 
-    def declared(self) -> dict[str, bool]:
+    def declared(self) -> dict[str, Rights]:
         rows = self.db.execute("SELECT name, send FROM clients")
-        return {row["name"]: bool(row["send"]) for row in rows}
+        return {row["name"]: Rights(Send(row["send"])) for row in rows}
 
-    def declare(
-        self,
-        clients: Iterable[str],
-        readers: Iterable[str] = (),
-        interjecting: Collection[str] = (),
-    ) -> None:
+    def declare(self, clients: Mapping[str, Rights]) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM clients")
             db.executemany(
-                "INSERT INTO clients (name, send, interject) VALUES (?, ?, ?)",
-                [(name, 1, name in interjecting) for name in clients]
-                + [(name, 0, 0) for name in readers],
+                "INSERT INTO clients (name, send) VALUES (?, ?)",
+                [(name, rights.send.value) for name, rights in clients.items()],
             )
             fail_unserved(db)
 

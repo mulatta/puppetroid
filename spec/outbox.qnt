@@ -6,7 +6,7 @@ module outbox {
 
   const CLIENTS: Set[Client]
   const FIRST_CLIENT: Chat -> Client
-  const INTERJECTING: Set[Client]
+  const ANYWHERE: Set[Client]
   const KEYS: Set[Key]
   const TEXTS: Set[Text]
   const MAX_ITEMS: int
@@ -40,7 +40,7 @@ module outbox {
     heard: str,
   }
 
-  type ChatState = { granted: bool, client: Client, interjecting: Set[Client], target: int }
+  type ChatState = { granted: bool, client: Client, anywhere: Set[Client], target: int }
 
   type Sender = { phase: str, id: int, target: int, result: str, reason: str, past: Set[int], renewed: bool }
 
@@ -79,7 +79,7 @@ module outbox {
 
   pure def serves(w: World, c: Client, ch: Chat): bool = {
     val chat = w.chats.get(ch)
-    chat.granted and (chat.client == c or chat.interjecting.contains(c))
+    chat.granted and (chat.client == c or chat.anywhere.contains(c))
   }
 
   pure def shownState(r: Row): str =
@@ -171,7 +171,7 @@ module outbox {
   action init = s' = {
     rows: Map(),
     count: 0,
-    chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), interjecting: INTERJECTING, target: NO_TARGET }),
+    chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), anywhere: ANYWHERE, target: NO_TARGET }),
     held: Set(),
     known: Set(),
     canceled: CHATS.mapBy(_ => false),
@@ -419,8 +419,8 @@ module outbox {
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: false }) }.dropUnserved()
   action giveChat(ch: Chat, c: Client): bool =
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }.dropUnserved()
-  action letInterject(ch: Chat, clients: Set[Client]): bool =
-    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), interjecting: clients }) }.dropUnserved()
+  action letSendAnywhere(ch: Chat, clients: Set[Client]): bool =
+    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), anywhere: clients }) }.dropUnserved()
 
   action ask: bool = {
     nondet c = CLIENTS.oneOf()
@@ -463,8 +463,8 @@ module outbox {
   action operate: bool = {
     nondet ch = CHATS.oneOf()
     nondet c = CLIENTS.union(Set(NOBODY)).oneOf()
-    nondet interjecting = INTERJECTING.powerset().oneOf()
-    any { allow(ch), deny(ch), giveChat(ch, c), letInterject(ch, interjecting) }
+    nondet anywhere = ANYWHERE.powerset().oneOf()
+    any { allow(ch), deny(ch), giveChat(ch, c), letSendAnywhere(ch, anywhere) }
   }
 
   action disturb: bool = any {
@@ -660,7 +660,7 @@ module outbox {
 module outbox_code {
   import outbox(
     CLIENTS = Set("c1", "c2"),
-    INTERJECTING = Set("c2"),
+    ANYWHERE = Set("c2"),
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1", "t2"),
@@ -683,7 +683,7 @@ module outbox_tlc {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
-    INTERJECTING = Set(),
+    ANYWHERE = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -705,7 +705,7 @@ module outbox_two_clients {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1", "c2"),
-    INTERJECTING = Set("c2"),
+    ANYWHERE = Set("c2"),
     KEYS = Set("k1"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 4,
@@ -727,7 +727,7 @@ module outbox_settles {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
-    INTERJECTING = Set(),
+    ANYWHERE = Set(),
     KEYS = Set("k1"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
