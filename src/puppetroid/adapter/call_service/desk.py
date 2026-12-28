@@ -1,7 +1,6 @@
 import asyncio
 import contextlib
 import logging
-import sqlite3
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
@@ -599,7 +598,7 @@ class Desk:
             raise Declined("invalid_number")
         known = self._dials.keyed(client, key)
         if known is not None:
-            if known.number != plain:
+            if known.number != shown(number, known.country or self._country):
                 raise Declined("idempotency_conflict")
             if self._sending is not None and self._sending.dial.id == known.id:
                 return await asyncio.shield(self._sending.done)
@@ -622,7 +621,7 @@ class Desk:
         now = self._clock()
         if self._dials.since(now - DAY_S) >= self._dials_per_day:
             raise Declined("dial_limit")
-        dial = Dial(calls.new_request(), client, key, plain, "sent")
+        dial = Dial(calls.new_request(), client, key, plain, self._country, "sent")
         self._dials.add(dial, now)
         done: asyncio.Future[Dial] = asyncio.get_running_loop().create_future()
         sending = self._sending = Sending(dial, done)
@@ -663,15 +662,7 @@ class Desk:
 
     def _settle(self, sending: Sending, dial: Dial) -> None:
         self._sending = None
-        try:
-            self._dials.settle(dial)
-        except sqlite3.Error as e:
-            log.error(
-                "dial %s is %s, and the disk did not take that: %s",
-                dial.id,
-                dial.state,
-                e,
-            )
+        self._dials.settle(dial)
         sending.done.set_result(dial)
 
     def _place(self, sending: Sending, id: str) -> Call:

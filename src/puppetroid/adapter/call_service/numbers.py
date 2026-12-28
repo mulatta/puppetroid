@@ -1,7 +1,7 @@
 import re
-import sqlite3
 from enum import Enum
-from pathlib import Path
+
+from .store import Store
 
 COUNTRY = re.compile(r"\+[1-9][0-9]{0,3}")
 INTERNATIONAL = re.compile(r"\+[1-9][0-9]{6,14}")
@@ -66,21 +66,8 @@ class Standing(Enum):
 
 
 class Numbers:
-    def __init__(self, path: Path) -> None:
-        self._db = sqlite3.connect(path, autocommit=True)
-        self._db.execute("BEGIN IMMEDIATE")
-        tables = self._db.execute("SELECT name FROM sqlite_master").fetchall()
-        if ("numbers",) not in tables:
-            self._db.execute(
-                "CREATE TABLE numbers (number TEXT PRIMARY KEY, standing TEXT NOT NULL)"
-            )
-        if ("allowed",) in tables:
-            self._db.execute(
-                "INSERT OR IGNORE INTO numbers SELECT number, ? FROM allowed",
-                (Standing.LISTED.value,),
-            )
-            self._db.execute("DROP TABLE allowed")
-        self._db.execute("COMMIT")
+    def __init__(self, store: Store) -> None:
+        self._db = store.db
 
     def allow(self, number: str) -> None:
         self._put(number, Standing.LISTED)
@@ -118,6 +105,3 @@ class Numbers:
             (standing.value,),
         )
         return [number for (number,) in rows]
-
-    def close(self) -> None:
-        self._db.close()

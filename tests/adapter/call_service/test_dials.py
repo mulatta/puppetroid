@@ -2,9 +2,7 @@ import asyncio
 import contextlib
 import json
 import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -26,7 +24,8 @@ from fakecompanion import described
 from test_call_audio import LINKED
 
 from puppetroid.adapter.call_service import desk
-from puppetroid.adapter.call_service.dials import DAY_S, Dial, Dials
+from puppetroid.adapter.call_service.dials import DAY_S
+from puppetroid.adapter.call_service.store import Store
 
 ABROAD = "+821000000001"
 SHORT = "15880000"
@@ -451,40 +450,74 @@ class Outcomes(Dialing):
 
 
 class Disk(Dialing):
-    def takes_writes(self, wanted: bool) -> None:
-        self.dials._db.execute(f"PRAGMA query_only = {'OFF' if wanted else 'ON'}")
+    async def is_told(self, id: str, state: str) -> None:
+        for asked in (
+            self.first.dial(NUMBER),
+            self.first.get(f"/v1/dials/{id}"),
+        ):
+            status, dial = await asked
+            self.assertEqual((status, dial["id"], dial["state"]), (200, id, state))
 
-    async def test_an_outcome_that_the_disk_does_not_take_still_answers(self):
-        phone, _ = await self.started()
-        placing = asyncio.create_task(self.third.dial(STRANGER, "a"))
-        asked = await self.sent(phone, STRANGER)
-        self.takes_writes(False)
-        phone.send(type="result", id=asked["id"], outcome="failed", reason="x")
-        status, dial = await asyncio.wait_for(placing, WAIT)
-        self.assertEqual((status, dial["state"]), (200, "failed"))
-        self.takes_writes(True)
-        placing = asyncio.create_task(self.third.dial(STRANGER, "b"))
-        await self.sent(phone, STRANGER)
-        placing.cancel()
+    def state_on_disk(self, store: Store) -> list[tuple[str]]:
+        return store.db.execute("SELECT state FROM dials").fetchall()
 
-    async def test_a_call_whose_dial_the_disk_does_not_take_is_still_the_dialers(self):
+    async def test_a_dial_that_the_disk_does_not_take_is_placed_for_each_request(self):
         phone, events = await self.started()
         placing = asyncio.create_task(self.first.dial(NUMBER))
         asked = await self.sent(phone)
-        self.takes_writes(False)
+        self.fill_the_disk()
         self.shows(phone, asked, "dialing")
         status, dial = await asyncio.wait_for(placing, WAIT)
         self.assertEqual((status, dial["state"], dial["call"]), (200, "placed", "c9"))
         self.assertEqual((await events.until("dialing"))["held_by"], "you")
+        self.write_through()
+        await self.said(f"the disk did not take that dial {dial['id']} is placed")
+        self.assertEqual(self.state_on_disk(self.store), [("sent",)])
+        await self.is_told(dial["id"], "placed")
+        self.assertEqual(self.state_on_disk(self.after_a_crash()), [("unknown",)])
+        self.free_the_disk()
+        self.comes_true(lambda: self.state_on_disk(self.store) == [("placed",)])
+        self.assertEqual(self.state_on_disk(self.after_a_crash()), [("placed",)])
+        await self.starts_again()
+        await self.is_told(dial["id"], "placed")
+
+    async def test_a_store_that_closes_writes_what_the_disk_had_refused(self):
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.first.dial(NUMBER))
+        asked = await self.sent(phone)
+        self.fill_the_disk()
+        self.shows(phone, asked, "dialing")
+        await placing
+        await self.stop()
+        await self.door.aclose()
+        self.free_the_disk()
+        self.store.close()
+        self.assertEqual(self.state_on_disk(self.after_a_crash()), [("placed",)])
+
+    async def test_a_dial_that_failed_counts_for_nothing_on_a_full_disk(self):
+        phone, _ = await self.started()
+        placing = asyncio.create_task(self.first.dial(NUMBER))
+        asked = await self.sent(phone)
+        self.fill_the_disk()
+        phone.send(type="result", id=asked["id"], outcome="failed", reason="x")
+        status, dial = await asyncio.wait_for(placing, WAIT)
+        self.assertEqual((status, dial["state"]), (200, "failed"))
+        await self.is_told(dial["id"], "failed")
+        self.assertEqual(self.count(), 0)
+        self.free_the_disk()
+        placing = asyncio.create_task(self.third.dial(STRANGER, "b"))
+        await self.sent(phone, STRANGER)
+        self.assertEqual(self.count(), 1)
+        placing.cancel()
 
     async def test_a_dial_that_the_disk_does_not_take_is_not_sent(self):
         phone, _ = await self.started()
-        self.takes_writes(False)
+        self.fill_the_disk()
         url, body = f"{self.url}/v1/dials", {"number": STRANGER, "client_key": "a"}
         async with self.third.session.post(url, json=body) as response:
             self.assertEqual(response.status, 500)
         await self.quiet(phone)
-        self.takes_writes(True)
+        self.free_the_disk()
         placing = asyncio.create_task(self.third.dial(STRANGER, "b"))
         await self.sent(phone, STRANGER)
         placing.cancel()
@@ -714,21 +747,6 @@ UPGRADE = {
     "Sec-WebSocket-Version": "13",
     "Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA==",
 }
-
-
-class Store(unittest.TestCase):
-    def test_a_dial_that_was_sent_is_unknown_for_the_next_service(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "state.db"
-            first = Dials(path)
-            first.add(Dial("a" * 32, "first", "k", NUMBER, "sent"), 1.0)
-            first.close()
-            second = Dials(path)
-            self.addCleanup(second.close)
-            self.assertEqual(
-                second.keyed("first", "k"),
-                Dial("a" * 32, "first", "k", NUMBER, "unknown"),
-            )
 
 
 del Service

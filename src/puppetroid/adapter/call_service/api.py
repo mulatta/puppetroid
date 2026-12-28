@@ -196,23 +196,50 @@ class Door:
         return self.server()
 
 
+@dataclass(eq=False)
+class Listener:
+    server: asyncio.Server | None = None
+    door: Door | None = None
+
+    def __call__(self) -> web.RequestHandler:
+        assert self.door is not None
+        return self.door()
+
+    @asynccontextmanager
+    async def serving(self, api: Api) -> AsyncGenerator[int]:
+        assert self.server is not None
+        runner = web.AppRunner(
+            api.app(),
+            access_log=None,
+            keepalive_timeout=IDLE_S,
+            shutdown_timeout=STOP_S,
+        )
+        await runner.setup()
+        assert runner.server is not None
+        self.door = Door(runner.server, api.known)
+        try:
+            await self.server.start_serving()
+            yield self.server.sockets[0].getsockname()[1]
+        finally:
+            self.server.close()
+            await runner.cleanup()
+
+
+@asynccontextmanager
+async def bound(address: tuple[str, int]) -> AsyncGenerator[Listener]:
+    listener = Listener()
+    loop = asyncio.get_running_loop()
+    listener.server = await loop.create_server(listener, *address, start_serving=False)
+    try:
+        yield listener
+    finally:
+        listener.server.close()
+
+
 @asynccontextmanager
 async def listening(api: Api, address: tuple[str, int]) -> AsyncGenerator[int]:
-    runner = web.AppRunner(
-        api.app(), access_log=None, keepalive_timeout=IDLE_S, shutdown_timeout=STOP_S
-    )
-    await runner.setup()
-    assert runner.server is not None
-    door = Door(runner.server, api.known)
-    try:
-        loop = asyncio.get_running_loop()
-        server = await loop.create_server(door, *address)
-        try:
-            yield server.sockets[0].getsockname()[1]
-        finally:
-            server.close()
-    finally:
-        await runner.cleanup()
+    async with bound(address) as listener, listener.serving(api) as port:
+        yield port
 
 
 def _event(seen: Seen | str, client: str) -> bytes:

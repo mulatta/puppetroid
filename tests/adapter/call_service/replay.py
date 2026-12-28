@@ -41,6 +41,7 @@ from puppetroid.adapter.call_service.api import Api, listening
 from puppetroid.adapter.call_service.desk import Client, Desk
 from puppetroid.adapter.call_service.dials import Dials
 from puppetroid.adapter.call_service.numbers import Numbers
+from puppetroid.adapter.call_service.store import NAME, Store
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contract/public/calls-api.json"
 REOPEN_S = json.loads(CONTRACT.read_text())["limits"]["reopen_seconds"]["value"]
@@ -332,10 +333,10 @@ class Replay(Linked):
         await asyncio.get_running_loop().create_task(self.begin(), context=context)
 
     async def begin(self) -> None:
-        self.numbers = Numbers(self.state / "state.db")
-        self.dials = Dials(self.state / "state.db")
+        self.store = Store(self.state / NAME)
+        self.store.start()
         service = Desk(
-            self.numbers,
+            Numbers(self.store),
             "+1",
             LONGEST_S,
             "agent",
@@ -346,7 +347,7 @@ class Replay(Linked):
                 for name in NAMES
             ],
             LONGEST_TAKEN_S,
-            dials=self.dials,
+            dials=Dials(self.store),
         )
         self.door = contextlib.AsyncExitStack()
         self.port = await self.door.enter_async_context(
@@ -368,8 +369,7 @@ class Replay(Linked):
         for task in mine:
             task.cancel()
         await asyncio.gather(*mine, closing, return_exceptions=True)
-        self.numbers.close()
-        self.dials.close()
+        self.store.close()
         self.lives = 0
 
     async def ask(self, client: str, method: str, path: str) -> tuple[int, Any]:
@@ -430,9 +430,8 @@ class Replay(Linked):
             await asyncio.sleep(1)
 
     async def ring(self, rings: bool) -> None:
-        owner = Numbers(self.state / "state.db")
-        owner.allow(NUMBER)
-        owner.close()
+        with contextlib.closing(Store(self.state / NAME)) as operator:
+            Numbers(operator).allow(NUMBER)
         self.phone = await self.up()
         self.wire = await self.sounding()
         await self.serve()
@@ -1076,9 +1075,8 @@ async def serviceStarts(self: Replay, before: World, after: World, client: str) 
 
 @play("Deny")
 async def deny(self: Replay, before: World, after: World, client: str) -> None:
-    operator = Numbers(self.state / "state.db")
-    operator.deny(NUMBER)
-    operator.close()
+    with contextlib.closing(Store(self.state / NAME)) as operator:
+        Numbers(operator).deny(NUMBER)
 
 
 async def unchanged(
