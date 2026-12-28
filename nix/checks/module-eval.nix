@@ -1120,7 +1120,7 @@ assert expect
     dialsPerDay = 20;
     neverDial = [ ];
     args = false;
-    longestCall = 180;
+    longestCall = 200;
     longestTaken = 3600;
     country = null;
     nationalPrefix = null;

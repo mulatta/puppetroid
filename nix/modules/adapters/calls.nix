@@ -45,9 +45,12 @@ in
             };
             longestCall = mkOption {
               type = types.ints.positive;
-              default = 180;
+              default = 200;
               description = ''
                 The seconds after its answer at which the service ends a call.
+                It cuts off whatever is said then. The voice program says its
+                goodbye at least 15 seconds before, so for a longer talk raise
+                this along with `end.seconds` of the brief.
                 For a call that a client took, {option}`calls.longestTaken` is
                 the limit when it is longer.
               '';

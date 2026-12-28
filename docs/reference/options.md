@@ -735,6 +735,9 @@ string matching the pattern \.+:\[0-9]+
 
 
 The seconds after its answer at which the service ends a call\.
+It cuts off whatever is said then\. The voice program says its
+goodbye at least 15 seconds before, so for a longer talk raise
+this along with ` end.seconds ` of the brief\.
 For a call that a client took, ` calls.longestTaken ` is
 the limit when it is longer\.
 
@@ -748,7 +751,7 @@ positive integer, meaning >0
 *Default:*
 
 ```nix
-180
+200
 ```
 
 *Declared by:*
