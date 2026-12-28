@@ -24,7 +24,7 @@ from .call import Client, Right
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk, tell
 from .dials import DAY_S, PER_DAY, Dials
 from .holds import Holds, Past
-from .numbers import COUNTRY, Numbers, Standing, start, written
+from .numbers import COUNTRY, PREFIX, Home, Numbers, Standing, start
 from .recordings import (
     CLOSE_S,
     ENCODER,
@@ -104,7 +104,6 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--never-dial",
         action="append",
-        type=_start,
         default=[],
         metavar="+DIGITS",
         help="the start of numbers that no client dials, with the country code, such"
@@ -130,8 +129,18 @@ def parser() -> argparse.ArgumentParser:
         "--country",
         type=_country,
         metavar="+CODE",
-        help="the calling code that a number has when the phone shows it with a"
-        " single leading 0, such as +82",
+        help="the calling code of the country whose numbers the phone shows in the"
+        " national form, such as +82",
+    )
+    serve.add_argument(
+        "--national-prefix",
+        type=_prefix,
+        metavar="DIGITS",
+        help="the digits that the national form of a number of --country starts"
+        " with, such as 0. The service puts the calling code in their place. Give"
+        " it empty for a country whose numbers have no such digits. It needs"
+        " --country (default: 0 for each calling code that the service knows to"
+        " have it, and nothing for the others)",
     )
     serve.add_argument(
         "--others",
@@ -173,9 +182,9 @@ def parser() -> argparse.ArgumentParser:
     ):
         commands.add_parser(command, help=does).add_argument(
             "number",
-            type=_number,
-            help="the number with its country code, such as +82 10 0000 0001, or a"
-            " number that has none, such as 15880000",
+            help="the number with its country code, such as +82 10 0000 0001, in the"
+            " national form of the --country that the service started with, or a"
+            " number that has no country code, such as 15880000",
         )
     over = commands.add_parser(
         "holds",
@@ -253,6 +262,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--dial needs --country, or the service cannot tell which numbers"
                 " are at home"
             )
+        if args.national_prefix is not None and args.country is None:
+            root.error(
+                "--national-prefix needs --country, or the service cannot tell which"
+                " calling code takes the place of the prefix"
+            )
+        try:
+            for value in args.never_dial:
+                start(value, _home(args))
+        except ValueError as e:
+            root.error(f"argument --never-dial: {e}")
         if not {name for name, _ in args.records} <= set(names):
             root.error("--record names no --client")
         records = dict.fromkeys(names, "sent") | dict(args.records)
@@ -306,6 +325,13 @@ def _serves(args: argparse.Namespace, path: Path) -> int:
 
 def _run(args: argparse.Namespace, kept: Store) -> int:
     numbers = Numbers(kept)
+    if "number" in args:
+        off = {"deny": Standing.LISTED, "unblock": Standing.BLOCKED}.get(args.command)
+        try:
+            args.number = numbers.read(args.number, off)
+        except ValueError as e:
+            print(f"puppetroid-{NAME} {args.command}: {e}", file=sys.stderr)
+            return 2
     match args.command:
         case "allow":
             numbers.allow(args.number)
@@ -349,9 +375,11 @@ async def _serve(args: argparse.Namespace, path: Path) -> None:
     async with bound(args.listen) as listener:
         with contextlib.closing(Store(path)) as kept:
             files.mkdir(mode=0o700, exist_ok=True)
+            numbers, home = Numbers(kept), _home(args)
+            numbers.keep_home(home)
             desk = Desk(
-                Numbers(kept),
-                args.country,
+                numbers,
+                home,
                 args.longest_call,
                 args.adapter,
                 args.socket,
@@ -543,18 +571,18 @@ def _country(value: str) -> str:
     return value
 
 
-def _number(value: str) -> str:
-    try:
-        return written(value)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(str(e)) from None
+def _prefix(value: str) -> str:
+    if not PREFIX.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            "a national prefix is at most 3 digits, such as 0"
+        )
+    return value
 
 
-def _start(value: str) -> str:
-    try:
-        return start(value)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(str(e)) from None
+def _home(args: argparse.Namespace) -> Home | None:
+    if args.country is None:
+        return None
+    return Home.of(args.country, args.national_prefix)
 
 
 if __name__ == "__main__":

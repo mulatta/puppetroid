@@ -272,7 +272,7 @@ class Writing(Kept):
     def insert(self, id: str, state: str = "sent") -> Job[object]:
         row = (id, id, state)
         return lambda db: db.execute(
-            "INSERT INTO dials VALUES (?, 'first', ?, '+1', '+1', ?, NULL, NULL, 1.0)",
+            "INSERT INTO dials VALUES (?, 'first', ?, '+1', '+1', ?, NULL, NULL, 1.0, '0')",
             row,
         )
 
@@ -457,7 +457,7 @@ class Migration(Kept):
         self.assertEqual(Numbers(opened).numbers(Standing.LISTED), [NUMBER])
         self.assertEqual(
             Dials(opened).keyed("first", "k1"),
-            Dial("d1", "first", "k1", NUMBER, "+82", "placed", "c9"),
+            Dial("d1", "first", "k1", NUMBER, "+82", "placed", "c9", prefix="0"),
         )
         self.assertEqual(Holds(opened).find(), [past("c1", "first", 100.0)])
         self.assertEqual(opened.start(lambda: 0.0), 8)

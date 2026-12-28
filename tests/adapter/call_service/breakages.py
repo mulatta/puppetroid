@@ -440,8 +440,8 @@ BREAKAGES = [
     Breakage(
         "the service ends a call that rings",
         "desk.py",
-        "                    self._rings(id, shown(given, self._country))\n                return\n",
-        "                    self._rings(id, shown(given, self._country))\n",
+        "                    self._rings(id, shown(given, self._home))\n                return\n",
+        "                    self._rings(id, shown(given, self._home))\n",
         "test_calls.Unheld.test_a_call_that_rings_is_left_to_ring",
     ),
     Breakage(
@@ -503,16 +503,44 @@ BREAKAGES = [
     Breakage(
         "a repeated dial is read with the country of today",
         "desk.py",
-        "shown(number, known.country or self._country)",
-        "shown(number, self._country)",
+        "shown(number, known.home or self._home)",
+        "shown(number, self._home)",
         "test_requests.Dials.test_a_number_is_read_with_the_country_that_the_dial_had",
+    ),
+    Breakage(
+        "a repeated dial is read with the national prefix of today",
+        "dials.py",
+        "return Home(self.country, self.prefix)",
+        "return Home.of(self.country)",
+        "test_requests.Dials.test_a_number_is_read_with_the_prefix_that_the_dial_had",
     ),
     Breakage(
         "a dial from before its country was kept is read with none",
         "desk.py",
-        "shown(number, known.country or self._country)",
-        "shown(number, known.country)",
+        "shown(number, known.home or self._home)",
+        "shown(number, known.home)",
         "test_requests.Dials.test_a_dial_from_before_its_country_was_kept_is_read_with_the_one_now",
+    ),
+    Breakage(
+        "a command reads a number without the country of the service",
+        "numbers.py",
+        "written(number, None if country is None else Home(country, prefix))",
+        "written(number)",
+        "test_dials.Other.test_the_prefix_gives_way_to_the_country_code",
+    ),
+    Breakage(
+        "the service does not keep its country for the commands",
+        "cli.py",
+        "            numbers.keep_home(home)\n",
+        "",
+        "test_cli.Process.test_the_national_prefix_that_the_host_names_is_taken_off",
+    ),
+    Breakage(
+        "a dial is refused with the number that it showed",
+        "desk.py",
+        "known.number not in (number, shown(",
+        "known.number not in (None, shown(",
+        "test_dials.Other.test_a_dial_from_before_the_country_was_kept_is_the_same_by_its_number",
     ),
     Breakage(
         "a second request for a dial does not wait for the first",
@@ -1083,8 +1111,8 @@ BREAKAGES = [
     Breakage(
         "a store from before the recordings gets no table for them",
         "store.py",
-        "UPGRADES = {0: TO_1, 1: RECORDINGS}",
-        'UPGRADES = {0: TO_1, 1: ""}',
+        "UPGRADES = {0: TO_1, 1: RECORDINGS, ",
+        'UPGRADES = {0: TO_1, 1: "", ',
         "test_store.Migration.test_a_migrated_store_is_as_a_new_one",
     ),
     Breakage(
@@ -1197,6 +1225,13 @@ BREAKAGES = [
         "                        await desk.rest()\n",
         "                        pass\n",
         "test_cli.Process.test_a_service_that_is_stopped_closes_its_recording_first",
+    ),
+    Breakage(
+        "a dial from before its prefix was kept is read with none",
+        "store.py",
+        "UPDATE dials SET prefix = '0' WHERE country IS NOT NULL;\n",
+        "",
+        "test_store.Migration.test_a_store_from_before_the_recordings_keeps_what_it_has",
     ),
 ]
 

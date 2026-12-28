@@ -687,13 +687,13 @@
           "kind": "string",
           "required": true,
           "minLength": 1,
-          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`, or in the national form of the operator's country, as in `010-0000-0001`. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. A number that has no country code and starts with no `0`, such as `1588-0000`, is dialed as it is written, and only for a client that dials allowed numbers only."
+          "description": "The number to dial, of at most `dial_number_characters`. Write it with its country code, as in `+82 10 0000 0001`. You can also write it in the national form of the operator's country, as in `010-0000-0001`, when the service knows the prefix of that form. The operator sets the prefix where the service knows none. Spaces, hyphens, dots and brackets do not count. With its country code, the number has at most 15 digits. Any other number that has no country code and starts with no `0`, such as `1588-0000`, is dialed as it is written, and only for a client that dials allowed numbers only."
         },
         "client_key": {
           "kind": "string",
           "required": true,
           "minLength": 1,
-          "description": "The key that your program gives this one call, of at most `client_key_characters`. With a key that your client used before, the service compares the numbers. It reads the new one with the country that the operator had set when the dial was written, so another way to write the same number is the same number. The service did not always keep that country, and compares a dial from before that with the country that is set now. When such a dial brings `idempotency_conflict`, send the `number` that `GET /v1/dials` shows for the key."
+          "description": "The key that your program gives this one call, of at most `client_key_characters`. With a key that your client used before, the service compares the numbers. It reads the new one with the country and the national prefix that the operator had set when the dial was written, so another way to write the same number is the same number. The service did not always keep them, and compares a dial from before that with the ones that are set now. When such a dial brings `idempotency_conflict`, send the `number` that `GET /v1/dials` shows for the key."
         }
       },
       "response": {

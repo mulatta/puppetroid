@@ -70,11 +70,29 @@ in
               example = "+82";
               description = ''
                 The calling code of the country whose numbers the phone shows
-                in the national form, with a single leading `0`. The service
-                puts it in place of that `0` before it looks the number up.
+                in the national form. The service puts it in place of
+                {option}`calls.nationalPrefix` before it looks the number up.
                 With `null`, a call that shows such a number reaches no client.
                 It is also the one country whose numbers a client with
                 {option}`calls.clients.<name>.dial` may call.
+                See [Numbers](../guide/call-service.md#numbers).
+              '';
+            };
+            nationalPrefix = mkOption {
+              type = types.nullOr (types.strMatching "[0-9]{0,3}");
+              default = null;
+              example = "1";
+              description = ''
+                The digits that a number of {option}`calls.country` starts
+                with in the national form, in place of the country code. The
+                service takes them off a number that has no `+`, and puts
+                {option}`calls.country` there. With `""`, the country has no
+                such digits, and the service gives the country code to no
+                number. With `null`, the service uses `0` for the 102 calling
+                codes of which it knows that their numbers have it, and `""`
+                for each other one. A value that is not 0 to 3 digits fails
+                evaluation, and so does a value without
+                {option}`calls.country`.
                 See [Numbers](../guide/call-service.md#numbers).
               '';
             };
@@ -93,15 +111,17 @@ in
               example = [ "+8260" ];
               description = ''
                 How the numbers start that no client dials: a `+`, the country
-                code and the digits after it, without the `0` that the national
-                form has there. With `+8260`, no client dials 060 in South
-                Korea. A number that starts with an entry is refused for each
+                code and the digits after it, without
+                {option}`calls.nationalPrefix`. With `+8260`, no client dials
+                060 in South Korea. A number that starts with an entry is
+                refused for each
                 client with {option}`calls.clients.<name>.dial`, also when
                 `allow` allowed it. The list is empty by default, so the service
                 keeps no number of {option}`calls.country` from a client by
                 itself. An entry that is not a `+` and 1 to 15 digits fails
                 evaluation, and the service does not start with an entry that
-                keeps the `0`, such as `+82060`. See
+                keeps a `0` that no number has after its calling code, such as
+                `+82060`. See
                 [Placing a call](../guide/call-service.md#placing-a-call).
               '';
             };
@@ -248,6 +268,10 @@ in
             message = "${at}.calls: a client with dial calls only numbers of one country, so set country, such as \"+82\".";
           }
           {
+            assertion = a.calls.nationalPrefix != null -> a.calls.country != null;
+            message = "${at}.calls: nationalPrefix is the prefix of the numbers of one country, so set country, such as \"+82\".";
+          }
+          {
             assertion = a.calls.others == "serve" -> a.calls.country != null;
             message = "${at}.calls: others = \"serve\" would show clients the call of a blocked number that the phone shows in the national form, so set country, such as \"+82\".";
           }
@@ -285,6 +309,10 @@ in
             ++ lib.optionals (a.calls.country != null) [
               "--country"
               a.calls.country
+            ]
+            ++ lib.optionals (a.calls.nationalPrefix != null) [
+              "--national-prefix"
+              a.calls.nationalPrefix
             ]
             ++ lib.optionals (a.calls.others != "ring") [
               "--others"

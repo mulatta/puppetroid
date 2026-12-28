@@ -71,17 +71,40 @@ brings the number of a call to that form and compares it as a whole:
 | --- | --- |
 | `+821000000001`, with spaces, dots, hyphens or parentheses in it or not | `+821000000001` |
 | `010-0000-0001`, with `country = "+82"` | `+821000000001` |
+| `1 555 010 0123`, with `country = "+1"` and `nationalPrefix = "1"` | `+15550100123` |
 | `010-0000-0001`, without `country` | Nothing. The caller counts as a stranger |
-| `1588-0000`, a number of 3 to 15 digits that starts with no `0` | `15880000` |
+| `06 0000 0001`, with `country = "+39"` | Nothing. The caller counts as a stranger |
+| `1588-0000`, a number of 3 to 15 digits that starts with no `0` and is not in the national form | `15880000` |
 | `00821000000001`, a number of more than 15 digits with its country code, a word, or no number | Nothing. The caller counts as a stranger |
 
-- The commands refuse a number with a leading `0`, because it does not say
-  its country. They take `+82 10-0000-0001` and `1588-0000`. They also refuse
-  `+82 010-0000-0001`, because no Korean number has that `0` after the country
-  code and no call would match. They know 102 calling codes with this rule, and
-  take a `0` after any other one, such as `+39 06 0000 0001`.
-- `country` drops the leading `0`. That is right for Korea, Japan, Germany, France
-  and the United Kingdom, and wrong for Italy, where the `0` belongs to the number.
+- The commands read a number as a dial does, with the `country` and the
+  `nationalPrefix` of the last start of the service. With `country = "+82"` they take
+  `+82 10-0000-0001`, `010-0000-0001` and `1588-0000`. Without `country` they refuse a
+  number with a leading `0`, because it does not say its country.
+- On a store with which no service has started yet, the commands take only numbers with a
+  country code.
+- The commands and the dials refuse `+82 010-0000-0001`, because no Korean number has that
+  `0` after the country code and no call would match. The service knows 102 calling codes
+  with this rule, and takes a `0` after any other one, such as `+39 06 0000 0001`. It takes
+  the `0` after `country` too when `nationalPrefix` is set to something other than `0`.
+- `deny` and `unblock` also take a number exactly as `list` prints it, whatever `country`
+  is now.
+- `nationalPrefix` names the digits that the national form has in place of the
+  country code. The service takes them off and puts `country` there, when a digit
+  from 1 to 9 and at least 5 more digits follow them. A number with a `+` stays as
+  it is.
+- Without `nationalPrefix`, the service uses `0` for those 102 calling codes, and
+  no prefix for each other code. So it gives the country code to no number of `+39`,
+  where the `0` belongs to the number, and to none of `+1` or `+7`, where the
+  prefix is `1` or `8`. Set `nationalPrefix = "1"` or `"8"` for such a country.
+  `nationalPrefix = ""` says that the country has no prefix, also for one of the
+  102 codes. Evaluation fails for a `nationalPrefix` that is not 0 to 3 digits, and
+  for one without `country`.
+- With a prefix other than `0`, a number without a country code that starts with
+  the prefix is in the national form when it is long enough. With `"1"`, the
+  service compares `1588-0000` as `+15880000`.
+- With no prefix, a number without a `+` gets no country code. The service compares
+  it as it is, and cannot read one that starts with `0`.
 - The network tells the phone the number, and a caller can forge it. The list
   says whose calls ring for an agent. It does not prove who speaks.
 - A block holds only for a number that the service can read. A blocked caller who
@@ -120,8 +143,8 @@ asks again every second while the call still rings.
   emergency services that call back. An empty list declines every call.
 - Allow the numbers first and let each of them call once with `ring`. The log says
   `call <id> rings` for a call that is allowed, and `a call rings that no client is
-  served` for one that `decline` would decline. A wrong `country` makes an allowed
-  number look like another one.
+  served` for one that `decline` would decline. A wrong `country` or
+  `nationalPrefix` makes an allowed number look like another one.
 - The phone tells the number once, when the call begins to ring. If Android learns
   the number only later, the call counts as hidden. Nobody checked whether that
   happens on a phone.
@@ -190,7 +213,7 @@ runs on`. The commands work beside the service.
 | One row for each [dial](#placing-a-call) that the service did not refuse: the number in clear, the client, its `client_key`, the time, and what became of the dial with the id of its call | For good |
 | One row for each time that a client held a call | For good |
 | One row for each [recording](#recordings), and its file in `recordings/` beside `state.db` | `calls.keepRecordings` days after its end |
-| The `run` of the last start | Always |
+| The `run`, the `country` and the `nationalPrefix` of the last start | Always |
 
 The calls that ring or are on are only in memory, because the service learns them from
 the phone again.
@@ -304,8 +327,10 @@ old file, so a command such as `block` then changes a store that the service doe
    clock of the host was wrong, make each client forget the `run` too.
 3. When you have an old copy, print its numbers with
    `puppetroid calls --state-dir <directory> list`, and with `list --blocked`.
-4. Allow and block the numbers again. The commands make a store that is missing too.
-5. Start the service.
+4. Allow and block the numbers again, each with its country code. The commands make a store
+   that is missing too.
+5. Start the service, and then allow and block the numbers that have no country code, such
+   as `15880000`.
 
 ## API
 
@@ -437,20 +462,23 @@ code. With `"any"`, it dials each number of `country` that is not blocked. The
 service decides whom a client may call. The owner and the phone refuse only what is
 no number, and the phone refuses emergency numbers.
 
-- The service turns the number into the one form with the country code, and then
-  looks it up and dials it. So `010-0000-0001` and `+82 10 0000 0001` are the same
-  number. Evaluation fails for a client with `dial` when `country` is not set.
+- The service turns the number into the one form with the country code, as
+  [Numbers](#numbers) says, and then looks it up and dials it. So `010-0000-0001`
+  and `+82 10 0000 0001` are the same number here. Evaluation fails for a client
+  with `dial` when `country` is not set.
 - No client dials a blocked number or a number with the code of another country.
 - A number without a country code, such as `15880000`, is dialed as it is written.
   Only a client with `"listed"` dials it, and only when `allow` allowed it. A client
   with `"any"` dials none.
 - `neverDial` lists how the numbers start that no client dials, also when `allow`
   allowed them. An entry is a `+`, the country code and the digits after it, without
-  the `0` that the national form has there. `"+8260"` keeps each client from 060 in
+  the national prefix. `"+8260"` keeps each client from 060 in
   South Korea, where the caller pays by the minute. The list is empty by default: the
   service knows no such number of any country, so list them for the country of this
   host. Evaluation fails for an entry that is not a `+` and 1 to 15 digits. The
-  service does not start with an entry that keeps the `0`, such as `+82060`.
+  service does not start with an entry that keeps the `0` after one of the 102
+  calling codes, such as `+82060`, unless `nationalPrefix` names another prefix for
+  `country`.
 - The clients together place at most `dialsPerDay` calls in 24 hours. A dial that
   failed does not count.
 - The service writes a dial to [its store](#the-store) before it sends anything to the

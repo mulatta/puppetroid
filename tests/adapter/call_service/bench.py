@@ -37,7 +37,7 @@ from puppetroid.adapter.call_service.call import Right
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.holds import Holds, Past
-from puppetroid.adapter.call_service.numbers import Numbers
+from puppetroid.adapter.call_service.numbers import Home, Numbers
 from puppetroid.adapter.call_service.recordings import Record, Recordings
 from puppetroid.adapter.call_service.store import NAME, Store
 
@@ -303,7 +303,7 @@ class Service(Linked):
     longest_taken_s: float = 600
     takers: frozenset[str] = frozenset()
     dialers: Mapping[str, Right] = MappingProxyType({})
-    country = "+1"
+    home: Home | None = Home("+1", "0")
     dials_per_day: int = PER_DAY
     never_dial: tuple[str, ...] = ()
     records: Mapping[str, Record] | None = None
@@ -375,6 +375,7 @@ class Service(Linked):
 
     async def listen(self) -> None:
         self.run = self.store.start(lambda: self.today)
+        self.numbers.keep_home(self.home)
         self.dials = Dials(self.store)
         records = self.records or {}
         self.recordings = None
@@ -385,7 +386,7 @@ class Service(Linked):
             self.addAsyncCleanup(self.rested)
         self.desk = Desk(
             self.numbers,
-            self.country,
+            self.home,
             self.longest_s,
             "agent",
             self.socket,

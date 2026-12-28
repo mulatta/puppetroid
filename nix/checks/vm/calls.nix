@@ -155,6 +155,7 @@ testers.runNixOSTest {
         imports = [ service ];
         puppetroid.adapters.calls.calls = {
           country = "+1";
+          nationalPrefix = "";
           others = "decline";
         };
       };
@@ -172,6 +173,7 @@ testers.runNixOSTest {
         puppetroid.devices.phone.dial.enable = true;
         puppetroid.adapters.calls.calls = {
           country = "+1";
+          nationalPrefix = "1";
           clients.first.dial = "any";
         };
       };
@@ -939,7 +941,7 @@ testers.runNixOSTest {
         spoken = len(machine.succeed("journalctl -u helper -o cat | grep '^voice ' || true").splitlines())
         machine.succeed(
             "systemd-run --collect --unit=dialers -p DynamicUser=yes -p StandardOutput=file:/run/dialers.txt"
-            " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' -E 'NUMBER=${called}' ${dialers}"
+            " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' -E 'NUMBER=15550666' ${dialers}"
         )
         machine.wait_until_succeeds("grep -q became /run/dialers.txt || ! systemctl is-active dialers", timeout=120)
         if kept:

@@ -907,7 +907,7 @@ class Blocked(Declining):
         )
 
     async def test_without_a_country_only_the_national_form_escapes_a_block(self):
-        self.desk._country = None
+        self.desk._home = None
         phone, _ = await self.started()
         phone.call("c1", "ringing", "0(555) 010-0199")
         await self.said("no client is served")

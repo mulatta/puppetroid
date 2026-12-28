@@ -48,7 +48,7 @@ from .call import (
 )
 from .dials import DAY_S, PER_DAY, Dial, Dials, Placed
 from .holds import Began, Holds, Past
-from .numbers import PREFIXED, Numbers, Standing, shown
+from .numbers import Home, Numbers, Standing, shown, written
 from .recordings import KEEP_DAYS, Recording, Recordings, Sides, Tape, seconds
 
 log = logging.getLogger(__name__)
@@ -198,7 +198,7 @@ class Desk:
     def __init__(
         self,
         numbers: Numbers,
-        country: str | None = None,
+        home: Home | None = None,
         longest_s: float = LONGEST_S,
         adapter: str = "calls",
         socket: Path = SOCKET,
@@ -229,7 +229,7 @@ class Desk:
         self._rested = asyncio.Event()
         self._rested.set()
         self._clock = clock
-        self._country = country
+        self._home = home
         self._longest_s = longest_s
         self._adapter = adapter
         self._socket = socket
@@ -310,7 +310,7 @@ class Desk:
                 return
             case calls.Ringing(number=given):
                 if live is None and id not in self._gone:
-                    self._rings(id, shown(given, self._country))
+                    self._rings(id, shown(given, self._home))
                 return
             case calls.Active() | calls.DialedActive() if live is not None:
                 self._connects(live)
@@ -815,7 +815,7 @@ class Desk:
         known = sending.dial if sending else self._dials.keyed(client, key)
         if known is None:
             sending = self._place_dial(client, number, key)
-        elif known.number != shown(number, known.country or self._country):
+        elif known.number not in (number, shown(number, known.home or self._home)):
             raise self._declined("idempotency_conflict")
         elif sending is None:
             return self._shown_dial(known)
@@ -823,13 +823,14 @@ class Desk:
 
     def _place_dial(self, client: str, number: str, key: str) -> Sending:
         right = self._rights(client).dial
-        if right == "none" or self._country is None:
+        if right == "none" or self._home is None:
             raise self._declined("dial_not_allowed")
-        plain = shown(number, self._country)
-        if plain is None or PREFIXED.fullmatch(plain):
-            raise self._declined("invalid_number")
+        try:
+            plain = written(number, self._home)
+        except ValueError:
+            raise self._declined("invalid_number") from None
         standing = self._numbers.standing(plain)
-        within = plain.startswith(self._country) or (
+        within = plain.startswith(self._home.country) or (
             right == "listed" and not plain.startswith("+")
         )
         if (
@@ -846,7 +847,15 @@ class Desk:
         now = self._clock()
         if self._dials.since(now - DAY_S) >= self._dials_per_day:
             raise self._declined("dial_limit")
-        dial = Dial(calls.new_request(), client, key, plain, self._country, "sent")
+        dial = Dial(
+            calls.new_request(),
+            client,
+            key,
+            plain,
+            self._home.country,
+            "sent",
+            prefix=self._home.prefix,
+        )
         done: asyncio.Future[Dial] = asyncio.get_running_loop().create_future()
         sending = self._sending = Sending(dial, done)
         self._spawn(self._send(sending, self._owner, now))
