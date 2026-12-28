@@ -6,6 +6,9 @@ version: 0.1.0
 description: >
   Answers in the KakaoTalk chats that the owner of a phone allowed, through
   the HTTP API of puppetroid's KakaoTalk adapter.
+provides_hooks:
+  - pre_llm_call
+  - post_llm_call
 requires_env:
   - name: PUPPETROID_KAKAOTALK_URL
     description: "The address of the adapter's API, such as http://10.0.0.1:7441"
@@ -43,4 +46,16 @@ optional_env:
   - name: PUPPETROID_KAKAOTALK_STRIP_MARKDOWN
     description: "Take Markdown out of a reply, since the channel shows plain text only (true/false, default true)"
     prompt: "Take Markdown out of replies? (true/false)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_NOTICE_NOT_ARRIVED
+    description: "What the model reads when no piece of a reply arrived, with {time} and {reason}, or off"
+    prompt: "Notice for a reply that did not arrive (text or off)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_NOTICE_CUT_OFF
+    description: "What the model reads when only the beginning of a reply arrived, with {time}, {quote} and {reason}, or off"
+    prompt: "Notice for a reply that was cut off (text or off)"
+    password: false
+  - name: PUPPETROID_KAKAOTALK_NOTICE_NOT_KNOWN
+    description: "What the model reads when the outcome of a piece is unknown, with {time} and {quote}, or off"
+    prompt: "Notice for a reply that may not have arrived (text or off)"
     password: false

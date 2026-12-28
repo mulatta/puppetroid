@@ -89,7 +89,9 @@ def gateway_run():
     last = served.post(OTHER, text=ASKED_ELSEWHERE)
     served.store.set_alias(ROUTED, ALIAS)
     generation = served.store.generation()
-    seq = other / "plugin-data" / "puppetroid-invented" / "seq"
+    data = other / "plugin-data" / "puppetroid-invented"
+    Routed.lost_at = served.lose(ROUTED, data / "replies")
+    seq = data / "seq"
     run_gateway(
         home,
         default,
@@ -105,6 +107,7 @@ def gateway_run():
 
 class Routed(unittest.TestCase):
     seen: Seen
+    lost_at: str
 
     def answers(self, chat_id):
         return [text for chat, text in self.seen.answers if chat == chat_id]
@@ -143,3 +146,9 @@ class Routed(unittest.TestCase):
 
     def test_mention_gate_of_the_platform_s_profile_holds_in_a_routed_chat(self):
         self.assertNotIn(NOT_CALLED, " ".join(self.asked("model-of-default")))
+
+    def test_model_of_the_route_reads_once_what_became_of_a_reply(self):
+        notice = f"Your {self.lost_at} reply did not arrive (expired)."
+        asked = " ".join(call.text for call in self.seen.calls)
+        self.assertEqual(asked.count(notice), 1)
+        self.assertIn(notice, " ".join(self.asked("model-of-default")))

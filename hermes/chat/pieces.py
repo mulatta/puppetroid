@@ -69,6 +69,24 @@ def split(text: str, limit: int) -> list[str]:
     return pieces
 
 
+def end(text: str, limit: int) -> str:
+    line = " ".join(_paired(text).split())
+    whole = _boundaries(line)
+    sizes = [0, *accumulate(1 + (char > "\uffff") for char in line)]
+    fits = [
+        start
+        for start in range(len(line) + 1)
+        if whole[start] and sizes[-1] - sizes[start] <= limit
+    ]
+    words = [
+        start
+        for start in fits
+        if (not start or line[start - 1] == " ")
+        and sizes[-1] - sizes[start] >= limit // 2
+    ]
+    return line[(words or fits)[0] :]
+
+
 def _last(places: list[int], end: int) -> int:
     before = bisect_right(places, end)
     return places[before - 1] if before else 0

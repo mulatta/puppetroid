@@ -4,17 +4,20 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+from client import Client, Replies, Reply
 
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import Kept, Message, Parsed, Stored, StoredMessage
 from puppetroid.adapter.chat.notification import App as NotificationApp
-from puppetroid.adapter.chat.outbox import Sender, clock_ms
+from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, expire
 from puppetroid.adapter.chat.sms import App as SmsApp
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
@@ -27,6 +30,7 @@ CLIENT = "first"
 NOW_MS = 1_800_000_000_000
 ALLOWED = "2002"
 DENIED = "2003"
+LOST = "invented reply that expired"
 PHOTO = "[invented photo]"
 PHOTOS = "[3 invented photos]"
 VIDEO = "[invented video]"
@@ -180,11 +184,20 @@ class Served:
             sender.send_next(clock_ms)
         return left
 
+    def lose(self, chat_id, folder):
+        key = f"{clock_ms():013}-{0:032x}"
+        item = enqueue(self.store, CLIENT, chat_id, LOST, key, clock_ms(), 60_000)
+        expire(self.store, clock_ms() + 3_600_000)
+        Replies(folder, Client(self.url, TOKEN)).note(
+            Reply(key, chat_id, (item.id,), ("that expired",))
+        )
+        return time.strftime("%H:%M")
+
     def outbox(self):
         return [
             tuple(row)
             for row in self.store.db.execute(
-                "SELECT chat_id, text FROM outbox ORDER BY id"
+                "SELECT chat_id, text FROM outbox WHERE text != ? ORDER BY id", (LOST,)
             )
         ]
 
@@ -237,7 +250,16 @@ class ListingAnswer(BaseHTTPRequestHandler):
         items = []
         for text in body["texts"]:
             api.outbox.append((body["chat_id"], text))
-            items.append({"id": len(api.outbox), "state": "queued"})
+            items.append(
+                {
+                    "id": len(api.outbox),
+                    "chat_id": body["chat_id"],
+                    "client_key": body["client_key"],
+                    "state": "queued",
+                    "reason": None,
+                    "predecessor_id": len(api.outbox) - 1 if items else None,
+                }
+            )
         self.reply(202, json.dumps({"items": items}).encode())
 
     def reply(self, status, body):

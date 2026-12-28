@@ -4,7 +4,7 @@ import random
 import re
 import unittest
 
-from pieces import split, units
+from pieces import end, split, units
 
 WORDS = ("a", "bb", "가나", "다", "😀", " ", "  ", "\n", "\n\n", ". ", "! ", "。", "\t")
 COMBINED = {
@@ -246,3 +246,35 @@ class Split(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class End(unittest.TestCase):
+    def test_short_text_is_its_own_end(self):
+        self.assertEqual(end("the whole text.", 40), "the whole text.")
+
+    def test_end_of_a_long_text_starts_at_a_word(self):
+        text = "The first sentence is long. The second one ends the piece here."
+        self.assertEqual(end(text, 40), "The second one ends the piece here.")
+        said = "회의는 내일 오후 세 시에 본관 이 층에서 합니다."
+        self.assertEqual(end(said, 12), "이 층에서 합니다.")
+
+    def test_end_keeps_to_the_length_in_utf_16_units(self):
+        self.assertEqual(end("가 " + "😀" * 30, 40), "😀" * 20)
+
+    def test_text_without_a_space_is_cut_between_two_characters(self):
+        for name, combined in COMBINED.items():
+            with self.subTest(name=name):
+                text = "가" * 50 + combined + "나다"
+                self.assertEqual(end(text, 2 + units(combined)), combined + "나다")
+                self.assertEqual(end(text, 1 + units(combined)), "나다")
+
+    def test_word_that_leaves_less_than_half_the_length_is_cut_inside(self):
+        self.assertEqual(end("a" * 60 + " b", 40), "a" * 38 + " b")
+
+    def test_end_stands_on_one_line(self):
+        self.assertEqual(
+            end("first line\n\n  second\tline \n", 40), "first line second line"
+        )
+
+    def test_text_of_spaces_has_no_end(self):
+        self.assertEqual(end(" \n ", 40), "")

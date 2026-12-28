@@ -1,14 +1,20 @@
 import asyncio
 import logging
 import mimetypes
+import os
 import re
+import sys
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agent.context_references import inert_references
+from agent.secret_scope import is_multiplex_active
 from gateway.config import Platform, PlatformConfig
 from gateway.delivery_ledger import FLOOD_MARKER, RECONNECTED_MARKER, RECOVERED_MARKER
 from gateway.platforms._shared import extra_or_secret
@@ -24,6 +30,7 @@ from gateway.platforms.event import (
     clean_attachment_filename,
 )
 from gateway.session_context import get_session_env
+from hermes_cli.config import load_config_readonly
 from plugins.plugin_storage import plugin_data_dir
 from utils import fast_safe_load
 
@@ -32,21 +39,35 @@ from .client import (
     Cursor,
     File,
     Inbound,
+    Lost,
     NoFile,
     Outbound,
     Refused,
+    Replies,
+    Reply,
     Unreachable,
     finish,
     follow,
+    made_ms,
 )
 from .gate import is_on, read_gate, read_length
-from .pieces import split
+from .pieces import end, split
 from .text import plain
 
 log = logging.getLogger(__name__)
 
 NO_ANSWER = "the {label} adapter did not answer: timed out"
 REFUSED = "the {label} adapter refused the message: {error}"
+NOTICES = {
+    "notice_not_arrived": "Your {time} reply did not arrive ({reason}).",
+    "notice_cut_off": 'Your {time} reply was cut off after: "{quote}" ({reason}).',
+    "notice_not_known": (
+        'Your {time} reply may not have arrived in full. Last confirmed: "{quote}"'
+    ),
+}
+PLACE = re.compile(r"\{(time|quote|reason)\}")
+QUOTE = 40
+LONGEST = 10_000
 QUESTION = re.compile("puppetroid:([^:]*):")
 KINDS = {
     "photo": (MessageType.PHOTO, "a photo", "picture"),
@@ -97,6 +118,11 @@ def read_channel(manifest: Path) -> Channel:
 
 CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
 
+# Hermes imports the plugin once for each profile, and a routed chat is answered by another profile's copy.
+ROOMS: dict[tuple[str, ...], tuple[Replies, str, Mapping[str, str]]] = vars(
+    sys.modules.setdefault("puppetroid_rooms", ModuleType("puppetroid_rooms"))
+).setdefault("rooms", {})
+
 ASKED: ContextVar[tuple[str, str]] = ContextVar("asked", default=("", ""))
 
 
@@ -108,13 +134,17 @@ class ChatAdapter(BasePlatformAdapter):
     def __init__(self, config: PlatformConfig) -> None:
         super().__init__(config, Platform(CHANNEL.name))
         self._client = Client(_url(config), _token(config))
-        self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
+        data = plugin_data_dir(CHANNEL.name)
+        self._cursor = Cursor(data / "seq")
         self._outbound = Outbound(
             self._client,
             (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER),
             self._pieces,
+            _quote,
             self._cursor.read().generation,
         )
+        self._replies = Replies(data / "replies", self._client)
+        self._notices = {key: _notice(config, key) for key in NOTICES}
         self._length = read_length(
             _setting(config, "max_message_length"), CHANNEL.max_message_length
         )
@@ -151,7 +181,7 @@ class ChatAdapter(BasePlatformAdapter):
     ) -> SendResult:
         try:
             store = _store_of_question(chat_id, reply_to)
-            items = await self._outbound.deliver(chat_id, content, store)
+            reply = await self._outbound.deliver(chat_id, content, store)
         except Unreachable:
             return SendResult(
                 success=False, error=NO_ANSWER.format(label=CHANNEL.label)
@@ -159,12 +189,19 @@ class ChatAdapter(BasePlatformAdapter):
         except Refused as e:
             error = REFUSED.format(label=CHANNEL.label, error=e)
             return SendResult(success=False, error=error)
-        return SendResult(success=True, message_id=str(items[-1].id))
+        try:
+            await finish(asyncio.to_thread(self._replies.note, reply))
+        except OSError as e:
+            log.warning(
+                "cannot note a reply, so the model will not hear what becomes of it: %s",
+                type(e).__name__,
+            )
+        return SendResult(success=True, message_id=str(reply.items[-1]))
 
     def _pieces(self, text: str) -> list[str]:
         if self._strips_markdown:
             text = plain(text)
-        return [text] if self._length is None else split(text, self._length) or [text]
+        return split(text, min(self._length or LONGEST, LONGEST)) or [text]
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         try:
@@ -206,6 +243,8 @@ class ChatAdapter(BasePlatformAdapter):
         message_type, text = _told(message, missing)
         if message.truncated:
             text = f"{text}\n\n{CUT.format(label=CHANNEL.label)}"
+        room = CHANNEL.name, source.profile or "", chat
+        ROOMS[room] = self._replies, message.chat_id, self._notices
         ASKED.set((chat, store))
         await self.handle_message(
             MessageEvent(
@@ -232,6 +271,38 @@ class ChatAdapter(BasePlatformAdapter):
             return None
 
 
+class Told:
+    def __init__(self, ctx: Any) -> None:
+        self._ctx = ctx
+        self._given: dict[str, tuple[Replies, Reply, set[str]]] = {}
+
+    def give(self, turn_id: str, **_: Any) -> dict[str, str] | None:
+        room = (
+            get_session_env("HERMES_SESSION_PLATFORM"),
+            get_session_env("HERMES_SESSION_PROFILE"),
+            get_session_env("HERMES_SESSION_CHAT_ID"),
+        )
+        if (
+            room[0] != CHANNEL.name
+            or room not in ROOMS
+            or self._ctx.in_delegated_child()
+        ):
+            return None
+        replies, chat_id, notices = ROOMS[room]
+        lost = replies.lost(chat_id)
+        for one in lost:
+            told = self._given.setdefault(one.reply.key, (replies, one.reply, set()))
+            told[2].add(turn_id)
+        lines = [line for one in lost if (line := _said(notices, one))]
+        return {"context": "\n".join(lines)} if lines else None
+
+    def given(self, turn_id: str, **_: Any) -> None:
+        for key, (replies, reply, turns) in list(self._given.items()):
+            if turn_id in turns:
+                replies.forget([reply])
+                self._given.pop(key, None)
+
+
 def register(ctx: Any) -> None:
     ctx.register_platform(
         name=CHANNEL.name,
@@ -246,6 +317,9 @@ def register(ctx: Any) -> None:
         allow_update_command=False,
         platform_hint=HINT.format(label=CHANNEL.label),
     )
+    told = Told(ctx)
+    ctx.register_hook("pre_llm_call", told.give)
+    ctx.register_hook("post_llm_call", told.given)
 
 
 def _store_of_question(chat: str, reply_to: str | None) -> str:
@@ -259,6 +333,40 @@ def _store_of_question(chat: str, reply_to: str | None) -> str:
         ASKED.set((chat, question[1]))
     asked_in, store = ASKED.get()
     return store if asked_in == chat else ""
+
+
+def _said(notices: Mapping[str, str], lost: Lost) -> str:
+    if lost.state == "unknown":
+        notice = notices["notice_not_known"]
+    elif lost.arrived:
+        notice = notices["notice_cut_off"]
+    else:
+        notice = notices["notice_not_arrived"]
+    told = {
+        "time": _time(made_ms(lost.reply.key)),
+        "quote": lost.reply.ends[lost.arrived - 1] if lost.arrived else "",
+        "reason": lost.reason or lost.state,
+    }
+    return PLACE.sub(lambda found: told[found[1]], notice)
+
+
+def _time(ms: int) -> str:
+    config = load_config_readonly()
+    at = datetime.fromtimestamp(ms / 1000, UTC)
+    shown = (config.get("gateway") or {}).get("message_timestamps")
+    if not (shown.get("enabled") if isinstance(shown, Mapping) else shown):
+        return f"{at.astimezone():%H:%M}"
+    zone = "" if is_multiplex_active() else os.getenv("HERMES_TIMEZONE", "").strip()
+    zone = zone or str(config.get("timezone") or "").strip()
+    try:
+        at = at.astimezone(ZoneInfo(zone) if zone else None)
+    except (ValueError, KeyError, OSError):
+        at = at.astimezone()
+    return f"{at:%a %Y-%m-%d %H:%M:%S %Z}"
+
+
+def _quote(text: str) -> str:
+    return end(text, QUOTE).replace('"', "'")
 
 
 def _told(
@@ -327,6 +435,19 @@ def _token(config: PlatformConfig) -> str:
 
 def _setting(config: PlatformConfig, key: str) -> object:
     return extra_or_secret(config.extra, key, CHANNEL.variable(key), None)
+
+
+def _notice(config: PlatformConfig, key: str) -> str:
+    text = str(
+        extra_or_secret(
+            config.extra,
+            key,
+            CHANNEL.variable(key),
+            NOTICES[key],
+            blank_is_unset=False,
+        )
+    )
+    return text if text.strip() and is_on(text) else ""
 
 
 def _configured(config: PlatformConfig) -> bool:

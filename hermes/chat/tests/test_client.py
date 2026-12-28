@@ -8,13 +8,17 @@ from client import (
     Client,
     Cursor,
     File,
+    Lost,
     NoFile,
     Outbound,
     Position,
     Refused,
+    Replies,
+    Reply,
     Unreachable,
     follow,
     lines_of,
+    made_ms,
 )
 from support import (
     ALLOWED,
@@ -32,7 +36,9 @@ from support import (
 )
 
 from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.channel import Executed, Failed, Unknown
 from puppetroid.adapter.chat.model import Missing, NotKept
+from puppetroid.adapter.chat.outbox import clock_ms, expire
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.clients import read_token_hash
 
@@ -487,27 +493,31 @@ class Deliver(ClientCase):
         ]
 
     async def test_answer_is_stored_once(self):
-        [item] = await self.outbound().deliver(ALLOWED, "invented answer")
-        self.assertEqual(item.state, "queued")
+        before = clock_ms()
+        reply = await self.outbound().deliver(ALLOWED, "invented answer")
+        self.assertEqual((reply.chat_id, reply.items), (ALLOWED, (1,)))
+        self.assertEqual(reply.ends, ("invented answer",))
+        self.assertTrue(before <= made_ms(reply.key) <= clock_ms())
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
 
     async def test_lost_response_followed_by_a_repeated_send_gives_one_item(self):
         self.proxy.lose = 1
-        [item] = await self.outbound(self.proxied).deliver(ALLOWED, "invented answer")
+        reply = await self.outbound(self.proxied).deliver(ALLOWED, "invented answer")
         self.assertEqual(self.proxy.requests, 2)
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
-        self.assertEqual(item.id, 1)
+        self.assertEqual(reply.items, (1,))
 
     async def test_long_answer_is_stored_in_one_request_as_linked_pieces(self):
         outbound = self.outbound(self.proxied, cut=str.split)
-        items = await outbound.deliver(ALLOWED, "first secon third")
+        reply = await outbound.deliver(ALLOWED, "first secon third")
         self.assertEqual(self.proxy.requests, 1)
         self.assertEqual(
             self.outbox(), [(ALLOWED, "first"), (ALLOWED, "secon"), (ALLOWED, "third")]
         )
-        [(_, _, key)] = {(None, None, key) for _, _, key in self.links()}
+        key = reply.key
         self.assertEqual(self.links(), [(1, None, key), (2, 1, key), (3, 2, key)])
-        self.assertEqual([item.id for item in items], [1, 2, 3])
+        self.assertEqual(reply.items, (1, 2, 3))
+        self.assertEqual(reply.ends, ("first", "secon", "third"))
 
     async def test_long_answer_whose_response_was_lost_is_stored_once(self):
         self.proxy.lose = 1
@@ -531,10 +541,10 @@ class Deliver(ClientCase):
         self.store.set_alias(ALLOWED, "invented-alias")
         self.proxy.lose = 1
         outbound = self.outbound(self.proxied)
-        [item] = await outbound.deliver("invented-alias", "invented answer")
+        reply = await outbound.deliver("invented-alias", "invented answer")
         self.assertEqual(self.proxy.requests, 2)
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
-        self.assertEqual(item.id, 1)
+        self.assertEqual((reply.chat_id, reply.items), (ALLOWED, (1,)))
 
     async def test_two_answers_with_the_same_text_are_two_items(self):
         outbound = self.outbound()
@@ -590,8 +600,8 @@ class SentAgain(ClientCase):
         await self.unanswered()
         for _ in range(2):
             await self.unanswered(MARKER + "invented answer")
-        [item] = await self.outbound.deliver(ALLOWED, MARKER + "invented answer")
-        self.assertEqual(item.id, 1)
+        reply = await self.outbound.deliver(ALLOWED, MARKER + "invented answer")
+        self.assertEqual(reply.items, (1,))
         self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
 
     async def test_marked_copy_arrives_unmarked_when_the_first_never_did(self):
@@ -610,9 +620,9 @@ class SentAgain(ClientCase):
         pieces = [(ALLOWED, "first"), (ALLOWED, "secon"), (ALLOWED, "third")]
         await self.unanswered("first secon third")
         self.assertEqual(self.outbox(), pieces)
-        items = await self.outbound.deliver(ALLOWED, MARKER + "first secon third")
+        reply = await self.outbound.deliver(ALLOWED, MARKER + "first secon third")
         self.assertEqual(self.outbox(), pieces)
-        self.assertEqual([item.id for item in items], [1, 2, 3])
+        self.assertEqual(reply.items, (1, 2, 3))
 
     async def test_marked_text_that_no_send_left_unanswered_is_sent_as_it_is(self):
         await self.outbound.deliver(ALLOWED, "invented answer")
@@ -712,6 +722,156 @@ class OtherStore(ClientCase):
                 await self.refused(MARKER + "invented answer"), (412, "store_replaced")
             )
         self.assertEqual(self.outbox(), [])
+
+
+class Ends(ClientCase):
+    def setUp(self):
+        super().setUp()
+        self.post()
+        self.outbound = Outbound(self.client(), (MARKER,), str.split, str.upper)
+        self.folder = self.home / "replies"
+        self.replies = Replies(self.folder, self.client())
+
+    async def reply(self, *results, text="first secon third", chat_id=ALLOWED):
+        reply = await self.outbound.deliver(chat_id, text)
+        self.replies.note(reply)
+        self.leave(*results)
+        return reply
+
+    async def lost(self, chat_id=ALLOWED):
+        return await asyncio.to_thread(self.replies.lost, chat_id)
+
+    def kept(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+    async def test_reply_that_left_whole_is_forgotten(self):
+        await self.reply(Executed(), Executed(), Executed())
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+    async def test_reply_whose_first_piece_failed_did_not_arrive(self):
+        reply = await self.reply(Failed("invented_reason"))
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 0, "failed", "invented_reason")]
+        )
+        self.assertEqual(reply.ends, ("FIRST", "SECON", "THIRD"))
+
+    async def test_reply_whose_second_piece_failed_arrived_up_to_the_first(self):
+        reply = await self.reply(Executed(), Failed("invented_reason"), Executed())
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 1, "failed", "invented_reason")]
+        )
+
+    async def test_reply_whose_last_piece_failed_arrived_up_to_the_one_before(self):
+        reply = await self.reply(Executed(), Executed(), Failed("invented_reason"))
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 2, "failed", "invented_reason")]
+        )
+
+    async def test_reply_with_a_piece_of_unknown_outcome_is_not_known(self):
+        for results, arrived in (
+            ((Unknown(),), 0),
+            ((Executed(), Unknown()), 1),
+            ((Executed(), Executed(), Unknown()), 2),
+        ):
+            with self.subTest(arrived=arrived):
+                reply = await self.reply(*results)
+                self.assertEqual(
+                    await self.lost(), [Lost(reply, arrived, "unknown", None)]
+                )
+                self.replies.forget(one.reply for one in await self.lost())
+
+    async def test_reply_that_waited_too_long_tells_the_reason_of_the_service(self):
+        reply = await self.reply(Executed())
+        expire(self.store, clock_ms() + 3_600_000)
+        self.assertEqual(await self.lost(), [Lost(reply, 1, "failed", "expired")])
+
+    async def test_reply_whose_pieces_wait_is_kept_and_found_when_one_failed(self):
+        reply = await self.reply(Executed())
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [reply.key])
+        with self.store.transaction() as db:
+            db.execute("UPDATE outbox SET state = 'sending' WHERE id = 2")
+        self.assertEqual(await self.lost(), [])
+        with self.store.transaction() as db:
+            db.execute("UPDATE outbox SET state = 'queued' WHERE id = 2")
+        self.leave(Failed("invented_reason"))
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 1, "failed", "invented_reason")]
+        )
+
+    async def test_reply_is_found_until_it_was_told_and_never_after(self):
+        await self.reply(Failed("invented_reason"))
+        found = await self.lost()
+        self.assertEqual(await self.lost(), found)
+        self.replies.forget(one.reply for one in found)
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+    async def test_replies_of_a_chat_are_found_in_their_order(self):
+        self.allow(DENIED)
+        self.post(DENIED)
+        first = await self.reply(Failed("invented_reason"), text="first")
+        await self.reply(Failed("invented_reason"), text="else", chat_id=DENIED)
+        whole = await self.reply(Executed(), text="whole")
+        last = await self.reply(Executed(), Unknown(), text="last reply")
+        self.assertEqual(
+            await self.lost(),
+            [
+                Lost(first, 0, "failed", "invented_reason"),
+                Lost(last, 1, "unknown", None),
+            ],
+        )
+        self.assertNotIn(whole.key, self.kept())
+
+    async def test_reply_outlives_the_plugin_that_noted_it(self):
+        reply = await self.reply(Failed("invented_reason"))
+        self.replies = Replies(self.folder, self.client())
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 0, "failed", "invented_reason")]
+        )
+
+    async def test_reply_of_a_store_that_was_replaced_is_forgotten(self):
+        await self.reply(Failed("invented_reason"))
+        self.replace_store()
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+    async def test_item_of_a_new_store_is_not_taken_for_the_one_of_the_old(self):
+        await self.reply(Failed("invented_reason"), text="first")
+        self.replace_store()
+        self.post()
+        await self.outbound.deliver(ALLOWED, "other")
+        self.leave(Failed("invented_reason"))
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+    async def test_adapter_that_is_down_tells_nothing_and_loses_no_reply(self):
+        reply = await self.reply(Failed("invented_reason"))
+        down = Replies(self.folder, self.client(f"http://127.0.0.1:{free_port()}"))
+        with self.assertLogs("client", "WARNING"):
+            self.assertEqual(await asyncio.to_thread(down.lost, ALLOWED), [])
+        self.assertEqual(self.kept(), [reply.key])
+
+    async def test_chat_keeps_its_last_ten_replies(self):
+        replies = [await self.reply(text=f"reply-{place}") for place in range(12)]
+        self.assertEqual(self.kept(), sorted(reply.key for reply in replies[2:]))
+
+    async def test_reply_of_more_than_a_week_ago_is_dropped_at_the_start(self):
+        reply = await self.reply(Failed("invented_reason"))
+        week_ms = 7 * 24 * 60 * 60 * 1000
+        old = Reply(f"{clock_ms() - week_ms - 1:013}-old", ALLOWED, (1,), ("END",))
+        self.replies.note(old)
+        (self.folder / f"{reply.key}.partial").write_text("{")
+        self.replies = Replies(self.folder, self.client())
+        self.assertEqual(self.kept(), [reply.key])
+
+    async def test_file_that_is_no_reply_is_passed_over(self):
+        reply = await self.reply(Failed("invented_reason"))
+        (self.folder / f"{clock_ms():013}-broken").write_text("{")
+        self.assertEqual(
+            await self.lost(), [Lost(reply, 0, "failed", "invented_reason")]
+        )
 
 
 class Fetch(ClientCase):

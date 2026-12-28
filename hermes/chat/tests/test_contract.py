@@ -198,10 +198,8 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.adapter.problems, [])
 
     def assert_typed(self, value):
-        self.assertEqual(
-            {field.name: type(getattr(value, field.name)) for field in fields(value)},
-            {field.name: field.type for field in fields(value)},
-        )
+        for field in fields(value):
+            self.assertIsInstance(getattr(value, field.name), field.type, field.name)
 
     def error(self, name):
         return CONTRACT["errors"][name], {"error": name}
@@ -259,10 +257,27 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         texts = ["invented answer", "invented end"]
         items = await self.client.reply(example[0]["chat_id"], texts, "key", GENERATION)
         self.assertEqual(
-            items, tuple(Item(item["id"], item["state"]) for item in example)
+            items,
+            tuple(
+                Item(item["id"], item["chat_id"], item["client_key"], "queued", None)
+                for item in example
+            ),
         )
         for item in items:
             self.assert_typed(item)
+
+    async def test_item_that_is_looked_up_tells_its_state_and_reason(self):
+        example = route("GET", "/v1/outbox/{id}")["response"]["example"]
+        item = await asyncio.to_thread(self.client.look_up, example["id"])
+        self.assertEqual(
+            item,
+            Item(example["id"], example["chat_id"], "key", "failed", "expired"),
+        )
+        self.assert_typed(item)
+
+    async def test_item_that_is_not_found_is_none(self):
+        self.adapter.answers[("GET", "/v1/outbox/{id}")] = self.error("not_found")
+        self.assertIsNone(await asyncio.to_thread(self.client.look_up, 5))
 
     async def test_reply_names_the_store_that_it_is_for(self):
         await self.client.reply("2002", ["invented answer"], "key", GENERATION)

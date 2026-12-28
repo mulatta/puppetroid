@@ -70,6 +70,9 @@ class BothChannels(unittest.TestCase):
                 ("puppetroid-sms", texted, cls.sms),
             )
         ]
+        cls.lost_at = cls.sms.lose(
+            NUMBER, default / "plugin-data" / "puppetroid-sms" / "replies"
+        )
         run_gateway(
             home,
             default,
@@ -80,7 +83,7 @@ class BothChannels(unittest.TestCase):
             ),
             cls.addClassCleanup,
         )
-        cls.asked = {call.text for call in model.calls}
+        cls.asked = [call.text for call in model.calls]
 
     def test_each_channel_answers_through_its_own_adapter(self):
         self.assertEqual(
@@ -95,3 +98,8 @@ class BothChannels(unittest.TestCase):
         asked = " ".join(self.asked)
         self.assertIn("question by the invented channel", asked)
         self.assertIn("question by sms", asked)
+
+    def test_model_reads_what_became_of_an_earlier_reply_in_its_own_chat(self):
+        notice = f"\n\nYour {self.lost_at} reply did not arrive (expired)."
+        [told] = [text for text in self.asked if "Your " in text]
+        self.assertTrue(told.endswith(f"question by sms{notice}"), told)

@@ -1,10 +1,12 @@
 import asyncio
 import contextvars
 import importlib.util
+import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from contextvars import copy_context
@@ -30,7 +32,7 @@ from support import (
     plugin_dir,
 )
 
-from puppetroid.adapter.chat.channel import Executed, Failed
+from puppetroid.adapter.chat.channel import Executed, Failed, Unknown
 from puppetroid.adapter.chat.model import Missing, NotKept
 from puppetroid.adapter.chat.outbox import clock_ms
 
@@ -54,6 +56,7 @@ except ImportError:
     raise unittest.SkipTest("Hermes is not installed") from None
 
 WAIT = 10
+LOG = "invented_plugins.puppetroid-invented"
 NUMBER = "+821000000001"
 SETTLE = 60
 
@@ -73,8 +76,19 @@ def load_plugin(channel="puppetroid-invented"):
 
 
 class Context:
+    delegated = False
+
+    def __init__(self):
+        self.hooks = {}
+
     def register_platform(self, **entry):
         self.entry = entry
+
+    def register_hook(self, name, callback):
+        self.hooks[name] = callback
+
+    def in_delegated_child(self):
+        return self.delegated
 
 
 def setUpModule():
@@ -100,7 +114,7 @@ class HermesCase(AdapterCase):
         self.hermes_home = Path(tempfile.mkdtemp(dir=self.homes))
         os.environ["HERMES_HOME"] = str(self.hermes_home)
         self.addCleanup(os.environ.pop, "HERMES_HOME")
-        context = Context()
+        self.context = context = Context()
         load_plugin(self.channel).register(context)
         self.entry = PlatformEntry(source="plugin", **context.entry)
         platform_registry.register(self.entry)
@@ -125,6 +139,12 @@ class HermesCase(AdapterCase):
                 await asyncio.sleep(0.01)
         await asyncio.sleep(0.2)
         return self.outbox()
+
+    def noted(self):
+        folder = self.hermes_home / "plugin-data" / self.channel / "replies"
+        return sorted(
+            path.name for path in folder.iterdir() if path.suffix != ".partial"
+        )
 
     async def connect(self, events, adapter=None, **settings):
         async def answer(event):
@@ -285,6 +305,7 @@ class Manifests(unittest.TestCase):
         read += ["REQUIRE_MENTION", "MENTION_PATTERNS", "FREE_RESPONSE_CHATS"]
         read += ["MAX_MESSAGE_LENGTH"]
         read += ["STRIP_MARKDOWN"]
+        read += ["NOTICE_NOT_ARRIVED", "NOTICE_CUT_OFF", "NOTICE_NOT_KNOWN"]
         for channel in MANIFESTS:
             prefix = channel.upper().replace("-", "_")
             with self.subTest(channel=channel):
@@ -296,6 +317,9 @@ class Manifests(unittest.TestCase):
                 ]
                 self.assertEqual(parsed.name, channel)
                 self.assertEqual(declared, [f"{prefix}_{name}" for name in read])
+                self.assertEqual(
+                    parsed.provides_hooks, ["pre_llm_call", "post_llm_call"]
+                )
 
 
 class Send(HermesCase):
@@ -335,6 +359,7 @@ class Send(HermesCase):
                 )
                 self.assertTrue(again.success)
                 self.assertEqual(self.outbox()[number:], [(ALLOWED, answer)])
+                self.assertEqual(len(self.noted()), number + 1)
 
     async def test_long_reply_that_is_refused_is_stored_in_no_part(self):
         adapter = self.adapter(max_message_length=5)
@@ -459,6 +484,253 @@ class Send(HermesCase):
         self.assertIn("chat_not_allowed", result.error)
         self.assertFalse(adapter._is_timeout_error(result.error))
         self.assertEqual(self.outbox(), [])
+
+
+class Told(HermesCase):
+    answering = None
+
+    def turn(
+        self,
+        chat=ALLOWED,
+        platform="puppetroid-invented",
+        answered=True,
+        turn_id="invented turn",
+    ):
+        def run():
+            set_session_vars(platform=platform, chat_id=chat)
+            hooks = self.context.hooks
+            given = hooks["pre_llm_call"](turn_id=turn_id, model="invented")
+            if answered:
+                hooks["post_llm_call"](turn_id=turn_id, model="invented")
+            return given and given["context"]
+
+        return copy_context().run(run)
+
+    async def reply(self, *results, text="first secon third", chat=ALLOWED, **set_to):
+        async def answer(event):
+            return text
+
+        if self.answering is not None:
+            await self.answering.disconnect()
+        self.answering = adapter = self.adapter(**{"max_message_length": 5} | set_to)
+        adapter.set_message_handler(answer)
+        self.assertTrue(await adapter.connect(is_reconnect=False))
+        stored, noted = len(self.outbox()), len(self.noted())
+        self.post(chat, text="invented question")
+        async with asyncio.timeout(WAIT):
+            while len(self.outbox()) == stored or len(self.noted()) == noted:
+                await asyncio.sleep(0.01)
+        self.leave(*results)
+        made = int(self.noted()[-1].partition("-")[0])
+        return time.strftime("%H:%M", time.localtime(made / 1000))
+
+    async def test_model_reads_once_after_which_piece_a_reply_was_cut_off(self):
+        at = await self.reply(Executed(), Failed("invented_reason"), Executed())
+        self.assertEqual([text for _, text in self.outbox()][-1], "third")
+        self.assertIsNone(self.turn(DENIED))
+        self.assertIsNone(self.turn(platform="puppetroid-sms"))
+        self.context.delegated = True
+        self.assertIsNone(self.turn())
+        self.context.delegated = False
+        told = self.turn(answered=False)
+        self.assertEqual(
+            told, f'Your {at} reply was cut off after: "first" (invented_reason).'
+        )
+        self.assertEqual(self.turn(), told)
+        self.assertIsNone(self.turn())
+        self.assertEqual(self.noted(), [])
+
+    async def test_model_reads_that_a_reply_did_not_arrive(self):
+        at = await self.reply(Failed("invented_reason"))
+        self.assertEqual(
+            self.turn(), f"Your {at} reply did not arrive (invented_reason)."
+        )
+        self.assertIsNone(self.turn())
+
+    async def test_model_reads_that_a_reply_may_not_have_arrived_in_full(self):
+        at = await self.reply(Executed(), Executed(), Unknown())
+        self.assertEqual(
+            self.turn(),
+            f'Your {at} reply may not have arrived in full. Last confirmed: "secon"',
+        )
+        self.assertIsNone(self.turn())
+
+    async def test_reply_whose_first_piece_is_not_known_has_none_confirmed(self):
+        at = await self.reply(Unknown(), text="whole")
+        self.assertEqual(
+            self.turn(),
+            f'Your {at} reply may not have arrived in full. Last confirmed: ""',
+        )
+
+    async def test_reply_that_arrived_whole_is_not_told(self):
+        await self.reply(Executed(), Executed(), Executed())
+        self.assertIsNone(self.turn())
+        self.assertEqual(self.noted(), [])
+
+    async def test_reply_whose_pieces_wait_is_told_at_a_later_turn(self):
+        at = await self.reply(Executed())
+        self.assertIsNone(self.turn())
+        self.assertEqual(len(self.noted()), 1)
+        self.leave(Failed("invented_reason"))
+        self.assertEqual(
+            self.turn(turn_id="later turn"),
+            f'Your {at} reply was cut off after: "first" (invented_reason).',
+        )
+
+    async def test_each_reply_that_did_not_arrive_whole_is_a_line(self):
+        first = await self.reply(Failed("invented_reason"), text="whole")
+        last = await self.reply(Executed(), Unknown(), text="first secon")
+        self.assertEqual(
+            self.turn(),
+            f"Your {first} reply did not arrive (invented_reason).\n"
+            f'Your {last} reply may not have arrived in full. Last confirmed: "first"',
+        )
+
+    async def test_notice_that_is_set_to_nothing_is_off(self):
+        results = {
+            "notice_not_arrived": (Failed("invented_reason"),),
+            "notice_cut_off": (Executed(), Failed("invented_reason")),
+            "notice_not_known": (Executed(), Unknown()),
+        }
+        for off in ("", "off", False):
+            for notice, lost in results.items():
+                with self.subTest(off=off, notice=notice):
+                    await self.reply(*lost, **{notice: off})
+                    self.assertIsNone(self.turn())
+                    self.assertEqual(self.noted(), [])
+                    other = next(one for one in results if one != notice)
+                    await self.reply(*results[other], **{notice: off})
+                    self.assertIn("Your ", self.turn())
+
+    def configure(self, **settings):
+        (self.hermes_home / "config.yaml").write_text(json.dumps(settings))
+
+    async def test_time_is_in_the_zone_of_hermes_when_it_shows_the_time_of_a_message(
+        self,
+    ):
+        shown = {"message_timestamps": {"enabled": True}}
+        for config, zone, variable in (
+            ({"gateway": shown, "timezone": "Pacific/Honolulu"}, "HST", ""),
+            ({"gateway": shown, "timezone": "Pacific/Honolulu"}, "JST", "Asia/Tokyo"),
+            ({"gateway": shown, "timezone": "Invented/Zone"}, time.strftime("%Z"), ""),
+            ({"gateway": shown}, time.strftime("%Z"), ""),
+        ):
+            with (
+                self.subTest(config=config, variable=variable),
+                unittest.mock.patch.dict(os.environ, HERMES_TIMEZONE=variable),
+            ):
+                self.configure(**config)
+                await self.reply(Failed("invented_reason"))
+                self.assertRegex(
+                    self.turn(),
+                    rf"^Your \w{{3}} [\d-]{{10}} [\d:]{{8}} {zone} reply did not",
+                )
+
+    async def test_time_is_the_one_of_the_host_when_hermes_shows_none(self):
+        self.configure(timezone="Pacific/Honolulu")
+        at = await self.reply(Failed("invented_reason"))
+        self.assertTrue(self.turn().startswith(f"Your {at} reply did not arrive"))
+
+    async def test_notice_has_the_text_of_its_setting(self):
+        at = await self.reply(
+            Executed(),
+            Failed("invented_reason"),
+            notice_cut_off="[{reason} at {time}, after {quote}, {other} {quote}]",
+        )
+        self.assertEqual(
+            self.turn(), f"[invented_reason at {at}, after first, {{other}} first]"
+        )
+
+    async def test_notice_of_the_environment_wins(self):
+        os.environ["PUPPETROID_INVENTED_NOTICE_NOT_ARRIVED"] = "{time}: {reason}"
+        self.addCleanup(os.environ.pop, "PUPPETROID_INVENTED_NOTICE_NOT_ARRIVED")
+        at = await self.reply(Failed("invented_reason"), notice_not_arrived="other")
+        self.assertEqual(self.turn(), f"{at}: invented_reason")
+
+    async def test_quote_is_the_end_of_the_last_piece_on_one_line(self):
+        said = '다음 주 정기 회의는 내일 "오후 세 시"에\n본관 이 층에서 합니다 👨\u200d👩\u200d👧'
+        await self.reply(
+            Executed(),
+            Failed("invented_reason"),
+            text=f"{said}\n\nsecond paragraph",
+            max_message_length=60,
+            notice_cut_off="{quote}",
+        )
+        self.assertEqual(
+            self.turn(),
+            "회의는 내일 '오후 세 시'에 본관 이 층에서 합니다 👨\u200d👩\u200d👧",
+        )
+
+    async def test_placeholder_in_a_reply_is_not_filled_in(self):
+        await self.reply(
+            Executed(), Failed("{time}"), text="{reason} {time}", max_message_length=9
+        )
+        self.assertIn('after: "{reason}" ({time}).', self.turn())
+
+    async def test_reply_to_an_alias_is_told_in_the_chat_of_the_alias(self):
+        self.post()
+        self.store.set_alias(ALLOWED, "invented-alias")
+        at = await self.reply(Failed("invented_reason"))
+        self.assertIsNone(self.turn(ALLOWED))
+        self.assertEqual(
+            self.turn("invented-alias"),
+            f"Your {at} reply did not arrive (invented_reason).",
+        )
+
+    async def test_model_reads_where_a_reply_was_cut_that_is_too_large(self):
+        for settings, text in (
+            ({"max_message_length": 500}, "invented " * 8000),
+            ({"max_message_length": "off"}, "가나다라 " * 14000),
+            ({"max_message_length": 100_000}, '"\\\n가 ' * 14000),
+        ):
+            with self.subTest(settings=settings):
+                self.store.db.execute("DELETE FROM outbox")
+                at = await self.reply(text=f"{text}tail", **settings)
+                sent = [text for _, text in self.outbox()]
+                self.leave(*[Executed()] * len(sent))
+                arrived = "".join("".join(sent).split())
+                self.assertTrue("".join(text.split()).startswith(arrived))
+                self.assertGreater(len("".join(sent).encode()), 30_000)
+                told = self.turn()
+                assert told is not None
+                self.assertTrue(told.startswith(f"Your {at} reply was cut off after: "))
+                self.assertTrue(told.endswith('" (too_large).'))
+                self.assertIsNone(self.turn())
+
+    async def test_reply_that_cannot_be_noted_still_leaves(self):
+        adapter = self.adapter()
+        folder = self.hermes_home / "plugin-data" / self.channel / "replies"
+        folder.rmdir()
+        folder.write_text("no folder")
+        with self.assertLogs(LOG, "WARNING") as logs:
+            result = await adapter.send(ALLOWED, "invented answer")
+        self.assertTrue(result.success)
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented answer")])
+        self.assertIn("cannot note a reply", logs.output[0])
+        self.assertNotIn("invented answer", logs.output[0])
+
+    async def test_turn_that_starts_after_a_told_one_was_answered_is_not_told(self):
+        at = await self.reply(Failed("invented_reason"))
+        notice = f"Your {at} reply did not arrive (invented_reason)."
+        answered = self.context.hooks["post_llm_call"]
+        for turn_id in ("first", "second"):
+            self.assertEqual(self.turn(answered=False, turn_id=turn_id), notice)
+        answered(turn_id="first", model="invented")
+        self.assertEqual(self.noted(), [])
+        self.assertIsNone(self.turn(answered=False, turn_id="third"))
+        lost = await self.reply(Failed("invented_reason"))
+        answered(turn_id="second", model="invented")
+        self.assertEqual(
+            self.turn(turn_id="fourth"),
+            f"Your {lost} reply did not arrive (invented_reason).",
+        )
+
+    async def test_turns_whose_model_gave_no_answer_leave_nothing_in_memory(self):
+        await self.reply(Failed("invented_reason"))
+        for number in range(3):
+            self.turn(answered=False, turn_id=f"failed {number}")
+        self.assertIn("invented_reason", self.turn())
+        self.assertEqual(self.context.hooks["pre_llm_call"].__self__._given, {})
 
 
 class Receive(HermesCase):

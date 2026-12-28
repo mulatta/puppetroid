@@ -3,16 +3,21 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
+from bisect import bisect_right
 from collections.abc import (
     AsyncGenerator,
     AsyncIterable,
     Awaitable,
     Callable,
+    Iterable,
+    Mapping,
     Sequence,
 )
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 import httpx
@@ -22,7 +27,12 @@ log = logging.getLogger(__name__)
 MAX_AGE_MS = 10 * 60 * 1000
 ATTEMPTS = 2
 IDLE_S = 45.0
+REQUEST_BYTES = 65536
 FAILED = 64
+WAITING = frozenset({"queued", "sending"})
+LOOKUP_S = 3.0
+KEPT = 10
+KEPT_MS = 7 * 24 * 60 * 60 * 1000
 OWNER = "me"
 LINE_END = re.compile(rb"\r\n|\r|\n")
 
@@ -78,7 +88,33 @@ class Passed:
 @dataclass(frozen=True, slots=True)
 class Item:
     id: int
+    chat_id: str
+    client_key: str
     state: str
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    key: str
+    chat_id: str
+    items: tuple[int, ...]
+    ends: tuple[str, ...]
+    whole: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Lost:
+    reply: Reply
+    arrived: int
+    state: str
+    reason: str | None
+
+
+class Fate(Enum):
+    ARRIVED = "arrived"
+    WAITS = "waits"
+    GONE = "gone"
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,12 +147,25 @@ class Cursor:
             return Position()
 
     def write(self, position: Position) -> None:
-        partial = self.path.with_name(self.path.name + ".partial")
-        with partial.open("w") as file:
-            file.write(f"{position.seq} {position.generation}\n")
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(partial, self.path)
+        _write(self.path, f"{position.seq} {position.generation}\n")
+
+
+def made_ms(key: str) -> int:
+    made = key.partition("-")[0]
+    return int(made) if made.isascii() and made.isdigit() else 0
+
+
+def _is_recent(key: str) -> bool:
+    return time.time_ns() // 1_000_000 - made_ms(key) <= KEPT_MS
+
+
+def _write(path: Path, text: str) -> None:
+    partial = path.with_name(path.name + ".partial")
+    with partial.open("w") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(partial, path)
 
 
 class Client:
@@ -174,14 +223,29 @@ class Client:
     async def reply(
         self, chat_id: str, texts: Sequence[str], client_key: str, store: str
     ) -> tuple[Item, ...]:
-        body = {"chat_id": chat_id, "texts": list(texts), "client_key": client_key}
+        body = _body(chat_id, texts, client_key)
         named = {"Store-Generation": store}
         response = await self._request("POST", "/v1/replies", body, named)
         if response.status_code != 202:
             raise _refusal(response)
-        return tuple(
-            Item(item["id"], item["state"]) for item in response.json()["items"]
-        )
+        return tuple(_item(item) for item in response.json()["items"])
+
+    def look_up(self, item_id: int) -> Item | None:
+        try:
+            with httpx.Client(
+                base_url=self.url,
+                headers={"Authorization": f"Bearer {self.token}"},
+                timeout=min(self.timeout_s, LOOKUP_S),
+                trust_env=False,
+            ) as http:
+                response = http.get(f"/v1/outbox/{item_id}")
+        except httpx.HTTPError as e:
+            raise Unreachable(type(e).__name__) from e
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise _refusal(response)
+        return _item(response.json())
 
     async def chat(self, chat_id: str) -> Chat | None:
         response = await self._request("GET", f"/v1/chats/{chat_id}")
@@ -202,7 +266,7 @@ class Client:
         self,
         method: str,
         path: str,
-        json: dict[str, object] | None = None,
+        json: Mapping[str, object] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         try:
@@ -210,6 +274,96 @@ class Client:
                 return await http.request(method, path, json=json, headers=headers)
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
+
+
+class Replies:
+    def __init__(self, folder: Path, client: Client) -> None:
+        self.folder = folder
+        self.client = client
+        self._changing = threading.Lock()
+        folder.mkdir(parents=True, exist_ok=True)
+        for path in folder.iterdir():
+            if path.suffix == ".partial" or not _is_recent(path.name):
+                path.unlink(missing_ok=True)
+
+    def note(self, reply: Reply) -> None:
+        kept = {
+            "chat_id": reply.chat_id,
+            "items": reply.items,
+            "ends": reply.ends,
+            "whole": reply.whole,
+        }
+        with self._changing:
+            _write(self.folder / reply.key, json.dumps(kept))
+            for older in self._of(reply.chat_id)[:-KEPT]:
+                self._drop(older)
+
+    def lost(self, chat_id: str) -> list[Lost]:
+        with self._changing:
+            replies = self._of(chat_id)
+        found = []
+        for reply in replies:
+            try:
+                fate = fate_of(reply, self.client.look_up)
+            except (Unreachable, Refused) as e:
+                log.warning("cannot ask what became of a reply: %s", e)
+                break
+            if isinstance(fate, Lost):
+                found.append(fate)
+            elif fate is not Fate.WAITS:
+                self.forget([reply])
+        return found
+
+    def forget(self, replies: Iterable[Reply]) -> None:
+        with self._changing:
+            for reply in replies:
+                self._drop(reply)
+
+    def _drop(self, reply: Reply) -> None:
+        (self.folder / reply.key).unlink(missing_ok=True)
+
+    def _of(self, chat_id: str) -> list[Reply]:
+        replies = []
+        for path in self.folder.iterdir():
+            try:
+                kept = json.loads(path.read_text())
+                reply = Reply(
+                    path.name,
+                    str(kept["chat_id"]),
+                    tuple(map(int, kept["items"])),
+                    tuple(map(str, kept["ends"])),
+                    kept["whole"] is True,
+                )
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            if (
+                reply.chat_id == chat_id
+                and len(reply.ends) == len(reply.items) > 0
+                and _is_recent(reply.key)
+            ):
+                replies.append(reply)
+        return sorted(replies, key=lambda reply: (made_ms(reply.key), reply.items))
+
+
+def fate_of(reply: Reply, look_up: Callable[[int], Item | None]) -> Lost | Fate:
+    last = look_up(reply.items[-1])
+    if last is None or last.client_key != reply.key:
+        return Fate.GONE
+    if last.state == "executed":
+        if reply.whole:
+            return Fate.ARRIVED
+        return Lost(reply, len(reply.items), "failed", "too_large")
+    if last.state in WAITING:
+        return Fate.WAITS
+    for arrived, item_id in enumerate(reply.items[:-1]):
+        item = look_up(item_id)
+        if item is None or item.client_key != reply.key:
+            return Fate.GONE
+        if item.state in WAITING:
+            return Fate.WAITS
+        if item.state != "executed":
+            return Lost(reply, arrived, item.state, item.reason)
+    return Lost(reply, len(reply.items) - 1, last.state, last.reason)
 
 
 async def lines_of(chunks: AsyncIterable[bytes]) -> AsyncGenerator[str]:
@@ -233,30 +387,40 @@ async def finish[Result](work: Awaitable[Result]) -> Result:
         raise
 
 
+def fitting(chat_id: str, texts: Sequence[str], client_key: str) -> int:
+    def size(count: int) -> int:
+        body = _body(chat_id, texts[:count], client_key)
+        return len(httpx.Request("POST", "http://adapter", json=body).content)
+
+    return bisect_right(range(1, len(texts) + 1), REQUEST_BYTES, key=size)
+
+
 class Outbound:
     def __init__(
         self,
         client: Client,
         markers: Sequence[str] = (),
         cut: Callable[[str], Sequence[str]] = lambda text: [text],
+        end: Callable[[str], str] = lambda text: text,
         earlier_store: str = "",
     ) -> None:
         self.client = client
         self._markers = tuple(markers)
         self._cut = cut
+        self._end = end
         self._earlier_store = earlier_store
         self._failed: dict[tuple[str, str], tuple[str, str]] = {}
 
-    async def deliver(
-        self, chat_id: str, text: str, store: str = ""
-    ) -> tuple[Item, ...]:
+    async def deliver(self, chat_id: str, text: str, store: str = "") -> Reply:
         text, key, store = self._request(chat_id, text, store)
         texts = self._cut(text)
+        sent = texts[: fitting(chat_id, texts, key)]
         attempt = 1
         while True:
             try:
                 store = store or await self.client.store()
-                return await self.client.reply(chat_id, texts, key, store)
+                items = await self.client.reply(chat_id, sent, key, store)
+                break
             except (Unreachable, Refused) as e:
                 if attempt < ATTEMPTS and isinstance(e, Unreachable):
                     attempt += 1
@@ -267,6 +431,19 @@ class Outbound:
                 if attempt > 1 and isinstance(e, Refused):
                     raise Unreachable(str(e)) from e
                 raise
+        if len(sent) < len(texts):
+            log.warning(
+                "a reply is too large for one request: %d of its %d pieces leave",
+                len(sent),
+                len(texts),
+            )
+        return Reply(
+            key,
+            items[0].chat_id,
+            tuple(item.id for item in items),
+            tuple(map(self._end, sent)),
+            len(sent) == len(texts),
+        )
 
     def _request(self, chat_id: str, text: str, store: str) -> tuple[str, str, str]:
         for marker in self._markers:
@@ -275,7 +452,7 @@ class Outbound:
                 if failed := self._failed.pop((chat_id, original), None):
                     return original, *failed
                 store = store or self._earlier_store
-        return text, uuid.uuid4().hex, store
+        return text, f"{time.time_ns() // 1_000_000:013}-{uuid.uuid4().hex}", store
 
 
 async def follow(
@@ -330,12 +507,26 @@ async def follow(
         await asyncio.sleep(retry_s)
 
 
+def _body(chat_id: str, texts: Sequence[str], client_key: str) -> dict[str, object]:
+    return {"chat_id": chat_id, "texts": list(texts), "client_key": client_key}
+
+
 def _refusal(response: httpx.Response) -> Refused:
     try:
         error = response.json()["error"]
     except (ValueError, KeyError, TypeError):
         error = "error"
     return Refused(response.status_code, str(error))
+
+
+def _item(data: dict[str, object]) -> Item:
+    return Item(
+        _int(data["id"]),
+        str(data["chat_id"]),
+        str(data["client_key"]),
+        str(data["state"]),
+        _optional(data.get("reason")),
+    )
 
 
 def _inbound(data: dict[str, object]) -> Inbound:

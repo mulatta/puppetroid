@@ -19,6 +19,7 @@ class StubModel(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.calls = []
+        self.answer = lambda model, asked: f"answer by {model}"
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
 
@@ -44,7 +45,11 @@ class Handler(BaseHTTPRequestHandler):
         self.server.calls.append(
             Call(model, len(request.get("tools") or []), asked[-1])
         )
-        answer = {"role": "assistant", "content": f"answer by {model}"}
+        said = self.server.answer(model, asked[-1])
+        if said is None:
+            self.send_error(400)
+            return
+        answer = {"role": "assistant", "content": said}
         if not request.get("stream"):
             choice = {"index": 0, "message": answer, "finish_reason": "stop"}
             self.send_json(

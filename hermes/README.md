@@ -68,12 +68,13 @@ variable of the profile's `.env` wins over the line in `config.yaml`.
 | `unauthorized_dm_behavior` | `platforms.<platform>` in `config.yaml` | `ignore`. With the default, a profile that allows no sender posts a pairing code into the chat |
 | `allow_admin_from`, `group_allow_admin_from` | `platforms.<platform>` in `config.yaml` | An ID that no sender has. Without the two lists, every person in a chat can run Hermes' slash commands, and Hermes posts a notice about a home channel into the first chat that writes |
 | `gateway.delivery_ledger` | `config.yaml` | Leave the default, `true`. See what it costs under [Sending](#sending) |
-| `max_message_length` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MAX_MESSAGE_LENGTH` | The length above which a reply leaves as [several messages](#a-long-reply): a number above 1, or `off`, `false`, `no` or `0`. `puppetroid-kakaotalk` has 500 by default, because KakaoTalk shows only the beginning of a longer message. `puppetroid-sms` has it off by default. A long text then leaves as one long SMS or as one MMS, [as the settings of the carrier say](../docs/design/messages.md#sms-ops), and an MMS needs mobile data. With a number, each piece leaves as an SMS or MMS by that same rule |
+| `max_message_length` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MAX_MESSAGE_LENGTH` | The length above which a reply leaves as [several messages](#a-long-reply): a number above 1, or `off`, `false`, `no` or `0`. `puppetroid-kakaotalk` has 500 by default, because KakaoTalk shows only the beginning of a longer message. `puppetroid-sms` has it off by default. A text of up to 10000 UTF-16 units then leaves as one long SMS or as one MMS, [as the settings of the carrier say](../docs/design/messages.md#sms-ops), and an MMS needs mobile data. With a number, each piece leaves as an SMS or MMS by that same rule |
 | `require_mention` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_REQUIRE_MENTION` | The default is `true`: a group message must match a pattern. `false` answers every group message |
 | `mention_patterns` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_MENTION_PATTERNS` | The regular expressions that call the bot in a group, such as `["^bot,", "@invented bot"]`. The default is none, and then no group gets an answer |
 | `free_response_chats` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_FREE_RESPONSE_CHATS` | The groups that get an answer to every message, each named as Hermes knows it: by its alias, or by its chat ID when it has none. The default is none |
 | `strip_markdown` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_STRIP_MARKDOWN` | The default is `true`: the plugin takes [Markdown](#markdown) out of a reply. `false`, `0`, `no` and `off` send the text as the model wrote it |
-| `platform_hints.<platform>.append` | `config.yaml`, at the top level | What you want the model to know on this platform, such as how long a reply may be. Hermes adds it after the plugin's hint. The plugin splits a long reply and never shortens it |
+| `notice_not_arrived`, `notice_cut_off`, `notice_not_known` | `platforms.<platform>` in `config.yaml`, or `<PREFIX>_NOTICE_NOT_ARRIVED`, `<PREFIX>_NOTICE_CUT_OFF`, `<PREFIX>_NOTICE_NOT_KNOWN` | The three sentences that tell the model of [a reply that did not arrive whole](#a-reply-that-did-not-arrive-whole). An empty text in `config.yaml`, or `off`, `false`, `no` or `0` in either place, turns that notice off |
+| `platform_hints.<platform>.append` | `config.yaml`, at the top level | What you want the model to know on this platform, such as how long a reply may be, or what to do when a notice says that a reply did not arrive. Hermes adds it after the plugin's hint. The plugin splits a long reply and shortens it only when it is [too large for one request](#a-long-reply) |
 
 Under a gateway that serves several profiles, Hermes reads some of these
 lines from another profile than the one that holds the platform. See
@@ -207,7 +208,7 @@ type as `failed` with `unsupported_type`.
 ## Sending
 
 - `send` succeeds when the adapter stored the reply. When the phone then fails to send
-  it, Hermes does not hear of it.
+  it, the model [reads of it](#a-reply-that-did-not-arrive-whole).
 - Before a text goes out, the plugin takes the Markdown out of it, and cuts it into pieces
   after that. Every platform of this plugin shows plain text only, and a model writes
   Markdown also when the hint forbids it. See [Markdown](#markdown).
@@ -240,8 +241,8 @@ type as `failed` with `unsupported_type`.
 - Hermes answers to the chat ID that it was given, so to the alias of a chat
   that has one. The API finds the chat by either name. The `client_key` and
   the stored `seq` hold no name of a chat.
-- The API takes at most 65536 bytes in one request, and a reply is one request with all
-  its pieces. A longer reply is refused, whether it is split or not.
+- The API takes at most 65536 bytes in one request, so
+  [the end of a longer reply](#a-long-reply) does not leave.
 - A chat cannot run Hermes' update command.
 
 anyio before 4.16.0 can lose the cancellation that stops the stream
@@ -290,13 +291,20 @@ that length and does not split them.
   an accent, or a syllable of Hangul jamo, is cut only when it does not fit into a piece
   alone. Python has no data for the exact boundaries, so the plugin knows these common
   forms and no others. It can cut a conjunct of an Indic script, such as `क्ष`.
-- The number of pieces has no limit, and no piece carries a number such as `(1/3)`.
+- No piece carries a number such as `(1/3)`.
+- A piece has at most 10000 UTF-16 units, also when `max_message_length` is higher or off.
+- One request has at most 65536 bytes with all pieces, which is about 40 pieces of 500
+  Hangul characters. The plugin hands over the first pieces, as many as fit, and the rest
+  does not leave. The log gets a warning, and the model
+  [reads where the reply was cut off](#a-reply-that-did-not-arrive-whole), with
+  `too_large` as the reason.
 
 The adapter stores the pieces of a reply in one step and sends the items of a chat in that
 order, so two replies to one chat do not mix.
 
 - A piece leaves only after the piece before it was `executed`. When a piece fails or its
-  outcome is `unknown`, the later pieces never leave.
+  outcome is `unknown`, the later pieces never leave, and the model
+  [reads where the reply ended](#a-reply-that-did-not-arrive-whole).
 - Among the items that can leave, the adapter sends the one it got first, for all its
   chats together. An item for a chat that cannot take a send does not hold back the
   items of other chats. When
@@ -304,6 +312,46 @@ order, so two replies to one chat do not mix.
   than that in a minute, so a long reply delays the later replies to other chats. An item
   that waits longer than [`chat.replyLifetime`](../docs/reference/options.md), 10 minutes
   by default, fails as `expired`.
+
+### A reply that did not arrive whole
+
+The phone can fail to send a piece after the adapter stored the reply, and the end of
+[a reply that is too large](#a-long-reply) does not leave. The plugin tells the model of
+each such reply at the next turn of that chat, in one sentence:
+
+| The items of the reply | Setting | The model reads |
+| --- | --- | --- |
+| The first one failed, so no piece left | `notice_not_arrived` | `Your 17:00 reply did not arrive (expired).` |
+| One or more were `executed`, and the next one failed or was not handed over | `notice_cut_off` | `Your 17:00 reply was cut off after: "and we meet at the gate at nine." (refused).` |
+| The outcome of one is `unknown`, after any number that were `executed` | `notice_not_known` | `Your 17:00 reply may not have arrived in full. Last confirmed: "and we meet at the gate at nine."` |
+
+These sentences are the defaults of the three settings. A setting holds another text,
+with these places:
+
+| Place | Stands for |
+| --- | --- |
+| `{time}` | When the plugin handed the reply over, as `HH:MM` in the local time of the host. When `gateway.message_timestamps` is on, it has the form and the zone of the times that Hermes shows the model, such as `Tue 2026-04-28 13:40:53 CEST` |
+| `{quote}` | The end of the last piece that was `executed`, on one line and at most 40 UTF-16 units long. It is empty when no piece was `executed`, which only the third notice can meet |
+| `{reason}` | The `reason` of the item that failed, in the adapter's word, such as `expired`. For an item with an unknown outcome it is `unknown`, and for the end of a reply that is too large it is `too_large` |
+
+- A notice says what happened and nothing about what to do. Tell the model what to do
+  in [`platform_hints.<platform>.append`](#settings), such as "When a notice says that a
+  reply did not arrive, send it again in fewer words."
+- Hermes puts a notice below the person's words, in the same message. A person can write
+  the same sentence.
+- A reply whose pieces still wait gets no notice yet.
+- The next turn gets the notice again until the model has answered a turn that had it. A
+  turn in which the model gave only empty responses counts as answered.
+- In a group the next turn gets the notice, whoever writes.
+- The plugin asks the adapter about these replies before the model gets the turn, so a slow
+  adapter delays the turn. When the adapter sends nothing for 3 seconds, the log gets a
+  warning, and the next turn asks again.
+- `plugin-data/<platform>/replies` has a file for each reply that the adapter stored, with
+  the end of each piece, until the reply arrived whole or the model was told. A chat keeps
+  the last 10, for 7 days, and an older reply gets no notice. When the plugin cannot write
+  the file, the log says so, and the reply gets none either.
+- The plugin writes the file when a `send` succeeds. A reply whose every `send` failed
+  gets no notice, and neither does a reply of a store that was replaced.
 
 ## Markdown
 
@@ -397,15 +445,15 @@ others were seen once by hand.
 | Setting | Read from |
 | --- | --- |
 | `gateway.multiplex_profiles`, `gateway.profile_routes` | The default profile |
-| The API's address, the token, `max_message_length`, `require_mention`, `mention_patterns`, `free_response_chats`, `strip_markdown` | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
+| The API's address, the token, `max_message_length`, `require_mention`, `mention_patterns`, `free_response_chats`, `strip_markdown`, the three notices | The profile that holds the platform. Its one plugin reads every chat of its client, before Hermes routes a message |
 | `<PREFIX>_ALLOW_ALL_USERS`, `<PREFIX>_ALLOWED_USERS` | The `.env` of the profile that holds the platform, also for a routed chat |
 | `allow_admin_from`, `group_allow_admin_from` | The profile that holds the platform, also for a routed chat |
 | `unauthorized_dm_behavior` | The default profile, for every chat: `gateway.unauthorized_dm_behavior`, or the line in `platforms.<platform>` there when the default profile enables the plugin. Hermes does not read the line of another profile that holds the platform |
 | The model, `platform_toolsets.<platform>`, `display`, memory, and sessions | The profile that answers |
 | `plugins.enabled` and the link in `plugins` | Each profile that answers a chat. Without them the model of a routed chat gets no tools and not the plugin's line about plain text |
 
-Hermes keeps one session for each chat ID that it knows, inside one profile.
-An alias that changes is therefore another chat for Hermes:
+Hermes files a session under the ID that the plugin gives it for a chat. An alias that
+changes is therefore another chat for Hermes:
 
 | Change | What Hermes does with the next message |
 | --- | --- |
@@ -419,9 +467,10 @@ that takes another's place avoids the last row.
 ## Tests
 
 The flake check `hermes-unit` runs the tests that need no Hermes. The tests of
-`test_adapter.py`, `test_channels.py`, `test_pictures.py`, and `test_routing.py`
-import Hermes and skip without it. The last three start a real gateway with a stub in
-place of the model. They run when the package is given the Hermes that will load it:
+`test_adapter.py`, `test_channels.py`, `test_delivery.py`, `test_pictures.py`, and
+`test_routing.py` import Hermes and skip without it. All but the first start a real
+gateway with a stub in place of the model. They run when the package is given the Hermes
+that will load it:
 
 ```nix
 (puppetroid-sms-hermes.override { hermes-agent = hermes; }).overrideAttrs { doCheck = true; }
