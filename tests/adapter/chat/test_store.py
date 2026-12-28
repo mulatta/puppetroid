@@ -422,6 +422,46 @@ INSERT INTO outbox (client, client_key, chat_id, text, state, expires_at_ms, seq
 """
 
 
+FOURTEENTH_LAYOUT = (
+    THIRTEENTH_LAYOUT
+    + """
+DROP TABLE clients;
+DROP TABLE chat_clients;
+CREATE TABLE clients (
+    name TEXT PRIMARY KEY,
+    send INTEGER NOT NULL CHECK (send IN (0, 1))
+) STRICT;
+CREATE TABLE chat_clients (
+    client TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    answers INTEGER NOT NULL DEFAULT 0 CHECK (answers IN (0, 1)),
+    PRIMARY KEY (client, chat_id)
+) STRICT;
+CREATE UNIQUE INDEX chat_clients_answers ON chat_clients (chat_id) WHERE answers;
+PRAGMA user_version = 14;
+"""
+)
+
+FOURTEENTH_ROWS = """
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2002', '3001', 'Invented Sender', NULL, 'invented text', 1000);
+INSERT INTO allowlist VALUES ('2002', 0);
+INSERT INTO clients VALUES ('first', 1);
+INSERT INTO chat_clients VALUES ('first', '2002', 0, 1);
+INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
+INSERT INTO outbox
+    (client, client_key, chat_id, text, state, reason, sending_at_ms,
+        expires_at_ms, seq)
+VALUES
+    ('first', 'key-1', '2002', 'invented sent', 'executed', NULL, 1000, 600000, 2),
+    ('first', 'key-2', '2002', 'invented refused', 'failed', 'rejected', 2000,
+        600000, 3),
+    ('first', 'key-3', '2002', 'invented waiting', 'queued', NULL, NULL, 601000, 4);
+"""
+
+
 def arrived(store, client, after=0, limit=100):
     found = store.find(Client(client), Query(Arrived(after), limit=limit))
     return list(found.messages)
@@ -563,7 +603,7 @@ class OldLayout(StoreCase):
     def test_old_store_moves_to_this_version_and_keeps_its_rows(self):
         self.store.close()
         self.store = self.open()
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(self.ids("2003"), ["3002", "3003"])
 
@@ -605,7 +645,7 @@ class TenthLayout(StoreCase):
         self.store = self.open()
 
     def test_reply_targets_move_to_their_own_table(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
         self.assertEqual(
             targets(self.store),
             [
@@ -644,7 +684,7 @@ class EleventhLayout(StoreCase):
         self.store = self.open()
 
     def test_store_moves_to_this_version_and_keeps_its_rows(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
         self.assertEqual(self.ids(), ["3001"])
         self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
 
@@ -680,7 +720,7 @@ class TwelfthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -880,7 +920,7 @@ class ThirteenthLayout(StoreCase):
         self.store = self.open()
 
     def test_new_store_has_the_layout_of_the_upgraded_one(self):
-        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 14)
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
         new = self.path.with_name("new")
         Store(new, SCHEMA).close()
         self.assertEqual(layout(new), layout(self.path))
@@ -915,6 +955,84 @@ class ThirteenthLayout(StoreCase):
 
         Sender(self.store, Channel()).send_next(lambda: 1000)
         self.assertEqual(calls, ["invented waiting"])
+
+
+class FourteenthLayout(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(FOURTEENTH_LAYOUT + FOURTEENTH_ROWS)
+        before.close()
+        self.store = self.open()
+
+    def test_new_store_has_the_layout_of_the_upgraded_one(self):
+        self.assertEqual(self.store.db.execute("PRAGMA user_version").fetchone()[0], 15)
+        new = self.path.with_name("new")
+        Store(new, SCHEMA).close()
+        self.assertEqual(layout(new), layout(self.path))
+
+    def test_each_item_is_a_reply_of_one_piece_and_keeps_what_it_held(self):
+        self.assertEqual(
+            [item(self.store, CLIENT, item_id, 1000) for item_id in (1, 2, 3)],
+            [
+                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 2),
+                Item(
+                    2, "2002", "invented refused", "key-2", State.FAILED, "rejected", 3
+                ),
+                Item(3, "2002", "invented waiting", "key-3", State.QUEUED, None, 4),
+            ],
+        )
+        self.assertEqual(
+            enqueue(self.store, CLIENT, "2002", "invented waiting", "key-3", 0, 1),
+            Item(3, "2002", "invented waiting", "key-3", State.QUEUED, None, 4),
+        )
+
+    def test_reply_that_waits_keeps_its_deadline(self):
+        waiting = item(self.store, CLIENT, 3, 600_999)
+        assert waiting is not None
+        self.assertEqual(waiting.state, State.QUEUED)
+        expired = item(self.store, CLIENT, 3, 601_000)
+        assert expired is not None
+        self.assertEqual((expired.state, expired.reason), (State.FAILED, "expired"))
+
+    def test_send_from_before_the_upgrade_counts_toward_the_limit(self):
+        calls = []
+
+        class Channel:
+            def send(_, store, chat_id, text, ref):
+                calls.append(text)
+                return Executed()
+
+        sender = Sender(self.store, Channel(), 1)
+        self.assertIsNone(sender.send_next(lambda: 61_999))
+        self.assertIsNotNone(sender.send_next(lambda: 62_000))
+        self.assertEqual(calls, ["invented waiting"])
+
+    def test_item_ids_go_on(self):
+        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 0, 1)
+        assert isinstance(queued, Item)
+        self.assertEqual(queued.id, 4)
+
+    def test_store_of_the_next_version_is_refused(self):
+        self.store.db.execute("PRAGMA user_version = 16")
+        with self.assertRaises(UnknownVersion):
+            self.open()
+
+
+class FourteenthLayoutAfterAReset(StoreCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        before = sqlite3.connect(self.path)
+        before.executescript(
+            FOURTEENTH_LAYOUT + FOURTEENTH_ROWS + "DELETE FROM outbox;"
+        )
+        before.close()
+        self.store = self.open()
+
+    def test_item_ids_go_on_after_the_items_that_had_them(self):
+        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 0, 1)
+        assert isinstance(queued, Item)
+        self.assertEqual(queued.id, 4)
 
 
 class FilesCase(StoreCase):

@@ -46,7 +46,8 @@
       "chat_id": "string",
       "client_key": "string",
       "state": "string",
-      "reason": { "one_of": ["string", "null"] }
+      "reason": { "one_of": ["string", "null"] },
+      "predecessor_id": { "one_of": ["integer", "null"] }
     },
     "item_event": {
       "seq": "integer",
@@ -54,7 +55,8 @@
       "chat_id": "string",
       "client_key": "string",
       "state": "string",
-      "reason": { "one_of": ["string", "null"] }
+      "reason": { "one_of": ["string", "null"] },
+      "predecessor_id": { "one_of": ["integer", "null"] }
     },
     "chat": {
       "chat_id": "string",
@@ -203,7 +205,8 @@
             "chat_id": "2002",
             "client_key": "key",
             "state": "executed",
-            "reason": null
+            "reason": null,
+            "predecessor_id": null
           }
         }
       }
@@ -337,7 +340,7 @@
           "kind": "string",
           "required": true,
           "minLength": 1,
-          "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text."
+          "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` takes its keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first."
         }
       },
       "response": {
@@ -348,7 +351,57 @@
           "chat_id": "2002",
           "client_key": "key",
           "state": "queued",
-          "reason": null
+          "reason": null,
+          "predecessor_id": null
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/replies",
+      "description": "Queues the pieces of one reply and answers 202 with one item for each text, in the order of `texts`. The service stores every piece or none. Each item but the first names the item before it in `predecessor_id` and leaves only after that item is `executed`. When an item fails or ends as `unknown`, each later item of the reply that still waits fails with `predecessor_not_executed`. So the service sends the pieces in the order of `texts`, and it sends no piece after one that is not `executed`. `executed` means that the phone's app took the piece, and not that the other party received it. The lifetime of the first item counts from the request, and the lifetime of each later item counts from the send of the item before it. The request has at most 65536 bytes as a whole, and that is the only limit on the number of texts.",
+      "token": true,
+      "body": {
+        "chat_id": {
+          "kind": "chat_or_alias",
+          "required": true,
+          "minLength": 1,
+          "description": "The chat of the reply, named by its chat ID or its alias."
+        },
+        "texts": {
+          "kind": { "array": "string" },
+          "required": true,
+          "description": "The texts of the pieces, in the order in which they leave. The list holds at least one text, and each text has at least one character. A list with a text that is not valid is refused with `invalid_request` and stores nothing."
+        },
+        "client_key": {
+          "kind": "string",
+          "required": true,
+          "minLength": 1,
+          "description": "The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` takes its keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first."
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": { "items": { "array": "item" } },
+        "example": {
+          "items": [
+            {
+              "id": 5,
+              "chat_id": "2002",
+              "client_key": "key",
+              "state": "queued",
+              "reason": null,
+              "predecessor_id": null
+            },
+            {
+              "id": 6,
+              "chat_id": "2002",
+              "client_key": "key",
+              "state": "queued",
+              "reason": null,
+              "predecessor_id": 5
+            }
+          ]
         }
       }
     },
@@ -360,7 +413,7 @@
       "params": {
         "id": {
           "kind": "integer",
-          "description": "The `id` of the item, as `POST /v1/outbox` answered it."
+          "description": "The `id` of the item, as `POST /v1/outbox` or `POST /v1/replies` answered it."
         }
       },
       "response": {
@@ -371,7 +424,8 @@
           "chat_id": "2002",
           "client_key": "key",
           "state": "failed",
-          "reason": "expired"
+          "reason": "expired",
+          "predecessor_id": null
         }
       }
     },

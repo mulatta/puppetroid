@@ -1,6 +1,6 @@
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from puppetroid.adapter.chat.channel import (
     Executed,
@@ -13,6 +13,7 @@ from puppetroid.adapter.chat.channel import (
 from puppetroid.adapter.chat.model import (
     EXPIRED,
     OPERATOR,
+    PREDECESSOR_NOT_EXECUTED,
     TRANSITIONS,
     Item,
     NotServed,
@@ -34,6 +35,7 @@ PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :n
 
 ITEM = f"""
 SELECT o.id, o.client, o.chat_id, o.text, o.client_key, o.seq, o.state,
+    o.predecessor_id,
     CASE WHEN o.state = '{State.QUEUED.value}'
             AND o.chat_id NOT IN (SELECT chat_id FROM sendable)
         THEN :waiting ELSE o.reason END AS reason
@@ -65,6 +67,17 @@ ORDER BY o.id
 LIMIT 1
 """
 
+REST = f"""
+WITH RECURSIVE rest (id) AS (
+    SELECT id FROM outbox WHERE predecessor_id = :id
+    UNION ALL
+    SELECT o.id FROM outbox o JOIN rest ON o.predecessor_id = rest.id
+)
+SELECT o.id FROM outbox o JOIN rest USING (id)
+WHERE o.state = '{State.QUEUED.value}'
+ORDER BY o.id
+"""
+
 COUNTS = """
 SELECT state, count(*) AS count, min(expires_at_ms) AS first_expiry_ms
 FROM outbox
@@ -91,37 +104,60 @@ def enqueue(
     now_ms: int,
     lifetime_ms: int,
 ) -> Item | ReusedKey | NotServed:
+    queued = enqueue_pieces(
+        store, client, chat, [text], client_key, now_ms, lifetime_ms
+    )
+    return queued[0] if isinstance(queued, tuple) else queued
+
+
+def enqueue_pieces(
+    store: Store,
+    client: str,
+    chat: str,
+    texts: Sequence[str],
+    client_key: str,
+    now_ms: int,
+    lifetime_ms: int,
+) -> tuple[Item, ...] | ReusedKey | NotServed:
     keyed = {
         "client": client,
         "client_key": client_key,
         "waiting": store.schema.waiting,
     }
-    found = f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key"
+    found = (
+        f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key ORDER BY o.id"
+    )
     with store.transaction() as db:
         chat_id = store.resolve(chat)
         if client != OPERATOR and not store.answers(client, chat_id):
             return NotServed()
         _expire(db, now_ms)
-        row = db.execute(found, keyed).fetchone()
-        if row is None:
-            db.execute(
-                "INSERT INTO outbox"
-                " (client, client_key, chat_id, text, state, expires_at_ms, seq)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    client,
-                    client_key,
-                    chat_id,
-                    text,
-                    State.QUEUED.value,
-                    now_ms + lifetime_ms,
-                    next_seq(db),
-                ),
-            )
-            row = db.execute(found, keyed).fetchone()
-        elif (row["chat_id"], row["text"]) != (chat_id, text):
+        rows = db.execute(found, keyed).fetchall()
+        if not rows:
+            predecessor_id = None
+            for text in texts:
+                predecessor_id = db.execute(
+                    "INSERT INTO outbox"
+                    " (client, client_key, chat_id, text, state, expires_at_ms, seq,"
+                    " predecessor_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        client,
+                        client_key,
+                        chat_id,
+                        text,
+                        State.QUEUED.value,
+                        now_ms + lifetime_ms if predecessor_id is None else None,
+                        next_seq(db),
+                        predecessor_id,
+                    ),
+                ).lastrowid
+            rows = db.execute(found, keyed).fetchall()
+        elif [(row["chat_id"], row["text"]) for row in rows] != [
+            (chat_id, text) for text in texts
+        ]:
             return ReusedKey()
-        return _item(row)
+        return tuple(_item(row) for row in rows)
 
 
 def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:
@@ -180,11 +216,16 @@ def counts(
 
 class Sender:
     def __init__(
-        self, store: Store, channel: Sends, sends_per_minute: int | None = None
+        self,
+        store: Store,
+        channel: Sends,
+        sends_per_minute: int | None = None,
+        lifetime_ms: int = LIFETIME_S * 1000,
     ) -> None:
         self._store = store
         self._channel = channel
         self._sends_per_minute = sends_per_minute
+        self._lifetime_ms = lifetime_ms
         with store.transaction() as db:
             interrupted = db.execute(
                 "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
@@ -214,6 +255,11 @@ class Sender:
         state, reason = _settled(result)
         with self._store.transaction() as db:
             _move(db, row["id"], State.SENDING, state, reason=reason)
+            if state is State.EXECUTED:
+                db.execute(
+                    "UPDATE outbox SET expires_at_ms = ? WHERE predecessor_id = ?",
+                    (now_ms + self._lifetime_ms, row["id"]),
+                )
             fail_unserved(db)
         sent = held(self._store, row["id"], now_ms)
         assert sent is not None
@@ -242,6 +288,20 @@ def _expire(db: sqlite3.Connection, now_ms: int) -> None:
 
 
 def _move(
+    db: sqlite3.Connection,
+    item_id: int,
+    source: State,
+    target: State,
+    reason: str | None = None,
+    sending_at_ms: int | None = None,
+) -> None:
+    _change(db, item_id, source, target, reason, sending_at_ms)
+    if target in (State.FAILED, State.UNKNOWN):
+        for row in db.execute(REST, {"id": item_id}).fetchall():
+            _change(db, row["id"], State.QUEUED, State.FAILED, PREDECESSOR_NOT_EXECUTED)
+
+
+def _change(
     db: sqlite3.Connection,
     item_id: int,
     source: State,
@@ -280,4 +340,5 @@ def _item(row: sqlite3.Row) -> Item:
         state=State(row["state"]),
         reason=row["reason"],
         seq=row["seq"],
+        predecessor_id=row["predecessor_id"],
     )

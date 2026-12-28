@@ -163,6 +163,10 @@ class ApiCase(unittest.TestCase):
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
         return response
 
+    def send_pieces(self, texts, chat_id="2002", client_key="key-1", token=TOKEN):
+        body = {"chat_id": chat_id, "texts": texts, "client_key": client_key}
+        return self.request("POST", "/v1/replies", body, token=token)
+
     def outbox(self):
         return self.store.db.execute("SELECT count(*) FROM outbox").fetchone()[0]
 
@@ -615,6 +619,7 @@ class Messages(ApiCase):
                     "client_key": "key-1",
                     "state": "executed",
                     "reason": None,
+                    "predecessor_id": None,
                 },
             ),
         )
@@ -707,6 +712,211 @@ class Messages(ApiCase):
         status, answer = self.send(text="x" * 70_000)
         self.assertEqual((status, answer), (413, {"error": "too_large"}))
         self.assertEqual(self.outbox(), 0)
+
+
+FIRST, SECOND, THIRD = "invented first", "invented second", "invented third"
+
+
+class Pieces(ApiCase):
+    def shown(self, items):
+        found = [self.request("GET", f"/v1/outbox/{item['id']}")[1] for item in items]
+        return [(item["state"], item["reason"]) for item in found]
+
+    def test_pieces_are_queued_as_items_that_each_name_the_one_before(self):
+        self.notify()
+        status, queued = self.send_pieces([FIRST, SECOND, THIRD])
+        self.assertEqual(status, 202)
+        first, second, third = (item["id"] for item in queued["items"])
+        self.assertEqual(
+            queued,
+            {
+                "items": [
+                    {
+                        "id": item_id,
+                        "chat_id": "2002",
+                        "client_key": "key-1",
+                        "state": "queued",
+                        "reason": None,
+                        "predecessor_id": predecessor_id,
+                    }
+                    for item_id, predecessor_id in (
+                        (first, None),
+                        (second, first),
+                        (third, second),
+                    )
+                ]
+            },
+        )
+        self.assertTrue(self.wake.is_set())
+        owner = Owner()
+        sender = Sender(self.store, owner)
+        while sender.send_next(lambda: self.now_ms) is not None:
+            pass
+        self.assertEqual(owner.texts, [FIRST, SECOND, THIRD])
+        self.assertEqual(
+            self.request("GET", f"/v1/outbox/{third}"),
+            (200, queued["items"][2] | {"state": "executed"}),
+        )
+
+    def test_same_key_with_the_same_texts_gives_the_same_items(self):
+        self.notify()
+        _, first = self.send_pieces([FIRST, SECOND])
+        self.assertEqual(self.send_pieces([FIRST, SECOND]), (202, first))
+        self.assertEqual(self.outbox(), 2)
+        Sender(self.store, Owner()).send_next(lambda: self.now_ms)
+        _, after = self.send_pieces([FIRST, SECOND])
+        self.assertEqual(
+            [(item["id"], item["state"]) for item in after["items"]],
+            [
+                (first["items"][0]["id"], "executed"),
+                (first["items"][1]["id"], "queued"),
+            ],
+        )
+
+    def test_same_key_with_other_texts_is_a_conflict(self):
+        self.notify("2002")
+        self.notify("2003")
+        self.send_pieces([FIRST, SECOND])
+        others = (
+            ("2002", [FIRST]),
+            ("2002", [FIRST, SECOND, THIRD]),
+            ("2002", [SECOND, FIRST]),
+            ("2003", [FIRST, SECOND]),
+        )
+        for chat_id, texts in others:
+            with self.subTest(chat_id=chat_id, texts=texts):
+                self.assertEqual(
+                    self.send_pieces(texts, chat_id),
+                    (409, {"error": "idempotency_conflict"}),
+                )
+        self.assertEqual(
+            self.send(text=FIRST), (409, {"error": "idempotency_conflict"})
+        )
+        self.assertEqual(self.outbox(), 2)
+
+    def test_pieces_behind_one_that_lost_its_chat_fail_for_that_piece(self):
+        self.notify()
+        _, queued = self.send_pieces([FIRST, SECOND])
+        self.store.assign("2002", OTHER)
+        self.assertEqual(
+            self.shown(queued["items"]),
+            [("failed", "chat_not_allowed"), ("failed", "predecessor_not_executed")],
+        )
+
+    def test_one_text_and_a_list_of_one_text_share_their_key(self):
+        self.notify()
+        _, one = self.send(text=FIRST)
+        self.assertEqual(self.send_pieces([FIRST]), (202, {"items": [one]}))
+        _, listed = self.send_pieces([SECOND], client_key="key-2")
+        self.assertEqual(
+            self.send(text=SECOND, client_key="key-2"), (202, listed["items"][0])
+        )
+        self.assertEqual(self.outbox(), 2)
+
+    def test_list_with_a_text_that_is_not_valid_stores_nothing(self):
+        self.notify()
+        whole = {"chat_id": "2002", "texts": [FIRST, SECOND], "client_key": "key-1"}
+        bodies: list[object] = [
+            {key: value for key, value in whole.items() if key != missing}
+            for missing in whole
+        ]
+        bodies += [
+            whole | {"texts": texts}
+            for texts in ([], [FIRST, ""], [FIRST, 7], [FIRST, None], FIRST, [[FIRST]])
+        ]
+        bodies += [whole | {"text": FIRST, "texts": None}, ["invented"]]
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertEqual(
+                    self.request("POST", "/v1/replies", body),
+                    (400, {"error": "invalid_request"}),
+                )
+        self.assertEqual(self.outbox(), 0)
+        self.assertEqual(self.send_pieces([FIRST, SECOND])[0], 202)
+
+    def test_request_that_is_too_long_as_a_whole_stores_nothing(self):
+        self.notify()
+        piece = "x" * 30_000
+        self.assertEqual(self.send_pieces([piece, piece])[0], 202)
+        self.assertEqual(
+            self.send_pieces([piece, piece, piece], client_key="key-2"),
+            (413, {"error": "too_large"}),
+        )
+        self.assertEqual(self.outbox(), 2)
+
+    def test_pieces_for_a_chat_that_the_client_does_not_answer_in_are_refused(self):
+        self.notify("2003")
+        self.give("2003", OTHER)
+        self.store.add_reader("2003", CLIENT)
+        self.assertEqual(
+            self.send_pieces([FIRST, SECOND], "2003"),
+            (403, {"error": "chat_not_allowed"}),
+        )
+        self.assertEqual(self.outbox(), 0)
+
+    def test_pieces_after_one_that_fails_say_which_item_they_waited_for(self):
+        self.notify()
+        _, queued = self.send_pieces([FIRST, SECOND, THIRD])
+        owner = FailingAt(2)
+        sender = Sender(self.store, owner)
+        while sender.send_next(lambda: self.now_ms) is not None:
+            pass
+        self.assertEqual(owner.texts, [FIRST, SECOND])
+        self.assertEqual(
+            self.shown(queued["items"]),
+            [
+                ("executed", None),
+                ("failed", "rejected"),
+                ("failed", "predecessor_not_executed"),
+            ],
+        )
+
+    def test_stream_tells_each_piece_and_the_ones_that_fail_after_a_failure(self):
+        self.notify()
+        response = self.stream(0)
+        read_event(response)
+        _, queued = self.send_pieces([FIRST, SECOND])
+        first, second = queued["items"]
+        told = [read_item(response) for _ in queued["items"]]
+        self.assertEqual(
+            [{name: item[name] for name in first} for item in told], [first, second]
+        )
+        Sender(self.store, FailingAt(1)).send_next(lambda: self.now_ms)
+        self.feed.publish(self.feed.latest() + 2)
+        failed = [read_result(response), read_result(response)]
+        self.assertEqual(
+            [(item["id"], item["state"], item["reason"]) for item in failed],
+            [
+                (first["id"], "failed", "rejected"),
+                (second["id"], "failed", "predecessor_not_executed"),
+            ],
+        )
+
+    def test_later_piece_counts_its_lifetime_from_the_send_before_it(self):
+        self.notify()
+        _, queued = self.send_pieces([FIRST, SECOND])
+        self.now_ms += LIFETIME_MS - 1
+        Sender(self.store, Owner(), lifetime_ms=LIFETIME_MS).send_next(
+            lambda: self.now_ms
+        )
+        self.now_ms += LIFETIME_MS - 1
+        self.assertEqual(
+            self.shown(queued["items"]), [("executed", None), ("queued", None)]
+        )
+        self.now_ms += 1
+        self.assertEqual(
+            self.shown(queued["items"]), [("executed", None), ("failed", "expired")]
+        )
+
+
+class FailingAt:
+    def __init__(self, place):
+        self.place = place
+        self.texts = []
+
+    def send(self, store, chat_id, text, ref):
+        self.texts.append(text)
+        return Failed("rejected") if len(self.texts) == self.place else Executed()
 
 
 class Chats(ApiCase):
@@ -1423,6 +1633,7 @@ class ItemEvents(ApiCase):
                 "client_key": "key-1",
                 "state": "queued",
                 "reason": None,
+                "predecessor_id": None,
             },
         )
         self.assertLess(first.seq, told["seq"])

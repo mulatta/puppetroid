@@ -40,7 +40,7 @@ from puppetroid.adapter.chat.model import (
     State,
     Stored,
 )
-from puppetroid.adapter.chat.outbox import Sender, clock_ms
+from puppetroid.adapter.chat.outbox import LIFETIME_S, Sender, clock_ms
 from puppetroid.adapter.chat.status import Board, Down, Finding, Status, Up
 from puppetroid.adapter.chat.store import Schema, Store
 
@@ -78,6 +78,7 @@ class Service:
     files: Files
     limits: Limits
     sends_per_minute: int | None = None
+    lifetime_ms: int = LIFETIME_S * 1000
 
     async def run(self) -> None:
         store = Store(self.database, self.adapter.schema)
@@ -250,6 +251,7 @@ class Service:
             self.feed,
             self.link.retry_s,
             self.sends_per_minute,
+            self.lifetime_ms,
         )
         done.add_done_callback(lambda ended: _cancel_on_failure(ended, task))
         return Sending(lost, done)
@@ -291,10 +293,11 @@ def send_until_lost(
     feed: Feed,
     retry_s: float,
     sends_per_minute: int | None,
+    lifetime_ms: int,
 ) -> None:
     store = Store(database, schema)
     try:
-        sender = Sender(store, channel, sends_per_minute)
+        sender = Sender(store, channel, sends_per_minute, lifetime_ms)
         while not lost.is_set():
             wake.clear()
             sent = sender.send_next(clock_ms)

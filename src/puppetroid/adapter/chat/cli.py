@@ -835,6 +835,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             kept,
             Limits(args.max_file_bytes, args.max_total_bytes),
             args.sends_per_minute,
+            args.reply_lifetime * 1000,
         )
         try:
             asyncio.run(_until_sigterm(service))

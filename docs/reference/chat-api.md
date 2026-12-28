@@ -11,6 +11,7 @@ This page is generated from [`contract/public/chat-api.json`](../../contract/pub
 | [`GET /v1/events`](#get-v1events) | yes | 200 |
 | [`GET /v1/messages`](#get-v1messages) | yes | 200 |
 | [`POST /v1/outbox`](#post-v1outbox) | yes | 202 |
+| [`POST /v1/replies`](#post-v1replies) | yes | 202 |
 | [`GET /v1/outbox/{id}`](#get-v1outboxid) | yes | 200 |
 | [`GET /v1/files/{id}`](#get-v1filesid) | yes | 200 |
 | [`GET /v1/chats`](#get-v1chats) | yes | 200 |
@@ -124,7 +125,8 @@ The `data` of the event `item`, for example:
   "chat_id": "2002",
   "client_key": "key",
   "state": "executed",
-  "reason": null
+  "reason": null,
+  "predecessor_id": null
 }
 ```
 
@@ -228,7 +230,7 @@ The request needs `Authorization: Bearer <token>`.
 | --- | --- | --- | --- | --- | --- |
 | `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
 | `text` | body | `string` | yes | at least 1 character | The text of the reply. |
-| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` takes its keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
 
 Answers 202 with [`item`](#shape-item).
 
@@ -240,7 +242,51 @@ For example:
   "chat_id": "2002",
   "client_key": "key",
   "state": "queued",
-  "reason": null
+  "reason": null,
+  "predecessor_id": null
+}
+```
+
+### `POST /v1/replies`
+
+Queues the pieces of one reply and answers 202 with one item for each text, in the order of `texts`. The service stores every piece or none. Each item but the first names the item before it in `predecessor_id` and leaves only after that item is `executed`. When an item fails or ends as `unknown`, each later item of the reply that still waits fails with `predecessor_not_executed`. So the service sends the pieces in the order of `texts`, and it sends no piece after one that is not `executed`. `executed` means that the phone's app took the piece, and not that the other party received it. The lifetime of the first item counts from the request, and the lifetime of each later item counts from the send of the item before it. The request has at most 65536 bytes as a whole, and that is the only limit on the number of texts.
+
+The request needs `Authorization: Bearer <token>`.
+
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
+| `texts` | body | list of `string` | yes |  | The texts of the pieces, in the order in which they leave. The list holds at least one text, and each text has at least one character. A list with a text that is not valid is refused with `invalid_request` and stores nothing. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` takes its keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
+
+Answers 202 with a JSON object of these fields:
+
+| Field | Kind |
+| --- | --- |
+| `items` | list of [`item`](#shape-item) |
+
+For example:
+
+```json
+{
+  "items": [
+    {
+      "id": 5,
+      "chat_id": "2002",
+      "client_key": "key",
+      "state": "queued",
+      "reason": null,
+      "predecessor_id": null
+    },
+    {
+      "id": 6,
+      "chat_id": "2002",
+      "client_key": "key",
+      "state": "queued",
+      "reason": null,
+      "predecessor_id": 5
+    }
+  ]
 }
 ```
 
@@ -252,7 +298,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | path | `integer` | yes |  | The `id` of the item, as `POST /v1/outbox` answered it. |
+| `id` | path | `integer` | yes |  | The `id` of the item, as `POST /v1/outbox` or `POST /v1/replies` answered it. |
 
 Answers 200 with [`item`](#shape-item).
 
@@ -264,7 +310,8 @@ For example:
   "chat_id": "2002",
   "client_key": "key",
   "state": "failed",
-  "reason": "expired"
+  "reason": "expired",
+  "predecessor_id": null
 }
 ```
 
@@ -404,6 +451,7 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `client_key` | `string` |
 | `state` | `string` |
 | `reason` | `string` or `null` |
+| `predecessor_id` | `integer` or `null` |
 
 ### Shape `item_event`
 
@@ -415,6 +463,7 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `client_key` | `string` |
 | `state` | `string` |
 | `reason` | `string` or `null` |
+| `predecessor_id` | `integer` or `null` |
 
 ### Shape `chat`
 

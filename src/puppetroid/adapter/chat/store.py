@@ -19,6 +19,7 @@ from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_NOT_ALLOWED,
     OPERATOR,
+    PREDECESSOR_NOT_EXECUTED,
     Access,
     AccountMismatch,
     AllowedChat,
@@ -52,7 +53,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 14
+VERSION = 15
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
 
@@ -85,6 +86,30 @@ CREATE TABLE chat_clients (
     PRIMARY KEY (client, chat_id)
 ) STRICT;
 CREATE UNIQUE INDEX chat_clients_answers ON chat_clients (chat_id) WHERE answers;
+"""
+
+OUTBOX = f"""
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ({", ".join(repr(s.value) for s in State)})),
+    reason TEXT,
+    sending_at_ms INTEGER,
+    expires_at_ms INTEGER,
+    seq INTEGER NOT NULL DEFAULT 0,
+    predecessor_id INTEGER REFERENCES outbox,
+    CHECK (predecessor_id IS NOT NULL OR expires_at_ms IS NOT NULL)
+) STRICT;
+CREATE UNIQUE INDEX outbox_key
+    ON outbox (client, client_key, coalesce(predecessor_id, 0));
+CREATE UNIQUE INDEX outbox_successor ON outbox (predecessor_id)
+    WHERE predecessor_id IS NOT NULL;
+CREATE INDEX outbox_state ON outbox (state, id);
+CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
+CREATE INDEX outbox_seq ON outbox (client, seq);
 """
 
 SCHEMA = f"""
@@ -128,22 +153,7 @@ CREATE TABLE allowed_senders (
     PRIMARY KEY (chat_id, sender_key)
 ) STRICT;
 {CLIENTS}
-CREATE TABLE outbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    client TEXT NOT NULL,
-    client_key TEXT NOT NULL,
-    chat_id TEXT NOT NULL,
-    text TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ({", ".join(repr(s.value) for s in State)})),
-    reason TEXT,
-    sending_at_ms INTEGER,
-    expires_at_ms INTEGER NOT NULL,
-    seq INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (client, client_key)
-) STRICT;
-CREATE INDEX outbox_state ON outbox (state, id);
-CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
-CREATE INDEX outbox_seq ON outbox (client, seq);
+{OUTBOX}
 """
 
 LOOKUP = """
@@ -199,7 +209,25 @@ DROP TABLE former_clients;
 DROP TABLE former_chat_clients;
 """
 
-UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13, 13: TO_14}
+TO_15 = f"""
+CREATE TABLE former_outbox AS SELECT * FROM outbox;
+CREATE TABLE former_item_ids AS
+    SELECT seq FROM sqlite_sequence WHERE name = 'outbox';
+DROP TABLE outbox;
+{OUTBOX}
+INSERT INTO outbox
+    (id, client, client_key, chat_id, text, state, reason, sending_at_ms,
+        expires_at_ms, seq)
+    SELECT id, client, client_key, chat_id, text, state, reason, sending_at_ms,
+        expires_at_ms, seq
+    FROM former_outbox;
+DELETE FROM sqlite_sequence WHERE name = 'outbox';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'outbox', seq FROM former_item_ids;
+DROP TABLE former_outbox;
+DROP TABLE former_item_ids;
+"""
+
+UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13, 13: TO_14, 14: TO_15}
 
 
 FOUND = """
@@ -275,10 +303,14 @@ WHERE seq = (
 SERVED_FILES = f"FROM files f CROSS JOIN messages m USING (seq) WHERE {SERVED_TO}"
 
 UNSERVED_QUEUED = f"""
-SELECT o.id FROM outbox o
-WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}'
-    AND (o.chat_id, o.client) NOT IN ({ANSWERING})
-ORDER BY o.id
+WITH unserved AS (
+    SELECT o.id, o.predecessor_id FROM outbox o
+    WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}'
+        AND (o.chat_id, o.client) NOT IN ({ANSWERING})
+)
+SELECT id, predecessor_id IN (SELECT id FROM unserved) AS follows
+FROM unserved
+ORDER BY id
 """
 
 SERVES = f"""
@@ -886,9 +918,10 @@ def _restore(db: sqlite3.Connection, chat: RuledChat) -> None:
 
 def fail_unserved(db: sqlite3.Connection) -> None:
     for row in db.execute(UNSERVED_QUEUED).fetchall():
+        reason = PREDECESSOR_NOT_EXECUTED if row["follows"] else CHAT_NOT_ALLOWED
         db.execute(
             "UPDATE outbox SET state = ?, reason = ?, seq = ? WHERE id = ?",
-            (State.FAILED.value, CHAT_NOT_ALLOWED, next_seq(db), row["id"]),
+            (State.FAILED.value, reason, next_seq(db), row["id"]),
         )
 
 

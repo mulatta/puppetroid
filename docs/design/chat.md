@@ -391,7 +391,7 @@ changed. Like `GET /v1/outbox/<id>`, it reaches only the item's client:
 ```text
 event: item
 id: 14
-data: {"seq": 14, "id": 5, "chat_id": "2002", "client_key": "…", "state": "executed", "reason": null}
+data: {"seq": 14, "id": 5, "chat_id": "2002", "client_key": "…", "state": "executed", "reason": null, "predecessor_id": null}
 ```
 
 Messages and state changes take their `seq` from one sequence, so one `seq`
@@ -480,7 +480,8 @@ that the other party received it. Where the channel reads what the phone
 sent, as `chat.sms` does, the reply then arrives as a message whose sender
 is `me`.
 
-An outbox item is `{"id", "chat_id", "client_key", "state", "reason"}`. Its
+An outbox item is
+`{"id", "chat_id", "client_key", "state", "reason", "predecessor_id"}`. Its
 state is `queued`, `sending`, `executed`, `failed`, or `unknown`. `unknown`
 means the reply was written to the owner and no outcome came back, so it may
 have reached the phone. A reply that did not leave, because the owner
@@ -498,6 +499,53 @@ a reply target says `no_reply_target`. The store holds the failure before any
 client is told of it, so an item that was told as `expired` never leaves, and
 a client may send its text again under a new key.
 
+A client that cuts a long reply into pieces stores them with one request,
+`POST /v1/replies`, which takes the texts as a list and answers 202 with one
+item for each text. The service stores the items in one transaction and in
+the order of the list, so the outbox holds every piece of a reply or none. A
+text that is not valid refuses the whole list. Each item but the first holds
+the `id` of the item before it in `predecessor_id`, and the first one holds
+null, as an item of `POST /v1/outbox` does. All items of a reply have its
+`client_key`. A repeated `client_key` with the same chat and the same texts
+returns the existing items, and with another chat or other texts it is
+refused with `idempotency_conflict`. The two routes share their keys. One
+text through `POST /v1/outbox` and a list of that one text through
+`POST /v1/replies`, with the same `client_key` and the same chat, are the
+same item, so the second request is a repeat of the first on either route.
+
+Three rules keep the service from sending a later piece after an earlier one
+that was not executed:
+
+- An item with a predecessor leaves only after the predecessor is `executed`.
+- When an item fails, expires or ends as `unknown`, each later item of its
+  reply that still waits fails with `predecessor_not_executed` in the same
+  transaction. An `unknown` item may have reached the phone or not, so the
+  service sends nothing after it.
+- The lifetime of the first item counts from the request. An item with a
+  predecessor has no deadline until the predecessor was sent, and then one
+  lifetime from that send, so a long reply does not expire in its last
+  pieces while its first ones leave. The lifetime is the `--reply-lifetime`
+  of the service that sends the predecessor.
+
+So a reply ends with every item `executed`, or with its first items
+`executed`, then one item that is `failed` or `unknown`, and every later item
+`failed`. No item is `executed` after one that is not. A client finds the
+last `executed` piece as the predecessor of the first item that is not
+`executed`. The rules order what the service sends. They do not say what the
+other party received, because `executed` does not say it. A failed reply
+holds back no other reply. The next reply to the same chat leaves after it.
+
+The limit of 65536 bytes is for the whole request and not for each text. A
+limit for each text would need a second limit for the request, because the
+service reads a request into memory before it looks at it. One request holds
+21 pieces of 500 Hangul characters when the client escapes them as `\uXXXX`,
+and 43 when it sends them as UTF-8. A longer reply is refused with
+`too_large` and stores nothing. A client can store it as two replies. They
+leave in their order, and the second one does not fail when the first one
+does. The number of texts has no limit of its own. The request limit allows
+at most 16373 texts of one character, and the service stores that list in
+about 0.2 seconds.
+
 Without `--sends-per-minute`, the service counts no sends and holds no item
 back for its pace. The owner takes one send at a time, so items leave as fast
 as the phone and the app take them. The core knows no limit of any app. An
@@ -512,28 +560,39 @@ counts too. The service counts the sends of the last 60 seconds in the store,
 so a send from before a restart still counts, and a service that starts with
 another number applies it to the items that wait. The lifetime of a client's
 item is `--reply-lifetime`, and an item of the operator's `send` always has
-600 seconds. With N sends a minute and a lifetime of L seconds, about
-N × L / 60 items can wait at a time.
+600 seconds. With N sends a minute, at most N items leave in any 60
+seconds. So of the items that got their deadline at the same moment, at most
+N leave for each minute of the lifetime that has begun, possibly fewer when the minute
+before was already used, and the rest fail as `expired`. Each item of a
+reply counts as one send. Of the items of a reply that wait, only the next
+one to leave has a deadline, and it gets that deadline when its predecessor
+is sent. So the number does not bound one reply. A reply of more items than
+that leaves whole when each item leaves within one lifetime of the send
+before it.
 
 Among the items that can leave, the one with the lowest ID leaves first. An
 item can leave when its chat can take a send, which a chat without a reply
 target cannot, its client answers in the chat or is the operator, and no
 earlier item of the same client for the same chat is `queued` or `sending`.
+The predecessor of an item is such an earlier item, so a piece waits for the
+piece before it by the same rule, and it fails with that piece.
 An item that cannot leave does not hold back an item of another chat, so a
 higher ID can leave before a lower one. When every item can leave and all
 expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
 
 Only the client that answers in a chat queues a reply to it. For every other
-client, a reader of the chat included, `POST /v1/outbox` is refused with
-`chat_not_allowed`. So is every request of a client that the host does not let
-send.
+client, a reader of the chat included, `POST /v1/outbox` and
+`POST /v1/replies` are refused with `chat_not_allowed`. So is every request
+of a client that the host does not let send.
 
 An item stays its client's after the client may no longer answer in its chat.
 When a chat is denied or loses its last allowed sender, or when its client is
 taken off it, becomes only a reader, is followed by another client that
 answers, or may no longer send on this host, the queued replies of that client
-fail as `chat_not_allowed` in the same change. A reply that was already leaving keeps its outcome. The
+fail as `chat_not_allowed` in the same change. In a reply of several pieces,
+the first piece that waits fails so, and each piece behind it fails as
+`predecessor_not_executed`. A reply that was already leaving keeps its outcome. The
 client still reads each of its items, through `GET /v1/outbox/<id>` and
 the stream, because an item holds what the client sent and nothing that
 arrived in the chat. A chat that comes back does not send a failed reply.
@@ -553,7 +612,7 @@ none of these changes fails it.
 | `store.generation` | The store's generation |
 | `store.latest_seq`, `store.last_message_ms` | The `seq` and the time of the last message that the client is served |
 | `outbox` | The number of the client's items in each state |
-| `outbox.oldest_queued_age_ms` | How long the client's oldest queued item has waited, or null |
+| `outbox.oldest_queued_age_ms` | How long the client's oldest queued item has waited, or null. An item with a predecessor counts from the send of the predecessor, and not at all before it |
 | `reported` | The parse failures and the left-out entries by reason, and the dropped messages, since the service started |
 | `files` | The number and the bytes of the files kept for messages that the client is served, and the number of files not kept, by reason |
 
@@ -659,8 +718,8 @@ can send a failed text again after it called `messages`.
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 14`.
-A store at version 0 is created at version 14. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 15`.
+A store at version 0 is created at version 15. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
@@ -671,7 +730,12 @@ one. One at version 13 has one client for each chat, which becomes a reader of
 the chat and the client that answers in it, and reads from the same message on.
 A chat that was denied at version 13 keeps its client too, because that version
 kept it. `chats allow` names such a client when it opens the chat.
-A store at any other version is refused. A lock file beside it keeps a
+One at version 14 has one outbox item for each `client_key`. Each item becomes
+a reply of one piece, with its state, its deadline and the time of its send.
+The upgrade writes the table again, because one key now names every item of a
+reply, and it keeps the count of the item IDs.
+A store at any other version is refused, so an adapter from before version 15
+does not open a store that holds a reply of several pieces. A lock file beside it keeps a
 second `serve` or a `reset` out.
 
 `account reset` empties everything that belongs to the account: the messages, the
@@ -694,7 +758,7 @@ crash leaves no half file and no message whose file is still to come.
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
 | `clients` | The clients that `serve` declared at its last start, and whether each may send |
 | `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
-| `outbox` | Each reply, its client or `@cli` for the operator, key, state, and expiry |
+| `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. A unique index allows one first item for each client and key, and one item after each item |
 
 `chat.notification` adds its own tables:
 
