@@ -118,7 +118,9 @@ host [sends to the chat beside it](../design/chat.md#two-clients-that-send-to-on
 
 A client is served a message when the chat is allowed, the client is a reader
 of the chat, and the message arrived after both. Nothing from before a chat was
-allowed or given to a client is ever served. A lookup, the stream and a file follow
+allowed or given to a client is ever served. A client with
+[`read = "any"`](#a-client-that-reads-every-chat) also reads the chats that
+nobody allowed. A lookup, the stream and a file follow
 this one rule, so giving a chat to a client does not open the chat's earlier
 messages to it.
 
@@ -165,6 +167,40 @@ The rules live in the store and not in the host's configuration. A chat's ID can
 be a phone number, a configuration can be public, and for most apps an ID is known
 only after the first message. A chat also closes at once and not at the next deploy.
 
+### A client that reads every chat
+
+A client with `read = "any"` on the host reads each chat that `chats deny` did
+not close. The first message of a new chat reaches it, and no command is needed:
+
+```nix
+puppetroid.adapters.example.chat.clients.laptop = {
+  tokenHash = "sha256:<hex>";
+  read = "any";
+  send = "any";
+};
+```
+
+- **It reads everything that arrives**, such as codes to sign in, messages of a
+  bank, and what a stranger writes to make an agent do something.
+- It is served nothing that the service stored before it first started with `any`
+  for this client. A new store of the SMS adapter first takes all the messages
+  that the phone kept, so on a new store the client is served those too.
+  When the host takes `any` back, it keeps only the chats that `chats allow`
+  gave it. When the host gives `any` again, it reads from that start on.
+- `chats deny <chat>` closes the chat to it too, and
+  `chats deny <chat> --client <client>` closes it to this client alone, also
+  after the chat is allowed again. `chats allow <chat> --read <client>` opens it.
+  Both can name a chat that has no message yet.
+- What arrived while a chat was denied is not served later.
+- The other clients read none of these chats.
+- With `send = "any"` it sends to each of these chats too. A chat that has no
+  message yet needs `chats allow <chat> --read <client>` first.
+- `chats list` names the client among the readers of each chat.
+- After an upgrade from a version that kept no denials, deny the chats again that
+  were denied before.
+
+### What a chat serves
+
 An allowed chat is served with every message in it, whoever wrote it. In a group
 an answer needs what the others said, so the service does not choose among the
 senders. A program that answers only some people decides that itself, by the
@@ -175,7 +211,7 @@ sender that the app gives none.
 
 | State | Means |
 | --- | --- |
-| `unlisted` | Nobody decided on the chat. No client reads it |
+| `unlisted` | Nobody decided on the chat. Only a client with `read = "any"` reads it |
 | `allowed` | The clients of the chat read it |
 | `denied` | `chats deny` closed the chat. No client reads it |
 

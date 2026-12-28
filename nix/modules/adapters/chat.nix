@@ -102,6 +102,24 @@ in
             clients = mkOption {
               type = types.attrsOf (
                 types.submodule {
+                  options.read = mkOption {
+                    type = types.enum [
+                      "listed"
+                      "any"
+                    ];
+                    default = "listed";
+                    description = ''
+                      Which chats the client reads. With `listed`, those that
+                      `chats allow <chat-id>` gave it. With `any`, every chat
+                      that `chats deny` did not close, also one that a stranger
+                      begins, from its first message on. The client is served
+                      nothing that the service stored before it first started
+                      with `any`.
+                      Messages can hold codes to sign in and the business of
+                      other people, so give `any` only to a client that may see
+                      all of it.
+                    '';
+                  };
                   options.send = mkOption {
                     type = types.enum [
                       "none"
@@ -147,7 +165,8 @@ in
               description = ''
                 The clients of the API, by name. A client is served only the
                 chats that `puppetroid-${name} chats allow <chat-id>` gave it on
-                this machine, with `--send` or `--read`. At least one
+                this machine, with `--send` or `--read`, unless its `read` is
+                `any`. At least one
                 client is declared, and a name matches `[a-z][a-z0-9-]{0,31}`,
                 or evaluation fails.
               '';
@@ -203,6 +222,8 @@ in
                 lib.mapAttrsToList (client: c: [
                   "--client"
                   "${client}=${c.tokenHash}"
+                  "--read"
+                  "${client}=${c.read}"
                   "--send"
                   "${client}=${c.send}"
                 ]) a.chat.clients

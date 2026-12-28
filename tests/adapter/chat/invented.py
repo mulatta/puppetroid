@@ -114,7 +114,9 @@ def ingest(store: Store, event: Message) -> Stored | AccountMismatch | ParseFail
 
 
 def rights(
-    *listed: str, none: Iterable[str] = (), any: Iterable[str] = ()
+    *listed: str,
+    none: Iterable[str] = (),
+    any: Iterable[str] = (),
 ) -> dict[str, Rights]:
     return (
         {name: Rights(Send.LISTED) for name in listed}

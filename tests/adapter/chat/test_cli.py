@@ -20,6 +20,8 @@ from puppetroid.adapter.chat.model import (
     Kept,
     ParseFailure,
     Query,
+    Read,
+    Rights,
     Send,
     Stored,
 )
@@ -319,6 +321,26 @@ class Clients(ChatsCase):
         self.assertEqual((code, out), (0, ""))
         self.assertIn("nobody", err)
         self.assertEqual(self.clients(), ["allowed", "-", "-"])
+
+    def test_client_that_reads_any_chat_is_listed_and_taken_off(self):
+        store = Store(database(self.state), SCHEMA)
+        store.declare(
+            {
+                "first": Rights(Send.LISTED),
+                "second": Rights(Send.ANY, Read.ANY),
+            }
+        )
+        store.close()
+        self.assertEqual(self.clients(), ["unlisted", "-", "second"])
+        self.assertEqual(self.allow("--send", "first"), "")
+        self.assertEqual(self.clients(), ["allowed", "first", "second"])
+        self.assertEqual(
+            self.run_chats("deny", "2003", "--client", "second"), (0, "", "")
+        )
+        self.assertEqual(self.clients(), ["allowed", "first", "-"])
+        self.assertEqual(self.clients("2002"), ["unlisted", "-", "second"])
+        self.assertEqual(self.run_chats("deny", "2002"), (0, "", ""))
+        self.assertEqual(self.clients("2002"), ["denied", "-", "-"])
 
     def test_client_that_the_chat_does_not_have_is_named_and_none_is_taken_off(self):
         self.allow("--send", "first")
@@ -674,6 +696,21 @@ class Defaults(unittest.TestCase):
                     *SERVE, "--client", client, "--send", "second=listed"
                 )
                 self.assertIn("--client", said)
+
+    def test_serve_reads_which_chats_a_client_reads(self):
+        args = parser(APP).parse_args([*SERVE, "--read", "first=any"])
+        self.assertEqual(args.readers, [("first", Read.ANY)])
+        for words, said in (
+            (("--read", "first=none"), "--read"),
+            (("--read", "first"), "--read"),
+            (("--read", "second=any"), "--read names second"),
+            (
+                ("--read", "first=any", "--read", "first=listed"),
+                "--read names one client twice",
+            ),
+        ):
+            with self.subTest(words=words):
+                self.assertIn(said, self.refused(*SERVE, *words))
 
     def test_serve_wants_one_right_to_send_for_each_client(self):
         for words, said in (

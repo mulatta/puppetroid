@@ -36,6 +36,9 @@ from puppetroid.adapter.chat.model import (
     Kept,
     Missing,
     NotKept,
+    Read,
+    Rights,
+    Send,
     State,
 )
 from puppetroid.adapter.chat.notification import SCHEMA
@@ -447,6 +450,18 @@ class Pictures(ServiceCase):
         await self.acked(1)
         self.assertEqual(list(self.on_disk().values()), [picked])
 
+    async def test_first_picture_of_a_new_chat_is_read_for_who_reads_any(self):
+        self.store.declare({"first": Rights(Send.NONE, Read.ANY)})
+        self.serve()
+        picked = picture()
+        self.post(1, {4001: picked}, chat_id="2003")
+        await self.acked(1)
+        self.assertEqual(list(self.on_disk().values()), [picked])
+        self.store.deny("2004")
+        self.post(2, {5001: picture(fill=1)}, chat_id="2004")
+        await self.acked(2)
+        self.assertEqual(list(self.on_disk().values()), [picked])
+
     async def test_picture_of_another_account_is_not_read(self):
         self.serve()
         self.post(1, {3001: None})
@@ -557,7 +572,7 @@ class Reconnect(ServiceCase):
         )
 
 
-class Send(ServiceCase):
+class Sending(ServiceCase):
     async def test_reply_that_the_owner_did_not_send_is_tried_again(self):
         self.serve()
         await self.live()

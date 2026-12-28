@@ -9,6 +9,7 @@
 let
   sender = "5550100";
   token = "invented-token";
+  anyToken = "invented-any-token";
   backlog = 300;
   mmscPort = "7442";
 
@@ -49,6 +50,11 @@ testers.runNixOSTest {
             clients.first = {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
               send = "listed";
+            };
+            clients.laptop = {
+              tokenHash = "sha256:${builtins.hashString "sha256" anyToken}";
+              read = "any";
+              send = "any";
             };
           };
         };
@@ -344,5 +350,18 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} emu sms send ${sender} puppetroid-after-restart")
         machine.wait_until_succeeds(f"[ $({counted}) = {before + 1} ]", timeout=60)
         assert stored() == before + 1, stored()
+
+    with subtest("a client that reads any chat gets a stranger's first SMS and answers it, and none after a denial"):
+        stranger = "+15555550177"
+        any_api = "curl -sf -H 'Authorization: Bearer ${anyToken}' http://127.0.0.1:7441/v1"
+        machine.succeed(f"{adb} emu sms send {stranger} puppetroid-stranger")
+        machine.wait_until_succeeds(f"{any_api}/messages?chat=%2B15555550177 | grep -q puppetroid-stranger", timeout=60)
+        machine.fail(f"{api}/v1/messages | grep -q puppetroid-stranger")
+        queued = json.loads(machine.succeed(
+            f"{any_api}/outbox -d '{json.dumps({'chat_id': stranger, 'text': 'puppetroid-answer', 'client_key': 'any-1'})}'"
+        ))
+        machine.wait_until_succeeds(f"{any_api}/outbox/{queued['id']} | jq -e '.state == \"executed\"'", timeout=60)
+        machine.succeed(f"puppetroid-sms chats deny {stranger}")
+        machine.fail(f"{any_api}/messages | grep -q puppetroid-stranger")
   '';
 }

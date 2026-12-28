@@ -764,10 +764,14 @@ assert expect "a chat adapter's unit"
       "10.0.0.1:7441"
       "--client"
       "first=${hash "0"}"
+      "--read"
+      "first=listed"
       "--send"
       "first=listed"
       "--client"
       "second=${hash "1"}"
+      "--read"
+      "second=listed"
       "--send"
       "second=none"
       "--reply-lifetime"
@@ -805,6 +809,12 @@ assert lib.all
     1
     60000
   ];
+assert expect "a client of a chat adapter that reads any chat" (lib.hasInfix
+  ''"--read" "first=any"''
+  (chat {
+    clients.first.read = "any";
+  }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
+) true;
 assert expect "where the client of a chat adapter sends"
   (map
     (

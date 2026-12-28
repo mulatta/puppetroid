@@ -210,7 +210,7 @@ and the channel gets the bytes with `sms.media`:
 | A picture larger than the device's `media.maxFileBytes` or than `--max-file-bytes` | A `failed` entry with `too_large` |
 | A part that the phone no longer has, or that Android refuses | A `failed` entry with `gone` or `unreadable` |
 
-A part of a chat that is not allowed is not read. An MMS that an earlier
+A part of a chat that no client reads is not read. An MMS that an earlier
 version stored keeps the failed entries that it had, and its parts are not
 read again.
 
@@ -449,7 +449,7 @@ message without a file, and it is never null.
 | `reason` | What happened |
 | --- | --- |
 | `not_carried` | The message said that a file came, and the channel did not bring it |
-| `chat_not_allowed` | The chat was not allowed or had no client. The file was not read |
+| `chat_not_allowed` | No client read the chat. The file was not read |
 | `unsupported_type` | The file is no JPEG, PNG, GIF or WebP, by its declared type or by its first bytes |
 | `too_large` | The file is over a limit of the device or over `--max-file-bytes` |
 | `unreadable`, `dropped`, `lost`, `expired` | The owner or the companion did not get the bytes, or gave them up. See [Media of a message](messages.md#media-of-a-message) |
@@ -661,7 +661,7 @@ chats here.
 
 ### Errors
 
-A chat that is not allowed, or that the client does not read, looks like a
+A chat that the client does not read looks like a
 chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
@@ -773,8 +773,8 @@ can send a failed text again after it called `messages`.
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 18`.
-A store at version 0 is created at version 18. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 19`.
+A store at version 0 is created at version 19. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
@@ -794,7 +794,9 @@ version 16 holds the two rights of a client to send as one, `none`, `listed` or
 `any`.
 One at version 17 can serve only chosen senders of a chat. Such a chat becomes a
 denied one, because no client was ever to read the others there. That version
-kept no denial, so a chat that was denied in it is `unlisted` from then on.
+kept no denial, so a chat that was denied in it is `unlisted` from then on. One
+at version 18 gains the right to read any chat, which no client has until `serve`
+declares it.
 A store at any other version is refused, so an adapter from before version 15
 does not open a store that holds a reply of several pieces. A lock file beside it keeps a
 second `serve` or a `reset` out.
@@ -817,8 +819,8 @@ crash leaves no half file and no message whose file is still to come.
 | `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
 | `files` | Each file of a message by its `id`: its name, and a kept hash or the reason it is not kept |
 | `allowlist` | Allowed chats, with the `seq` from which each is served |
-| `denials` | Chats that `chats deny` closed, for every client (`*`), with the `seq` at which `chats allow` ended the denial, or null |
-| `clients` | The clients that `serve` declared at its last start, and where each may send |
+| `denials` | Chats that `chats deny` closed, for every client (`*`) or for one, with the `seq` at which `chats allow` ended the denial, or null |
+| `clients` | The clients that `serve` declared at its last start, where each may send, and for one that reads any chat the `seq` after which it does |
 | `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
 | `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. A unique index allows one first item for each client and key, and one item after each item |
 
