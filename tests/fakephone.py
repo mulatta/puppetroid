@@ -37,6 +37,7 @@ class FakePhone:
         dnd: str = "off",
         dialer: str = VENDOR_DIALER,
         unqualified: AbstractSet[str] = frozenset(),
+        call_states: str = "mCallState=0\n",
     ):
         self.apps = apps if apps is not None else {}
         self.settings = settings if settings is not None else {}
@@ -56,6 +57,7 @@ class FakePhone:
         self.dnd = dnd
         self.dialer = dialer
         self.unqualified = unqualified
+        self.call_states = call_states
         self.by_role: set[str] = set()
         self.stdin_writes: list[tuple[str, ...]] = []
         self.writes: list[tuple[str, ...]] = []
@@ -142,6 +144,8 @@ class FakePhone:
                     )
                     + "\n"
                 )
+            case ("dumpsys", "telephony.registry"):
+                return f"  Phone Id=0\n    {self.call_states}"
             case ("dumpsys", "SurfaceFlinger", "--displays"):
                 return f"Display 0\n    powerMode={self.panel.upper()}\n"
             case ("settings", "--user", "0", "get", "global", "zen_mode"):

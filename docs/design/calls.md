@@ -130,7 +130,7 @@ answer and has not carried it out yet, or the companion stayed silent for 30 sec
 | `unknown_call` | The owner | The owner knows no call of the SIM with that ID, or the call ended. A repeated `call.end` gets this, so it ends nothing else |
 | `not_ringing` | The owner | `call.answer` named a call that is already active |
 | `not_holder` | The owner | `call.end` with `held` named a call that rings and that nobody answered. No call ends |
-| `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer or a dial is on its way. A call that no adapter holds, one on hold, and one of an app count. `call.dial` came while the device has any call, one that rings included, or while an answer or another dial is on its way. The owner sends nothing |
+| `busy` | The owner | `call.answer` named a call while the device has another call that does not only ring, or while another answer or a dial is on its way. A call that no adapter holds, one on hold, and one of an app count. `call.dial` came while the device has any call, one that rings included, or while an answer or another dial is on its way. Either one also gets it while the owner installs a new companion and the link is up. The owner sends nothing |
 | `no_audio_link` | The owner | The helper stayed absent, the two ends do not report a matching bond, or the link took too long. `call.dial` also gets it on a device without `audioLink` |
 | `not_declared` | The owner | `call.dial` came for a device that does not declare `dial` |
 | `rejected` | The owner | A `call.end` withdrew the answer before the owner sent it, or a reload took the claim `calls` from the adapter before the owner sent its answer or its dial. The `detail` is `withdrawn` |
@@ -315,6 +315,38 @@ A call that Android gives back has a new ID and no `request`. It has no holder, 
 the owner ends it after 10 seconds. Android may give one back in the middle of an end
 that has not worked yet. The companion lists it as `active` and ends it again every 5
 seconds.
+
+### No install beside a call
+
+Android stops the old companion when the owner installs a new one, and a call that
+is on would lose its audio and its holder. So the owner installs none while the phone
+has a call, while an answer is on its way, and for 60 seconds after each dial that it
+sent, whatever came of it. The run
+reports `COMMAND_FAILED` for the companion, and the next run tries again. While the
+install runs, `call.answer` and `call.dial` get `busy`, also when a reload changes the
+device meanwhile. AOSP gives no time within
+which a call shows after `placeCall`, so the 60 seconds are a choice, six times the
+time that the dial itself waits. An owner that starts again within them forgets the
+dial. It waits up to 10 seconds for the companion's first list of calls before it installs
+one, so a call in that list still holds the install. A call that Android has not made yet
+does not. Without a list, as from a companion of another link version or none, the owner
+installs when the 10 seconds are over.
+
+The run that installs works in a thread, and the owner takes the reports of the
+companion on its loop. So the order of the checks decides which call holds an install:
+
+1. The owner waits for the list of the companion, as above.
+2. It asks the phone, with `dumpsys telephony.registry`. That takes a moment.
+3. In one step of the loop it looks whether it knows a call, an answer on its way, or a
+   dial of the last 60 seconds, and marks the install as running. When a reload made
+   another companion since the first step, it begins again with that one.
+4. The thread installs.
+
+A report is taken before the third step or after it. Before it, the call holds the
+install, also when the report came while the owner asked the phone. After it, the
+install has begun, and nothing stops it. A call that the phone has not reported by then,
+because Android has not told the companion or the line is still on its way, cannot be
+known, and the owner does not try. Such a call loses its audio and its holder.
 
 ## The audio of a call
 

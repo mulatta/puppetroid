@@ -135,6 +135,16 @@ newly signed one. Keep the key in the secret manager's backup.
 password is `android` and it is public, so a phone must never run a companion
 that it signed.
 
+### A new companion and a call
+
+Android stops the old companion when the owner installs one with a higher
+versionCode, and a call that is on would lose its adapter. So the owner installs no
+companion while the phone has a call, or within 60 seconds after a dial. Its run then
+reports `COMMAND_FAILED` for `apps.puppetroid.companion`, and the next run installs the
+companion. An adapter that answers or dials during the install gets `busy`. A call that
+the phone reports only after the install began is lost with the old companion, because
+the owner [cannot know of it](../design/calls.md#no-install-beside-a-call) in time.
+
 ## Access point
 
 `puppetroid.accessPoint` is optional and off by default. A host without a

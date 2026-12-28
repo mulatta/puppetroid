@@ -569,6 +569,12 @@ class Socket(Linked):
         connected.tell(Moved(LinkState.IDLE))
         await self.quiet(phone)
 
+    async def test_a_dial_that_waits_for_the_link_holds_an_install(self):
+        _, _, _, dialing = await self.dial_waiting()
+        companion = self.owner.companions["phone"]
+        self.assertTrue(companion.has_a_call)
+        dialing.cancel()
+
     async def test_a_dial_waits_at_most_ten_seconds_and_dials_nothing_then(self):
         with mock.patch.object(companion_module, "LINK_WAIT", 0.1):
             _, phone, connected, dialing = await self.dial_waiting()

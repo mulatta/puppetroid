@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import time
+from collections import defaultdict
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -41,7 +42,7 @@ from .audit import (
     Scope,
     ServerRecord,
 )
-from .companion import LINK_WAIT, Companion, Opener, open_companion
+from .companion import LINK_WAIT, Companion, Installs, Opener, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
@@ -59,7 +60,10 @@ from .phone import (
     tap_popup,
 )
 from .reconcile import (
+    IN_CALL,
+    WITHOUT_CALLS,
     CommandFailed,
+    Guard,
     Outcome,
     RunFailed,
     plan,
@@ -96,6 +100,7 @@ SCHEDULED = frozenset({"interval", "panel"})
 PANEL_CHECK = 10
 FOLDED = 3600
 FOLD_CHECK = 60
+LIST_WAIT = 10
 RETRY = 1
 SELECTORS = ("model:", "product:", "device:", "usb:")
 ADB_KEY = "adb-key"
@@ -252,6 +257,7 @@ class Owner:
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
         self.companions: dict[str, Companion] = {}
+        self.installs: dict[str, Installs] = defaultdict(Installs)
         self.links: dict[str, asyncio.Task[None]] = {}
         self.helpers: dict[str, int] = {}
         self.audio_links: dict[str, helper.AudioLink] = {}
@@ -300,7 +306,13 @@ class Owner:
             self.companions[name].carry_audio(None)
         self.companions = {
             name: self.companions.get(name)
-            or Companion(name, log, partial(self._status_changed, name), self.audit)
+            or Companion(
+                name,
+                log,
+                partial(self._status_changed, name),
+                self.audit,
+                self.installs[name],
+            )
             for name, desired in self.devices.items()
             if desired.notifications or desired.sms or desired.calls
         }
@@ -994,6 +1006,7 @@ class Owner:
             hold = frozenset() if name in self.forced else reverts.held()
             self.forced.discard(name)
             self.turns[name].version += 1
+            WITHOUT_CALLS.set(self._without_calls(name))
             outcome = await self._write(self.run, name, desired, hold)
         except PhoneGone as e:
             outcome = Outcome([e.finding], observed=False)
@@ -1035,6 +1048,44 @@ class Owner:
         else:
             self.panel_failed.discard(name)
         return config_hash, findings
+
+    def _without_calls(self, name: str) -> Guard:
+        loop = asyncio.get_running_loop()
+        installs = self.installs[name]
+
+        async def listed() -> Companion | None:
+            asked, companion = None, self.companions.get(name)
+            while companion is not None and companion is not asked:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(companion.knows_calls.wait(), LIST_WAIT)
+                asked, companion = companion, self.companions.get(name)
+            return companion
+
+        async def starts(asked: Companion | None) -> bool | None:
+            companion = self.companions.get(name)
+            if companion is not asked:
+                return None
+            return not (companion and companion.has_a_call) and installs.start()
+
+        def asks[T](answer: Coroutine[Any, Any, T]) -> T:
+            return asyncio.run_coroutine_threadsafe(answer, loop).result()
+
+        @contextlib.contextmanager
+        def without_calls(in_call: Callable[[], bool]) -> Generator[None]:
+            started = None
+            while started is None:
+                asked = asks(listed())
+                if in_call():
+                    raise CommandFailed(IN_CALL)
+                started = asks(starts(asked))
+            if not started:
+                raise CommandFailed(IN_CALL)
+            try:
+                yield
+            finally:
+                loop.call_soon_threadsafe(installs.stop)
+
+        return without_calls
 
     def _write_status(self, name: str) -> None:
         ran = self.ran[name]
