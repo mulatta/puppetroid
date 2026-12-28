@@ -37,6 +37,7 @@
     name = "calls-line-breakages";
     arguments = "tests/adapter/call_service/line_breakages.py";
   };
+  voice-bench = pkgs.callPackage ./voice-bench.nix { };
   calls-replay = pkgs.callPackage ./calls-replay.nix {
     inherit (packages) quint;
   };

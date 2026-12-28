@@ -49,6 +49,7 @@ python3Packages.buildPythonApplication {
       (lib.fileset.difference ../../tests (
         lib.fileset.unions [
           ../../tests/adapter
+          ../../tests/voice
           (lib.fileset.difference ../../tests/audio_helper ../../tests/audio_helper/clock.py)
         ]
       ))
