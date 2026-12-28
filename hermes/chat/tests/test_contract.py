@@ -299,7 +299,9 @@ class Contract(unittest.IsolatedAsyncioTestCase):
     async def test_chat_has_its_name_and_kind(self):
         example = route("GET", "/v1/chats/{chat}")["response"]["example"]
         chat = await self.client.chat(example["chat_id"])
-        self.assertEqual(chat, Chat(example["name"], example["chat_kind"]))
+        self.assertEqual(
+            chat, Chat(example["chat_id"], example["name"], example["chat_kind"])
+        )
         self.assert_typed(chat)
 
     async def test_chat_that_is_not_found_is_none(self):

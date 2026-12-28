@@ -5,6 +5,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -40,6 +41,7 @@ from .client import (
     File,
     Inbound,
     Lost,
+    Names,
     NoFile,
     Outbound,
     Refused,
@@ -69,6 +71,10 @@ PLACE = re.compile(r"\{(time|quote|reason)\}")
 QUOTE = 40
 LONGEST = 10_000
 QUESTION = re.compile("puppetroid:([^:]*):")
+TAKEN = (
+    "chat %s has the alias %s, by which Hermes knows chat %s. Hermes knows it by its ID"
+    " until it gets another alias"
+)
 KINDS = {
     "photo": (MessageType.PHOTO, "a photo", "picture"),
     "photos": (MessageType.PHOTO, "{count} photos", "pictures"),
@@ -145,6 +151,7 @@ class ChatAdapter(BasePlatformAdapter):
         )
         self._replies = Replies(data / "replies", self._client)
         self._notices = {key: _notice(config, key) for key in NOTICES}
+        self._names = Names(data / "names")
         self._length = read_length(
             _setting(config, "max_message_length"), CHANNEL.max_message_length
         )
@@ -156,8 +163,12 @@ class ChatAdapter(BasePlatformAdapter):
         )
         self._following: asyncio.Task[None] | None = None
         self._told_mute = False
+        self._told_taken: set[str] = set()
+        self._names_fixed = False
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
+        with suppress(Unreachable, Refused):
+            await self._fix_names()
         self._following = asyncio.create_task(
             follow(self._client, self._cursor, self._accept)
         )
@@ -180,8 +191,9 @@ class ChatAdapter(BasePlatformAdapter):
         metadata: dict[str, Any] | None = None,
     ) -> SendResult:
         try:
+            room = await self._room(chat_id)
             store = _store_of_question(chat_id, reply_to)
-            reply = await self._outbound.deliver(chat_id, content, store)
+            reply = await self._outbound.deliver(room, content, store)
         except Unreachable:
             return SendResult(
                 success=False, error=NO_ANSWER.format(label=CHANNEL.label)
@@ -205,15 +217,46 @@ class ChatAdapter(BasePlatformAdapter):
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         try:
-            chat = await self._client.chat(chat_id)
+            chat = await self._client.chat(await self._room(chat_id))
         except (Unreachable, Refused):
             chat = None
         if chat is None:
             return {"name": chat_id, "type": "dm"}
         return {"name": chat.name, "type": _chat_type(chat.chat_kind)}
 
+    async def _room(self, name: str) -> str:
+        await self._fix_names()
+        room = self._names.rooms.get(name, name)
+        if room is None:
+            raise Refused(404, "no_chat_has_the_alias")
+        return room
+
+    async def _name(self, message: Inbound) -> str:
+        await self._fix_names()
+        if (alias := message.chat_alias) is None:
+            return message.chat_id
+        if alias not in self._names.rooms:
+            self._names.give(alias, message.chat_id)
+        if (room := self._names.rooms[alias]) == message.chat_id:
+            return alias
+        if alias not in self._told_taken:
+            self._told_taken.add(alias)
+            log.warning(TAKEN, message.chat_id, alias, room)
+        return message.chat_id
+
+    async def _fix_names(self) -> None:
+        if self._names_fixed:
+            return
+        sources = [entry.origin for entry in self._session_store.list_sessions()]
+        held = {s.chat_id for s in sources if s and s.platform == self.platform}
+        for name in held - self._names.rooms.keys():
+            if name[:1].isalpha():
+                chat = await self._client.chat(name)
+                self._names.give(name, chat.chat_id if chat else None)
+        self._names_fixed = True
+
     async def _accept(self, message: Inbound, store: str) -> None:
-        chat = message.chat_alias or message.chat_id
+        chat = await self._name(message)
         message_id = f"puppetroid:{store}:{message.message_id}"
         chat_type = _chat_type(message.chat_kind)
         if not self._gate.answers(chat, chat_type == "group", message.text):

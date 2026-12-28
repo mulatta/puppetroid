@@ -906,7 +906,8 @@ class ChatInfo(ClientCase):
         self.store.set_alias(ALLOWED, "invented-alias")
         chat = await self.client().chat("invented-alias")
         self.assertEqual(
-            (chat.name, chat.chat_kind), (f"Invented Chat {ALLOWED}", "direct")
+            (chat.chat_id, chat.name, chat.chat_kind),
+            (ALLOWED, f"Invented Chat {ALLOWED}", "direct"),
         )
 
     async def test_chat_that_is_not_allowed_is_not_found(self):

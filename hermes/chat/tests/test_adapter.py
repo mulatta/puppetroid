@@ -11,6 +11,7 @@ import unittest
 import unittest.mock
 from contextvars import copy_context
 from pathlib import Path
+from types import SimpleNamespace
 
 from support import (
     ALLOWED,
@@ -130,7 +131,15 @@ class HermesCase(AdapterCase):
         extra = {"url": url or self.url, "token": TOKEN, **settings}
         self.assertEqual(self.configured(extra), (True, True))
         adapter = self.entry.adapter_factory(PlatformConfig(enabled=True, extra=extra))
+        adapter.set_session_store(SimpleNamespace(list_sessions=list))
         self.addAsyncCleanup(adapter.disconnect)
+        return adapter
+
+    def after_an_older_plugin(self, url=None, **settings):
+        adapter = self.adapter(url, **settings)
+        origin = SimpleNamespace(platform=adapter.platform, chat_id="front")
+        sessions = [SimpleNamespace(origin=origin)]
+        adapter.set_session_store(SimpleNamespace(list_sessions=lambda: sessions))
         return adapter
 
     async def answered(self, count):
@@ -677,6 +686,26 @@ class Told(HermesCase):
             f"Your {at} reply did not arrive (invented_reason).",
         )
 
+    async def test_chat_whose_alias_changed_reads_of_its_reply_under_its_new_name(self):
+        self.post()
+        self.store.set_alias(ALLOWED, "first-alias")
+        at = await self.reply(Failed("invented_reason"))
+        self.allow(DENIED)
+        self.store.set_alias(ALLOWED, "second-alias")
+        self.post(DENIED)
+        self.store.set_alias(DENIED, "first-alias")
+        stored = len(self.outbox())
+        self.post()
+        self.post(DENIED)
+        async with asyncio.timeout(WAIT):
+            while len(self.outbox()) < stored + 2:
+                await asyncio.sleep(0.01)
+        self.assertIsNone(self.turn(DENIED))
+        self.assertEqual(
+            self.turn("second-alias"),
+            f"Your {at} reply did not arrive (invented_reason).",
+        )
+
     async def test_model_reads_where_a_reply_was_cut_that_is_too_large(self):
         for settings, text in (
             ({"max_message_length": 500}, "invented " * 8000),
@@ -772,6 +801,69 @@ class Receive(HermesCase):
                 ("invented-alias", "chat:invented-alias"),
             ],
         )
+
+    async def test_alias_that_moves_stays_the_name_of_its_first_chat(self):
+        self.allow(DENIED)
+        self.post()
+        self.post(DENIED)
+        self.store.set_alias(ALLOWED, "front")
+        events = []
+        first = await self.connect(events)
+        await self.answered(2)
+        await first.disconnect()
+
+        self.store.set_alias(ALLOWED, None)
+        self.store.set_alias(DENIED, "front")
+        restarted = self.adapter()
+        self.assertTrue((await restarted.send("front", "late answer")).success)
+        self.assertEqual(self.outbox()[-1], (ALLOWED, "late answer"))
+        info = await restarted.get_chat_info("front")
+        self.assertEqual(info["name"], f"Invented Chat {ALLOWED}")
+
+        with self.assertLogs(LOG, "WARNING") as logs:
+            await self.connect(events, restarted)
+            for count, room in enumerate((DENIED, ALLOWED, DENIED), 4):
+                self.post(room)
+                await self.answered(count)
+                self.assertEqual(events[-1].source.chat_id, room)
+        [warning] = logs.output
+        self.assertIn(f"chat {DENIED} has the alias front", warning)
+
+        self.store.set_alias(DENIED, None)
+        self.store.set_alias(ALLOWED, "front")
+        self.post()
+        await self.answered(7)
+        self.assertEqual(events[-1].source.chat_id, "front")
+
+    async def test_alias_of_an_older_plugin_belongs_to_the_chat_that_has_it(self):
+        self.allow(DENIED)
+        self.post()
+        self.posted -= 1
+        self.post(DENIED)
+        self.store.set_alias(ALLOWED, "front")
+        adapter = await self.connect([], self.after_an_older_plugin())
+        await self.answered(2)
+        self.store.set_alias(ALLOWED, None)
+        self.store.set_alias(DENIED, "front")
+        self.assertTrue((await adapter.send("front", "late answer")).success)
+        self.assertEqual(self.outbox()[-1], (ALLOWED, "late answer"))
+
+    async def test_alias_of_an_older_plugin_that_no_chat_has_reaches_nobody(self):
+        self.allow(DENIED)
+        self.post(DENIED)
+        events = []
+        adapter = await self.connect(events, self.after_an_older_plugin())
+        await self.answered(1)
+        self.store.set_alias(DENIED, "front")
+        self.assertFalse((await adapter.send("front", "late answer")).success)
+        self.post(DENIED)
+        self.assertEqual(len(await self.answered(2)), 2)
+        self.assertEqual(events[-1].source.chat_id, DENIED)
+
+    async def test_alias_of_an_older_plugin_waits_for_an_adapter_that_is_down(self):
+        adapter = self.after_an_older_plugin("http://127.0.0.1:9")
+        await self.connect([], adapter)
+        self.assertFalse((await adapter.send("front", "late answer")).success)
 
     async def test_message_older_than_ten_minutes_reaches_no_handler(self):
         self.post(age_ms=11 * 60_000, text="old question")
@@ -1191,6 +1283,7 @@ class Gated(HermesCase):
             }
         )
         adapter = self.entry.adapter_factory(config)
+        adapter.set_session_store(SimpleNamespace(list_sessions=list))
         self.addAsyncCleanup(adapter.disconnect)
         events = []
         await self.connect(events, adapter)

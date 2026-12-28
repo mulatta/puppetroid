@@ -199,8 +199,8 @@ type as `failed` with `unsupported_type`.
   chat has no
   [alias](../docs/guide/chat-service.md#chats-senders-aliases-and-clients).
   Hermes therefore knows a chat with an alias by the alias alone: in its
-  sessions, in `free_response_chats`, and in a [profile route](#profile-routes).
-  The channel's own ID of such a chat appears nowhere in Hermes.
+  sessions, in `free_response_chats`, and in a [profile route](#profile-routes). An alias
+  that [another chat had before](#the-name-of-a-chat) counts as none.
 - The sender's ID for Hermes is `sender_key`. When the key is null, the ID is
   `chat:` and the chat ID for Hermes, because Hermes drops a message without
   a sender ID and a display name is no identity.
@@ -238,9 +238,6 @@ type as `failed` with `unsupported_type`.
   adapter stored the reply, when 64 or more other replies fail before the ledger sends
   its copy, or when two equal texts to one chat fail.
 - `gateway.delivery_ledger: false` turns the ledger off, and its copies with it.
-- Hermes answers to the chat ID that it was given, so to the alias of a chat
-  that has one. The API finds the chat by either name. The `client_key` and
-  the stored `seq` hold no name of a chat.
 - The API takes at most 65536 bytes in one request, so
   [the end of a longer reply](#a-long-reply) does not leave.
 - A chat cannot run Hermes' update command.
@@ -266,6 +263,29 @@ store refuses the reply.
   profile that answered no chat of the old account. With [profile routes](#profile-routes),
   do so for each profile that answers a chat. Hermes may otherwise continue a conversation
   of the old account.
+
+### The name of a chat
+
+Hermes files the session and the jobs of a chat under the ID that the plugin gives it. An
+alias can move to another chat, so the plugin gives an alias to the first chat that writes
+under it, for good. The file `plugin-data/<platform>/names` holds the chat ID of each
+alias, as a JSON object.
+
+- What Hermes sends to an alias goes to the chat that has it in this file, also after the
+  alias moved.
+- **When you move an alias, Hermes does not follow.** It knows both chats by their chat IDs
+  from then on. A home channel or a job that names the alias still sends to the first chat.
+  A route or a line in `free_response_chats` that names it applies to neither chat, so
+  name a chat ID there. The plugin writes one warning into the log.
+- Give the new chat an alias that no chat had before, and name that one in Hermes.
+- To hand an alias over all the same, stop the gateway and write the ID of the new chat
+  into the file. That chat then continues the session of the alias, with the history of the
+  first chat.
+- An older plugin wrote no such file. This one gives each alias that has a session in
+  Hermes to the chat that has the alias at its first run. Do not move or clear an alias
+  after the last run of the older plugin until the file holds it.
+- An alias that has a session and no chat at that first run stays without a chat, and the
+  plugin refuses what Hermes sends to it.
 
 ### A long reply
 
@@ -459,10 +479,9 @@ changes is therefore another chat for Hermes:
 | --- | --- |
 | A chat gets an alias | It starts a session under the alias, in the profile that a route gives the alias. The session under the chat ID stays where it was and gets no more messages |
 | A chat loses its alias | It continues the session under the chat ID, in the profile that holds the platform. A route that names the alias no longer applies |
-| An alias moves to another chat | It continues the session of the alias, with its history and its route, for the people of the other chat |
+| An alias moves to another chat | It knows the other chat [by its chat ID](#the-name-of-a-chat), in the profile that holds the platform. The session of the alias stays with the first chat |
 
-Nothing moves a session from one name to the other. A new alias for a chat
-that takes another's place avoids the last row.
+Nothing moves a session from one name to the other.
 
 ## Tests
 

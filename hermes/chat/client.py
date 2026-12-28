@@ -119,6 +119,7 @@ class Fate(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Chat:
+    chat_id: str
     name: str
     chat_kind: str
 
@@ -148,6 +149,19 @@ class Cursor:
 
     def write(self, position: Position) -> None:
         _write(self.path, f"{position.seq} {position.generation}\n")
+
+
+class Names:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.rooms: dict[str, str | None] = {}
+        if path.exists():
+            self.rooms = json.loads(path.read_text())
+
+    def give(self, name: str, room: str | None) -> None:
+        rooms = self.rooms | {name: room}
+        _write(self.path, json.dumps(rooms))
+        self.rooms = rooms
 
 
 def made_ms(key: str) -> int:
@@ -254,7 +268,7 @@ class Client:
         if response.status_code != 200:
             raise _refusal(response)
         chat = response.json()
-        return Chat(chat["name"], chat["chat_kind"])
+        return Chat(chat["chat_id"], chat["name"], chat["chat_kind"])
 
     async def file(self, file_id: int) -> bytes:
         response = await self._request("GET", f"/v1/files/{file_id}")

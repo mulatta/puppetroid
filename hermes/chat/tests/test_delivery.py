@@ -38,6 +38,7 @@ class Delivery(Served, unittest.TestCase):
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.serve(home, self.addCleanup)
+        self.allow(DENIED)
         self.model = StubModel()
         self.model.answer = lambda model, asked: "\n\n".join(ANSWER)
         self.addCleanup(self.model.server_close)
@@ -259,6 +260,40 @@ class Delivery(Served, unittest.TestCase):
         self.assertIn(f"Your {self.at(key)} reply was cut off after:", asked)
         self.assertNotIn("stranger", " ".join(call.text for call in self.model.calls))
 
+    def name(self, *aliases):
+        for chat_id in (ALLOWED, DENIED):
+            self.record(chat_id, sender_key=None, sender="me")
+        for chat_id, alias in aliases:
+            self.assertTrue(self.store.set_alias(chat_id, alias))
+
+    def chats(self):
+        with closing(sqlite3.connect(self.profile / "state.db")) as db:
+            return {row[0] for row in db.execute("SELECT chat_id FROM sessions")}
+
+    def test_room_that_gets_the_alias_of_another_waits_for_no_answer_of_it(self):
+        self.name((ALLOWED, "front"))
+        first, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def hold(model, asked):
+            if "first room" in asked:
+                first.set()
+                release.wait(WAIT)
+                return "late answer"
+            return "answer"
+
+        self.model.answer = hold
+        self.post(text="question in the first room", sender_key=SENDER)
+        self.assertTrue(first.wait(WAIT))
+        self.name((ALLOWED, None), (DENIED, "front"))
+        self.post(DENIED, text="question in the second room", sender_key=SENDER)
+        self.until(self.outbox)
+        self.assertEqual(self.outbox(), [(DENIED, "answer")])
+        release.set()
+        self.until(lambda: len(self.outbox()) == 2)
+        self.assertEqual(self.outbox()[-1], (ALLOWED, "late answer"))
+        self.assertEqual(self.chats(), {"front", DENIED})
+
     def held(self, answers):
         asked, release = threading.Event(), threading.Event()
         self.addCleanup(release.set)
@@ -289,6 +324,21 @@ class Delivery(Served, unittest.TestCase):
         self.until(lambda: "store_replaced" in self.gateway.log())
         self.until(lambda: "failed" in self.obligations())
         self.assertEqual(self.outbox(), [(DENIED, "new answer")])
+
+    def test_upgrade_keeps_the_session_of_an_alias_with_its_chat(self):
+        self.name((ALLOWED, "front"))
+        self.ask("question", 3)
+        self.gateway.kill()
+        (self.profile / "plugin-data" / PLATFORM / "names").unlink()
+        self.posted -= 1
+        self.post(DENIED, text="question with an equal message id", sender_key=SENDER)
+        self.gateway.start()
+        self.ask("question after the upgrade", 9)
+        self.assertEqual(
+            sorted(self.outbox()[3:]),
+            sorted((chat, text) for chat in (ALLOWED, DENIED) for text in ANSWER),
+        )
+        self.assertEqual(self.chats(), {"front", DENIED})
 
     @contextlib.contextmanager
     def stopped_before_the_answer(self):
