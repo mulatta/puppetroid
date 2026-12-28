@@ -71,9 +71,12 @@
             module = self.nixosModules.default;
           };
         }
-        // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
+        // lib.optionalAttrs (lib.hasSuffix "-linux" system) rec {
           bluealsa = pkgsFor.${system}.callPackage ./nix/packages/bluealsa.nix { };
           pipecat-ai = pkgsFor.${system}.python3Packages.callPackage ./nix/packages/pipecat-ai.nix { };
+          puppetroid-voice = pkgsFor.${system}.callPackage ./nix/packages/voice.nix {
+            inherit pipecat-ai;
+          };
         }
         // lib.optionalAttrs (lib.elem system apkSystems) {
           companion = (androidPkgsFor system).callPackage ./nix/packages/companion.nix { };

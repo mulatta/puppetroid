@@ -11,7 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = Path("src/puppetroid/adapter/call_service")
 TIME_S = 60
-MEMORY = 2 << 30
+MEMORY: int = 2 << 30
+PATHS: list[Path] = []
 
 
 @dataclass(frozen=True)
@@ -1242,7 +1243,7 @@ def limited() -> None:
 
 def runs(source: Path, *tests: str) -> subprocess.CompletedProcess[str]:
     here = Path(__file__).parent
-    path = os.pathsep.join(map(str, (source, ROOT / "tests", here)))
+    path = os.pathsep.join(map(str, (source, ROOT / "tests", here, *PATHS)))
     return subprocess.run(
         [sys.executable, "-m", "unittest", *tests],
         check=False,

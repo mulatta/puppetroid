@@ -14,7 +14,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-exclude = ["puppetroid_client*"]
+exclude = ["puppetroid_client*", "puppetroid_voice*"]
 
 [tool.setuptools.package-data]
 puppetroid = ["owner.json"]
