@@ -492,6 +492,19 @@ class Hidden(OwnerSocket):
         await late.call("call.subscribe")
         self.assertEqual(await late.event(), ringing)
 
+    async def test_the_log_names_each_call_of_an_app_once(self):
+        phone = await self.up()
+        phone.call("c2", "ringing", NUMBER, app=True)
+        phone.call("c2", "active", NUMBER, app=True)
+        phone.calls(described("c2", "active", NUMBER, app=True))
+        phone.call("c2", "ended", NUMBER, cause="other", ms=5, app=True)
+        phone.call("c7", "ringing", NUMBER)
+        await self.quiet(phone)
+        self.assertEqual(
+            [line for line in self.stderr.getvalue().splitlines() if "call c" in line],
+            ["phone: call c2 counts as the call of an app, so no adapter hears of it"],
+        )
+
     async def test_no_op_reaches_the_call_of_an_app(self):
         agent = await self.subscribed()
         phone = await self.up()

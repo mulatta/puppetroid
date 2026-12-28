@@ -192,6 +192,7 @@ and the companion keep the phone safe:
 | The companion | It refuses an emergency number, by `TelephonyManager.isEmergencyNumber`, right before it places the call. The outcome is `failed` with `rejected` and the detail `emergency number` |
 | The companion | It looks for another call again, because one can begin after the owner looked. It also asks Android whether it has a call that it did not hand over. The detail is then `busy` |
 | The companion | It checks the shape of the number and of the request again, and that it holds `CALL_PHONE`. The details are `not a number`, `not a request` and `no permission` |
+| The companion | It names the account of the SIM when it places the call, so that no call goes out over the account of an app. With two SIMs it takes the one that the phone's settings name for calls. The detail is `no default SIM for calls` when they name none, and `no SIM` when the phone has none or has only just started |
 
 The adapter makes a `request` for each dial: 32 hex digits from a random
 source. It names the call and decides nothing else: an outgoing call without a request
@@ -218,8 +219,14 @@ call is the text of the `tel` address that `placeCall` got: Telecom makes the ca
 it, and the telephony service puts the same digits back. Neither one adds a country
 prefix, separators or the digits after a pause. A maker's build that shows another form
 of the number would leave each dial `unknown`, and each of its calls would end after 10
-seconds. The owner then logs `went out after a dial of another number`. This is not
-checked on a real phone.
+seconds. This is not checked on a real phone. The log of the owner tells why a call got no
+name, without a number:
+
+| Line | Meaning |
+| --- | --- |
+| `went out after a dial of another number` | The call showed in time with another number. The line gives the length of both numbers, their count of digits, whether each begins with `+`, and how many digits at the end are the same |
+| `went out for a dial that does not wait any more` | The call showed after its dial had become `unknown`, or after the owner started again |
+| `counts as the call of an app` | The companion took the call for the call of an app, as [What the companion reports](#what-the-companion-reports) says |
 
 | Outcome of `call.dial` | Meaning |
 | --- | --- |
@@ -295,7 +302,8 @@ cases open:
   on until the app's call is over.
 - A dial that waits for somebody to pick a SIM is a call for `isInManagedCall()` and none
   for `endCall()`. When the companion loses such a dial, it stays, and each `call.dial`
-  gets `busy`. Give a phone with two SIMs a default one for calls.
+  gets `busy`. The companion places none, because it names the SIM. A dial by hand or by
+  another app can wait like that on a phone with two SIMs and no default one for calls.
 - The companion asks nothing while it has a call of the SIM. A lost call beside that one
   waits until it is over.
 - Two answers may be about two calls. A call that begins to ring in the moment of the

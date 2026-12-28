@@ -5,6 +5,7 @@ import android.app.AlarmManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -13,13 +14,16 @@ import android.telecom.Call;
 import android.telecom.DisconnectCause;
 import android.telecom.InCallService;
 import android.telecom.PhoneAccount;
+import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
 import android.telephony.TelephonyManager;
 import android.util.Log;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -519,6 +523,19 @@ public final class Calls extends InCallService {
         if (refusal != null) {
             return result.put("outcome", "failed").put("reason", refusal);
         }
+        TelecomManager telecom = app.getSystemService(TelecomManager.class);
+        List<PhoneAccountHandle> sims;
+        try {
+            sims = simsToDialOver(telecom);
+        } catch (RuntimeException e) {
+            return refusedByAndroid(result, e);
+        }
+        if (sims.size() != 1) {
+            return result.put("outcome", "failed")
+                    .put("reason", sims.isEmpty() ? "no SIM" : "no default SIM for calls");
+        }
+        Bundle extras = new Bundle();
+        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, sims.get(0));
         look();
         boolean isLost = hasManagedCall();
         synchronized (Store.INSTANCE) {
@@ -528,15 +545,31 @@ public final class Calls extends InCallService {
             asked = request;
         }
         try {
-            app.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), null);
+            telecom.placeCall(Uri.fromParts("tel", number, null), extras);
         } catch (RuntimeException e) {
             synchronized (Store.INSTANCE) {
                 asked = null;
             }
-            Log.w(Link.TAG, "Android took no dial: " + e.getClass().getSimpleName());
-            return result.put("outcome", "failed").put("reason", "refused by Android");
+            return refusedByAndroid(result, e);
         }
         return result.put("outcome", "executed");
+    }
+
+    private static JSONObject refusedByAndroid(JSONObject result, RuntimeException e) throws JSONException {
+        Log.w(Link.TAG, "Android took no dial: " + e.getClass().getSimpleName());
+        return result.put("outcome", "failed").put("reason", "refused by Android");
+    }
+
+    private static List<PhoneAccountHandle> simsToDialOver(TelecomManager telecom) {
+        List<PhoneAccountHandle> sims = new ArrayList<>();
+        for (PhoneAccountHandle handle : telecom.getCallCapablePhoneAccounts()) {
+            PhoneAccount account = telecom.getPhoneAccount(handle);
+            if (account != null && account.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) {
+                sims.add(handle);
+            }
+        }
+        PhoneAccountHandle chosen = telecom.getDefaultOutgoingPhoneAccount("tel");
+        return sims.contains(chosen) ? Arrays.asList(chosen) : sims;
     }
 
     private static String refusal(Context context, String number, String request) {

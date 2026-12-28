@@ -255,6 +255,44 @@ class Dialing(Dials):
                 await agent.event()
         self.assertNotIn("5550100", self.stderr.getvalue())
 
+    async def test_the_log_says_how_the_number_of_a_call_differs_from_the_dialed_one(
+        self,
+    ):
+        agent, phone = await self.ready()
+        local = (
+            "13 characters, 11 digits, no + in front, "
+            "for 12 characters, 11 digits, a + in front. "
+            "The last 4 digits are the same"
+        )
+        forms = (("c1", "010-5555-0123", local), ("c2", None, "no number"))
+        for call, number, form in forms:
+            dialing = self.dial(agent)
+            await self.sent(phone)
+            phone.send(type="call", **dialed(call, "dialing", number=number))
+            await self.passes(phone, companion.DIAL_WAIT)
+            self.assertEqual(await dialing, UNKNOWN)
+            self.assertIn(
+                f"phone: call {call} went out after a dial of another number: {form}\n",
+                self.stderr.getvalue(),
+            )
+            phone.send(type="call", **dialed(call, "ended"), cause="host", ms=1)
+            await self.passes(phone, 1)
+            await phone.receive()
+        self.assertNotIn("5550", self.stderr.getvalue())
+
+    async def test_the_log_names_a_call_that_shows_after_unknown(self):
+        agent, phone = await self.ready()
+        await self.unknown(agent, phone)
+        phone.send(type="call", **dialed("c9", "dialing"))
+        await agent.event()
+        phone.send(type="call", **dialed("c8", "dialing", None))
+        await agent.event()
+        self.assertIn(
+            "phone: call c9 went out for a dial that does not wait any more\n",
+            self.stderr.getvalue(),
+        )
+        self.assertNotIn("call c8", self.stderr.getvalue())
+
     async def test_a_second_dial_goes_out_after_unknown_and_takes_no_older_call(self):
         agent, phone = await self.ready()
         await self.unknown(agent, phone)

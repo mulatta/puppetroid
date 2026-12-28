@@ -41,6 +41,7 @@ public final class Voip extends Activity {
             case "register":
                 telecom.registerPhoneAccount(PhoneAccount.builder(account("second"), "second")
                         .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)
+                        .setSupportedUriSchemes(intent.getStringArrayListExtra("schemes"))
                         .build());
                 break;
             case "ring":

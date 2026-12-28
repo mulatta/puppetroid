@@ -554,7 +554,8 @@ A `dial` has the `number` and the `request`, 32 hex digits. The companion answer
 with one `result`. `executed` says that Android took the request and not that a
 call exists, so the owner waits for a `call` line with the `request`. A `failed`
 result has one of the reasons `not a number`, `not a request`, `no permission`,
-`emergency number`, `cannot check the number`, `busy`, or `refused by Android`.
+`emergency number`, `cannot check the number`, `no SIM`, `no default SIM for calls`,
+`busy`, or `refused by Android`.
 
 An `end` declines a call that rings and hangs up any other. The companion refuses
 only the `answer` and the `end` of an app's call, with `call of an app`, and those of a
