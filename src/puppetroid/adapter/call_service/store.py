@@ -12,7 +12,7 @@ from queue import Empty, SimpleQueue
 from typing import Any
 
 NAME = "state.db"
-VERSION = 1
+VERSION = 2
 RETRY_S = 1.0
 BUSY_S = 5.0
 
@@ -55,6 +55,27 @@ CREATE TABLE holds (
 CREATE INDEX holds_started ON holds (started);
 """
 
+RECORDINGS = """
+CREATE TABLE recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    call TEXT NOT NULL,
+    client TEXT NOT NULL,
+    sides TEXT NOT NULL CHECK (sides IN ('sent', 'both')),
+    rate INTEGER NOT NULL,
+    started REAL NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'cut', 'failed')),
+    ended REAL,
+    frames INTEGER,
+    gaps TEXT NOT NULL DEFAULT '[]',
+    pcm TEXT,
+    sha TEXT,
+    size INTEGER,
+    reason TEXT,
+    noted REAL,
+    told INTEGER
+) STRICT;
+"""
+
 TO_1 = f"""
 CREATE TABLE IF NOT EXISTS allowed (number TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS numbers (
@@ -77,7 +98,7 @@ DROP TABLE former_numbers;
 DROP TABLE former_dials;
 """
 
-UPGRADES = {0: TO_1}
+UPGRADES = {0: TO_1, 1: RECORDINGS}
 
 type Tables = Mapping[str, tuple[str, ...]]
 type Job[T] = Callable[[sqlite3.Connection], T]
@@ -233,8 +254,8 @@ class Store:
             self.db.execute(f"PRAGMA user_version = {VERSION}")
         if is_new:
             log.warning(
-                "%s is a new store: no number is allowed or blocked, and no dial is"
-                " known",
+                "%s is a new store: no number is allowed or blocked, and no dial or"
+                " recording is known",
                 path,
             )
 
@@ -303,7 +324,10 @@ def _tables(db: sqlite3.Connection) -> Tables:
 
 def _is_ours(version: int, tables: Tables) -> bool:
     if version:
-        return {"service", "numbers", "dials", "holds"} <= tables.keys()
+        needed = {"service", "numbers", "dials", "holds"}
+        if version > 1:
+            needed.add("recordings")
+        return needed <= tables.keys()
     return all(BEFORE_VERSIONS.get(name) == found for name, found in tables.items())
 
 

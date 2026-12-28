@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import astuple
 from pathlib import Path
 from queue import Queue
 from unittest import mock
@@ -59,6 +60,13 @@ class Kept(unittest.TestCase):
         with contextlib.closing(disk):
             return disk.execute(query).fetchall()
 
+    def version(self, version: int) -> None:
+        with contextlib.closing(sqlite3.connect(self.path, autocommit=True)) as old:
+            old.executescript(store.TABLES)
+            for step in range(1, version):
+                old.executescript(store.UPGRADES[step])
+            old.execute(f"PRAGMA user_version = {version}")
+
     def schema(self) -> list[tuple[object, ...]]:
         return self.read("SELECT type, name, sql FROM sqlite_master ORDER BY name")
 
@@ -83,7 +91,7 @@ class Opening(Kept):
                 with self.assertLogs(level="INFO") as logs:
                     Store(self.path).close()
                 (line,) = logs.output
-                self.assertIn(says + " dial is known", line)
+                self.assertIn(says + " dial or recording is known", line)
                 with self.assertNoLogs(level="INFO"):
                     Store(self.path).close()
         self.path.unlink()
@@ -149,7 +157,7 @@ class Opening(Kept):
             settings(db)
             self.before(f"PRAGMA user_version = {VERSION + 1}")
 
-        self.before(NUMBERS, DIALS)
+        self.version(VERSION - 1)
         with (
             mock.patch.object(store, "_set", changed_meanwhile),
             self.assertRaises(UnknownVersion),
@@ -195,6 +203,14 @@ class Opening(Kept):
             with self.subTest(statements=statements):
                 self.path.unlink(missing_ok=True)
                 self.before(*statements)
+                self.refused()
+
+    def test_a_store_that_lacks_the_table_of_its_version_is_refused(self):
+        for version in range(2, VERSION + 1):
+            with self.subTest(version=version):
+                self.path.unlink(missing_ok=True)
+                self.version(version)
+                self.before("DROP TABLE recordings")
                 self.refused()
 
     def test_a_file_that_is_no_database_is_refused_and_left_as_it_was(self):
@@ -417,10 +433,54 @@ class Migration(Kept):
     def test_a_migrated_store_is_as_a_new_one(self):
         self.opened().close()
         new = self.schema()
-        self.path.unlink()
-        self.before(NUMBERS, DIALS)
-        self.opened()
-        self.assertEqual(self.schema(), new)
+        self.assertIn("recordings", [name for _, name, _ in new])
+        for version in range(VERSION):
+            with self.subTest(version=version):
+                self.path.unlink()
+                if version:
+                    self.version(version)
+                else:
+                    self.before(NUMBERS, DIALS)
+                Store(self.path).close()
+                self.assertEqual(self.schema(), new)
+                self.assertEqual(self.read("PRAGMA user_version"), [(VERSION,)])
+
+    def test_a_store_from_before_the_recordings_keeps_what_it_has(self):
+        self.version(1)
+        self.before(
+            "UPDATE service SET run = 7",
+            numbers=[(NUMBER, "listed")],
+            dials=[("d1", "first", "k1", NUMBER, "+82", "placed", "c9", None, 5.0)],
+            holds=[(1, *astuple(past("c1", "first", 100.0)))],
+        )
+        opened = self.opened()
+        self.assertEqual(Numbers(opened).numbers(Standing.LISTED), [NUMBER])
+        self.assertEqual(
+            Dials(opened).keyed("first", "k1"),
+            Dial("d1", "first", "k1", NUMBER, "+82", "placed", "c9"),
+        )
+        self.assertEqual(Holds(opened).find(), [past("c1", "first", 100.0)])
+        self.assertEqual(opened.start(lambda: 0.0), 8)
+
+    def test_a_recording_has_one_of_the_known_sides_and_states(self):
+        opened = self.opened()
+        for sides, state, taken in (
+            ("sent", "open", True),
+            ("both", "failed", True),
+            ("off", "open", False),
+            ("sent", "gone", False),
+        ):
+            with self.subTest(sides=sides, state=state):
+                row = ("c1", "first", sides, 8000, 1.0, state)
+                with contextlib.ExitStack() as refused:
+                    if not taken:
+                        refused.enter_context(self.assertRaises(sqlite3.IntegrityError))
+                    opened.db.execute(
+                        "INSERT INTO recordings"
+                        " (call, client, sides, rate, started, state)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        row,
+                    )
 
     def test_a_migration_that_fails_leaves_the_store_as_it_was(self):
         self.before(NUMBERS, DIALS, numbers=[(NUMBER, "listed")], dials=[PLACED])
