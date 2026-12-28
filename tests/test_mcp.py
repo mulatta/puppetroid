@@ -443,7 +443,7 @@ def visible_names(dump: str) -> list[str]:
         )
         if right > left and bottom > top:
             names += [
-                node.get(key) for key in ("text", "content-desc") if node.get(key)
+                name for key in ("text", "content-desc") if (name := node.get(key))
             ]
     return names
 
@@ -553,6 +553,18 @@ class Refs(Served):
             element("", clickable="true", bounds="[0,0][320,48]", **{"class": ""})
         )
         self.assertEqual(await self.tool("nodes"), (False, f"{READ}button"))
+
+    async def test_a_screen_without_a_package_shows_no_refs(self):
+        self.phone.answers[DUMP] = hierarchy(
+            element(
+                "Button",
+                package="",
+                text="다음",
+                clickable="true",
+                bounds="[0,0][320,48]",
+            )
+        )
+        self.assertEqual(await self.tool("nodes"), (False, f'{READ}button "다음"'))
 
     async def test_a_ref_names_a_node_without_a_name_by_its_resource_id(self):
         self.phone.answers[DUMP] = SHOP
@@ -716,6 +728,14 @@ class Refs(Served):
         self.assertIn("no_match", text)
         self.assertEqual(self.clicks(), [])
 
+    async def test_a_ref_taps_nothing_in_another_app_with_the_same_nodes(self):
+        await self.tool("nodes")
+        self.phone.answers[DUMP] = OTHER_APP
+        error, text = await self.tool("click", ref=2)
+        self.assertTrue(error)
+        self.assertIn("no_match", text)
+        self.assertEqual(self.clicks(), [])
+
     async def test_a_dropped_ref_says_to_read_again_and_its_number_stays_unused(self):
         self.enterContext(mock.patch.object(mcp, "REFS", 3))
         await self.tool("nodes")
@@ -863,7 +883,10 @@ class Deltas(Served):
     async def test_a_write_that_brings_another_app_shows_the_whole_screen(self):
         await self.tool("nodes")
         self.after_write(OTHER_APP)
-        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {AT_REST}"))
+        error, text = await self.tool("click", ref=2)
+        self.assertFalse(error)
+        self.assertEqual(unnumbered(text), f"done. {unnumbered(AT_REST)}")
+        self.assertEqual(re.findall(r"\[(\d+)\]", text), ["4", "5", "6"])
 
     async def test_a_write_after_a_read_within_a_node_shows_the_whole_screen(self):
         await self.tool("nodes", within={"description": "둘째 줄"})
