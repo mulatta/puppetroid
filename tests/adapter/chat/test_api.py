@@ -125,9 +125,11 @@ class ApiCase(unittest.TestCase):
         self.addCleanup(connection.close)
         return connection
 
-    def request(self, method, path, body=None, token=TOKEN, raw=None):
+    def request(self, method, path, body=None, token=TOKEN, raw=None, generation=None):
         connection = self.connect()
         headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        if generation is not None:
+            headers["Store-Generation"] = generation
         payload = raw if body is None else json.dumps(body).encode()
         connection.request(method, path, body=payload, headers=headers)
         response = connection.getresponse()
@@ -146,10 +148,17 @@ class ApiCase(unittest.TestCase):
         return response.status, response.getheader("Content-Type"), response.read()
 
     def send(
-        self, chat_id="2002", text="invented answer", client_key="key-1", token=TOKEN
+        self,
+        chat_id="2002",
+        text="invented answer",
+        client_key="key-1",
+        token=TOKEN,
+        generation=None,
     ):
         body = {"chat_id": chat_id, "text": text, "client_key": client_key}
-        return self.request("POST", "/v1/outbox", body, token=token)
+        return self.request(
+            "POST", "/v1/outbox", body, token=token, generation=generation
+        )
 
     def stream(self, after, token=TOKEN, last_event_id=None, **filters):
         connection = self.connect()
@@ -163,9 +172,13 @@ class ApiCase(unittest.TestCase):
         self.assertEqual(response.getheader("Content-Type"), "text/event-stream")
         return response
 
-    def send_pieces(self, texts, chat_id="2002", client_key="key-1", token=TOKEN):
+    def send_pieces(
+        self, texts, chat_id="2002", client_key="key-1", token=TOKEN, generation=None
+    ):
         body = {"chat_id": chat_id, "texts": texts, "client_key": client_key}
-        return self.request("POST", "/v1/replies", body, token=token)
+        return self.request(
+            "POST", "/v1/replies", body, token=token, generation=generation
+        )
 
     def outbox(self):
         return self.store.db.execute("SELECT count(*) FROM outbox").fetchone()[0]
@@ -296,7 +309,7 @@ class Allowed(ApiCase):
 
     def test_reply_to_a_chat_that_is_denied_during_the_request_never_leaves(self):
         self.notify()
-        answers = Store.answers
+        may_send = Store.may_send
 
         def deny():
             store = Store(self.database, SCHEMA)
@@ -305,13 +318,13 @@ class Allowed(ApiCase):
 
         denying = threading.Thread(target=deny)
 
-        def answers_and_is_denied(store, client, chat_id):
-            answered = answers(store, client, chat_id)
+        def allowed_and_then_denied(store, client, chat_id):
+            allowed = may_send(store, client, chat_id)
             denying.start()
             denying.join(0.1)
-            return answered
+            return allowed
 
-        with mock.patch.object(Store, "answers", answers_and_is_denied):
+        with mock.patch.object(Store, "may_send", allowed_and_then_denied):
             self.send()
         denying.join()
         self.store.allow("2002")
@@ -496,6 +509,44 @@ class Clients(ApiCase):
         chats = self.request("GET", "/v1/chats")[1]["chats"]
         self.assertEqual([chat["can_reply"] for chat in chats], [False])
 
+    def test_client_that_interjects_sends_to_a_chat_that_another_answers(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2002", OTHER)
+        self.notify("2002")
+        self.assertEqual(
+            [
+                [chat["can_reply"] for chat in listed["chats"]]
+                for token in (TOKEN, OTHER_TOKEN)
+                for listed in [self.request("GET", "/v1/chats", token=token)[1]]
+            ],
+            [[True], [True]],
+        )
+        self.assertEqual(self.send(text="invented aside", token=OTHER_TOKEN)[0], 202)
+        self.assertEqual(self.send(text="invented answer")[0], 202)
+        pieces = ["invented first", "invented second"]
+        self.assertEqual(self.send_pieces(pieces, "2002", "key-2", OTHER_TOKEN)[0], 202)
+        owner = Owner()
+        sender = Sender(self.store, owner)
+        for _ in range(4):
+            sender.send_next(lambda: self.now_ms)
+        self.assertEqual(owner.texts, ["invented aside", "invented answer", *pieces])
+
+    def test_client_that_interjects_is_refused_where_it_does_not_read(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2004", OTHER)
+        self.notify("2002")
+        for chat_id in ("2002", "2004", "2009"):
+            with self.subTest(chat_id=chat_id):
+                self.assertEqual(
+                    self.send(chat_id, token=OTHER_TOKEN),
+                    (403, {"error": "chat_not_allowed"}),
+                )
+                self.assertEqual(
+                    self.send_pieces(["invented aside"], chat_id, token=OTHER_TOKEN),
+                    (403, {"error": "chat_not_allowed"}),
+                )
+        self.assertEqual(self.outbox(), 0)
+
     def test_one_client_key_of_two_clients_gives_each_its_own_item(self):
         self.notify("2002")
         self.notify("2003")
@@ -638,6 +689,47 @@ class Messages(ApiCase):
         _, after = self.send(text="invented answer")
         self.assertEqual((after["id"], after["state"]), (first["id"], "executed"))
 
+    def test_repeated_client_key_gives_the_item_after_the_right_to_send_went(self):
+        self.notify()
+        _, first = self.send()
+        Sender(self.store, Owner()).send_next(lambda: 0)
+        self.store.assign("2002", OTHER)
+        status, again = self.send()
+        self.assertEqual((status, again["id"]), (202, first["id"]))
+        self.assertEqual(again["state"], "executed")
+        self.assertEqual(self.send(client_key="key-2")[0], 403)
+        self.assertEqual(self.outbox(), 1)
+
+    def test_space_after_the_store_of_a_request_changes_nothing(self):
+        self.notify()
+        seen = self.store.generation()
+        self.assertEqual(self.send(generation=f"{seen} ")[0], 202)
+
+    def test_message_for_the_store_that_the_client_saw_is_queued_once(self):
+        self.notify()
+        seen = self.request("GET", "/v1/health")[1]["store"]["generation"]
+        status, queued = self.send(generation=seen)
+        self.assertEqual(status, 202)
+        self.assertEqual(self.send(generation=seen), (202, queued))
+        self.assertEqual(self.send(), (202, queued))
+        self.assertEqual(self.outbox(), 1)
+
+    def test_message_for_a_store_that_was_replaced_is_refused_and_not_kept(self):
+        self.notify()
+        seen = self.store.generation()
+        self.assertEqual(self.send(generation=seen)[0], 202)
+        self.store.reset()
+        for generation in (seen, "invented", ""):
+            with self.subTest(generation=generation):
+                self.assertEqual(
+                    self.send(generation=generation), (412, {"error": "store_replaced"})
+                )
+        self.store.assign("2002", CLIENT)
+        self.notify()
+        self.assertEqual(self.send(generation=seen), (412, {"error": "store_replaced"}))
+        self.assertEqual(self.outbox(), 0)
+        self.assertEqual(self.send(generation=self.store.generation())[0], 202)
+
     def test_client_key_with_other_content_is_a_conflict(self):
         self.notify("2002")
         self.notify("2003")
@@ -721,6 +813,43 @@ class Pieces(ApiCase):
     def shown(self, items):
         found = [self.request("GET", f"/v1/outbox/{item['id']}")[1] for item in items]
         return [(item["state"], item["reason"]) for item in found]
+
+    def test_pieces_for_a_store_that_was_replaced_are_refused_and_not_kept(self):
+        self.notify()
+        seen = self.store.generation()
+        status, queued = self.send_pieces([FIRST, SECOND], generation=seen)
+        self.assertEqual(status, 202)
+        self.assertEqual(
+            self.send_pieces([FIRST, SECOND], generation=seen), (202, queued)
+        )
+        self.store.reset()
+        self.store.assign("2002", CLIENT)
+        self.notify()
+        self.assertEqual(
+            self.send_pieces([FIRST, SECOND], generation=seen),
+            (412, {"error": "store_replaced"}),
+        )
+        self.assertEqual(self.outbox(), 0)
+        now = self.store.generation()
+        self.assertEqual(self.send_pieces([FIRST, SECOND], generation=now)[0], 202)
+        self.assertEqual(self.outbox(), 2)
+
+    def test_repeated_pieces_give_their_items_after_the_right_to_send_went(self):
+        self.notify()
+        _, first = self.send_pieces([FIRST, SECOND])
+        self.store.assign("2002", OTHER)
+        status, again = self.send_pieces([FIRST, SECOND])
+        self.assertEqual(status, 202)
+        self.assertEqual(
+            [(item["id"], item["state"], item["reason"]) for item in again["items"]],
+            [
+                (first["items"][0]["id"], "failed", "chat_not_allowed"),
+                (first["items"][1]["id"], "failed", "predecessor_not_executed"),
+            ],
+        )
+        self.assertEqual(self.send_pieces([FIRST, SECOND], client_key="key-2")[0], 403)
+        self.assertEqual(self.send_pieces([FIRST])[0], 403)
+        self.assertEqual(self.outbox(), 2)
 
     def test_pieces_are_queued_as_items_that_each_name_the_one_before(self):
         self.notify()

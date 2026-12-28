@@ -57,9 +57,9 @@ class ChatsCase(unittest.TestCase):
         ingest(store, posted(2, 3002, "2003", is_group=True))
         store.close()
 
-    def declare(self, *clients, readers=()):
+    def declare(self, *clients, readers=(), interjecting=()):
         store = Store(database(self.state), SCHEMA)
-        store.declare(clients, readers)
+        store.declare(clients, readers, interjecting)
         store.close()
 
 
@@ -228,6 +228,16 @@ class Clients(ChatsCase):
         self.assertIn("first", err)
         self.assertIn("not sent", err)
         self.assertEqual(self.clients(), ["allowed", "second", "first"])
+
+    def test_client_that_answered_before_and_interjects_is_told_to_send_on(self):
+        self.declare("first", "second", interjecting=["first"])
+        for words in (("--client", "second"), ("--reader", "first")):
+            with self.subTest(words=words):
+                self.allow("--client", "first")
+                err = self.allow(*words)
+                self.assertIn("first", err)
+                self.assertNotIn("not sent", err)
+                self.assertIn("still sends", err)
 
     def test_client_that_answered_before_is_named_once_beside_its_reader_option(self):
         self.allow("--client", "first")
@@ -946,6 +956,27 @@ class Defaults(unittest.TestCase):
                 main(APP, ["--state-dir", state, *SERVE, option, client])
             self.assertEqual(exit.exception.code, 2)
             self.assertIn("--client", err.getvalue())
+        self.assertEqual(list(Path(state).iterdir()), [])
+
+    def test_serve_refuses_to_let_a_client_interject_that_may_not_send(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        reader = "second=sha256:" + "1" * 64
+        for name in ("second", "third"):
+            err = io.StringIO()
+            with (
+                self.subTest(name=name),
+                contextlib.redirect_stderr(err),
+                self.assertRaises(SystemExit) as exit,
+            ):
+                main(
+                    APP,
+                    [
+                        *("--state-dir", state, *SERVE),
+                        *("--reader", reader, "--interject", name),
+                    ],
+                )
+            self.assertEqual(exit.exception.code, 2)
+            self.assertIn(name, err.getvalue())
         self.assertEqual(list(Path(state).iterdir()), [])
 
     def test_reply_lives_ten_minutes_unless_serve_is_told_otherwise(self):

@@ -107,26 +107,32 @@ class Api:
     ) -> AbstractContextManager[Reply]:
         if query:
             path += "?" + urlencode(query, errors="surrogateescape")
-        return self._ask("GET", path, None, 200, read_s)
+        return self._ask("GET", path, None, 200, read_s, {})
 
     def body(self, path: str, query: Mapping[str, str | int] | None = None) -> Body:
         with self.get(path, query) as reply:
             return reply.body()
 
-    def post(self, path: str, body: Body) -> Body:
+    def post(self, path: str, body: Body, headers: Mapping[str, str]) -> Body:
         given = json.dumps(body).encode()
-        with self._ask("POST", path, given, 202, TIMEOUT_S) as reply:
+        with self._ask("POST", path, given, 202, TIMEOUT_S, headers) as reply:
             return reply.body()
 
     @contextmanager
     def _ask(
-        self, method: str, path: str, body: bytes | None, wanted: int, read_s: float
+        self,
+        method: str,
+        path: str,
+        body: bytes | None,
+        wanted: int,
+        read_s: float,
+        named: Mapping[str, str],
     ) -> Generator[Reply]:
         address = self.address
         kind = HTTPSConnection if address.tls else HTTPConnection
         connection = kind(address.host, address.port, timeout=TIMEOUT_S)
         whole = True
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"Bearer {self.token}", **named}
         if body is not None:
             headers["Content-Type"] = "application/json"
         try:

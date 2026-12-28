@@ -56,6 +56,8 @@ class McpCase(ApiCase):
         return [tool["name"] for tool in tools]
 
     def call(self, tool, token=TOKEN, **arguments):
+        if tool == "send":
+            arguments = {"store": self.store.generation()} | arguments
         return self.rpc("tools/call", token, name=tool, arguments=arguments)["result"]
 
     def use(self, tool, token=TOKEN, **arguments):
@@ -149,6 +151,13 @@ class Rights(McpCase):
                     answer["error"], {"code": -32602, "message": f"no tool {tool!r}"}
                 )
         self.assertEqual(self.outbox(), 0)
+
+    def test_a_client_that_interjects_sends_where_another_answers(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.assertEqual(self.names(OTHER_TOKEN), READING + SENDING)
+        after = self.use("messages", OTHER_TOKEN)["position"]
+        asked = {"chat": "2002", "text": "invented aside", "after": after}
+        self.assertEqual(self.use("send", OTHER_TOKEN, **asked)["state"], "queued")
 
 
 class Chats(McpCase):
@@ -481,16 +490,60 @@ class Send(McpCase):
         self.assertEqual(owner.texts, ["invented answer"])
         self.assertEqual(self.use("sent", id=queued["id"])["state"], "executed")
 
+    def test_an_answer_for_a_store_that_was_replaced_is_not_sent(self):
+        read = self.use("messages", chat="2002")
+        self.assertEqual(read["store"], self.store.generation())
+        asked = self.asked | {"store": read["store"]}
+        queued = self.use("send", **asked)
+        self.assertEqual(self.use("send", **asked), queued)
+        self.store.reset()
+        self.store.assign("2002", CLIENT)
+        self.notify(text="invented question")
+        again = self.use("messages", chat="2002")
+        asked |= {"after": again["position"]}
+        for store in (read["store"], "invented", ""):
+            with self.subTest(store=store):
+                said = self.refused("send", **asked | {"store": store})
+                self.assertIn("new store", said)
+                self.assertIn("sent nothing", said)
+        self.assertEqual(self.outbox(), 0)
+        self.use("send", **asked | {"store": again["store"]})
+        self.assertEqual(self.outbox(), 1)
+
+    def test_an_answer_that_names_no_store_is_refused(self):
+        called = self.rpc("tools/call", name="send", arguments=self.asked)["result"]
+        self.assertTrue(called["isError"])
+        self.assertIn("store is missing", called["content"][0]["text"])
+        self.assertEqual(self.outbox(), 0)
+
+    def test_newer_messages_come_with_their_chat_and_their_store(self):
+        self.notify(text="invented correction")
+        newer = self.stale(**self.asked)
+        self.assertEqual(
+            (newer["chat"], newer["store"]), ("2002", self.store.generation())
+        )
+
     def test_a_repeated_call_names_the_same_item(self):
-        self.store.set_alias("2002", "family")
         queued = self.use("send", **self.asked)
         self.deliver()
-        for chat in ("2002", "family"):
-            with self.subTest(chat=chat):
-                self.assertEqual(
-                    self.use("send", **self.asked | {"chat": chat}),
-                    queued | {"state": "executed"},
-                )
+        self.assertEqual(self.use("send", **self.asked), queued | {"state": "executed"})
+        self.assertEqual(self.outbox(), 1)
+
+    def test_a_call_repeated_after_its_alias_moved_reaches_no_other_chat(self):
+        self.notify("2003", text="invented elsewhere")
+        self.store.set_alias("2002", "family")
+        read = self.use("messages", chat="family")
+        self.assertEqual(read["chat"], "2002")
+        every = self.use("messages")
+        self.assertIsNone(every["chat"])
+        asked = self.asked | {"chat": read["chat"], "after": every["position"]}
+        self.assertIn("alias", self.refused("send", **asked | {"chat": "family"}))
+        self.assertEqual(self.outbox(), 0)
+        queued = self.use("send", **asked)
+        self.store.set_alias("2002", None)
+        self.store.set_alias("2003", "family")
+        self.assertIn("alias", self.refused("send", **asked | {"chat": "family"}))
+        self.assertEqual(self.use("send", **asked), queued)
         self.assertEqual(self.outbox(), 1)
 
     def test_a_repeated_call_after_a_new_message_gives_the_state_of_the_item(self):

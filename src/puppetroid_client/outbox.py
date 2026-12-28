@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .failure import Exit, Failure, Unsure
-from .feed import Place, store_name
+from .feed import GENERATION, Place, store_name
 from .http import Api, Body, NotTheApi, Refused, Unreachable, part
 from .output import note
 from .show import row
@@ -13,6 +13,17 @@ RETRY_S = 1.0
 POLL_S = 0.3
 SILENT_S = 2.0
 AGAIN = "Asking again for up to a minute"
+NEW_STORE = (
+    "the service has a new store, and a key means nothing there. {} Look at the chat"
+    " before you send it again"
+)
+EARLIER_REQUEST = (
+    "This send asks no more. An earlier request of this send may have reached a store,"
+    " so whether the message was sent is not known."
+)
+EARLIER_SEND = (
+    "This send sent nothing. Whether an earlier one with the key was sent is not known."
+)
 OUTCOMES = {
     "queued": Exit.WAITING,
     "sending": Exit.WAITING,
@@ -21,14 +32,42 @@ OUTCOMES = {
 }
 
 
+class Interrupted(Failure):
+    def __init__(self) -> None:
+        super().__init__("interrupted")
+
+
+class Replaced(Failure):
+    def __init__(self) -> None:
+        super().__init__(
+            "the service has a new store, and this send was for the one before"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class NotQueued:
     cause: Failure
     sure: bool
+    store: str | None
 
 
 def outcome(item: Body) -> Exit:
     return OUTCOMES.get(part(item, "state", str), Exit.UNKNOWN)
+
+
+def store_at_start(api: Api, used_before: bool) -> str | NotQueued:
+    told = False
+    ends = time.monotonic() + PATIENCE_S
+    while True:
+        try:
+            return store_name(api)
+        except Failure as e:
+            if not used_before or not e.passing or time.monotonic() > ends:
+                return NotQueued(e, not used_before, None)
+            if not told:
+                note(f"{e}. {AGAIN}")
+                told = True
+        time.sleep(RETRY_S)
 
 
 def queue(
@@ -38,41 +77,50 @@ def queue(
     text: str,
     key: str,
     used_before: bool,
+    store: str | None,
 ) -> tuple[Place, Body] | NotQueued:
     reply = {"chat_id": chat, "text": text, "client_key": key}
-    store = None
-    asked = told = False
+    asked = posting = told = False
     ends = time.monotonic() + PATIENCE_S
-    while True:
-        posting = False
-        try:
-            found = store_name(api)
-            if store not in (None, found):
-                raise Unsure(
-                    "the service has a new store since the message was first given to"
-                    " it, and a key means nothing there. Whether the message was sent is"
-                    " not known. Look at the chat before you send it again"
-                )
-            store, posting = found, True
-            item = _checked(api.post("/v1/outbox", reply), store)
-            asked = True
-            to = item.get("chat_id")
-            if item.get("client_key") != key or (to != chat and to != chat_id()):
-                raise NotTheApi
-            return Place(item["id"], store), item
-        except KeyboardInterrupt:
-            if asked or posting or used_before:
-                raise
-            return NotQueued(Failure("interrupted"), sure=True)
-        except Failure as e:
-            asked = asked or (posting and _may_have_queued(e))
-            sure = not asked and not used_before
-            if sure or not e.passing or time.monotonic() > ends:
-                return NotQueued(e, sure)
-            if not told:
-                note(f"{e}. {AGAIN}")
-                told = True
-        time.sleep(RETRY_S)
+    try:
+        while True:
+            posting = False
+            try:
+                found = store_name(api)
+                if store is None:
+                    store = found
+                if found != store:
+                    raise Replaced
+                posting = True
+                item = _checked(_posted(api, reply, store), store)
+                asked = True
+                to = item.get("chat_id")
+                if item.get("client_key") != key or (to != chat and to != chat_id()):
+                    raise NotTheApi
+                return Place(item["id"], store), item
+            except Failure as e:
+                asked = asked or (posting and _may_have_queued(e))
+                sure = not asked and not used_before
+                if isinstance(e, Replaced) and not sure:
+                    earlier = EARLIER_REQUEST if asked else EARLIER_SEND
+                    return NotQueued(Unsure(NEW_STORE.format(earlier)), sure, store)
+                if sure or not e.passing or time.monotonic() > ends:
+                    return NotQueued(e, sure, store)
+                if not told:
+                    note(f"{e}. {AGAIN}")
+                    told = True
+            time.sleep(RETRY_S)
+    except KeyboardInterrupt:
+        return NotQueued(Interrupted(), not (asked or posting or used_before), store)
+
+
+def _posted(api: Api, reply: Body, store: str) -> Body:
+    try:
+        return api.post("/v1/outbox", reply, {GENERATION: store})
+    except Refused as e:
+        if e.status == 412:
+            raise Replaced from None
+        raise
 
 
 def find(api: Api, at: Place) -> Body | None:

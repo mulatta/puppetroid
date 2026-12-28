@@ -53,7 +53,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 15
+VERSION = 16
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
 
@@ -86,6 +86,11 @@ CREATE TABLE chat_clients (
     PRIMARY KEY (client, chat_id)
 ) STRICT;
 CREATE UNIQUE INDEX chat_clients_answers ON chat_clients (chat_id) WHERE answers;
+"""
+
+INTERJECT = """
+ALTER TABLE clients ADD COLUMN interject INTEGER NOT NULL DEFAULT 0
+    CHECK (interject IN (0, send));
 """
 
 OUTBOX = f"""
@@ -153,6 +158,7 @@ CREATE TABLE allowed_senders (
     PRIMARY KEY (chat_id, sender_key)
 ) STRICT;
 {CLIENTS}
+{INTERJECT}
 {OUTBOX}
 """
 
@@ -227,7 +233,15 @@ DROP TABLE former_outbox;
 DROP TABLE former_item_ids;
 """
 
-UPGRADES = {9: TO_10, 10: TO_11, 11: TO_12, 12: TO_13, 13: TO_14, 14: TO_15}
+UPGRADES = {
+    9: TO_10,
+    10: TO_11,
+    11: TO_12,
+    12: TO_13,
+    13: TO_14,
+    14: TO_15,
+    15: INTERJECT,
+}
 
 
 FOUND = """
@@ -283,9 +297,9 @@ SELECT chat_id FROM (
 )
 """
 
-ANSWERING = f"""
+MAY_SEND = f"""
 SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
-WHERE c.answers AND d.send AND c.chat_id IN ({GRANTED})
+WHERE d.send AND (c.answers OR d.interject) AND c.chat_id IN ({GRANTED})
 """
 
 LATEST = f"""
@@ -306,7 +320,7 @@ UNSERVED_QUEUED = f"""
 WITH unserved AS (
     SELECT o.id, o.predecessor_id FROM outbox o
     WHERE o.state = '{State.QUEUED.value}' AND o.client != '{OPERATOR}'
-        AND (o.chat_id, o.client) NOT IN ({ANSWERING})
+        AND (o.chat_id, o.client) NOT IN ({MAY_SEND})
 )
 SELECT id, predecessor_id IN (SELECT id FROM unserved) AS follows
 FROM unserved
@@ -332,7 +346,7 @@ FROM chats c LEFT JOIN allowlist a USING (chat_id)
 ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
     c.chat_id IN (SELECT chat_id FROM sendable)
-        AND (c.chat_id, :client) IN ({ANSWERING}) AS can_reply,
+        AND (c.chat_id, :client) IN ({MAY_SEND}) AS can_reply,
     a.chat_id IS NULL AS restricted,
     (
         SELECT m.time_ms FROM messages m
@@ -633,9 +647,9 @@ class Store:
         found = self.db.execute(SERVES, {"client": client, "chat": chat_id})
         return found.fetchone() is not None
 
-    def answers(self, client: str, chat_id: str) -> bool:
+    def may_send(self, client: str, chat_id: str) -> bool:
         found = self.db.execute(
-            f"SELECT 1 WHERE (:chat, :client) IN ({ANSWERING})",
+            f"SELECT 1 WHERE (:chat, :client) IN ({MAY_SEND})",
             {"client": client, "chat": chat_id},
         )
         return found.fetchone() is not None
@@ -716,12 +730,18 @@ class Store:
         rows = self.db.execute("SELECT name, send FROM clients")
         return {row["name"]: bool(row["send"]) for row in rows}
 
-    def declare(self, clients: Iterable[str], readers: Iterable[str] = ()) -> None:
+    def declare(
+        self,
+        clients: Iterable[str],
+        readers: Iterable[str] = (),
+        interjecting: Collection[str] = (),
+    ) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM clients")
             db.executemany(
-                "INSERT INTO clients (name, send) VALUES (?, ?)",
-                [(name, 1) for name in clients] + [(name, 0) for name in readers],
+                "INSERT INTO clients (name, send, interject) VALUES (?, ?, ?)",
+                [(name, 1, name in interjecting) for name in clients]
+                + [(name, 0, 0) for name in readers],
             )
             fail_unserved(db)
 

@@ -42,7 +42,7 @@ def full_pipe():
 def typing():
     near, terminal = os.openpty()
     try:
-        yield terminal
+        yield near, terminal
     finally:
         os.close(near)
         os.close(terminal)
@@ -120,12 +120,24 @@ class Send(SendCase):
 
     def test_signal_before_the_text_ends_sent_nothing(self):
         for how, code in ((signal.SIGINT, 130), (signal.SIGTERM, -signal.SIGTERM)):
-            with self.subTest(how=how), typing() as terminal:
+            with self.subTest(how=how), typing() as (_, terminal):
                 started = self.sending("2002", stdin=terminal)
                 self.assertIn(b"Type the text", started.stderr.readline())
                 started.send_signal(how)
                 self.ends(started, code)
         self.assertEqual((self.phone_got(), self.queued()), ([], 0))
+
+    def test_store_replaced_while_the_text_is_typed_gets_no_message(self):
+        relay, another = self.relayed(), self.started()
+        with typing() as (near, terminal):
+            started = self.sending("2002", stdin=terminal)
+            self.assertIn(b"Type the text", started.stderr.readline())
+            relay.port = another.port
+            os.write(near, f"{TEXT}\n\x04".encode())
+            _, err = self.ends(started, 1)
+        self.assertIn("nothing was sent", err)
+        self.assertIn("new store", err)
+        self.assertEqual((self.phone_got(), another.owner.replies), ([], []))
 
     def test_text_reaches_the_phone_once(self):
         out, err = self.send("2002", TEXT)
@@ -182,8 +194,44 @@ class Send(SendCase):
         relay.port = another.port
         _, err = self.ends(started, 3)
         self.assertIn("new store", err)
+        self.assertIn("An earlier request of this send may have", err)
+        self.assertNotIn("This send sent nothing", err)
+        self.assertNotIn("Nothing was written to the new store", err)
         self.assertNotIn("--key", err)
         self.assertEqual((self.phone_got(), another.owner.replies), ([TEXT], []))
+
+    def test_service_that_does_not_read_the_named_store_gets_no_second_message(self):
+        relay, another = self.relayed(), self.started()
+        relay.drops_store = True
+        for sent, words in enumerate(((), ("--no-wait",)), 1):
+            with self.subTest(words=words):
+                relay.port = self.service.port
+                relay.lose["POST"] = 1
+                started = self.sending("2002", TEXT, *words)
+                until(lambda sent=sent: relay.lost == sent, "the loss")
+                until(lambda sent=sent: self.phone_got() == [TEXT] * sent, "the text")
+                relay.port = another.port
+                out, err = self.ends(started, 3)
+                self.assertEqual(out, "")
+                self.assertIn("new store", err)
+                self.assertEqual(another.owner.replies, [])
+
+    def test_send_for_a_store_that_the_service_replaced_sends_nothing(self):
+        relay, another = self.relayed(), self.started()
+        before = self.service.item(1).partition("@")[2]
+        relay.port = another.port
+        _, err = self.send("2002", TEXT, "--store", before, code=1)
+        self.assertIn("nothing was sent", err)
+        self.assertIn("new store", err)
+        _, err = self.send("2002", TEXT, "--key", "key", "--store", before, code=3)
+        self.assertIn("new store", err)
+        self.assertIn("sent nothing", err)
+        self.assertNotIn("--key", err)
+        waiting = another.ask("GET", "/v1/health")["outbox"]
+        self.assertEqual((waiting["queued"], another.owner.replies), (0, []))
+        relay.port = self.service.port
+        self.send("2002", TEXT, "--key", "key", "--store", before)
+        self.assertEqual(self.phone_got(), [TEXT])
 
     def test_item_is_not_looked_up_in_the_next_store(self):
         relay, another = self.relayed(), self.started()
@@ -354,11 +402,14 @@ class Send(SendCase):
         self.send("family", "another")
         self.assertEqual(self.phone_got(), [TEXT, "another"])
 
-    def test_key_of_a_chat_that_was_taken_away_leaves_it_unknown(self):
+    def test_key_of_a_chat_that_was_taken_away_still_tells_of_its_message(self):
         self.send("2002", TEXT, "--key", "invented-key")
         self.service.operate("chats", "deny", "2002")
-        _, err = self.send("2002", TEXT, "--key", "invented-key", code=3)
+        out, _ = self.send("2002", TEXT, "--key", "invented-key")
+        self.assertIn("state\texecuted\n", out)
+        _, err = self.send("2002", "another", "--key", "invented-key", code=3)
         self.assertIn("no such chat", err)
+        self.assertEqual(self.phone_got(), [TEXT])
 
     def test_two_sends_at_once(self):
         texts = ["first text", "second text"]
@@ -420,6 +471,13 @@ class Answered(SendCase):
     def posts(self, service):
         return [path for path, _ in service.seen if path == "/v1/outbox"]
 
+    def stores(self, service):
+        return [
+            headers.get("Store-Generation")
+            for path, headers in service.seen
+            if path == "/v1/outbox"
+        ]
+
     def test_every_state_has_its_code(self):
         for code, fields in (
             (0, {"state": "executed"}),
@@ -432,6 +490,54 @@ class Answered(SendCase):
                 out, _ = self.send("1", TEXT, "--key", "key", code=code)
                 self.assertIn(f"item\t4@{STORE}\n", out)
                 self.assertIn(f"state\t{fields['state']}\n", out)
+
+    def test_send_names_the_store_that_it_read(self):
+        service = self.serve((202, {}, self.item(state="executed")))
+        self.send("1", TEXT, "--key", "key")
+        self.assertEqual(self.stores(service), [STORE])
+
+    def test_send_names_the_store_that_it_is_told(self):
+        service = self.serve((202, {}, self.item(state="executed")))
+        named = {"Store-Generation": "another-store"}
+        service.answers["/v1/messages"] = 200, named, {}
+        out, _ = self.send("1", TEXT, "--key", "key", "--store", "another-store")
+        self.assertEqual(self.stores(service), ["another-store"])
+        self.assertIn("item\t4@another-store\n", out)
+
+    def test_store_is_one_word_that_names_a_store(self):
+        service = self.serve((202, {}, self.item(state="executed")))
+        for store in ("two words", "a@b", "", "x" * 129):
+            with self.subTest(store=store):
+                _, err = self.send("1", TEXT, f"--store={store}", code=2)
+                self.assertIn("a store is", err)
+        self.assertEqual(self.posts(service), [])
+
+    def test_store_replaced_before_the_request_arrived_sent_nothing(self):
+        service = self.serve((412, {}, {"error": "store_replaced"}))
+        _, err = self.send("1", TEXT, code=1)
+        self.assertIn("nothing was sent", err)
+        self.assertIn("new store", err)
+        self.assertNotIn("--key", err)
+        self.assertEqual(len(self.posts(service)), 1)
+
+    def test_store_replaced_under_a_given_key_hides_no_earlier_send(self):
+        service = self.serve((412, {}, {"error": "store_replaced"}))
+        _, err = self.send("1", TEXT, "--key", "key", code=3)
+        self.assertNotIn("nothing was sent", err)
+        self.assertIn("new store", err)
+        self.assertIn("sent nothing", err)
+        self.assertNotIn("--key", err)
+        self.assertEqual(len(self.posts(service)), 1)
+
+    def test_store_replaced_after_a_lost_answer_leaves_it_unknown(self):
+        answers = iter([(503, {}, {}), (412, {}, {"error": "store_replaced"})])
+        service = self.serve(lambda: next(answers))
+        _, err = self.send("1", TEXT, code=3)
+        self.assertIn("new store", err)
+        self.assertIn("An earlier request of this send may have", err)
+        self.assertNotIn("This send sent nothing", err)
+        self.assertNotIn("--key", err)
+        self.assertEqual(self.stores(service), [STORE, STORE])
 
     def test_refusal_says_nothing_about_an_earlier_send_with_the_key(self):
         for status in (400, 409, 413, 422):
@@ -497,17 +603,24 @@ class Answered(SendCase):
         cut = {"Content-Length": 1000}
         service = self.serve((202, cut, self.item()))
         _, err = self.send("1", TEXT, code=3)
-        key = err.split("--key ")[1].strip()
+        key, store = err.split("--key ")[1].strip().split(" --store ")
+        self.assertEqual(store, STORE)
         self.assertGreater(len(self.posts(service)), 1)
         self.assertNotIn("nothing was sent", err)
-        self.serve((202, {}, self.item(state="executed", client_key=key)))
-        self.send("1", TEXT, "--key", key)
+        service = self.serve((202, {}, self.item(state="executed", client_key=key)))
+        self.send("1", TEXT, "--key", key, "--store", store)
+        self.assertEqual(self.stores(service), [STORE])
 
     def test_given_key_leaves_the_outcome_open_when_nobody_answers(self):
         self.patch_python(FAST)
         self.configure(talk=self.chat_service(f"http://127.0.0.1:{free_port()}"))
-        _, err = self.send("1", TEXT, "--key", "invented-key", code=3)
-        self.assertIn("--key invented-key", err)
+        for words, typed in ((TEXT,), b""), ((), TEXT.encode()):
+            with self.subTest(words=words):
+                given = *words, "--key", "invented-key"
+                _, err = self.send("1", *given, code=3, typed=typed)
+                self.assertIn("--key invented-key", err)
+        _, err = self.send("1", code=1, typed=TEXT.encode())
+        self.assertIn("nothing was sent", err)
 
     def test_service_that_stays_away_during_the_wait_leaves_it_unknown(self):
         self.patch_python(FAST)

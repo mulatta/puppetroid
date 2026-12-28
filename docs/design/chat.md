@@ -166,7 +166,7 @@ A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
 cannot take one. The channel's tables define the view `sendable`, the chats
 that can take a reply now. The outbox sends only to those, and the API's
-`can_reply` is whether a chat is one of them and the client answers in it.
+`can_reply` is whether a chat is one of them and the client may send to it.
 
 ## The notifications library
 
@@ -513,6 +513,16 @@ text through `POST /v1/outbox` and a list of that one text through
 `POST /v1/replies`, with the same `client_key` and the same chat, are the
 same item, so the second request is a repeat of the first on either route.
 
+A `client_key` counts in one store. After `account reset`, or when the state
+directory was lost, the store knows no key of before, and a request that a
+client repeats would send its text a second time. A request to either route
+may therefore carry the header `Store-Generation` with the generation that the
+client saw. When the store has another one, the request is refused with
+`store_replaced` before anything is kept, so the refused request sends
+nothing. A client that repeats a request cannot tell any more whether the
+first one was sent, so it does not send the text again by itself. A request
+without the header is taken by the store that is there.
+
 Three rules keep the service from sending a later piece after an earlier one
 that was not executed:
 
@@ -572,7 +582,7 @@ before it.
 
 Among the items that can leave, the one with the lowest ID leaves first. An
 item can leave when its chat can take a send, which a chat without a reply
-target cannot, its client answers in the chat or is the operator, and no
+target cannot, its client may send to the chat or is the operator, and no
 earlier item of the same client for the same chat is `queued` or `sending`.
 The predecessor of an item is such an earlier item, so a piece waits for the
 piece before it by the same rule, and it fails with that piece.
@@ -581,23 +591,52 @@ higher ID can leave before a lower one. When every item can leave and all
 expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
 
-Only the client that answers in a chat queues a reply to it. For every other
-client, a reader of the chat included, `POST /v1/outbox` and
-`POST /v1/replies` are refused with `chat_not_allowed`. So is every request
-of a client that the host does not let send.
+The client that answers in a chat queues a reply to it. So does a reader of
+the chat that the host lets
+[interject](#two-clients-that-send-to-one-chat). For every other client
+`POST /v1/outbox` and `POST /v1/replies` are refused with `chat_not_allowed`.
+So is every request of a client that the host does not let send.
 
 An item stays its client's after the client may no longer answer in its chat.
-When a chat is denied or loses its last allowed sender, or when its client is
-taken off it, becomes only a reader, is followed by another client that
-answers, or may no longer send on this host, the queued replies of that client
-fail as `chat_not_allowed` in the same change. In a reply of several pieces,
-the first piece that waits fails so, and each piece behind it fails as
-`predecessor_not_executed`. A reply that was already leaving keeps its outcome. The
-client still reads each of its items, through `GET /v1/outbox/<id>` and
-the stream, because an item holds what the client sent and nothing that
-arrived in the chat. A chat that comes back does not send a failed reply.
-An item of the operator's `send` is bound to no client and no allowlist, so
-none of these changes fails it.
+When a chat is denied or loses its last allowed sender, when a client is taken
+off it, or when the host takes `send` from a client, the client's queued
+replies fail as `chat_not_allowed` in the same change. So do those of a client
+that may not interject, when it becomes only a reader or another client
+answers in its place, and those of a reader, when the host takes `interject`
+from it. In a reply of several pieces, the first piece that waits fails so,
+and each piece behind it fails as `predecessor_not_executed`. A reply that was
+already leaving keeps its outcome. The client still reads each of its items,
+through `GET /v1/outbox/<id>` and the stream, because an item holds what the
+client sent and nothing that arrived in the chat. A chat that comes back does
+not send a failed reply. An item of the operator's `send` is bound to no
+client and no allowlist, so none of these changes fails it.
+
+### Two clients that send to one chat
+
+At most one client answers in a chat. A client with `interject` also sends to
+each allowed chat that it reads, such as a person's command beside a bot that
+answers there. The right gives it no chat to read, and the other client goes
+on answering. The host sets it, with `serve --interject <name>` for a client
+that `--client` declares. One query, `MAY_SEND` in `store.py`, holds the whole
+rule. The refusal of a request on either route, `can_reply`, the next item
+that leaves, and the items that fail when a right goes all read it.
+
+The items of a chat leave in the order of their IDs, whichever client queued
+them. One request stores the pieces of a reply with IDs that follow each
+other, so the pieces of two replies do not mix. The rest follows from two
+senders in one chat:
+
+- **The client that answers is not told of the other's reply.** An item
+  reaches only its own client. With `chat.notification` no message shows what
+  the phone sent. With `chat.sms` it comes back as a message from `me`, like
+  one that the phone's owner wrote by hand, and the
+  [Hermes plugin](../../hermes/README.md) drops those. The people in the chat
+  then see both replies, and the bot knows only its own.
+- A reply waits for all earlier items of its chat. Behind a long reply of
+  another client it can expire before it left, because the lifetime of a first
+  item counts from its request.
+- A number of `--sends-per-minute` counts for the phone, so a long reply of
+  one client uses it up for the other too.
 
 ### Health
 
@@ -626,7 +665,7 @@ A chat that is not allowed, or that the client does not read, looks like a
 chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
-`too_large` (413), and `unavailable` (503).
+`store_replaced` (412), `too_large` (413), and `unavailable` (503).
 
 ## MCP
 
@@ -699,6 +738,8 @@ Every message that the client is served counts as newer, except its own answers:
 - The owner of the phone may have answered by hand, and the agent has to see it
   before it answers too. The same holds for a text that the operator or another
   client sent.
+- `chat.notification` stores no message that the phone sent, so there a reply of another
+  client or of the operator stops nothing, and the agent does not see it.
 - `chat.sms` reads each sent SMS back from the phone. One that the phone sent
   counts as the client's own when its text is that of an item that the client
   sent after `after`. An agent can therefore send several SMS in a row with the
@@ -710,6 +751,22 @@ The chat, the text and `after` make the item's `client_key`. A second call with
 the same three returns the item in its present state and sends nothing. It does
 so also after a newer message came or the chat was taken away.
 
+`send` takes the chat by its `chat_id` and refuses an alias. The operator can
+move an alias to another chat between two calls, and a repeated call would then
+be a new item for that chat. `messages` therefore returns the `chat_id` of the
+chat that it read in `chat`, also when the call named the chat by its alias.
+
+A position and a `client_key` count in one store. `messages` therefore names
+the store's generation in `store` beside `position`, and `send` takes both.
+When the service has another store by then, as after `account reset`, `send`
+answers with `isError` and sends nothing, in the transaction that would keep
+the item. Without that, a repeated call would send its text a second time,
+because the new store knows no item of before. `store` is required, so that
+no agent leaves it out. The tools have no version, so a caller that was written
+for `send` without `store` is refused with `store is missing` until it is
+changed. [Updating the service](../guide/chat-service.md#updating-the-service-and-its-clients)
+says what that means for a deploy.
+
 `position` does not move when an answer leaves. An agent that lost the answer to
 its `send` and reads the chat again therefore gets the same `position`, and the
 same text is still the same item. With `chat.notification`, no message shows what
@@ -718,8 +775,8 @@ can send a failed text again after it called `messages`.
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 15`.
-A store at version 0 is created at version 15. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 16`.
+A store at version 0 is created at version 16. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
@@ -734,6 +791,8 @@ One at version 14 has one outbox item for each `client_key`. Each item becomes
 a reply of one piece, with its state, its deadline and the time of its send.
 The upgrade writes the table again, because one key now names every item of a
 reply, and it keeps the count of the item IDs.
+One at version 15 gains the right to interject, which no client has until
+`serve` declares it.
 A store at any other version is refused, so an adapter from before version 15
 does not open a store that holds a reply of several pieces. A lock file beside it keeps a
 second `serve` or a `reset` out.
@@ -756,7 +815,7 @@ crash leaves no half file and no message whose file is still to come.
 | `messages_text` | The text of each message, as an FTS5 table with the trigram tokenizer that triggers keep in step with `messages` |
 | `files` | Each file of a message by its `id`: its name, and a kept hash or the reason it is not kept |
 | `allowlist`, `allowed_senders` | Allowed chats and senders, with the `seq` from which they are served |
-| `clients` | The clients that `serve` declared at its last start, and whether each may send |
+| `clients` | The clients that `serve` declared at its last start, and whether each may send and interject |
 | `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
 | `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. A unique index allows one first item for each client and key, and one item after each item |
 

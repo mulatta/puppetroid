@@ -6,6 +6,7 @@ module outbox {
 
   const CLIENTS: Set[Client]
   const FIRST_CLIENT: Chat -> Client
+  const INTERJECTING: Set[Client]
   const KEYS: Set[Key]
   const TEXTS: Set[Text]
   const MAX_ITEMS: int
@@ -39,7 +40,7 @@ module outbox {
     heard: str,
   }
 
-  type ChatState = { granted: bool, client: Client, target: int }
+  type ChatState = { granted: bool, client: Client, interjecting: Set[Client], target: int }
 
   type Sender = { phase: str, id: int, target: int, result: str, reason: str, past: Set[int], renewed: bool }
 
@@ -76,8 +77,10 @@ module outbox {
 
   pure def ids(w: World): Set[int] = 0.to(w.count - 1)
 
-  pure def serves(w: World, c: Client, ch: Chat): bool =
-    w.chats.get(ch).granted and w.chats.get(ch).client == c
+  pure def serves(w: World, c: Client, ch: Chat): bool = {
+    val chat = w.chats.get(ch)
+    chat.granted and (chat.client == c or chat.interjecting.contains(c))
+  }
 
   pure def shownState(r: Row): str =
     if (not(EXPIRY_STORED) and r.state == "queued" and r.pastLifetime) "failed" else r.state
@@ -96,8 +99,7 @@ module outbox {
     val ch = w.chats.get(r.chat)
     and {
       r.state == "queued",
-      ch.granted,
-      ch.client == r.client,
+      w.serves(r.client, r.chat),
       ch.target != NO_TARGET,
       w.ids().forall(j => not(and {
         j < i,
@@ -169,7 +171,7 @@ module outbox {
   action init = s' = {
     rows: Map(),
     count: 0,
-    chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), target: NO_TARGET }),
+    chats: CHATS.mapBy(ch => { granted: true, client: FIRST_CLIENT.get(ch), interjecting: INTERJECTING, target: NO_TARGET }),
     held: Set(),
     known: Set(),
     canceled: CHATS.mapBy(_ => false),
@@ -417,6 +419,8 @@ module outbox {
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), granted: false }) }.dropUnserved()
   action giveChat(ch: Chat, c: Client): bool =
     s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), client: c }) }.dropUnserved()
+  action letInterject(ch: Chat, clients: Set[Client]): bool =
+    s' = { ...s, chats: s.chats.set(ch, { ...s.chats.get(ch), interjecting: clients }) }.dropUnserved()
 
   action ask: bool = {
     nondet c = CLIENTS.oneOf()
@@ -432,17 +436,21 @@ module outbox {
     any { read(c, i), watch(c) }
   }
 
-  action flow: bool = any {
+  action send: bool = any {
     ask,
-    hear,
     { nondet i = 0.to(MAX_ITEMS - 1).oneOf() windowSlides(i) },
-    readClock,
     pick,
     aim,
     call,
     all { s.onPhone != Set(), nondet q = s.onPhone.oneOf() phoneActs(q) },
     commit,
     { nondet ch = CHATS.oneOf() notify(ch) },
+  }
+
+  action flow: bool = any {
+    send,
+    hear,
+    readClock,
     senderStops,
     reconnect,
   }
@@ -455,7 +463,8 @@ module outbox {
   action operate: bool = {
     nondet ch = CHATS.oneOf()
     nondet c = CLIENTS.union(Set(NOBODY)).oneOf()
-    any { allow(ch), deny(ch), giveChat(ch, c) }
+    nondet interjecting = INTERJECTING.powerset().oneOf()
+    any { allow(ch), deny(ch), giveChat(ch, c), letInterject(ch, interjecting) }
   }
 
   action disturb: bool = any {
@@ -471,6 +480,15 @@ module outbox {
   }
 
   action anyStep: bool = any { flow, disturb }
+
+  action sendAmongLosses: bool = any {
+    send,
+    clock,
+    timeout,
+    linkDown,
+    linkUpAgain(false),
+    operate,
+  }
 
   action step: bool = {
     nondet calm = Bool.oneOf()
@@ -564,7 +582,6 @@ module outbox {
     val earlier = s.rows.get(i)
     val later = s.rows.get(j)
     and {
-      earlier.client == later.client,
       earlier.chat == later.chat,
       Set("queued", "sending").contains(earlier.state),
     } implies and { Set("queued", "failed").contains(later.state), not(later.reachedPhone) }
@@ -643,6 +660,7 @@ module outbox {
 module outbox_code {
   import outbox(
     CLIENTS = Set("c1", "c2"),
+    INTERJECTING = Set("c2"),
     FIRST_CLIENT = Map("x1" -> "c1", "x2" -> "c2"),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1", "t2"),
@@ -665,6 +683,7 @@ module outbox_tlc {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1", "k2"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,
@@ -682,10 +701,33 @@ module outbox_tlc {
   ).*
 }
 
+module outbox_two_clients {
+  import outbox(
+    FIRST_CLIENT = Map("x1" -> "c1"),
+    CLIENTS = Set("c1", "c2"),
+    INTERJECTING = Set("c2"),
+    KEYS = Set("k1"),
+    TEXTS = Set("t1"),
+    MAX_ITEMS = 4,
+    MAX_SESSION = 0,
+    SENDS_PER_WINDOW = 1,
+    CLOCK_STEPS_BACK = false,
+    STREAM = false,
+    CHECK_WITH_INSERT = true,
+    CLOCK_IN_CLAIM = true,
+    EXPIRY_STORED = true,
+    KEYS_STATED = true,
+    GONE_KEY_WAITS = true,
+    REST_FAILS = true,
+    LIFETIME_FROM_THE_SEND = true,
+  ).*
+}
+
 module outbox_settles {
   import outbox(
     FIRST_CLIENT = Map("x1" -> "c1"),
     CLIENTS = Set("c1"),
+    INTERJECTING = Set(),
     KEYS = Set("k1"),
     TEXTS = Set("t1"),
     MAX_ITEMS = 2,

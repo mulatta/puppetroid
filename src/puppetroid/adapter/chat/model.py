@@ -270,6 +270,11 @@ class NotServed:
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class OtherStore:
+    pass
+
+
 EXPIRED = "expired"
 PREDECESSOR_NOT_EXECUTED = "predecessor_not_executed"
 CHAT_NOT_ALLOWED = "chat_not_allowed"

@@ -865,6 +865,36 @@ attribute set of (submodule)
 
 
 
+## puppetroid\.adapters\.\<name>\.chat\.clients\.\<name>\.interject
+
+
+
+Whether the client also sends to a chat that it reads and
+another client answers\. The other client goes on
+answering, and the adapter does not tell it of the
+message\. See
+[Two clients that send to one chat](\.\./design/chat\.md\#two-clients-that-send-to-one-chat)\.
+A client with ` interject ` and without ` send ` fails
+evaluation\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.chat\.clients\.\<name>\.send
 
 
@@ -3141,8 +3171,6 @@ attribute set of string
 
 ## puppetroid\.devices\.\<name>\.sms
 
-
-
 ` true ` lets the adapters that require it read the phone’s SMS store
 and send SMS through the
 [SMS ops](\.\./design/messages\.md\#sms-ops)\. The owner installs the
@@ -3179,6 +3207,8 @@ false
 
 
 ## puppetroid\.devices\.\<name>\.unlistedApps
+
+
 
 What to do with apps that the declaration does not list\. ` keep `
 leaves them\. ` remove ` uninstalls the third-party apps among them,

@@ -745,6 +745,47 @@ class Unserved(OutboxCase):
                 assert kept is not None
                 self.assertEqual(kept.state, State.QUEUED)
 
+    def test_interjected_reply_fails_when_one_of_its_rights_goes(self):
+        both = [CLIENT, OTHER]
+        changes = {
+            "deny": lambda: self.store.deny("2002"),
+            "unassign": lambda: self.store.unassign("2002", OTHER),
+            "interject taken by the host": lambda: self.store.declare(both),
+            "send taken by the host": lambda: self.store.declare([CLIENT], [OTHER]),
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.store.declare(both, interjecting=[OTHER])
+                self.live("2002")
+                self.store.add_reader("2002", OTHER)
+                queued = enqueue(
+                    self.store, "2002", "invented aside", f"key-{name}", client=OTHER
+                )
+                change()
+                failed = item(self.store, queued.id, client=OTHER)
+                assert failed is not None
+                self.assertEqual(
+                    (failed.state, failed.reason), (State.FAILED, "chat_not_allowed")
+                )
+
+    def test_reply_of_the_client_that_answers_outlives_the_right_of_another(self):
+        self.live("2002")
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2002", OTHER)
+        queued = enqueue(self.store, "2002", "invented answer", "key-1")
+        self.store.declare([CLIENT, OTHER])
+        self.assertEqual(self.shown(queued), (State.QUEUED, None))
+
+    def test_interjected_reply_waits_on_when_another_client_answers(self):
+        self.live("2002")
+        self.store.declare([CLIENT, OTHER], interjecting=[CLIENT])
+        queued = enqueue(self.store, "2002", "invented answer", "key-1")
+        self.store.assign("2002", OTHER)
+        self.assertEqual(self.shown(queued), (State.QUEUED, None))
+        owner = FakeChannel()
+        Sender(self.store, owner).send_next(lambda: 0)
+        self.assertEqual(owner.texts(), ["invented answer"])
+
     def test_reply_in_flight_when_its_chat_moves_keeps_its_outcome(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
@@ -916,6 +957,24 @@ class Pieces(OutboxCase):
         )
         self.assertIsNone(sender.send_next(lambda: 1000 + LIFETIME_MS))
         self.assertEqual(owner.texts(), [FIRST, SECOND])
+
+    def test_pieces_of_two_clients_in_one_chat_do_not_mix(self):
+        self.store.declare([CLIENT, OTHER], interjecting=[OTHER])
+        self.store.add_reader("2002", OTHER)
+        pieces(self.store, "2002", ["aa1", "aa2", "aa3"], "key-1")
+        owner = FakeChannel(EXECUTED, NOT_CONNECTED)
+        sender = Sender(self.store, owner)
+        for _ in range(2):
+            sender.send_next(lambda: 0)
+        pieces(self.store, "2002", ["bb1", "bb2", "bb3"], "key-1", client=OTHER)
+        pieces(self.store, "2002", ["cc1", "cc2"], "key-2")
+        self.store.close()
+        self.store = self.open()
+        self.sent(Sender(self.store, owner))
+        self.assertEqual(
+            owner.texts(),
+            ["aa1", "aa2", "aa2", "aa3", "bb1", "bb2", "bb3", "cc1", "cc2"],
+        )
 
     def test_piece_does_not_expire_while_the_one_before_it_is_on_its_way(self):
         queued = pieces(self.store, "2002", [FIRST, SECOND], "key-1")

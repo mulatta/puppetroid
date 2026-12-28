@@ -48,8 +48,10 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   done
   quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \
     --invariants oncePerClientKey itemHoldsItsRequest restFailsAfterAFailure lostChatNamesTheFirstPieceThatWaits noPieceWithoutTheOneBefore noPieceExpiresBeforeItsTurn handedAtMostOnce outcomeMatchesPhone toldTruth streamIsCurrent failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
-  quint verify outbox.qnt --main outbox_tlc --step anyStep --backend tlc \
-    --invariants oncePerClientKey itemHoldsItsRequest restFailsAfterAFailure lostChatNamesTheFirstPieceThatWaits noPieceWithoutTheOneBefore noPieceExpiresBeforeItsTurn handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
+  for m in outbox_tlc:anyStep outbox_two_clients:sendAmongLosses; do
+    quint verify outbox.qnt --main ''${m%:*} --step ''${m#*:} --backend tlc \
+      --invariants oncePerClientKey itemHoldsItsRequest restFailsAfterAFailure lostChatNamesTheFirstPieceThatWaits noPieceWithoutTheOneBefore noPieceExpiresBeforeItsTurn handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
+  done
   quint verify outbox.qnt --main outbox_settles --step anyStep --backend tlc --temporal itemsSettle
   for m in two_reads one_snapshot; do
     quint test stream_test.qnt --main $m

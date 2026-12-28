@@ -797,6 +797,22 @@ assert lib.all
     1
     60000
   ];
+assert expect "the client of a chat adapter that the host lets interject, and none unless it does"
+  (map
+    (
+      settings:
+      lib.match ".*(\"--interject\" \"[^\"]*\").*" (chat settings)
+      .systemd.services.puppetroid-invented.serviceConfig.ExecStart
+    )
+    [
+      { }
+      { clients.first.interject = true; }
+    ]
+  )
+  [
+    null
+    [ ''"--interject" "first"'' ]
+  ];
 assert lib.all
   (
     sendsPerMinute:
@@ -896,6 +912,13 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
     (chat { clients.Second.tokenHash = hash "1"; })
     (chat { clients.second.tokenHash = hash "0"; })
     (chat {
+      clients.second = {
+        tokenHash = hash "1";
+        send = false;
+        interject = true;
+      };
+    })
+    (chat {
       maxFileBytes = 2;
       maxTotalBytes = 1;
     })
@@ -907,6 +930,9 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
     ]
     [
       "Two clients in puppetroid.adapters.invented.chat.clients have the same tokenHash, so a token would not name one client."
+    ]
+    [
+      "puppetroid.adapters.invented.chat.clients.second has interject without send, so the adapter would not start."
     ]
     [
       "puppetroid.adapters.invented.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start."

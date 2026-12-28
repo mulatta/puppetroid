@@ -17,11 +17,12 @@ from puppetroid.adapter.chat.model import (
     TRANSITIONS,
     Item,
     NotServed,
+    OtherStore,
     ReusedKey,
     State,
 )
 from puppetroid.adapter.chat.store import (
-    ANSWERING,
+    MAY_SEND,
     Store,
     fail_unserved,
     next_seq,
@@ -49,7 +50,7 @@ WHERE o.state = :queued
     AND o.chat_id IN (SELECT chat_id FROM sendable)
     AND (
         o.client = '{OPERATOR}'
-        OR (o.chat_id, o.client) IN ({ANSWERING})
+        OR (o.chat_id, o.client) IN ({MAY_SEND})
     )
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
@@ -103,7 +104,7 @@ def enqueue(
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> Item | ReusedKey | NotServed:
+) -> Item | ReusedKey | NotServed | OtherStore:
     queued = enqueue_pieces(
         store, client, chat, [text], client_key, now_ms, lifetime_ms
     )
@@ -118,7 +119,8 @@ def enqueue_pieces(
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
-) -> tuple[Item, ...] | ReusedKey | NotServed:
+    generation: str | None = None,
+) -> tuple[Item, ...] | ReusedKey | NotServed | OtherStore:
     keyed = {
         "client": client,
         "client_key": client_key,
@@ -128,36 +130,38 @@ def enqueue_pieces(
         f"{ITEM} WHERE o.client = :client AND o.client_key = :client_key ORDER BY o.id"
     )
     with store.transaction() as db:
+        if generation is not None and generation != store.generation():
+            return OtherStore()
         chat_id = store.resolve(chat)
-        if client != OPERATOR and not store.answers(client, chat_id):
-            return NotServed()
         _expire(db, now_ms)
         rows = db.execute(found, keyed).fetchall()
-        if not rows:
-            predecessor_id = None
-            for text in texts:
-                predecessor_id = db.execute(
-                    "INSERT INTO outbox"
-                    " (client, client_key, chat_id, text, state, expires_at_ms, seq,"
-                    " predecessor_id)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        client,
-                        client_key,
-                        chat_id,
-                        text,
-                        State.QUEUED.value,
-                        now_ms + lifetime_ms if predecessor_id is None else None,
-                        next_seq(db),
-                        predecessor_id,
-                    ),
-                ).lastrowid
-            rows = db.execute(found, keyed).fetchall()
-        elif [(row["chat_id"], row["text"]) for row in rows] != [
+        if rows and [(row["chat_id"], row["text"]) for row in rows] == [
             (chat_id, text) for text in texts
         ]:
+            return tuple(_item(row) for row in rows)
+        if client != OPERATOR and not store.may_send(client, chat_id):
+            return NotServed()
+        if rows:
             return ReusedKey()
-        return tuple(_item(row) for row in rows)
+        predecessor_id = None
+        for text in texts:
+            predecessor_id = db.execute(
+                "INSERT INTO outbox"
+                " (client, client_key, chat_id, text, state, expires_at_ms, seq,"
+                " predecessor_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    client,
+                    client_key,
+                    chat_id,
+                    text,
+                    State.QUEUED.value,
+                    now_ms + lifetime_ms if predecessor_id is None else None,
+                    next_seq(db),
+                    predecessor_id,
+                ),
+            ).lastrowid
+        return tuple(_item(row) for row in db.execute(found, keyed).fetchall())
 
 
 def item(store: Store, client: str, item_id: int, now_ms: int) -> Item | None:

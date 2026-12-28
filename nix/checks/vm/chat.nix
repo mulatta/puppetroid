@@ -139,7 +139,7 @@ testers.runNixOSTest {
         page = read(page)
         assert [(m["sender"], m["text"]) for m in page["messages"]] == [("친구", "답장해 주세요")], page
 
-        answered = {"chat": "2003", "text": "invented by an agent", "after": page["position"]}
+        answered = {"chat": page["chat"], "store": page["store"], "text": "invented by an agent", "after": page["position"]}
         queued = read(agent(first, ["send", answered])[0])
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'reply: invented by an agent'", timeout=60)
         write(2)

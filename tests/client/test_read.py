@@ -76,7 +76,7 @@ class Read(ServedCase):
                 FAMILY,
                 "family",
                 "group",
-                "answers",
+                "sends",
                 "2027-01-15T08:00:01+00:00",
                 f"Invented Chat {FAMILY}",
             ],

@@ -115,6 +115,19 @@ in
                       refused also in a chat where it answered before.
                     '';
                   };
+                  options.interject = mkOption {
+                    type = types.bool;
+                    default = false;
+                    description = ''
+                      Whether the client also sends to a chat that it reads and
+                      another client answers. The other client goes on
+                      answering, and the adapter does not tell it of the
+                      message. See
+                      [Two clients that send to one chat](../design/chat.md#two-clients-that-send-to-one-chat).
+                      A client with `interject` and without `send` fails
+                      evaluation.
+                    '';
+                  };
                   options.tokenHash = mkOption {
                     type = types.strMatching "sha256:[0-9a-f]{64}";
                     example = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
@@ -167,6 +180,10 @@ in
               message = "${at}.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start.";
             }
           ]
+          ++ lib.mapAttrsToList (client: c: {
+            assertion = c.interject -> c.send;
+            message = "${at}.chat.clients.${client} has interject without send, so the adapter would not start.";
+          }) a.chat.clients
           ++ checkClients "${at}.chat" a.chat.clients
         ) adapters
       );
@@ -195,6 +212,10 @@ in
                   "${client}=${c.tokenHash}"
                 ]) a.chat.clients
               )
+              ++ lib.concatMap (client: [
+                "--interject"
+                client
+              ]) (lib.attrNames (lib.filterAttrs (_: c: c.interject) a.chat.clients))
               ++ [
                 "--reply-lifetime"
                 (toString a.chat.replyLifetime)

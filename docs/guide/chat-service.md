@@ -96,7 +96,7 @@ The `chats` command on the host decides what the API serves.
 
 | Command | Does |
 | --- | --- |
-| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, the clients that only read it, joined by commas, and its name |
+| `chats list` | Prints each chat's ID, state, kind, alias, the client that answers in it, its other clients, joined by commas, and its name |
 | `chats allow <chat>` | Serves the chat from now on to the clients that it has. A chat ID is a number, which may start with `+`, or several joined by commas |
 | `chats allow <chat> --client <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
 | `chats allow <chat> --reader <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--reader` can be given several times, and beside `--client` |
@@ -118,7 +118,9 @@ The `chats` command on the host decides what the API serves.
 | `account reset` | Empties the store and the files while the service is stopped |
 
 Any number of clients may read a chat, and at most one of them answers in it.
-The one that answers is always a reader too.
+The one that answers is always a reader too. A reader that the host lets
+[interject](../design/chat.md#two-clients-that-send-to-one-chat) sends to the chat
+beside it.
 
 A client is served a message when the chat is allowed, the client is a reader
 of the chat, the message arrived after both, and a restricted chat allows its
@@ -134,6 +136,20 @@ messages to it.
   service starts, says so in its log, and fails the client's queued replies.
   No client answers in the chat then. The chat keeps the client as the one that
   answers, so it answers again when the host turns `send` on.
+- A client with `interject = true` in the host's configuration also sends to each
+  allowed chat that it reads, whichever client answers there. It needs `send = true`,
+  and it is off unless the host sets it. Give it to the client of a person's own
+  commands, and leave it out for a bot:
+
+  ```nix
+  puppetroid.adapters.example.chat.clients.laptop = {
+    tokenHash = "sha256:<hex>";
+    send = true;
+    interject = true;
+  };
+  ```
+
+  Then `chats allow <chat> --reader laptop` lets it read the chat and send to it.
 - A client keeps the message from which it reads for as long as it is a
   reader of the chat. `--client` and `--reader` for a client that already
   reads the chat change only whether it answers.
@@ -221,6 +237,25 @@ first message. The file holds no message, no `seq` and no token.
 - The import prints the ID of each chat that it added.
 - [The CLI socket](../design/adapters.md#adapter-options) hands over no standard input, so
   `chats import` runs as root or as the adapter's user.
+
+## Updating the service and its clients
+
+Update the service before the programs that send through it.
+
+- The client's command `puppetroid NAME send` names the store in each request,
+  and a service from before that check takes the request for whichever store it
+  has. The command also reads the store before each request and stops when it
+  changed, so an older service gets no text a second time either. Only the
+  newer service refuses a request whose store was replaced between that read
+  and the request.
+- The MCP tool `send` is called in another way than before. It needs `store`,
+  which `messages` returns beside `position`, and it takes the chat by the
+  `chat_id` that `messages` returns in `chat`, and no alias. The tools have no
+  version. An agent that lists the tools when it starts gets the new call from
+  the list. A program that calls `send` with fixed arguments is refused with a
+  sentence that names what to change, and sends nothing until then.
+- The [Hermes plugin](../../hermes/README.md) sends as before, without the
+  store.
 
 ## Reading and sending on the host
 

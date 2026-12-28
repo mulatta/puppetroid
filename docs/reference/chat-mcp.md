@@ -10,7 +10,7 @@ Every client gets this text, with the app's name in place of `{app}`:
 
 A client that may send gets this text after it:
 
-> To answer, read the chat with messages, then call send with the position that it gave. A sent message reaches a real person and cannot be taken back, so send only what the person you work for wants sent. Some apps do not show it among the messages afterwards, and sent tells what became of it.
+> To answer, read the chat with messages, then call send with the chat, the position and the store that it gave. A sent message reaches a real person and cannot be taken back, so send only what the person you work for wants sent. Some apps do not show it among the messages afterwards, and sent tells what became of it.
 
 ## Tools
 
@@ -48,7 +48,7 @@ An answer of the shape `chats`:
 
 ### `messages`
 
-Read messages, the oldest first. Without after, you get the newest messages that pass the filters. With after, you get the first messages that arrived after that position, so call it again with the new position while more is true. more says that limit left messages out: older ones without after, and later ones with it. For older messages, give until the time of the oldest message that you got. position is the place up to which you have read without a gap: give it as after here or in send. A message lists its files, and file returns one whose state is ready.
+Read messages, the oldest first. Without after, you get the newest messages that pass the filters. With after, you get the first messages that arrived after that position, so call it again with the new position while more is true. more says that limit left messages out: older ones without after, and later ones with it. For older messages, give until the time of the oldest message that you got. position is the place up to which you have read without a gap: give it as after here or in send. store names the store in which the position counts: give it to send beside the position. chat is the chat_id of the chat that you named, also when you named it by its alias, and null when you named none: give it to send. A message lists its files, and file returns one whose state is ready.
 
 | Argument | Type | Required | Limits | Description |
 | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ An answer has this shape:
 
 | Shape | The answer |
 | --- | --- |
-| [`messages`](#shape-messages) | `messages`, the oldest first, `position`, and `more`. |
+| [`messages`](#shape-messages) | `messages`, the oldest first, `chat`, `position`, the `store` in which it counts, and `more`. `chat` is the `chat_id` of the chat that the call named, also by its alias, and null when it named none. |
 
 An answer of the shape `messages`:
 
@@ -102,7 +102,9 @@ An answer of the shape `messages`:
       "time": "2027-01-15T08:01:00.000+00:00"
     }
   ],
+  "chat": "2002",
   "position": 13,
+  "store": "0123456789abcdef0123456789abcdef",
   "more": false
 }
 ```
@@ -149,20 +151,21 @@ An answer of the shape `text_file`:
 
 Only a client that may send is offered this tool.
 
-Send a text to a chat. It reaches a real person. When a message arrived in the chat after the position in after, nothing is sent: state is not_sent, and messages holds what arrived, also what the phone's owner wrote by hand. A text that you sent yourself does not count. Read it, decide again what to say, and call send with the new position. The same chat, text and after are one message, so when an answer never came, repeat the call as it was: nothing is sent twice. The answer is the state of the message, as in sent.
+Send a text to a chat. It reaches a real person. When a message arrived in the chat after the position in after, nothing is sent: state is not_sent, and messages holds what arrived, also what the phone's owner wrote by hand. A text that you sent yourself does not count. Read it, decide again what to say, and call send with the new position. The same chat, text and after are one message, so when an answer never came, repeat the call as it was: nothing is sent twice. The chat is its chat_id, because an alias can move to another chat between two calls, and a repeated call would then reach that chat. A service that got a new store since messages named yours knows no message of before, so it refuses the call and sends nothing. The answer is the state of the message, as in sent.
 
 | Argument | Type | Required | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `chat` | string | yes |  | a chat's chat_id or its alias, as chats lists them |
+| `chat` | string | yes |  | the chat_id of the chat, as messages gave it in chat. An alias is refused |
 | `text` | string | yes | at least 1 character |  |
 | `after` | integer | yes | at least 0 | the position of the last messages that you read of this chat |
+| `store` | string | yes |  | the store that messages named beside that position |
 
 An answer has one of these shapes:
 
 | Shape | The answer |
 | --- | --- |
 | [`item`](chat-api.md#shape-item) | The [outbox item](../design/chat.md#the-outbox) of the text. |
-| [`not_sent`](#shape-not_sent) | Nothing was sent, because a message came to the chat after `after`. `messages` holds the first 50 of the newer messages, and `position` is the `after` of the next call. The result has `isError`. |
+| [`not_sent`](#shape-not_sent) | Nothing was sent, because a message came to the chat after `after`. `messages` holds the first 50 of the newer messages, and `chat`, `position` and `store` are the `chat`, the `after` and the `store` of the next call. The result has `isError`. |
 
 An answer of the shape `item`:
 
@@ -216,7 +219,9 @@ An answer of the shape `not_sent`:
       "time": "2027-01-15T08:01:00.000+00:00"
     }
   ],
+  "chat": "2002",
   "position": 13,
+  "store": "0123456789abcdef0123456789abcdef",
   "more": false
 }
 ```
@@ -307,7 +312,9 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | Field | Kind |
 | --- | --- |
 | `messages` | list of [`message`](#shape-message) |
+| `chat` | `string` or `null` |
 | `position` | `integer` |
+| `store` | `string` |
 | `more` | `boolean` |
 
 ### Shape `file`
@@ -336,5 +343,7 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `state` | `string` |
 | `reason` | `string` |
 | `messages` | list of [`message`](#shape-message) |
+| `chat` | `string` |
 | `position` | `integer` |
+| `store` | `string` |
 | `more` | `boolean` |
