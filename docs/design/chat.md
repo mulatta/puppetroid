@@ -615,7 +615,7 @@ client and no allowlist, so none of these changes fails it.
 ### Two clients that send to one chat
 
 At most one client answers in a chat. A client with the right `any` also sends
-to each allowed chat that it reads, such as a person's command beside a bot
+to each chat that it reads, such as a person's command beside a bot
 that answers there. The right gives it no chat to read, and the other client
 goes on answering. One query, `MAY_SEND` in `store.py`, holds the whole
 rule. The refusal of a request on either route, `can_reply`, the next item
@@ -802,9 +802,11 @@ does not open a store that holds a reply of several pieces. A lock file beside i
 second `serve` or a `reset` out.
 
 `account reset` empties everything that belongs to the account: the messages, the
-chats with their aliases, senders and clients, the allowlist, the outbox and the
-files. It prints the IDs of the chats that were allowed. The count of `seq` and of
-item IDs goes on, so a number that a client still holds never names something new.
+chats with their aliases, senders and clients, the allowlist, the denials, the
+outbox and the files. It prints the IDs of the chats that were allowed. A client
+that reads any chat reads the ones that were denied before, until they are denied
+again. The count of `seq` and of item IDs goes on, so a number that a client still
+holds never names something new.
 
 The service writes a file as `<hash>.partial`, syncs it, and renames it before it
 stores the message. At its start it removes every file that no message names, so a

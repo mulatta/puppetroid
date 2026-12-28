@@ -342,7 +342,30 @@ class Clients(ChatsCase):
         self.assertEqual(self.run_chats("deny", "2002"), (0, "", ""))
         self.assertEqual(self.clients("2002"), ["denied", "-", "-"])
 
-    def test_client_that_the_chat_does_not_have_is_named_and_none_is_taken_off(self):
+    def test_chat_is_closed_to_one_client_before_its_first_message(self):
+        reads_any = rights("first") | {"second": Rights(Send.ANY, Read.ANY)}
+        for case, before, denied in (
+            ("new chat", reads_any, False),
+            ("denied to everybody", reads_any, True),
+            ("before the right", rights("first", "second"), False),
+        ):
+            with self.subTest(case):
+                state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                self.state = state
+                store = Store(database(state), SCHEMA)
+                self.addCleanup(store.close)
+                store.declare(before)
+                if denied:
+                    store.deny("2004")
+                code, out, err = self.run_chats("deny", "2004", "--client", "second")
+                self.assertEqual((code, out), (0, ""), err)
+                store.declare(reads_any)
+                self.allow("--send", "first", chat_id="2004")
+                ingest(store, posted(1, 3001, "2004"))
+                self.assertEqual(len(arrived(store, "first")), 1)
+                self.assertEqual(arrived(store, "second"), [])
+
+    def test_client_that_nobody_declared_is_named_and_none_is_taken_off(self):
         self.allow("--send", "first")
         code, out, err = self.run_chats(
             "deny", "2003", "--client", "first", "--client", "frist"

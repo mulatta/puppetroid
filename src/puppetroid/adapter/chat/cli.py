@@ -496,11 +496,11 @@ def _open(store: Store, chat_id: str) -> None:
 
 def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
     kept = store.assigned().get(chat_id, ChatClients())
-    known = sorted(kept.names() | store.reading_any().get(chat_id, set()))
+    known = sorted(kept.names() | store.declared().keys())
     for client in clients:
         if client not in known:
             print(
-                f"this chat has no client {client}. It has"
+                f"no client {client} is known. The service and this chat know"
                 f" {', '.join(known) or 'none'}.",
                 file=sys.stderr,
             )
@@ -515,7 +515,7 @@ def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
         )
     if not store.is_read(chat_id):
         print(
-            "this chat has no client anymore, so the API serves it to nobody.",
+            "no client reads this chat now, so the API serves it to nobody.",
             file=sys.stderr,
         )
     return 0
