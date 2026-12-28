@@ -91,8 +91,25 @@
     module = nixosModules.default;
   };
 }
-// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-  inherit (packages) pipecat-ai;
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
+  inherit (packages) pipecat-ai puppetroid-voice;
+  voice-unit = packages.puppetroid-voice.overridePythonAttrs (old: {
+    src = old.passthru.checkSrc;
+    doCheck = true;
+    dependencies = [ ];
+    dontCheckRuntimeDeps = true;
+    pythonImportsCheck = old.passthru.domain;
+  });
+  voice-session = pkgs.callPackage ./voice-session.nix {
+    inherit (packages) pipecat-ai;
+    voice-bench = pkgs.callPackage ./voice-bench.nix { };
+    name = "voice-session";
+    arguments = "-m unittest";
+  };
+  voice-session-breakages = voice-session.override {
+    name = "voice-session-breakages";
+    arguments = "breakages.py";
+  };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
