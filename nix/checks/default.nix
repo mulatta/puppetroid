@@ -37,6 +37,9 @@
     name = "calls-line-breakages";
     arguments = "tests/adapter/call_service/line_breakages.py";
   };
+  calls-replay = pkgs.callPackage ./calls-replay.nix {
+    inherit (packages) quint;
+  };
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
