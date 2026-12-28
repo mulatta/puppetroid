@@ -14,7 +14,7 @@ from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import Kept, Message, Parsed, Stored, StoredMessage
 from puppetroid.adapter.chat.notification import App as NotificationApp
-from puppetroid.adapter.chat.outbox import clock_ms
+from puppetroid.adapter.chat.outbox import Sender, clock_ms
 from puppetroid.adapter.chat.sms import App as SmsApp
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
@@ -151,6 +151,24 @@ class Served:
         self.files.write(kept.sha256, data)
         return self.record(chat_id, text=text, file=kept).files[0].id
 
+    def leave(self, *results):
+        left = []
+
+        class Channel:
+            def send(_, store, chat_id, text, ref):
+                left.append(text)
+                return results[len(left) - 1]
+
+        with self.store.transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO notification_targets"
+                " SELECT DISTINCT chat_id, 'invented', 'invented-key', 1 FROM outbox"
+            )
+        sender = Sender(self.store, Channel())
+        for _ in results:
+            sender.send_next(clock_ms)
+        return left
+
     def outbox(self):
         return [
             tuple(row)
@@ -205,9 +223,11 @@ class ListingAnswer(BaseHTTPRequestHandler):
         api = self.server
         assert isinstance(api, ListingApi)
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        api.outbox.append((body["chat_id"], body["text"]))
-        item = {"id": len(api.outbox), "state": "queued"}
-        self.reply(202, json.dumps(item).encode())
+        items = []
+        for text in body["texts"]:
+            api.outbox.append((body["chat_id"], text))
+            items.append({"id": len(api.outbox), "state": "queued"})
+        self.reply(202, json.dumps({"items": items}).encode())
 
     def reply(self, status, body):
         self.send_response(status)

@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from weakref import WeakValueDictionary
 
 from agent.context_references import inert_references
 from gateway.config import Platform, PlatformConfig
@@ -113,7 +112,6 @@ class ChatAdapter(BasePlatformAdapter):
             _setting(config, "max_message_length"), CHANNEL.max_message_length
         )
         self._strips_markdown = is_on(_setting(config, "strip_markdown"))
-        self._lines: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._cursor = Cursor(plugin_data_dir(CHANNEL.name) / "seq")
         self._gate = read_gate(
             _setting(config, "require_mention"),
@@ -146,17 +144,15 @@ class ChatAdapter(BasePlatformAdapter):
         metadata: dict[str, Any] | None = None,
     ) -> SendResult:
         try:
-            async with self._lines.setdefault(chat_id, asyncio.Lock()):
-                item = await self._outbound.deliver(chat_id, content)
-        except (Unreachable, Refused) as e:
-            error = NO_ANSWER.format(label=CHANNEL.label)
-            if isinstance(e, Refused):
-                error = REFUSED.format(label=CHANNEL.label, error=e)
-            partly = {"partial_overflow": True, "delivered_chunks": e.stored}
+            items = await self._outbound.deliver(chat_id, content)
+        except Unreachable:
             return SendResult(
-                success=False, error=error, raw_response=partly if e.stored else None
+                success=False, error=NO_ANSWER.format(label=CHANNEL.label)
             )
-        return SendResult(success=True, message_id=str(item.id))
+        except Refused as e:
+            error = REFUSED.format(label=CHANNEL.label, error=e)
+            return SendResult(success=False, error=error)
+        return SendResult(success=True, message_id=str(items[-1].id))
 
     def _pieces(self, text: str) -> list[str]:
         if self._strips_markdown:

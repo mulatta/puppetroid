@@ -27,15 +27,11 @@ OWNER = "me"
 LINE_END = re.compile(rb"\r\n|\r|\n")
 
 
-class Unsent(Exception):
-    stored = 0
-
-
-class Unreachable(Unsent):
+class Unreachable(Exception):
     pass
 
 
-class Refused(Unsent):
+class Refused(Exception):
     def __init__(self, status: int, error: str) -> None:
         super().__init__(f"{status} {error}")
         self.status = status
@@ -169,13 +165,16 @@ class Client:
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
 
-    async def send(self, chat_id: str, text: str, client_key: str) -> Item:
-        body = {"chat_id": chat_id, "text": text, "client_key": client_key}
-        response = await self._request("POST", "/v1/outbox", json=body)
+    async def reply(
+        self, chat_id: str, texts: Sequence[str], client_key: str
+    ) -> tuple[Item, ...]:
+        body = {"chat_id": chat_id, "texts": list(texts), "client_key": client_key}
+        response = await self._request("POST", "/v1/replies", json=body)
         if response.status_code != 202:
             raise _refusal(response)
-        item = response.json()
-        return Item(item["id"], item["state"])
+        return tuple(
+            Item(item["id"], item["state"]) for item in response.json()["items"]
+        )
 
     async def chat(self, chat_id: str) -> Chat | None:
         response = await self._request("GET", f"/v1/chats/{chat_id}")
@@ -193,7 +192,7 @@ class Client:
         return response.content
 
     async def _request(
-        self, method: str, path: str, json: dict[str, str] | None = None
+        self, method: str, path: str, json: dict[str, object] | None = None
     ) -> httpx.Response:
         try:
             async with self._http() as http:
@@ -235,14 +234,14 @@ class Outbound:
         self._cut = cut
         self._unanswered: dict[tuple[str, str], str] = {}
 
-    async def deliver(self, chat_id: str, text: str) -> Item:
+    async def deliver(self, chat_id: str, text: str) -> tuple[Item, ...]:
         unanswered = self._unmarked(chat_id, text)
         if unanswered is None:
             client_key = uuid.uuid4().hex
         else:
             text, client_key = unanswered, self._unanswered.pop((chat_id, unanswered))
         try:
-            return await self._store(chat_id, text, client_key)
+            return await self._ask(chat_id, self._cut(text), client_key)
         except Unreachable:
             self._unanswered[chat_id, text] = client_key
             while len(self._unanswered) > UNANSWERED:
@@ -256,23 +255,15 @@ class Outbound:
                 return original
         return None
 
-    async def _store(self, chat_id: str, text: str, client_key: str) -> Item:
-        items: list[Item] = []
-        try:
-            for place, piece in enumerate(self._cut(text)):
-                items.append(await self._ask(chat_id, piece, f"{client_key}-{place}"))
-        except Unsent as e:
-            e.stored = len(items)
-            raise
-        return items[-1]
-
-    async def _ask(self, chat_id: str, text: str, client_key: str) -> Item:
+    async def _ask(
+        self, chat_id: str, texts: Sequence[str], client_key: str
+    ) -> tuple[Item, ...]:
         for _ in range(ATTEMPTS - 1):
             try:
-                return await self.client.send(chat_id, text, client_key)
+                return await self.client.reply(chat_id, texts, client_key)
             except Unreachable:
                 pass
-        return await self.client.send(chat_id, text, client_key)
+        return await self.client.reply(chat_id, texts, client_key)
 
 
 async def follow(

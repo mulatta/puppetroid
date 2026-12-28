@@ -251,16 +251,20 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         arrived = await self.read(Position(0, GENERATION))
         self.assertEqual(arrived, [Passed(EVENTS["item"]["seq"])])
 
-    async def test_sent_answer_is_the_queued_item(self):
-        example = route("POST", "/v1/outbox")["response"]["example"]
-        item = await self.client.send(example["chat_id"], "invented answer", "key")
-        self.assertEqual(item, Item(example["id"], example["state"]))
-        self.assert_typed(item)
+    async def test_stored_reply_is_its_queued_items(self):
+        example = route("POST", "/v1/replies")["response"]["example"]["items"]
+        texts = ["invented answer", "invented end"]
+        items = await self.client.reply(example[0]["chat_id"], texts, "key")
+        self.assertEqual(
+            items, tuple(Item(item["id"], item["state"]) for item in example)
+        )
+        for item in items:
+            self.assert_typed(item)
 
-    async def test_refused_answer_tells_its_error(self):
-        self.adapter.answers[("POST", "/v1/outbox")] = self.error("chat_not_allowed")
+    async def test_refused_reply_tells_its_error(self):
+        self.adapter.answers[("POST", "/v1/replies")] = self.error("chat_not_allowed")
         with self.assertRaises(Refused) as refused:
-            await self.client.send("2002", "invented answer", "key")
+            await self.client.reply("2002", ["invented answer"], "key")
         self.assertEqual(
             (refused.exception.status, refused.exception.error),
             (CONTRACT["errors"]["chat_not_allowed"], "chat_not_allowed"),

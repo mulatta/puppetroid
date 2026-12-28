@@ -28,6 +28,7 @@ from support import (
     plugin_dir,
 )
 
+from puppetroid.adapter.chat.channel import Executed, Failed
 from puppetroid.adapter.chat.model import Missing, NotKept
 from puppetroid.adapter.chat.outbox import clock_ms
 
@@ -332,19 +333,12 @@ class Send(HermesCase):
                 self.assertTrue(again.success)
                 self.assertEqual(self.outbox()[number:], [(ALLOWED, answer)])
 
-    async def test_reply_that_was_stored_in_part_is_sent_again_in_no_other_way(self):
+    async def test_long_reply_that_is_refused_is_stored_in_no_part(self):
         adapter = self.adapter(max_message_length=5)
-        send = adapter._client.send
-
-        async def deny(chat_id, text, client_key):
-            if text == "secon":
-                self.store.deny(ALLOWED)
-            return await send(chat_id, text, client_key)
-
-        adapter._client.send = deny
-        result = await adapter._send_with_retry(ALLOWED, "first secon third")
+        result = await adapter._send_with_retry(DENIED, "first secon third")
         self.assertFalse(result.success)
-        self.assertEqual(self.outbox(), [(ALLOWED, "first")])
+        self.assertIsNone(result.raw_response)
+        self.assertEqual(self.outbox(), [])
 
     async def test_markdown_is_taken_out_of_a_reply(self):
         adapter = self.adapter()
@@ -369,53 +363,34 @@ class Send(HermesCase):
                 self.assertTrue(result.success)
                 self.assertEqual(self.outbox()[-1], (ALLOWED, f"**bold** {off!r}"))
 
-    def held(self, adapter, text, error=None):
-        send = adapter._client.send
-        reached, release = asyncio.Event(), asyncio.Event()
-
-        async def hold(chat_id, piece, client_key):
-            if piece == text:
-                reached.set()
-                await release.wait()
-                if error is not None:
-                    raise error
-            return await send(chat_id, piece, client_key)
-
-        adapter._client.send = hold
-        return reached, release
-
-    async def test_reply_waits_for_the_last_piece_of_another_in_its_chat_only(self):
+    async def test_replies_sent_to_a_chat_at_once_leave_one_after_the_other(self):
         self.allow(DENIED)
+        self.post()
+        self.post(DENIED)
         adapter = self.adapter(max_message_length=5)
-        reached, release = self.held(adapter, "secon")
-        sending = [asyncio.create_task(adapter.send(ALLOWED, "first secon third"))]
-        await reached.wait()
-        sending.append(asyncio.create_task(adapter.send(ALLOWED, "other reply")))
-        self.assertTrue((await adapter.send(DENIED, "else")).success)
-        await asyncio.sleep(0.1)
-        self.assertEqual(self.outbox(), [(ALLOWED, "first"), (DENIED, "else")])
-        release.set()
-        await asyncio.gather(*sending)
-        self.assertEqual(
-            [text for _, text in self.outbox()],
-            ["first", "else", "secon", "third", "other", "reply"],
+        replies = {
+            ALLOWED: ["one-1 one-2 one-3", "two-1 two-2 two-3", "tre-1 tre-2 tre-3"],
+            DENIED: ["else1 else2"],
+        }
+        sent = await asyncio.gather(
+            *(adapter.send(chat, text) for chat in replies for text in replies[chat])
         )
+        self.assertTrue(all(result.success for result in sent))
+        left = self.leave(*[Executed()] * 11)
+        here = [text for text in left if not text.startswith("else")]
+        self.assertEqual(
+            sorted(here[place : place + 3] for place in (0, 3, 6)),
+            sorted(text.split() for text in replies[ALLOWED]),
+        )
+        self.assertLess(left.index("else1"), left.index("else2"))
 
-    async def test_reply_that_fails_or_is_cancelled_holds_up_no_other(self):
-        for error in (load_plugin().adapter.Unreachable("invented"), None):
-            with self.subTest(error=error):
-                adapter = self.adapter(max_message_length=5)
-                reached, release = self.held(adapter, "secon", error)
-                sending = asyncio.create_task(adapter.send(ALLOWED, "first secon"))
-                await reached.wait()
-                if error is None:
-                    sending.cancel()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await sending
-                release.set()
-                async with asyncio.timeout(WAIT):
-                    self.assertTrue((await adapter.send(ALLOWED, "after")).success)
-                self.assertEqual(self.outbox()[-1], (ALLOWED, "after"))
+    async def test_piece_that_the_phone_refuses_is_the_last_of_its_reply(self):
+        self.post()
+        adapter = self.adapter(max_message_length=5)
+        await adapter.send(ALLOWED, "first secon third")
+        await adapter.send(ALLOWED, "after")
+        left = self.leave(Executed(), Failed("invented_reason"), Executed(), Executed())
+        self.assertEqual(left, ["first", "secon", "after"])
 
     async def test_long_output_of_a_job_reaches_the_chat_whole(self):
         adapter = self.adapter()

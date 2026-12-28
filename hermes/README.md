@@ -206,19 +206,20 @@ type as `failed` with `unsupported_type`.
 
 ## Sending
 
-- `send` succeeds when the adapter stored the outbox item, whatever the
-  item's state becomes. An `unknown` outcome never reaches Hermes as a
-  failure.
+- `send` succeeds when the adapter stored the reply. When the phone then fails to send
+  it, Hermes does not hear of it.
 - Before a text goes out, the plugin takes the Markdown out of it, and cuts it into pieces
   after that. Every platform of this plugin shows plain text only, and a model writes
   Markdown also when the hint forbids it. See [Markdown](#markdown).
-- Each `send` makes one key. The `client_key` of a piece is that key and the place of
-  the piece. When the adapter does not answer, the plugin repeats the request once with
-  the same `client_key`, so a lost response gives one item while the adapter keeps its
+- Each `send` is one request,
+  [`POST /v1/replies`](../docs/reference/chat-api.md#post-v1replies), with one
+  `client_key` and the pieces of the reply as its texts. The adapter stores all of them
+  or none. When the adapter does not answer, the plugin repeats the request once with
+  the same `client_key`, so a lost response adds no item while the adapter keeps its
   store. A store that was replaced between the two requests, as after `account reset`,
-  knows no key of before and takes the repeat as a new item, so the person gets the
+  knows no key of before and takes the repeat as a new reply, so the person gets the
   text twice. That holds until the plugin sends the store's generation with
-  [each request](../docs/reference/chat-api.md#post-v1outbox).
+  [each request](../docs/reference/chat-api.md#post-v1replies).
 - After two requests without an answer, `send` fails with a text that Hermes
   reads as a timeout. Hermes then neither repeats the call at once nor sends a
   plain-text copy.
@@ -231,24 +232,19 @@ type as `failed` with `unsupported_type`.
 - The plugin therefore remembers the key of each `send` that got no answer,
   by chat and text, for the last 64 of them. A text that starts with one of
   the ledger's notices and continues with a remembered text goes out under
-  that key, without the notice and in the same pieces. The adapter keeps one item
-  for a `client_key`, so the person gets each piece once, whether the adapter had
-  stored its first request or not. A text without a notice is always a new reply.
+  that key, without the notice and in the same pieces. The adapter adds nothing for a
+  key that it knows. A text without a notice is always a new reply.
 - That memory is in the gateway's process. After a restart of the gateway,
-  the ledger sends a reply that it still owes as a new item with its notice.
-  With one store, a person gets a reply or its first pieces twice only when the gateway
-  stopped after the adapter stored a piece and before it had answered for the last one,
-  or when both responses were lost and the gateway restarted before a copy went through.
-  `gateway.delivery_ledger: false` removes that case, and a reply whose
-  `send` failed is then lost.
-- A copy that arrives after the first item expired returns that item and is
-  not sent. A reply is so never sent later than its lifetime after the
-  adapter first stored it, ten minutes by default.
+  the ledger sends a reply that it still owes as a new reply with its notice.
+- A person can get a reply twice when the gateway restarts before it knows that the
+  adapter stored the reply, when 64 or more other replies fail before the ledger sends
+  its copy, or when two equal texts to one chat fail.
+- `gateway.delivery_ledger: false` turns the ledger off, and its copies with it.
 - Hermes answers to the chat ID that it was given, so to the alias of a chat
   that has one. The API finds the chat by either name. The `client_key` and
   the stored `seq` hold no name of a chat.
-- The API takes at most 65536 bytes in one request. A longer piece, or a longer reply
-  that is not split, is refused.
+- The API takes at most 65536 bytes in one request, and a reply is one request with all
+  its pieces. A longer reply is refused, whether it is split or not.
 - A chat cannot run Hermes' update command.
 
 anyio before 4.16.0 can lose the cancellation that stops the stream
@@ -258,8 +254,9 @@ whether its task was cancelled. Hermes 1.0.3 has anyio 4.15.1.
 ### A long reply
 
 The adapter sends one text as one message. When `max_message_length` is on, the plugin
-cuts a longer reply into pieces and stores each one as an item of its own. It says so to
-Hermes (`splits_long_messages`), which would otherwise cut the output of a scheduled job
+cuts a longer reply into pieces and hands them over in one request. The adapter stores
+each piece as an item of its own. The plugin tells Hermes that it splits
+(`splits_long_messages`), because Hermes would otherwise cut the output of a scheduled job
 at 4000 characters. Hermes gets no `MAX_MESSAGE_LENGTH`, because it shortens some texts to
 that length and does not split them.
 
@@ -280,22 +277,11 @@ that length and does not split them.
   forms and no others. It can cut a conjunct of an Indic script, such as `क्ष`.
 - The number of pieces has no limit, and no piece carries a number such as `(1/3)`.
 
-The plugin stores the pieces in their order and takes the next reply to that chat only
-after the last one, so two replies do not mix. The adapter keeps that order. Other chats
-do not wait for it.
+The adapter stores the pieces of a reply in one step and sends the items of a chat in that
+order, so two replies to one chat do not mix.
 
-- When the adapter refuses a piece or does not answer, the plugin stores no later one.
-- The adapter knows no reply, only its items. When the phone fails to send a piece, the
-  later ones still leave, and the reply has a gap.
-- The pieces are not stored in one step. When the gateway stops between two of them, the
-  chat has the beginning. After the restart Hermes sends the whole reply behind its
-  notice, or nothing when `gateway.delivery_ledger` is off.
-- When the adapter stored a piece and the plugin got neither answer, the rest of that
-  reply comes later with Hermes' copy, behind any reply that the chat got meanwhile. When
-  a `send` is cancelled after the adapter read its request, that piece can land behind the
-  next reply, and the pieces after it are never stored. Two replies that Hermes sends to
-  one chat at the same time, one under its alias and one under its chat ID, do not wait
-  for each other.
+- A piece leaves only after the piece before it was `executed`. When a piece fails or its
+  outcome is `unknown`, the later pieces never leave.
 - Among the items that can leave, the adapter sends the one it got first, for all its
   chats together. An item for a chat that cannot take a send does not hold back the
   items of other chats. When
