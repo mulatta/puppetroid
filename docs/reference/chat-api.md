@@ -331,7 +331,7 @@ Answers 200 with the bytes of a file, under the file's own content type.
 
 ### `GET /v1/chats`
 
-Lists the chats that the client reads. `can_reply` is whether the client can send there now. It is false for a client that only reads the chat, unless the host lets it interject. A chat without a message is in the list only when `chats import` gave it a name. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.
+Lists the chats that the client reads. `can_reply` is whether the client can send there now. It is false for a client that only reads the chat, unless the host lets it interject. `last_message_ms` is the time of the last message that the client is served, and null while there is none, as in a chat that was just given to it.
 
 The request needs `Authorization: Bearer <token>`.
 
