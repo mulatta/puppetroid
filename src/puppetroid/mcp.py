@@ -124,7 +124,11 @@ class Refs:
         self.selectors: dict[int, Selector] = {}
         self.last = 0
 
-    def number(self, nodes: list[Message], scope: Selector | None) -> list[Message]:
+    def number(self, read: Message, scope: Selector | None) -> list[Message]:
+        nodes = read["nodes"]
+        package = read["package"]
+        if not package:
+            return nodes
         found = identities(nodes, scope)
         with self.lock:
             numbered = []
@@ -132,6 +136,7 @@ class Refs:
                 if identity is None:
                     numbered.append(node)
                     continue
+                identity["package"] = package
                 key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
                 if key in self.numbers:
                     self.numbers.move_to_end(key)
@@ -224,7 +229,7 @@ class Caller:
         return result
 
     def _show(self, read: Message, within: Selector | None) -> None:
-        read["nodes"] = self.agent.refs.number(read["nodes"], within)
+        read["nodes"] = self.agent.refs.number(read, within)
         read["name"] = self.agent.screens.add(read, within)
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:

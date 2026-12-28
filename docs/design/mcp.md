@@ -199,10 +199,15 @@ window shows with the screen around it, and a popup that takes no focus, such
 as a tooltip, does not show at all.
 
 `click`, `long_click`, `set_text` and `swipe` take `ref` in place of a
-selector, and a ref with any key of a selector fails. The adapter keeps, for each client, a
-table from the identity of a node to its ref. The identity is a selector: the
-node's `text`, `desc`, `res_id` and `class` that are set, `within` each node
+selector, and a ref with any key of a selector fails. The adapter keeps a
+table of node identities and refs for each client. A node's identity is a
+selector with the screen's `package` and whichever of the node's `text`,
+`desc`, `res_id` and `class` are set. It includes a `within` for each node
 above it that has a text, a description or a resource ID, the nearest first.
+Two apps can show the same Android dialog without a write through the owner
+between them. A ref to the close button in one app matches only that app.
+A screen without a package shows no refs.
+
 A read gives each node that acts the ref of its identity, or the next number
 when the table lacks it, so a node keeps its ref while later reads show the
 same identity, and a number never goes to another identity. Numbers start at
