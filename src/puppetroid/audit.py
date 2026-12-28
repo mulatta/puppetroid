@@ -34,15 +34,29 @@ class Arg(Enum):
     TEXT = "text"
     SELECTOR = "selector"
     COUNT = "count"
+    DIGEST = "digest"
+    CALL = "call"
+    REQUEST = "request"
     COMMAND = "command"
     DEVICE = "device"
 
 
-PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, COMMAND, DEVICE = Arg
+PLAIN, PRIVATE, TEXT, SELECTOR, COUNT, DIGEST, CALL, REQUEST, COMMAND, DEVICE = Arg
+SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+DIAL = re.compile(r"[0-9a-f]{32}")
+HASHED = frozenset({PRIVATE, TEXT, SELECTOR})
 
 ARGS: dict[str, dict[str, Arg]] = {
     op: {name: Arg(arg["audit"]) for name, arg in entry["args"].items()}
     for op, entry in OWNER["ops"].items()
+}
+KINDS: dict[str, type] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+    "point": dict,
 }
 
 type Rules = tuple[Arg, ...] | dict[str, Arg]
@@ -260,6 +274,10 @@ type Last = tuple[int, str | None]
 type Pending = tuple[int, str, float]
 
 
+def private(op: str, given: Mapping[str, Any]) -> bool:
+    return any(ARGS.get(op, {}).get(name) in HASHED for name in given)
+
+
 def chained(line: bytes) -> str:
     return "sha256:" + hashlib.sha256(line).hexdigest()
 
@@ -387,6 +405,7 @@ class Audit:
         self.log = log
         self.lock = threading.Lock()
         self.works: dict[str, Work] | None = {}
+        self.calls: set[str] = set()
 
     def hash(self, value: object) -> str:
         data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
@@ -397,10 +416,10 @@ class Audit:
         with self.lock:
             return self.id, self.prev
 
-    def settled(self, id: int) -> Future[None]:
+    def settled(self, id: int) -> Future[str | None]:
         if self.ledger is not None:
             return self.ledger.settled(id)
-        done: Future[None] = Future()
+        done: Future[str | None] = Future()
         done.set_result(None)
         return done
 
@@ -438,7 +457,8 @@ class Audit:
             value = given[name]
             match rule:
                 case Arg.PLAIN:
-                    kept[name] = value
+                    listed = _listed(OWNER["ops"][op]["args"][name], value)
+                    kept[name] = value if listed else self.hash(value)
                 case Arg.PRIVATE:
                     kept[name] = self.hash(value)
                 case Arg.TEXT:
@@ -449,6 +469,15 @@ class Audit:
                     kept[name] = self._selector(value)
                 case Arg.COUNT:
                     kept[name] = len(value) if isinstance(value, list) else None
+                case Arg.DIGEST:
+                    whole = isinstance(value, str) and SHA256.fullmatch(value)
+                    kept[name] = value if whole else self.hash(value)
+                case Arg.REQUEST:
+                    whole = isinstance(value, str) and DIAL.fullmatch(value)
+                    kept[name] = value if whole else self.hash(value)
+                case Arg.CALL:
+                    known = isinstance(value, str) and value in self.calls
+                    kept[name] = value if known else self.hash(value)
         return kept
 
     def command(self, entry: str, argv: Sequence[str]) -> list[str]:
@@ -551,6 +580,8 @@ class Audit:
         fields = {k: v for k, v in asdict(record).items() if v is not None}
         if isinstance(record, AudioRecord):
             fields["call"] = record.call
+        if isinstance(record, CallRecord):
+            self.calls.add(record.call)
         now = round(self.clock(), 3)
         self.id += 1
         line = json.dumps(
@@ -591,6 +622,12 @@ def ran(
         scope.audit.fold(record)
     else:
         scope.ids.append(scope.audit.record(record))
+
+
+def _listed(arg: Mapping[str, Any], value: object) -> bool:
+    if value is None:
+        return True
+    return type(value) is KINDS[arg["kind"]] and value in arg.get("enum", (value,))
 
 
 def _month(at: float) -> str:
@@ -645,7 +682,8 @@ class Ledger:
         self.writer: threading.Thread | None = None
         self.closed = False
         self.through = 0
-        self.waiting: list[tuple[int, Future[None]]] = []
+        self.failed: list[tuple[int, int, str]] = []
+        self.waiting: list[tuple[int, Future[str | None]]] = []
         self.error: str | None = None
         self.watching: list[Future[None]] = []
 
@@ -686,13 +724,17 @@ class Ledger:
             self.writer.join()
         self._take([(id, line, at)])
 
-    def settled(self, id: int) -> Future[None]:
-        future: Future[None] = Future()
+    def settled(self, id: int) -> Future[str | None]:
+        future: Future[str | None] = Future()
         with self.lock:
             if id > self.through:
                 self.waiting.append((id, future))
                 return future
-        future.set_result(None)
+            failed = next(
+                (error for first, last, error in self.failed if first <= id <= last),
+                None,
+            )
+        future.set_result(failed)
         return future
 
     def turned(self) -> Future[None]:
@@ -728,15 +770,22 @@ class Ledger:
             )
         with self.lock:
             self.error = error
-            self.through = pending[-1][0]
+            first, self.through = pending[0][0], pending[-1][0]
+            if error is not None:
+                if self.failed and self.failed[-1][1:] == (first - 1, error):
+                    first = self.failed.pop()[0]
+                self.failed.append((first, self.through, error))
             ready = [future for id, future in self.waiting if id <= self.through]
             self.waiting = [(id, f) for id, f in self.waiting if id > self.through]
+            watching: list[Future[None]] = []
             if turned:
-                ready += self.watching
-                self.watching = []
+                watching, self.watching = self.watching, watching
         for future in ready:
             if future.set_running_or_notify_cancel():
-                future.set_result(None)
+                future.set_result(error)
+        for watcher in watching:
+            if watcher.set_running_or_notify_cancel():
+                watcher.set_result(None)
 
     def _append(self, month: str, data: bytes) -> None:
         if month != self.month:

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import re
 import socket
@@ -46,11 +47,14 @@ from .adapter.request import whole as _whole
 from .adapter.stderr import log
 from .audio import Lost, Talk
 from .audit import (
+    DIAL,
     SCOPE,
+    SHA256,
     Intact,
     MaintenanceRecord,
     OpRecord,
     Scope,
+    private,
     summary,
 )
 from .companion import (
@@ -91,8 +95,8 @@ MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell"})
+RECEIPTS = frozenset({"call.recording"})
 NUMBER = re.compile(r"\+?[0-9]{1,32}")
-REQUEST = re.compile(r"[0-9a-f]{32}")
 MAX_STDIN = 16384
 MAX_UNREAD = 160000
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
@@ -218,7 +222,7 @@ class Connection:
         needed: list[str] = []
         SCOPE.set(Scope(self.owner.audit, ids=ran))
         try:
-            response = await self.answer(request, needed)
+            response, kept = await self.answer(request, needed)
             line = encode(response)
         except BaseException as e:
             if not isinstance(e, Exception):
@@ -231,6 +235,7 @@ class Connection:
             )
             error = f"the owner failed: {type(e).__name__}"
             response = {"id": request.get("id"), "ok": False, "error": error}
+            kept = None
             line = encode(response)
         result = response.get("result")
         if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
@@ -243,17 +248,26 @@ class Connection:
             line = encode(response)
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
-        written = self.record(request, *summary(response), started, ran, run, needed)
+        told, count = summary(response)
+        if kept is not None:
+            told = f"error: {kept}"
+        written = self.record(request, told, count, started, ran, run, needed)
         if isinstance(result, dict) and _scripted(request):
             result["record"] = written
             line = encode(response)
-        await asyncio.wrap_future(self.owner.audit.settled(written))
+        lost = await asyncio.wrap_future(self.owner.audit.settled(written))
+        if lost is not None and request.get("op") in RECEIPTS and response["ok"]:
+            error = f"audit unavailable: {lost}"
+            line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
 
-    async def answer(self, request: Message, needed: list[str]) -> Message:
+    async def answer(
+        self, request: Message, needed: list[str]
+    ) -> tuple[Message, str | None]:
         id = request.get("id")
         try:
-            first = FIRST if isinstance(self.peer(), Cli) else PROTOCOL
+            greeted = self.adapter is not None or not isinstance(self.peer(), Cli)
+            first = PROTOCOL if greeted else FIRST
             args = request_args(request, OPS, first, PROTOCOL)
             macro = None if self.lease is None else self.lease.macro
             state = access.State(self.posted, macro)
@@ -261,7 +275,7 @@ class Connection:
             if decision.claim is not None:
                 needed.append(decision.claim)
             if isinstance(decision, access.Refused):
-                raise RequestError(decision.error)
+                raise RequestError(decision.error, kept=decision.kept)
             unavailable = self.owner.audit.unavailable()
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
@@ -270,10 +284,13 @@ class Connection:
             result = _outcome(Failed(Failure.OUTSIDE_GRANT))
         except RequestError as e:
             named = {} if e.reason is None else {"reason": e.reason}
-            return {"id": id, "ok": False, "error": str(e)} | named
-        except (LeaseError, CommandFailed, OSError) as e:
-            return {"id": id, "ok": False, "error": str(e)}
-        return {"id": id, "ok": True, "result": result}
+            return {"id": id, "ok": False, "error": str(e)} | named, e.kept
+        except CommandFailed as e:
+            kept = "the command failed" if private(request["op"], args) else None
+            return {"id": id, "ok": False, "error": str(e)}, kept
+        except (LeaseError, OSError) as e:
+            return {"id": id, "ok": False, "error": str(e)}, None
+        return {"id": id, "ok": True, "result": result}, None
 
     def record(
         self,
@@ -325,7 +342,10 @@ class Connection:
             return self.lease.device
         if isinstance(peer, Cli) and isinstance(args, dict):
             device = args.get("device")
-            return device if isinstance(device, str) else None
+            if not isinstance(device, str):
+                return None
+            known = device in self.owner.devices
+            return device if known else self.owner.audit.hash(device)
         return None
 
     def peer(self) -> Peer | None:
@@ -565,7 +585,8 @@ async def media(connection: Connection, args: dict[str, Any]) -> Message:
     data = companion.feed.media(name, session, seq, wanted)
     if data is None:
         raise RequestError(
-            f"notification {seq} of session {session!r} keeps no media {wanted!r}"
+            f"notification {seq} of session {session!r} keeps no media {wanted!r}",
+            kept="the notification keeps no such media",
         )
     offset = _whole(args, "offset", len(data))
     return piece(data[offset : offset + PIECE], offset, len(data))
@@ -626,7 +647,8 @@ async def call_subscribe(connection: Connection, args: dict[str, Any]) -> Messag
 async def call_answer(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     allowed = partial(connection.may, "call.answer", companion)
-    return await companion.answer_call(name, _named(args, "call"), allowed)
+    call = _named(args, "call")
+    return await companion.answer_call(name, call, allowed, connection)
 
 
 async def call_dial(connection: Connection, args: dict[str, Any]) -> Message:
@@ -634,10 +656,10 @@ async def call_dial(connection: Connection, args: dict[str, Any]) -> Message:
     number, request = _named(args, "number"), _named(args, "request")
     if NUMBER.fullmatch(number) is None:
         raise RequestError("number is not digits after at most one +")
-    if REQUEST.fullmatch(request) is None:
+    if DIAL.fullmatch(request) is None:
         raise RequestError("request is not 32 hex digits")
     allowed = partial(connection.may, "call.dial", companion)
-    return await companion.dial_call(name, number, request, allowed)
+    return await companion.dial_call(name, number, request, allowed, connection)
 
 
 async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
@@ -649,13 +671,36 @@ async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
     if connection.lease is not None or len(connection.tasks) > 1:
         raise RequestError("call.audio needs a connection of its own")
+    call = _named(args, "call")
     opened = companion.open_audio(
-        name, _named(args, "call"), partial(connection.may, "call.audio", companion)
+        name,
+        call,
+        partial(connection.may, "call.audio", companion),
+        _flag(args, "given"),
     )
     if not isinstance(opened, Talk):
         return opened
     connection.talk = opened
+    connection.owner.talks[opened] = (
+        f"{companion.name}: closed the audio connection of call {call}"
+    )
     return {"outcome": "executed"}
+
+
+async def call_recording(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.bound()
+    _named(args, "call")
+    if _named(args, "event") not in ("closed", "exported"):
+        raise RequestError("event is not closed or exported")
+    if _named(args, "state") not in ("closed", "cut"):
+        raise RequestError("state is not closed or cut")
+    _whole(args, "dropped", MAX_ID)
+    if args.get("missing") is not None:
+        _whole(args, "missing", MAX_ID)
+    for name in ("pcm", "file"):
+        if SHA256.fullmatch(_named(args, name)) is None:
+            raise RequestError(f"{name} is not sha256: and 64 hex digits")
+    return {}
 
 
 def _macro(connection: Connection, args: dict[str, Any]) -> Macro | None:
@@ -822,7 +867,9 @@ def _device(connection: Connection, args: dict[str, Any]) -> str:
             raise RequestError(str(e)) from None
     device = _named(args, "device")
     if device not in connection.owner.devices:
-        raise RequestError(f"device {device!r} is not declared")
+        raise RequestError(
+            f"device {device!r} is not declared", kept="the device is not declared"
+        )
     return device
 
 
@@ -902,6 +949,7 @@ OPS: dict[object, Op] = {
     "call.dial": call_dial,
     "call.end": call_end,
     "call.audio": call_audio,
+    "call.recording": call_recording,
     "lease.open": lease_open,
     "lease.close": lease_close,
     "app.start": app_start,
@@ -929,16 +977,21 @@ class Wire:
         self.writer = writer
         self.lost: str | None = None
 
-    def send(self, frame: Frame) -> None:
+    def send(self, frame: Frame) -> bool:
         if self.writer.is_closing():
-            return
+            return False
         self.writer.write(frames.encode(frame))
         if self.writer.transport.get_write_buffer_size() > MAX_UNREAD:
             self.lost = f"it left more than {MAX_UNREAD} bytes of frames unread"
             self.writer.transport.abort()
+            return False
+        return True
 
     def close(self) -> None:
         self.writer.close()
+
+    def abort(self) -> None:
+        self.writer.transport.abort()
 
 
 async def carried(
@@ -1005,7 +1058,14 @@ async def _serve(
             owner.end_lease(connection.lease, "the connection closed")
         if connection.talk is not None:
             connection.talk.close()
+        owner.control_closed(connection)
         writer.close()
+        if connection.talk is not None:
+            try:
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+            finally:
+                del owner.talks[connection.talk]
 
 
 async def listen(owner: "Owner", path: Path) -> asyncio.Server:

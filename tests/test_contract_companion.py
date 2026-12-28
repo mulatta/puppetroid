@@ -126,7 +126,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         await self.barrier(phone)
         (dial,) = (m for m in CONTRACT["owner"] if m["type"] == "dial")
         dialing = asyncio.create_task(
-            self.owner.dial_call("agent", dial["number"], dial["request"], lambda: True)
+            self.owner.dial_call(
+                "agent", dial["number"], dial["request"], lambda: True, object()
+            )
         )
         request = await received(phone)
         sent.append(request)
@@ -139,7 +141,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         for call, outcome in (
             (self.owner.end_call(ringing["call"]), "failed"),
             (
-                self.owner.answer_call("agent", ringing["call"], lambda: True),
+                self.owner.answer_call(
+                    "agent", ringing["call"], lambda: True, object()
+                ),
                 "executed",
             ),
             (self.owner.end_call(ringing["call"]), "executed"),

@@ -67,6 +67,7 @@ REFUSED = {
     "call.dial",
     "call.end",
     "call.audio",
+    "call.recording",
 }
 
 

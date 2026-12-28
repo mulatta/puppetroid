@@ -124,7 +124,10 @@ PART_WORDS = {"kind", "description", "enum"}
 TEXT_WORDS = {"text", "description"}
 PLACE = re.compile(r"\{(\w+)\}")
 AUDITS = {
-    "plain": "the value as given",
+    "plain": (
+        "the value as given, and a keyed hash of a value of another kind or one that"
+        " `enum` does not list"
+    ),
     "private": "a keyed hash of the value",
     "text": "a keyed hash of the value, and its length in `<name>_len`",
     "selector": (
@@ -132,6 +135,18 @@ AUDITS = {
         " `text` and `desc`"
     ),
     "count": "the number of entries of the list",
+    "digest": (
+        "the value as given when it is `sha256:` and 64 hex digits in lower case,"
+        " and a keyed hash of any other value"
+    ),
+    "call": (
+        "the value as given when it is the ID of a call that this run of the owner"
+        " recorded, and a keyed hash of any other value"
+    ),
+    "request": (
+        "the value as given when it is 32 hex digits in lower case, and a keyed hash"
+        " of any other value"
+    ),
     "device": "nothing in `args`, because the record's `device` holds it",
 }
 

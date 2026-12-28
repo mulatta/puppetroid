@@ -96,7 +96,7 @@ are all that an adapter repository needs from this one.
 | Phone ops | [Phone ops](screen.md#phone-ops) |
 | The registration of an adapter | [Adapter options](adapters.md#adapter-options) |
 
-Both sides name the protocol version in `hello`, 1 for now. A change that an
+Both sides name the protocol version in `hello`, 2 for now. A change that an
 existing adapter could not read raises it, and the owner refuses a version
 that it does not know.
 

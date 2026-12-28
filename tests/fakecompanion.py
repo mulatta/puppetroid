@@ -215,15 +215,21 @@ class Users:
 
 
 class Adapter:
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        protocol: int | None = None,
+    ):
         self.writer = writer
-        self.connection = Connection(reader, writer)
+        self.connection = Connection(reader, writer, protocol)
         self.events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.collecting = asyncio.create_task(self._collect())
 
     @classmethod
     async def connect(cls, path: Path, name: str | None = None) -> "Adapter":
-        opened = cls(*await asyncio.open_unix_connection(path, limit=adapter.MAX_LINE))
+        streams = await asyncio.open_unix_connection(path, limit=adapter.MAX_LINE)
+        opened = cls(*streams, None if name else adapter.PROTOCOL)
         if name is not None:
             await asyncio.wait_for(opened.connection.hello(name), WAIT)
         return opened

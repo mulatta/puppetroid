@@ -1,11 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "frames": {
     "start": 1,
     "audio": 2,
     "mark": 3,
     "clear": 4,
-    "stop": 5
+    "stop": 5,
+    "given": 7,
+    "carried": 8
   },
   "ops": {
     "hello": {
@@ -420,7 +422,7 @@
       "args": {
         "call": {
           "kind": "string",
-          "audit": "plain",
+          "audit": "call",
           "required": true,
           "description": "The ID from a `ringing` event."
         }
@@ -462,7 +464,7 @@
         },
         "request": {
           "kind": "string",
-          "audit": "plain",
+          "audit": "request",
           "required": true,
           "description": "An ID that the adapter makes for this dial: 32 hex digits in lower case, from a random source. The events of the call carry it. The first call that goes out after the dial is that call when it goes to `number` and shows before the outcome is `unknown`. The ID must say nothing about the call, because the audit holds it in plain."
         }
@@ -502,7 +504,7 @@
       "args": {
         "call": {
           "kind": "string",
-          "audit": "plain",
+          "audit": "call",
           "required": true,
           "description": "The ID of the call."
         },
@@ -535,7 +537,7 @@
       }
     },
     "call.audio": {
-      "description": "Carries the audio of a call. After `executed` the connection carries frames, see [The audio of a call](../design/calls.md#the-audio-of-a-call).",
+      "description": "Carries the audio of a call. After `executed` the connection carries frames, see [The audio of a call](../design/calls.md#the-audio-of-a-call). The audio lasts only as long as the connection that sent the `call.answer` or the `call.dial` of the call. When that one closes, the owner closes this one at once, without the frames that it had not written yet and without `carried`, and the op gets `not_holder` from then on while the call lasts, and `unknown_call` once the call is over. That also holds for a connection that was already closing in order and had frames left to write.",
       "peers": [
         "calls"
       ],
@@ -544,9 +546,15 @@
       "args": {
         "call": {
           "kind": "string",
-          "audit": "plain",
+          "audit": "call",
           "required": true,
           "description": "The ID of the call."
+        },
+        "given": {
+          "kind": "boolean",
+          "audit": "plain",
+          "default": false,
+          "description": "With `given`, the owner tells the adapter which of its samples left: it sends them in a `given` frame before the `audio` that they were exchanged for, and it ends a connection that it closes in order with a `carried` frame that counts the samples of all its `audio` frames. An adapter that keeps the audio of a call asks for it, because it cannot know otherwise what the phone was given."
         }
       },
       "result": {
@@ -564,6 +572,68 @@
           "description": "With a `failed` outcome, one of the reasons in [Call ops](../design/calls.md#call-ops)."
         }
       }
+    },
+    "call.recording": {
+      "description": "Notes a recording of a call that the adapter keeps in its own store: the hashes of the recording and whether it is whole, once its file is closed, and each time the adapter hands the file out. The owner writes the record and does nothing else, so the op also answers while the link to the phone is down. The answer is the receipt of that record: when the audit file did not take it, the owner refuses the request with `audit unavailable`, also when this record is the first that the file refuses. The `ref` of the request names the recording in the adapter's store. See [Recordings of a call](../design/calls.md#recordings-of-a-call).",
+      "peers": [
+        "calls"
+      ],
+      "claim": "calls",
+      "turn": "none",
+      "args": {
+        "call": {
+          "kind": "string",
+          "audit": "call",
+          "required": true,
+          "description": "The ID of the call."
+        },
+        "event": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "enum": [
+            "closed",
+            "exported"
+          ],
+          "description": "`closed` when the adapter closed the file, `exported` when it hands the file to an operator."
+        },
+        "pcm": {
+          "kind": "string",
+          "audit": "digest",
+          "required": true,
+          "description": "`sha256:` and the SHA-256 of the samples that the file decodes to, as 64 hex digits in lower case."
+        },
+        "file": {
+          "kind": "string",
+          "audit": "digest",
+          "required": true,
+          "description": "`sha256:` and the SHA-256 of the closed file, as 64 hex digits in lower case."
+        },
+        "state": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "enum": [
+            "closed",
+            "cut"
+          ],
+          "description": "`closed` when the file is as long as the audio that the owner exchanged, and `cut` when it is not or when the adapter cannot know. The file of either has its hashes, so a hash that matches does not say that the recording is whole."
+        },
+        "dropped": {
+          "kind": "integer",
+          "audit": "plain",
+          "required": true,
+          "minimum": 0,
+          "description": "The samples of one channel that are silence in the file, because the adapter dropped the audio that belongs there."
+        },
+        "missing": {
+          "kind": "integer",
+          "audit": "plain",
+          "minimum": 0,
+          "description": "The samples of one channel that the owner exchanged and the file lacks. Left out when the adapter does not know how many these are."
+        }
+      },
+      "result": {}
     },
     "lease.open": {
       "description": "Takes the device's write turn, with a timeout.",

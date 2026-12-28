@@ -5,7 +5,17 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Literal, Protocol
 
-from .adapter.frames import SAMPLE, Audio, Clear, Frame, Mark, Start, Stop
+from .adapter.frames import (
+    SAMPLE,
+    Audio,
+    Carried,
+    Clear,
+    Frame,
+    Given,
+    Mark,
+    Start,
+    Stop,
+)
 from .tell import CarriedNothing, tell
 
 WAIT = 10
@@ -23,9 +33,11 @@ class Lost(Exception):
 
 
 class End(Protocol):
-    def send(self, frame: Frame) -> None: ...
+    def send(self, frame: Frame) -> bool: ...
 
     def close(self) -> None: ...
+
+    def abort(self) -> None: ...
 
 
 class Unsent:
@@ -76,7 +88,7 @@ class Unsent:
                         self.waiting.popleft()
         self.room += len(taken)
         self.marks -= len(marks)
-        return bytes(taken.ljust(size, b"\0")), marks
+        return bytes(taken), marks
 
 
 class State(Enum):
@@ -92,16 +104,10 @@ class CallAudio:
     carried: int | None = None
     lost: Cause | None = None
 
-    def check(self) -> bool:
-        talk = self.talk
-        if talk is None or talk.allowed():
-            return True
-        talk.drop()
-        return False
-
     def release(self) -> None:
         talk, self.talk = self.talk, None
         if talk is not None and talk.end is not None:
+            talk.sum()
             talk.end.close()
 
     def finish(self) -> None:
@@ -114,8 +120,12 @@ class Talk:
     call: CallAudio
     left: Callable[[CallAudio], None]
     allowed: Callable[[], bool]
+    given: bool = False
+    control: object = None
     end: End | None = None
     unsent: Unsent | None = None
+    carried: int = 0
+    summed: bool = False
 
     def begin(self, end: End) -> None:
         if self.call.talk is self:
@@ -127,11 +137,23 @@ class Talk:
         if self.call.talk is self:
             self.call.talk = None
             self.left(self.call)
+        self.sum()
 
-    def drop(self) -> None:
+    def sum(self) -> None:
+        if self.given and self.end is not None and not self.summed:
+            self.summed = True
+            self.end.send(Carried(self.carried))
+
+    def shut(self) -> None:
         self.close()
         if self.end is not None:
             self.end.close()
+
+    def drop(self) -> None:
+        end, self.end = self.end, None
+        self.close()
+        if end is not None:
+            end.abort()
 
     def told(self, frame: Frame) -> None:
         if self.call.talk is not self or self.end is None:
@@ -242,7 +264,7 @@ class Line:
         call.carried = (call.carried or 0) + size
         talk = call.talk
         if talk is not None and talk.unsent is not None and talk.unsent.rate != rate:
-            talk.drop()
+            talk.shut()
             talk = None
         if talk is None or talk.end is None:
             end.send(Audio(bytes(size)))
@@ -250,9 +272,12 @@ class Line:
         if talk.unsent is None:
             talk.unsent = Unsent(rate)
             talk.end.send(Start(rate))
-        given, marks = talk.unsent.take(size)
-        end.send(Audio(given))
+        left, marks = talk.unsent.take(size)
+        took = end.send(Audio(left.ljust(size, b"\0")))
+        if took and left and talk.given:
+            talk.end.send(Given(left))
         talk.end.send(Audio(samples))
+        talk.carried += size // SAMPLE
         for mark in marks:
             talk.end.send(mark)
 
@@ -308,12 +333,18 @@ class Line:
             self.lose(live.call, cause)
             live.hang_up(cause, why)
 
-    def open(self, call: CallAudio, allowed: Callable[[], bool]) -> Talk | Refusal:
+    def open(
+        self,
+        call: CallAudio,
+        allowed: Callable[[], bool],
+        given: bool = False,
+        control: object = None,
+    ) -> Talk | Refusal:
         if call.talk is not None:
             return "busy"
         if self.link is None or call.state is State.ENDED:
             return "no_audio_link"
         if self.live is not None and self.live.call is call:
             self.live.attend()
-        call.talk = Talk(call, self._left, allowed)
+        call.talk = Talk(call, self._left, allowed, given, control)
         return call.talk

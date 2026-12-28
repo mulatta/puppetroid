@@ -1,5 +1,6 @@
 import asyncio
 import concurrent.futures
+import contextlib
 import json
 import unittest
 from types import MappingProxyType
@@ -17,8 +18,9 @@ from puppetroid import audio as audio_module
 from puppetroid import companion
 from puppetroid.adapter import Connection, Refused, calls, connect, frames
 from puppetroid.adapter.calls import CallAudio, Failed
-from puppetroid.adapter.frames import Audio, Mark, Start
+from puppetroid.adapter.frames import Audio, Carried, Given, Mark, Start
 from puppetroid.bond import Bonds, Policy
+from puppetroid.socket import Wire
 from puppetroid.tell import LinkState, Moved, Want, tell
 
 RATE = 8000
@@ -52,7 +54,7 @@ class Linked(OwnerSocket):
         await super().asyncSetUp()
         settled = self.recorded.audit.settled
 
-        def written(id: int) -> concurrent.futures.Future[None]:
+        def written(id: int) -> concurrent.futures.Future[str | None]:
             future = settled(id)
             concurrent.futures.wait([future])
             return future
@@ -103,8 +105,10 @@ class Linked(OwnerSocket):
         self.addAsyncCleanup(agent.close)
         return agent
 
-    async def opened(self, agent: Connection, call: str = "c7") -> CallAudio:
-        got = await asyncio.wait_for(calls.audio(agent, call), WAIT)
+    async def opened(
+        self, agent: Connection, call: str = "c7", given: bool = False
+    ) -> CallAudio:
+        got = await asyncio.wait_for(calls.audio(agent, call, given=given), WAIT)
         assert isinstance(got, CallAudio), got
         self.addAsyncCleanup(got.close)
         return got
@@ -123,13 +127,15 @@ class Linked(OwnerSocket):
     async def event(self, agent: Connection) -> calls.Event:
         return await asyncio.wait_for(calls.event(agent), WAIT)
 
-    async def talking(self) -> tuple[Connection, Phone, FakeLink, CallAudio]:
+    async def talking(
+        self, given: bool = False
+    ) -> tuple[Connection, Phone, FakeLink, CallAudio]:
         phone = await self.up()
         phone.calls()
         link = await self.sounding()
         agent = await self.agent()
         await self.active(agent, phone)
-        audio = await self.opened(agent)
+        audio = await self.opened(agent, given=given)
         self.assertEqual(await link.exchange(b"\x01\x00"), bytes(2))
         self.assertEqual(await self.frames(audio, 2), [Start(RATE), Audio(b"\x01\x00")])
         return agent, phone, link, audio
@@ -157,6 +163,41 @@ class Linked(OwnerSocket):
     def listed(self, phone: Phone, state: str, **said: bool) -> None:
         phone.calls(described("c7", state, NUMBER, **said))
 
+    async def unread(self) -> tuple[Connection, Phone, FakeLink, CallAudio]:
+        agent, phone, link, audio = await self.talking()
+        line = self.owner.companions["phone"].line
+        assert line is not None and line.live is not None
+        talk = line.live.call.talk
+        assert talk is not None and isinstance(talk.end, Wire)
+        writer = talk.end.writer
+        audio._reading.pause_reading()
+        async with asyncio.timeout(WAIT):
+            while not writer.transport.get_write_buffer_size():
+                await link.exchange(bytes(CHUNK))
+        await link.exchange(tone(CHUNK))
+        return agent, phone, link, audio
+
+    async def closing(self) -> None:
+        line = self.owner.companions["phone"].line
+        assert line is not None and line.live is not None
+        async with asyncio.timeout(WAIT):
+            while line.live.call.talk is not None:
+                await asyncio.sleep(0.005)
+
+    async def served(self) -> None:
+        again = await self.agent()
+        await calls.subscribe(again)
+        await again.close()
+
+    async def heard(self, audio: CallAudio) -> bytes:
+        audio._reading.resume_reading()
+        heard = b""
+        with contextlib.suppress(frames.FrameError):
+            while (frame := await asyncio.wait_for(audio.read(), WAIT)) is not None:
+                if isinstance(frame, Audio):
+                    heard += frame.samples
+        return heard
+
 
 class Carry(Linked):
     async def test_what_each_side_sent_arrives_whole_and_in_order(self):
@@ -174,6 +215,48 @@ class Carry(Linked):
                 got += frame.samples
         self.assertEqual(got, sent)
         self.assertEqual(reached.replace(b"\0", b""), said)
+
+    async def test_an_adapter_that_asks_is_told_which_of_its_samples_left(self):
+        _, _, link, audio = await self.talking(given=True)
+        said = tone(CHUNK * 20)
+        await audio.play(said)
+        await audio.mark("said")
+        reached, sent, got, given = b"", b"", b"", b""
+        async with asyncio.timeout(WAIT):
+            while len(reached.replace(b"\0", b"")) < len(said):
+                sent += (chunk := tone(CHUNK, len(sent)))
+                reached += await link.exchange(chunk)
+            while (frame := await audio.read()) != Mark("said"):
+                match frame:
+                    case Given(samples):
+                        given += samples
+                    case Audio(samples):
+                        got += samples
+                        given = given.ljust(len(got), b"\0")
+        self.assertEqual(got, sent)
+        self.assertEqual(reached.replace(b"\0", b""), said)
+        self.assertEqual(given, reached)
+
+    async def test_an_adapter_that_ends_its_side_reads_the_rest_and_then_the_count(
+        self,
+    ):
+        agent, _, link, audio = await self.talking(given=True)
+        await audio.play(tone(CHUNK))
+        reached = b""
+        for _ in range(3):
+            reached += await link.exchange(tone(CHUNK))
+        audio.finish()
+        rest: list[frames.Frame] = []
+        async with asyncio.timeout(WAIT):
+            while (frame := await audio.read()) is not None:
+                rest.append(frame)
+        self.assertEqual(rest[-1], Carried(1 + 3 * CHUNK // 2))
+        heard = b"".join(f.samples for f in rest if isinstance(f, Audio))
+        self.assertEqual(heard, tone(CHUNK) * 3)
+        given = b"".join(f.samples for f in rest if isinstance(f, Given))
+        self.assertEqual(given, reached.replace(b"\0", b""))
+        self.assertEqual(await link.exchange(tone(CHUNK)), bytes(CHUNK))
+        await self.opened(agent)
 
     async def test_clear_ends_a_long_tone_and_each_mark_comes_back_once(self):
         _, _, link, audio = await self.talking()
@@ -1008,6 +1091,7 @@ class Unattended(Linked):
 
     async def test_an_adapter_that_died_leaves_no_call(self):
         agent, phone, _, audio = await self.talking()
+        audio._reading.abort()
         audio._writer.transport.abort()
         await agent.close()
         await self.quiet(phone)
@@ -1049,6 +1133,158 @@ class Unattended(Linked):
         await self.ended_once(phone)
         phone.call("c7", "ended", NUMBER, cause="host", ms=300)
         self.assertEqual(await self.event(agent), calls.Ended("c7", "unattended"))
+
+
+class Control(Linked):
+    def setUp(self):
+        self.enterContext(mock.patch.object(audio_module, "UNATTENDED", 0.3))
+        self.enterContext(mock.patch.object(companion, "UNATTENDED", 0.3))
+
+    async def speaking(self) -> tuple[Connection, Phone, FakeLink, CallAudio]:
+        agent, phone, link, audio = await self.talking()
+        await audio.play(b"\x11" * RATE * 2 * 30)
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\x01\x00") != b"\x11\x11":
+                pass
+        return agent, phone, link, audio
+
+    async def test_the_audio_ends_with_the_connection_that_answered_the_call(self):
+        agent, phone, link, audio = await self.speaking()
+        await agent.close()
+        await asyncio.sleep(0.05)
+        self.assertEqual(await link.exchange(tone(CHUNK)), bytes(CHUNK))
+        await self.gone(audio)
+        await self.logged("the connection that took the call closed")
+        again = await self.agent()
+        self.assertEqual(await calls.audio(again, "c7"), Failed("not_holder"))
+        await calls.subscribe(again)
+        self.assertEqual(await self.event(again), calls.Active("c7"))
+        await self.quiet(phone)
+        await self.ended_once(phone)
+        phone.call("c7", "ended", NUMBER, cause="host", ms=300)
+        self.assertEqual(await self.event(again), calls.Ended("c7", "unattended"))
+        self.assertEqual(self.calls()[-1]["peer"], "adapter:agent")
+
+    async def test_what_the_owner_had_not_written_yet_is_dropped_with_that_connection(
+        self,
+    ):
+        agent, _, link, audio = await self.talking()
+        line = self.owner.companions["phone"].line
+        assert line is not None and line.live is not None
+        talk = line.live.call.talk
+        assert talk is not None and isinstance(talk.end, Wire)
+        writer = talk.end.writer
+        audio._reading.pause_reading()
+        async with asyncio.timeout(WAIT):
+            while not writer.transport.get_write_buffer_size():
+                await link.exchange(bytes(CHUNK))
+        await link.exchange(tone(CHUNK))
+        await agent.close()
+        await self.logged("the connection that took the call closed")
+        audio._reading.resume_reading()
+        heard = b""
+        with contextlib.suppress(frames.FrameError):
+            while (frame := await asyncio.wait_for(audio.read(), WAIT)) is not None:
+                if isinstance(frame, Audio):
+                    heard += frame.samples
+        self.assertNotIn(tone(CHUNK), heard)
+
+    async def test_an_audio_connection_that_was_closing_is_dropped_with_that_connection(
+        self,
+    ):
+        agent, _, _, audio = await self.unread()
+        audio.finish()
+        await self.closing()
+        await agent.close()
+        again = await self.agent()
+        self.assertEqual(await calls.audio(again, "c7"), Failed("not_holder"))
+        self.assertNotIn(tone(CHUNK), await self.heard(audio))
+
+    async def test_the_audio_of_a_call_that_ended_is_dropped_with_that_connection(self):
+        agent, phone, _, audio = await self.unread()
+        phone.call("c7", "ended", NUMBER, cause="remote", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c7", "remote"))
+        await agent.close()
+        await self.served()
+        self.assertNotIn(tone(CHUNK), await self.heard(audio))
+
+    async def test_an_audio_connection_of_the_rate_before_is_dropped_with_that_connection(
+        self,
+    ):
+        agent, phone, link, audio = await self.unread()
+        for state in ("ringing", "active"):
+            phone.call("c8", state, NUMBER)
+            await self.event(agent)
+        link.stop()
+        phone.call("c8", "ended", NUMBER, cause="remote", ms=900)
+        self.assertEqual(await self.event(agent), calls.Ended("c8", "remote"))
+        link.start(2 * RATE)
+        self.assertEqual(await link.exchange(b"\x02\x00"), bytes(2))
+        again = await self.opened(agent)
+        await link.exchange(b"\x03\x00")
+        self.assertEqual(
+            await self.frames(again, 2), [Start(2 * RATE), Audio(b"\x03\x00")]
+        )
+        await agent.close()
+        await self.logged("the connection that took the call closed")
+        self.assertNotIn(tone(CHUNK), await self.heard(audio))
+
+    async def test_an_adapter_that_reads_on_gets_all_of_a_connection_that_closes(self):
+        _, _, _, audio = await self.unread()
+        audio.finish()
+        await self.closing()
+        self.assertIn(tone(CHUNK), await self.heard(audio))
+
+    async def test_an_adapter_that_hears_on_the_connection_that_answered_gets_its_count(
+        self,
+    ):
+        phone = await self.up()
+        link = await self.sounding()
+        agent = await self.agent()
+        phone.call("c7", "ringing", NUMBER)
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        request = await self.asked(phone, "answer", "c7")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await answering, calls.Executed())
+        phone.call("c7", "active", NUMBER)
+        _, reader, writer = await agent.leave("call.audio", None, call="c7", given=True)
+        audio = await CallAudio.over(reader, writer)
+        async with asyncio.timeout(WAIT):
+            while await link.exchange(b"\x01\x00") is None:
+                pass
+        audio.finish()
+        heard = []
+        while (frame := await asyncio.wait_for(audio.read(), WAIT)) is not None:
+            heard.append(frame)
+        self.assertEqual(heard[-1], Carried(len(heard) - 2))
+
+    async def test_another_connection_of_the_adapter_that_closes_ends_no_audio(self):
+        _, phone, link, _ = await self.speaking()
+        other = await self.agent()
+        await calls.subscribe(other)
+        await other.close()
+        await asyncio.sleep(0.05)
+        self.assertEqual(await link.exchange(tone(CHUNK)), b"\x11" * CHUNK)
+        await asyncio.sleep(0.4)
+        await self.quiet(phone)
+
+    async def test_an_answer_whose_connection_closed_brings_no_audio(self):
+        phone = await self.up()
+        await self.sounding()
+        agent = await self.agent()
+        await calls.subscribe(agent)
+        phone.call("c7", "ringing", NUMBER)
+        await self.event(agent)
+        answering = asyncio.create_task(calls.answer(agent, "c7"))
+        request = await self.asked(phone, "answer", "c7")
+        await agent.close()
+        await asyncio.gather(answering, return_exceptions=True)
+        phone.send(type="result", id=request["id"], outcome="executed")
+        phone.call("c7", "active", NUMBER)
+        self.assertEqual(
+            await calls.audio(await self.agent(), "c7"), Failed("not_holder")
+        )
+        await self.ended_once(phone)
 
 
 class Answering(Linked):
@@ -1302,6 +1538,21 @@ class TakenAway(Linked):
 
     async def test_an_adapter_that_is_gone_with_its_device(self):
         await self.takes_away({"tablet": {"dnd": "none"}}, None)
+
+    async def takes_from_closing(self, devices: dict[str, Any]) -> None:
+        _, _, _, audio = await self.unread()
+        audio.finish()
+        await self.closing()
+        config = {"version": 1, "devices": devices, "adapters": {}}
+        self.path.write_text(json.dumps(config))
+        self.assertTrue(self.owner.load())
+        self.assertNotIn(tone(CHUNK), await self.heard(audio))
+
+    async def test_an_adapter_that_is_gone_gets_no_more_of_a_closing_connection(self):
+        await self.takes_from_closing({"phone": PHONE})
+
+    async def test_an_adapter_that_is_gone_with_its_device_gets_no_more_of_it(self):
+        await self.takes_from_closing({"tablet": {"dnd": "none"}})
 
 
 class Reload(Linked):

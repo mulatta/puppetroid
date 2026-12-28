@@ -71,7 +71,7 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         async def greeted(
             reader: asyncio.StreamReader, writer: asyncio.StreamWriter
         ) -> None:
-            await greet(reader, writer, device="phone", protocol=1)
+            await greet(reader, writer, device="phone", protocol=2)
             await handler(reader, writer)
 
         connection = await asyncio.wait_for(
@@ -90,7 +90,7 @@ class Hello(Owner):
         async def owner(
             reader: asyncio.StreamReader, writer: asyncio.StreamWriter
         ) -> None:
-            said.set_result(await greet(reader, writer, device="phone", protocol=1))
+            said.set_result(await greet(reader, writer, device="phone", protocol=2))
             await reader.read()
 
         connection = await asyncio.wait_for(
@@ -100,12 +100,12 @@ class Hello(Owner):
         request = await said
         self.assertEqual(
             (request["op"], request["args"]),
-            ("hello", {"adapter": "messenger", "protocol": 1}),
+            ("hello", {"adapter": "messenger", "protocol": 2}),
         )
         self.assertEqual(connection.device, "phone")
 
     async def test_an_owner_of_an_unknown_protocol_is_refused(self):
-        for result in ({"device": "phone", "protocol": 2}, {"device": "phone"}):
+        for result in ({"device": "phone", "protocol": 1}, {"device": "phone"}):
             closed: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
 
             async def owner(

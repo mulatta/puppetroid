@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 HEADER = struct.Struct("!BH")
-KINDS = START, AUDIO, MARK, CLEAR, STOP, TELL = range(1, 7)
+KINDS = START, AUDIO, MARK, CLEAR, STOP, TELL, GIVEN, CARRIED = range(1, 9)
 SAMPLE = 2
 MAX_SAMPLES = 65534
 MAX_MARK = 64
@@ -47,7 +47,17 @@ class Tell:
     text: bytes
 
 
-type Frame = Start | Audio | Mark | Clear | Stop | Tell
+@dataclass(frozen=True, slots=True)
+class Given:
+    samples: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class Carried:
+    samples: int
+
+
+type Frame = Start | Audio | Mark | Clear | Stop | Tell | Given | Carried
 
 
 def _rate(value: Any) -> int:
@@ -56,10 +66,16 @@ def _rate(value: Any) -> int:
     return value
 
 
-def _samples(samples: bytes) -> bytes:
+def _count(value: Any) -> int:
+    if type(value) is not int or value < 0:
+        raise FrameError("carried: the samples are not a count")
+    return value
+
+
+def _samples(samples: bytes, kind: str = "audio") -> bytes:
     if not 0 < len(samples) <= MAX_SAMPLES or len(samples) % SAMPLE:
         raise FrameError(
-            f"audio: {len(samples)} bytes are not 1 to {MAX_SAMPLES // SAMPLE} samples"
+            f"{kind}: {len(samples)} bytes are not 1 to {MAX_SAMPLES // SAMPLE} samples"
         )
     return samples
 
@@ -90,16 +106,26 @@ def encode(frame: Frame) -> bytes:
             kind, payload = STOP, b""
         case Tell(text):
             kind, payload = TELL, _text(text)
+        case Given(samples):
+            kind, payload = GIVEN, _samples(samples, "given")
+        case Carried(samples):
+            kind, payload = CARRIED, json.dumps({"samples": _count(samples)}).encode()
     return HEADER.pack(kind, len(payload)) + payload
+
+
+def _field(payload: bytes, name: str) -> Any:
+    try:
+        given = json.loads(payload)
+    except (ValueError, RecursionError):
+        given = None
+    return given.get(name) if isinstance(given, dict) else None
 
 
 def _decode(kind: int, payload: bytes) -> Frame:
     if kind == START:
-        try:
-            given = json.loads(payload)
-        except (ValueError, RecursionError):
-            given = None
-        return Start(_rate(given.get("rate") if isinstance(given, dict) else None))
+        return Start(_rate(_field(payload, "rate")))
+    if kind == CARRIED:
+        return Carried(_count(_field(payload, "samples")))
     if kind == AUDIO:
         return Audio(_samples(payload))
     if kind == MARK:
@@ -109,6 +135,8 @@ def _decode(kind: int, payload: bytes) -> Frame:
             raise FrameError("mark: the name is not UTF-8") from None
     if kind == TELL:
         return Tell(_text(payload))
+    if kind == GIVEN:
+        return Given(_samples(payload, "given"))
     if payload:
         raise FrameError(f"a frame of kind {kind} has a payload")
     return Clear() if kind == CLEAR else Stop()

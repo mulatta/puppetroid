@@ -1,12 +1,14 @@
 import asyncio
 import json
 from typing import Any
+from unittest import mock
 
 from test_phone_ops import Ops
 from test_sms_ops import MSG, OwnerSocket
 
 from puppetroid.adapter import sms
 from puppetroid.adapter.request import MAX_REF
+from puppetroid.reconcile import CommandFailed
 
 NUMBER = "+15550100123"
 TEXT = "meet me at the north gate"
@@ -74,9 +76,77 @@ class LeaseOps(Ops):
         self.assertFalse(response["ok"])
         self.assertEqual(what(self.records("op")), [(None, "error: not a JSON object")])
 
+    async def test_a_refusal_answers_with_the_value_and_records_it_without(self):
+        reader, writer = await self.raw()
+        hello = {"op": "hello", "args": {"adapter": "test", "protocol": 2}}
+        for request, told, kept in (
+            (
+                {"op": "hello", "protocol": NUMBER},
+                f"protocol {NUMBER!r} is not known, the owner speaks 2",
+                "the protocol is not known, the owner speaks 2",
+            ),
+            (
+                {"op": "hello", "args": {"adapter": "test", "protocol": 15550100123}},
+                "protocol 15550100123 is not known, the owner speaks 2",
+                "the protocol is not known, the owner speaks 2",
+            ),
+            (
+                {"op": "hello", "args": {"adapter": NUMBER, "protocol": 2}},
+                f"no adapter {NUMBER!r} is registered",
+                "no adapter of this name is registered",
+            ),
+            (
+                {"op": NUMBER},
+                f"unknown op {NUMBER!r}",
+                "unknown op",
+            ),
+            (hello, None, None),
+            (
+                {"op": "screen.read", "args": {"within": {NUMBER: "x"}}},
+                f"within has no field {NUMBER!r}",
+                "within names a field that no selector has",
+            ),
+        ):
+            with self.subTest(request=request):
+                response = await self.ask(reader, writer, json.dumps(request).encode())
+                self.assertEqual(response.get("error"), told)
+                result = self.records("op")[-1]["result"]
+                self.assertEqual(result, "ok" if kept is None else f"error: {kept}")
+
+    async def test_a_plain_value_of_another_kind_is_recorded_as_a_hash(self):
+        adapter = await self.adapter()
+        await adapter.call("lease.open")
+        for op, args in (
+            ("input.key", {"key": NUMBER}),
+            ("input.tap", {"x": NUMBER, "y": 5}),
+            ("screen.read", {"all": NUMBER}),
+        ):
+            with self.subTest(op=op):
+                await self.error(adapter, op, **args)
+                kept = self.records("op")[-1]["args"]
+                hashed = self.recorded.audit.hash(NUMBER)
+                self.assertEqual(
+                    kept, {n: hashed if v == NUMBER else v for n, v in args.items()}
+                )
+
+    async def test_a_failed_command_is_recorded_without_the_private_argument(self):
+        adapter = await self.leased()
+        url = f"https://example.org/{NUMBER}"
+        for start, args, kept in (
+            ("view", {"url": url}, "the command failed"),
+            ("launch", {"package": "org.example.app"}, "no activity"),
+        ):
+            told = f"no activity for {url}" if "url" in args else "no activity"
+            with (
+                self.subTest(args=args),
+                mock.patch.object(self.owner, start, side_effect=CommandFailed(told)),
+            ):
+                self.assertEqual(await self.error(adapter, "app.start", **args), told)
+                self.assertEqual(self.records("op")[-1]["result"], f"error: {kept}")
+
     async def test_a_ref_is_recorded_as_given(self):
         reader, writer = await self.raw()
-        hello = {"adapter": "test", "protocol": 1}
+        hello = {"adapter": "test", "protocol": 2}
         request = {"id": 1, "op": "hello", "args": hello, "ref": "outbox:57"}
         response = await self.ask(reader, writer, json.dumps(request).encode())
         self.assertTrue(response["ok"], response)

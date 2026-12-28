@@ -1,12 +1,24 @@
 import asyncio
+import socket
 import unittest
 from unittest import mock
 
 from audio_helper import clock
 
 from puppetroid import audio
-from puppetroid.adapter.frames import Audio, Clear, Frame, Mark, Start, Stop
+from puppetroid.adapter import frames
+from puppetroid.adapter.frames import (
+    Audio,
+    Carried,
+    Clear,
+    Frame,
+    Given,
+    Mark,
+    Start,
+    Stop,
+)
 from puppetroid.audio import CallAudio, Cause, Line, Lost, Talk, Turn
+from puppetroid.socket import Wire, carried
 from puppetroid.tell import CarriedNothing, tell
 
 RATE = 8000
@@ -17,13 +29,18 @@ class End:
     def __init__(self) -> None:
         self.sent: list[Frame] = []
         self.closed = False
+        self.aborted = False
 
-    def send(self, frame: Frame) -> None:
+    def send(self, frame: Frame) -> bool:
         assert not self.closed
         self.sent.append(frame)
+        return True
 
     def close(self) -> None:
         self.closed = True
+
+    def abort(self) -> None:
+        self.aborted = True
 
     def take(self) -> list[Frame]:
         sent, self.sent = self.sent, []
@@ -45,17 +62,17 @@ class Lines(unittest.IsolatedAsyncioTestCase):
         assert self.line.link is not None
         self.line.received(self.line.link, frame)
 
-    def talking(self) -> Talk:
-        talk = self.line.open(self.call, lambda: True)
+    def talking(self, given: bool = False) -> Talk:
+        talk = self.line.open(self.call, lambda: True, given)
         assert isinstance(talk, Talk)
         talk.begin(self.adapter)
         return talk
 
-    def carrying(self) -> Talk:
+    def carrying(self, given: bool = False) -> Talk:
         self.line.plug(self.phone)
         self.received(Start(RATE))
         self.line.began(self.call, self.hang_up)
-        talk = self.talking()
+        talk = self.talking(given)
         self.received(Audio(b"\x01\x00"))
         self.assertEqual(self.adapter.take(), [Start(RATE), Audio(b"\x01\x00")])
         self.assertEqual(self.phone.take(), [Audio(bytes(2))])
@@ -101,6 +118,122 @@ class Clock(Lines):
         self.line.began(self.call, self.hang_up)
         self.received(Audio(b"\x03\x04"))
         self.assertEqual(self.adapter.take(), [Start(RATE), Audio(b"\x03\x04")])
+
+
+class Told(Lines):
+    async def test_an_adapter_that_asks_is_told_which_samples_each_chunk_took(self):
+        talk = self.carrying(given=True)
+        talk.told(Audio(b"\x01\x02\x03\x04\x05\x06"))
+        talk.told(Mark("a"))
+        self.received(Audio(b"\x09\x09\x09\x09"))
+        self.assertEqual(self.phone.take(), [Audio(b"\x01\x02\x03\x04")])
+        self.assertEqual(
+            self.adapter.take(),
+            [Given(b"\x01\x02\x03\x04"), Audio(b"\x09\x09\x09\x09")],
+        )
+        self.received(Audio(b"\x08\x08\x08\x08"))
+        self.assertEqual(self.phone.take(), [Audio(b"\x05\x06\x00\x00")])
+        self.assertEqual(
+            self.adapter.take(),
+            [Given(b"\x05\x06"), Audio(b"\x08\x08\x08\x08"), Mark("a")],
+        )
+
+    async def test_an_adapter_is_told_nothing_for_a_chunk_that_took_silence(self):
+        self.carrying(given=True)
+        self.received(Audio(b"\x09\x09"))
+        self.assertEqual(self.phone.take(), [Audio(bytes(2))])
+        self.assertEqual(self.adapter.take(), [Audio(b"\x09\x09")])
+
+    async def test_an_adapter_is_told_nothing_of_what_it_cleared(self):
+        talk = self.carrying(given=True)
+        talk.told(Audio(b"\x01\x02\x03\x04"))
+        self.received(Audio(b"\x09\x09"))
+        talk.told(Clear())
+        self.received(Audio(b"\x08\x08"))
+        self.assertEqual(self.phone.take(), [Audio(b"\x01\x02"), Audio(bytes(2))])
+        self.assertEqual(
+            self.adapter.take(),
+            [Given(b"\x01\x02"), Audio(b"\x09\x09"), Audio(b"\x08\x08")],
+        )
+
+    async def test_an_adapter_is_not_told_of_samples_that_a_closing_link_did_not_take(
+        self,
+    ):
+        talk = self.carrying(given=True)
+        local, peer = socket.socketpair()
+        with peer:
+            reader, writer = await asyncio.open_connection(sock=local)
+            wire = Wire(writer)
+            assert self.line.link is not None
+            self.line.link.end = wire
+            talk.told(Audio(b"ab"))
+            reader.feed_data(frames.encode(Audio(b"xy")))
+            writer.close()
+            await writer.wait_closed()
+            await carried(reader, wire, self.received)
+            self.assertEqual(peer.recv(32), b"")
+        self.assertEqual(self.adapter.take(), [Audio(b"xy")])
+
+    async def test_an_adapter_that_asks_is_told_at_the_end_how_much_was_exchanged(
+        self,
+    ):
+        for name, end in (
+            ("the call ended", lambda talk: self.line.finished(self.call)),
+            ("the adapter left", lambda talk: talk.close()),
+            ("the link came back at another rate", lambda talk: self.other_rate()),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                talk = self.carrying(given=True)
+                talk.told(Audio(b"\x01\x02"))
+                self.received(Audio(bytes(4)))
+                self.received(Audio(bytes(6)))
+                self.adapter.take()
+                end(talk)
+                self.assertEqual(self.adapter.sent, [Carried(1 + 2 + 3)])
+                talk.close()
+                self.assertEqual(self.adapter.sent, [Carried(1 + 2 + 3)])
+
+    def other_rate(self) -> None:
+        self.line.take(Turn.WAITS)
+        self.received(Stop())
+        self.received(Start(2 * RATE))
+        self.line.take(Turn.CARRIES)
+        self.received(Audio(bytes(2)))
+
+    async def test_a_link_at_another_rate_closes_the_connection_in_order(self):
+        self.carrying()
+        self.other_rate()
+        self.assertTrue(self.adapter.closed)
+        self.assertFalse(self.adapter.aborted)
+        self.assertIsNone(self.call.talk)
+
+    async def test_a_connection_that_the_owner_drops_gets_nothing_more(self):
+        talk = self.carrying(given=True)
+        talk.told(Audio(b"\x01\x02"))
+        talk.drop()
+        self.assertTrue(self.adapter.aborted)
+        self.assertIsNone(self.call.talk)
+        talk.close()
+        self.received(Audio(bytes(2)))
+        self.assertEqual(self.adapter.take(), [])
+        self.assertEqual(self.phone.take(), [Audio(bytes(2))])
+
+    async def test_an_adapter_that_did_not_ask_is_not_told_how_much_was_exchanged(
+        self,
+    ):
+        talk = self.carrying()
+        self.received(Audio(bytes(4)))
+        self.adapter.take()
+        talk.close()
+        self.assertEqual(self.adapter.take(), [])
+
+    async def test_an_adapter_that_did_not_ask_gets_the_frames_of_before(self):
+        talk = self.carrying()
+        talk.told(Audio(b"\x01\x02"))
+        self.received(Audio(b"\x09\x09"))
+        self.assertEqual(self.phone.take(), [Audio(b"\x01\x02")])
+        self.assertEqual(self.adapter.take(), [Audio(b"\x09\x09")])
 
 
 class Marks(Lines):
@@ -163,7 +296,7 @@ class Limits(Lines):
 
     async def test_a_frame_that_an_adapter_may_not_send_is_refused(self):
         talk = self.carrying()
-        for frame in (Start(RATE), Stop()):
+        for frame in (Start(RATE), Stop(), Given(bytes(2)), Carried(1)):
             with self.subTest(frame=frame), self.assertRaises(Lost):
                 talk.told(frame)
 
@@ -179,8 +312,9 @@ class Limits(Lines):
             with self.subTest(frame=frame), self.assertRaises(Lost):
                 self.received(frame)
         self.received(Start(RATE))
-        with self.assertRaises(Lost):
-            self.received(Start(RATE))
+        for frame in (Start(RATE), Given(bytes(2)), Carried(1)):
+            with self.subTest(frame=frame), self.assertRaises(Lost):
+                self.received(frame)
 
 
 class Ends(Lines):

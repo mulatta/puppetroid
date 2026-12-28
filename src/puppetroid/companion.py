@@ -7,7 +7,7 @@ import socket
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from time import monotonic
@@ -190,6 +190,7 @@ class Dial:
     request: str
     number: str
     adapter: str
+    control: object | None
     call: asyncio.Future[str | None]
 
     def settle(self, call: str | None) -> None:
@@ -219,6 +220,7 @@ class Call:
     state: CallState | None = None
     explained: bool = False
     holder: str | None = None
+    control: object | None = None
     answering: asyncio.Task[Outcome] | None = None
     audio: CallAudio = field(default_factory=CallAudio)
     ending: Ending | None = None
@@ -744,6 +746,7 @@ class Companion:
             )
             return described
         described.request, described.holder = asked, dial.adapter
+        described.control = dial.control
         dial.settle(id)
         return described
 
@@ -854,7 +857,7 @@ class Companion:
             self._disown(id, call)
 
     def _disown(self, id: str, call: Call) -> None:
-        call.holder = None
+        call.holder = call.control = None
         if self.line is not None:
             self.line.finished(call.audio)
         call.audio = CallAudio()
@@ -905,25 +908,24 @@ class Companion:
                 return id
         return None
 
-    def check_audio(self) -> None:
-        for id, call in self.calls.items():
-            if not call.audio.check():
-                self.log(
-                    f"{self.name}: closed the audio connection of call {id}: "
-                    "its adapter may no longer have it"
-                )
+    def control_closed(self, control: object) -> None:
+        if self.placing is not None and self.placing.control is control:
+            self.placing = replace(self.placing, control=None)
+        for call in self.calls.values():
+            if call.control is control:
+                call.control = None
 
     def open_audio(
-        self, adapter: str, id: str, allowed: Callable[[], bool]
+        self, adapter: str, id: str, allowed: Callable[[], bool], given: bool
     ) -> Talk | Outcome:
         if self.line is None:
             return NO_AUDIO_LINK
         call = self._phone_call(id)
         if call is None:
             return UNKNOWN_CALL
-        if call.holder != adapter:
+        if call.holder != adapter or call.control is None:
             return NOT_HOLDER
-        match self.line.open(call.audio, allowed):
+        match self.line.open(call.audio, allowed, given, call.control):
             case "busy":
                 return BUSY
             case "no_audio_link":
@@ -1103,7 +1105,12 @@ class Companion:
         return bool(self.calls) or self.pending is not None
 
     async def dial_call(
-        self, adapter: str, number: str, request: str, allowed: Callable[[], bool]
+        self,
+        adapter: str,
+        number: str,
+        request: str,
+        allowed: Callable[[], bool],
+        control: object,
     ) -> Outcome:
         if refused := self._dial_refusal(allowed):
             return refused
@@ -1119,7 +1126,7 @@ class Companion:
         assert isinstance(link, Up)
         loop = asyncio.get_running_loop()
         shown: asyncio.Future[str | None] = loop.create_future()
-        self.placing = dial = Dial(request, number, adapter, shown)
+        self.placing = dial = Dial(request, number, adapter, control, shown)
         self.installs.held_until = loop.time() + DIAL_SHOWS
         asked = {"type": "dial", "number": number, "request": request}
         answer = asyncio.ensure_future(_ask(link, asked, "result", DIAL_WAIT))
@@ -1139,7 +1146,7 @@ class Companion:
             self.placing = None
 
     async def answer_call(
-        self, adapter: str, id: str, allowed: Callable[[], bool]
+        self, adapter: str, id: str, allowed: Callable[[], bool], control: object
     ) -> Outcome:
         if self.pending is not None or self.placing is not None:
             return BUSY
@@ -1153,7 +1160,7 @@ class Companion:
             pending = Reservation(id, partial(self._refusal, id, allowed))
             if refused := await self._link_is_ready(audio, pending):
                 return refused
-        call.holder = adapter
+        call.holder, call.control = adapter, control
         self.refresh_link()
         reply = _ask(link, {"type": "answer", "call": id}, "result", REPLY_TIMEOUT)
         call.answering = self._spawn(self._answer_call(id, call, reply))

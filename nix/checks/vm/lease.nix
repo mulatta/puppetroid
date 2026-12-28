@@ -43,8 +43,15 @@ let
         RULES.peers[op] = frozenset({access.Role.ADAPTER})
     from .audit import ARGS, PLAIN
 
-    ARGS["test.call"] = {"method": PLAIN, "params": PLAIN, "timeout": PLAIN}
-    ARGS["test.shell"] = {"script": PLAIN}
+    KINDS = {
+        "test.call": {"method": "string", "params": "array", "timeout": "integer"},
+        "test.shell": {"script": "string"},
+    }
+    for op, kinds in KINDS.items():
+        ARGS[op] = dict.fromkeys(kinds, PLAIN)
+        OWNER["ops"][op] = {
+            "args": {name: {"kind": kind} for name, kind in kinds.items()}
+        }
   '';
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
