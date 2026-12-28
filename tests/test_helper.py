@@ -397,7 +397,7 @@ class Socket(Linked):
                 for r in self.recorded.records("audio_link")
                 if r["event"] in ("up", "down")
             ],
-            [("up", None), ("down", "person"), ("up", None)],
+            [("up", None), ("down", "app"), ("up", None)],
         )
 
     async def test_the_link_is_up_without_a_call_and_an_answer_waits_for_nothing(self):
@@ -450,11 +450,11 @@ class Socket(Linked):
     async def test_the_helper_goes_from_handshake_to_carrying_the_ring_tone(self):
         await self.answer_during_ring_tone(LinkState.HANDSHAKE)
 
-    async def test_a_person_takes_the_reserved_call(self):
+    async def test_the_reserved_call_becomes_active_before_idle(self):
         _, phone, connected, answering = await self.waiting()
         phone.call("c7", "active")
         self.assertEqual(await answering, Failed("not_ringing"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         connected.tell(Moved(LinkState.IDLE))
         await self.quiet(phone)
 
@@ -487,11 +487,11 @@ class Socket(Linked):
         self.assertEqual(await (await self.helper("radio")).told(), Want.DOWN)
         await self.quiet(phone)
 
-    async def test_a_person_dials_before_idle(self):
+    async def test_another_call_goes_out_before_idle(self):
         _, phone, connected, answering = await self.waiting()
         phone.call("c8", "dialing", dialed=True)
         self.assertEqual(await answering, Failed("busy"))
-        self.assertEqual(await connected.told(), Want.DOWN)
+        await self.stays_wanted(connected)
         await self.quiet(phone)
 
     async def test_the_asking_adapter_leaves_before_idle(self):
@@ -514,7 +514,6 @@ class Socket(Linked):
         ending = asyncio.create_task(calls.end(agent, "c7"))
         self.assertEqual(await answering, Failed("rejected", "withdrawn"))
         request = await self.asked(phone, "end", "c7")
-        self.assertTrue(request["decline"])
         phone.send(type="result", id=request["id"], outcome="executed")
         self.assertEqual(await ending, calls.Executed())
         await self.stays_wanted(connected)
@@ -577,6 +576,73 @@ class Socket(Linked):
         connected.tell(Moved(LinkState.IDLE))
         await self.quiet(phone)
 
+    async def test_a_dial_that_waits_is_not_sent_once_the_device_declares_no_dial(self):
+        _, phone, connected, dialing = await self.dial_waiting()
+        self.path.write_text(json.dumps(LINKED))
+        self.assertTrue(self.owner.load())
+        connected.tell(Moved(LinkState.IDLE))
+        self.assertEqual(await dialing, Failed("not_declared"))
+        await self.quiet(phone)
+
+    async def test_a_reload_that_takes_dial_and_the_link_says_not_declared(self):
+        _, phone, _, dialing = await self.dial_waiting()
+        gone = copy.deepcopy(LINKED)
+        del gone["devices"]["phone"]["audioLink"]
+        self.path.write_text(json.dumps(gone))
+        self.assertTrue(self.owner.load())
+        self.assertEqual(await dialing, Failed("not_declared"))
+        await self.quiet(phone)
+
+    async def test_a_reload_that_takes_dial_and_moves_the_link_says_not_declared(self):
+        _, phone, _, dialing = await self.dial_waiting()
+        moved = copy.deepcopy(LINKED)
+        moved["devices"]["phone"]["audioLink"] = "radio"
+        self.path.write_text(json.dumps(moved))
+        self.assertTrue(self.owner.load())
+        self.assertEqual(await dialing, Failed("not_declared"))
+        await self.quiet(phone)
+
+    def unclaim(self, config: dict[str, Any]) -> None:
+        unclaimed = copy.deepcopy(config)
+        unclaimed["adapters"]["agent"]["claims"] = []
+        self.path.write_text(json.dumps(unclaimed))
+        self.assertTrue(self.owner.load())
+
+    async def test_a_dial_that_waits_is_not_sent_once_its_adapter_lost_the_claim(self):
+        _, phone, connected, dialing = await self.dial_waiting()
+        self.unclaim(json.loads(self.path.read_text()))
+        connected.tell(Moved(LinkState.IDLE))
+        self.assertEqual(await dialing, Failed("rejected", "withdrawn"))
+        await self.quiet(phone)
+
+    async def test_an_answer_that_waits_is_not_sent_once_its_adapter_lost_the_claim(
+        self,
+    ):
+        _, phone, connected, answering = await self.waiting()
+        self.unclaim(LINKED)
+        connected.tell(Moved(LinkState.IDLE))
+        self.assertEqual(await answering, Failed("rejected", "withdrawn"))
+        await self.quiet(phone)
+
+    async def test_a_dial_is_written_only_while_the_device_declares_dial(self):
+        _, phone, _, dialing = await self.dial_waiting()
+        waiting = self.owner.companions["phone"]
+        declared = []
+        send = companion_module.Up.send
+
+        def observe(up: companion_module.Up, message: dict[str, Any]) -> None:
+            if message["type"] == "dial":
+                declared.append(waiting.dial_limits is not None)
+            send(up, message)
+
+        self.enterContext(mock.patch.object(companion_module.Up, "send", observe))
+        self.path.write_text(json.dumps(LINKED))
+        self.owner.audio_links["phone"].told(tell(Moved(LinkState.IDLE)))
+        asyncio.get_running_loop().call_soon(self.owner.load)
+        await phone.receive()
+        self.assertEqual(declared, [True])
+        dialing.cancel()
+
     async def test_a_dial_whose_adapter_leaves_while_it_waits_is_not_sent(self):
         agent, phone, connected, dialing = await self.dial_waiting()
         dialing.cancel()
@@ -588,13 +654,15 @@ class Socket(Linked):
         connected.tell(Moved(LinkState.IDLE))
         await self.quiet(phone)
 
-    async def test_idle_from_before_a_persons_call_does_not_answer_the_next_one(self):
+    async def test_idle_from_before_the_call_of_an_app_does_not_answer_the_next_one(
+        self,
+    ):
         agent, phone, connected = await self.ringing()
-        phone.call("c8", "dialing", dialed=True)
+        phone.call("c8", "active", app=True)
         self.assertEqual(await self.wish(connected), Want.DOWN)
         connected.tell(Moved(LinkState.IDLE))
         await self.reported(Moved(LinkState.IDLE))
-        phone.call("c8", "ended", dialed=True, cause="other")
+        phone.call("c8", "ended", app=True, cause="other")
         self.assertEqual(await connected.told(), Want.UP)
         again = asyncio.create_task(calls.answer(agent, "c7"))
         await self.reserved()
@@ -606,7 +674,9 @@ class Socket(Linked):
     async def test_an_answer_that_is_cancelled_at_idle_is_not_sent(self):
         _, phone, _ = await self.ringing()
         companion = self.owner.companions["phone"]
-        answering = asyncio.create_task(companion.answer_call("agent", "c7"))
+        answering = asyncio.create_task(
+            companion.answer_call("agent", "c7", lambda: True)
+        )
         await self.reserved()
         self.owner.audio_links["phone"].told(tell(Moved(LinkState.IDLE)))
         answering.cancel()
@@ -759,7 +829,7 @@ class Socket(Linked):
         connected.tell(Moved(LinkState.AWAY))
         run = asyncio.create_task(self.owner.reconcile_now("phone"))
         await self.logged("run ended with 0 finding(s)")
-        phone.call("c7", "dialing", dialed=True)
+        phone.call("c7", "active", app=True)
         self.assertEqual(await self.wish(connected), Want.DOWN)
         self.assertEqual((await run)[1], [])
 

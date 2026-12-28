@@ -358,9 +358,9 @@ class Connection:
         _, companion = self.companion()
         return companion.posted(session)
 
-    def may_hear(self, companion: Companion) -> bool:
+    def may(self, op: str, companion: Companion) -> bool:
         state = access.State(self.posted)
-        decision = access.decide(RULES, self.who(), "call.audio", {}, state)
+        decision = access.decide(RULES, self.who(), op, {}, state)
         return isinstance(decision, access.Allowed) and self.companion()[1] is companion
 
     def bound(self) -> str:
@@ -625,7 +625,8 @@ async def call_subscribe(connection: Connection, args: dict[str, Any]) -> Messag
 
 async def call_answer(connection: Connection, args: dict[str, Any]) -> Message:
     name, companion = connection.companion()
-    return await companion.answer_call(name, _named(args, "call"))
+    allowed = partial(connection.may, "call.answer", companion)
+    return await companion.answer_call(name, _named(args, "call"), allowed)
 
 
 async def call_dial(connection: Connection, args: dict[str, Any]) -> Message:
@@ -635,7 +636,8 @@ async def call_dial(connection: Connection, args: dict[str, Any]) -> Message:
         raise RequestError("number is not digits after at most one +")
     if REQUEST.fullmatch(request) is None:
         raise RequestError("request is not 32 hex digits")
-    return await companion.dial_call(name, number, request)
+    allowed = partial(connection.may, "call.dial", companion)
+    return await companion.dial_call(name, number, request, allowed)
 
 
 async def call_end(connection: Connection, args: dict[str, Any]) -> Message:
@@ -648,7 +650,7 @@ async def call_audio(connection: Connection, args: dict[str, Any]) -> Message:
     if connection.lease is not None or len(connection.tasks) > 1:
         raise RequestError("call.audio needs a connection of its own")
     opened = companion.open_audio(
-        name, _named(args, "call"), partial(connection.may_hear, companion)
+        name, _named(args, "call"), partial(connection.may, "call.audio", companion)
     )
     if not isinstance(opened, Talk):
         return opened

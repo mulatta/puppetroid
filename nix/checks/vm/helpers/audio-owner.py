@@ -9,7 +9,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from puppetroid import companion, owner
+from puppetroid import companion, helper, owner
+from puppetroid.adapter.frames import Tell
 from puppetroid.bond import Bonds, Policy
 from puppetroid.reconcile import Outcome
 from puppetroid.tell import Confirm, Pair, Refuse, Want
@@ -96,7 +97,7 @@ class App:
                 state="dialing" if dials else "ended",
                 number=NUMBER,
                 dialed=True,
-                app=False,
+                app=True,
                 **({} if dials else {"cause": "other", "ms": None}),
             )
 
@@ -164,16 +165,14 @@ async def control(app: App) -> None:
     await asyncio.start_unix_server(serve, "/run/puppetroid/ask.sock")
 
 
-async def watch() -> None:
-    said = None
-    while True:
-        links = owners[0].audio_links if owners else {}
-        helper = links["phone"].helper if links else None
-        state = helper.moved.state.value if helper is not None else None
-        if state != said:
-            said = state
-            note("link", state=state)
-        await asyncio.sleep(0.005)
+def told(link: helper.AudioLink, said: Tell) -> None:
+    before = link.helper.moved.state if link.helper is not None else None
+    hears(link, said)
+    if link.helper is not None and link.helper.moved.state is not before:
+        note("link", state=link.helper.moved.state.value)
+
+
+hears = helper.AudioLink.told
 
 
 async def main() -> int:
@@ -192,14 +191,11 @@ async def main() -> int:
     )
     serial = Path(os.environ["CREDENTIALS_DIRECTORY"], "serial-phone").read_text()
     setattr(owner, "Owner", create)  # noqa: B010
+    setattr(helper.AudioLink, "told", told)  # noqa: B010
     setattr(owner, "parse_devices", lambda _: {serial: "device"})  # noqa: B010
     await control(app)
-    watching = asyncio.create_task(watch())
     config = Path("/etc/puppetroid/config.json")
-    try:
-        return await owner.serve(config, 300, "puppetroid-adapters")
-    finally:
-        watching.cancel()
+    return await owner.serve(config, 300, "puppetroid-adapters")
 
 
 sys.exit(asyncio.run(main()))

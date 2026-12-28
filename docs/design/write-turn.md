@@ -165,12 +165,14 @@ owner stopped waiting for it, a version that a read inside a lease returned,
 the start of a server, the owner's check of `seen` after it, and every op
 that takes no turn, such as `notifications.reply` and the call ops.
 
-`spec/call.qnt` models [the audio of a call](calls.md#the-audio-of-a-call): a call
-that rings, is active, and ends, two adapters, a claim that a reload moves, an
-answer and a decline that travel while a person picks up, an end that the phone
-refuses or that has no effect, an audio link that drops or falls silent, a second
-call that a person picks up or dials, also while the companion link is down, a hold
-that nothing ends, a companion link that breaks, and an owner that starts anew.
+`spec/call.qnt` models [the calls of the phone](calls.md#whose-calls-these-are) and
+[their audio](calls.md#the-audio-of-a-call): a call that rings or goes out, with or
+without an answer or a dial of the owner, is active, and ends, a request that names it,
+gets lost, or comes to a call of another number or after `unknown`, two adapters, a claim that a reload moves, an answer that the phone
+refuses, an end that the phone refuses or that has no effect, an audio link that drops
+or falls silent, a second call, also while the companion link is down, a hold that
+nothing ends, a companion link that breaks, an owner that starts anew, and a companion
+that dies or loses the call and may get it back.
 With an audio link, the owner reserves the call while it rings. In the model's
 `linkIdle` step, the helper reports that the link is ready and the owner sends
 the answer. This step covers both `idle` and `carrying`, since SCO can carry
@@ -178,14 +180,19 @@ the ring tone before the answer. The model does not say whether the link was up
 before the call, so it holds for a link that stays up and for one that comes up.
 Without an audio link, the owner sends the answer at once.
 
-TLC verified the following properties across 103729 distinct states.
+TLC verified the following properties.
 
 - While the owner waits for the link, the call still rings and the owner has
   sent no answer.
 - Only the adapter that holds an active call hears it, and only while it has the
   claim does it speak.
-- Neither the owner nor an adapter ends a call that a person answered, and the
-  owner does not carry it.
+- **Something can end every call that is connected or goes out**, in each state: an
+  adapter, the companion after the grace time, also when a link comes up and the owner
+  never reads its list, or the companion that finds a call which it lost. `everyCallCanBeEnded` says so of each state, and `noCallThatNothingEnds`
+  that a call without an audio connection ends.
+- A dial gives its name to no call of another number, and to none after `unknown`.
+- An `end` with `held` declines no call.
+- The owner tells the adapters of every outgoing call, also of one without a request.
 - The holder of a call hears nothing of the second call, nor of the time that it is
   dialed.
 - No audio link that drops or falls silent during the second call ends the first.
@@ -194,18 +201,34 @@ TLC verified the following properties across 103729 distinct states.
 - An audio connection does not stay open over a companion link that stays away.
 - An answer on its way has its holder.
 - At most one end is on its way.
-- A call that the phone took for an adapter ends when it has no audio link or no
-  audio connection and gets none, also when the owner never comes back.
+- A call ends when it has no audio link and gets none, also when the owner never comes
+  back.
 
 `spec/call_test.qnt` leaves out one rule at a time and shows the trace that
 breaks a property without it. That each call ends assumes four things: the phone
 ends a call at some point when it is asked without end, it decides about each
-answer, the companion ends the call after its grace time, and the second call is
-over at some point. That a person's call is left alone does not hold after a
-companion gave no result on a link that stayed up. At most two breaks of the
-companion link or starts of the owner happen in one call. The model leaves out the
-frames, the length of each wait, a third call, and a companion whose process Android
-kills during the call: it then forgets that it answered.
+answer, the companion ends the call after its grace time and also one that it lost, and
+the second call is over at some point. The model leaves out the frames,
+the length of each wait, a third call, and an install of the companion.
+
+The check `spec` looks at the whole of two cases. A break is a break of the
+companion link, a start of the owner, or a loss of the call.
+
+| Module | Adapters | Breaks in one call | Properties | Distinct states |
+| --- | --- | --- | --- | --- |
+| `call_as_coded` | 2 | 2 | Of each state | 3788452 |
+| `call_with_one_break` | 1 | 1 | Of each state and over time | 370172 |
+
+Between them they find each rule that is left out. The properties over time take TLC more
+than ten times as long in the larger case, so the check does not look at them there. Run
+them by hand when a rule about a break or about an adapter changes:
+
+```sh
+cd spec
+nix run .#quint -- verify call.qnt --main call_as_coded --backend tlc \
+	--invariants $(grep -oE '^  val [a-z]\w+: bool' call.qnt | grep -v reached | sed 's/  val //; s/: bool//') \
+	--temporal noCallThatNothingEnds,noCallWithoutALink,noCallIsLeftOnHold,noConnectionWithoutThePhone,noRingWithoutAnEnd
+```
 
 `spec/call_service.qnt` models [the call service](call-service.md#the-model) on top of
 these rules.

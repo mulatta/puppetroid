@@ -40,7 +40,6 @@
       "request": "0123456789abcdef0123456789abcdef"
     },
     { "type": "end", "id": "k2", "call": "c1" },
-    { "type": "end", "id": "k3", "call": "c1", "decline": true },
     { "type": "ping" }
   ],
   "companion": [

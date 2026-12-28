@@ -98,7 +98,7 @@ final class Store {
         for (Held entry : held) {
             send(opened, entry);
         }
-        Calls.linked(opened, context);
+        Calls.linked(opened);
         opened.up();
         Sms.linked(context);
         return true;

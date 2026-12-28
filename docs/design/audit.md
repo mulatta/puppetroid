@@ -99,12 +99,11 @@ The fields of a `call` record:
   `audit.find` computes. A call without a number has none. The number in
   clear reaches neither the files nor the journal, and the owner logs no
   line that holds it.
-- `peer` is the adapter whose `call.answer` or `call.dial` holds the call. A call that
-  nobody answered or placed through the owner has none, and neither does an
-  `answered` record of a call that a person answered on the phone. When a
-  person picks up while an adapter's answer is on its way, `answered` names the
-  adapter, its `call.answer` is recorded as refused, and `ended` names nobody.
-  A call that the last owner answered names nobody either.
+- `peer` is the adapter whose `call.answer` or `call.dial` holds the call. A call
+  without a holder has none. When a call becomes active while an answer that the
+  phone then refuses is on its way, `answered` names the adapter, its `call.answer`
+  is recorded as refused, and `ended` names nobody. A call that the last owner
+  answered names nobody either.
 - `why` says who ended the call, as the `ended` event of
   [the call ops](calls.md#call-ops) says it.
 - `ms` is the time from the moment the call became active to its end, as the

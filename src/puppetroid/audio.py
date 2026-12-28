@@ -162,8 +162,8 @@ class Link:
 
 class Turn(Enum):
     CARRIES = "carries"
-    WAITS = "waits for the call of a person"
-    LEFT_ON_HOLD = "on hold, and no call of a person explains it"
+    WAITS = "waits for another call"
+    LEFT_ON_HOLD = "on hold, and no other call explains it"
 
 
 @dataclass

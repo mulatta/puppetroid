@@ -1,16 +1,18 @@
 package puppetroid.companion;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import android.telecom.Call;
 import android.telecom.DisconnectCause;
 import android.telecom.InCallService;
+import android.telecom.PhoneAccount;
 import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
 import android.telephony.TelephonyManager;
@@ -26,8 +28,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class Calls extends InCallService {
-    static final long GRACE_MS = 30000;
-    private static final String MARK = "puppetroid.request";
+    private static final long GRACE_MS = 30000;
+    private static final long AGAIN_MS = 5000;
+    private static final long NEVER = Long.MAX_VALUE;
+    private static final int SEEKS = 2;
     private static final Pattern REQUEST = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern NUMBER = Pattern.compile("\\+?[0-9]+");
     private static final int KEPT = 16;
@@ -39,13 +43,23 @@ public final class Calls extends InCallService {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<String, Entry> LIVE = new LinkedHashMap<>();
     private static final ArrayDeque<JSONObject> UNSENT = new ArrayDeque<>();
-    private static final Runnable EXPIRE = Calls::expire;
+    private static final Runnable DUE = Calls::due;
+    private static final AlarmManager.OnAlarmListener WAKE = Calls::due;
     private static final Runnable UNHOLD = Calls::unhold;
+    private static Context app;
+    private static Link up;
+    private static long downSince = Process.getStartElapsedRealtime();
+    private static String asked;
+    private static boolean lost;
+    private static volatile long seekAt = NEVER;
+    private static int seeksAwake;
+    private static long wakeAt = NEVER;
 
     private static final class Entry {
         final String id = UUID.randomUUID().toString();
         final Call call;
-        final String request;
+        final boolean isApps;
+        String request;
         String state;
         String cause;
         boolean answered;
@@ -53,18 +67,23 @@ public final class Calls extends InCallService {
         boolean heldByListed;
         long activeAt;
         long heldAt;
+        long endAt = NEVER;
 
-        Entry(Call call) {
+        Entry(Call call, boolean isApps) {
             this.call = call;
-            this.request = isDialed() ? marked(call) : null;
+            this.isApps = isApps;
         }
 
-        boolean isOwners() {
-            return answered || request != null;
+        boolean isOn() {
+            return !isApps && (answered || !RINGING.equals(state));
         }
 
-        boolean isApps() {
-            return call == null || call.getDetails().hasProperty(Call.Details.PROPERTY_SELF_MANAGED);
+        boolean isManaged() {
+            return call != null && !isSelfManaged(call);
+        }
+
+        long dueAt() {
+            return endAt == NEVER && up == null && isOn() ? downSince + GRACE_MS : endAt;
         }
 
         boolean isDialed() {
@@ -79,18 +98,12 @@ public final class Calls extends InCallService {
                     .put("state", state)
                     .put("number", number ? handle.getSchemeSpecificPart() : JSONObject.NULL)
                     .put("dialed", isDialed())
-                    .put("app", isApps());
+                    .put("app", isApps);
             if (request != null) {
                 described.put("request", request);
             }
             return HELD.equals(state) ? described.put("explained", explained) : described;
         }
-    }
-
-    private static String marked(Call call) {
-        Bundle sent = call.getDetails().getIntentExtras();
-        String mark = sent == null ? null : sent.getString(MARK);
-        return mark != null && REQUEST.matcher(mark).matches() ? mark : null;
     }
 
     private final Call.Callback changes = new Call.Callback() {
@@ -102,17 +115,41 @@ public final class Calls extends InCallService {
 
     @Override
     public void onCallAdded(Call call) {
-        synchronized (Store.INSTANCE) {
-            add(new Entry(call));
-        }
+        begin(getApplicationContext());
+        Entry entry = new Entry(call, isOfAnApp(call));
         call.registerCallback(changes);
-        changed(call, call.getState());
+        synchronized (Store.INSTANCE) {
+            LIVE.put(entry.id, entry);
+            if (entry.isDialed() && !entry.isApps) {
+                entry.request = asked;
+                asked = null;
+            }
+            onState(entry, call.getState());
+        }
+        look();
     }
 
     @Override
     public void onCallRemoved(Call call) {
         call.unregisterCallback(changes);
         changed(call, Call.STATE_DISCONNECTED);
+    }
+
+    private static boolean isSelfManaged(Call call) {
+        return call.getDetails().hasProperty(Call.Details.PROPERTY_SELF_MANAGED);
+    }
+
+    private static boolean isOfAnApp(Call call) {
+        if (isSelfManaged(call)) {
+            return true;
+        }
+        try {
+            PhoneAccount account = app.getSystemService(TelecomManager.class)
+                    .getPhoneAccount(call.getDetails().getAccountHandle());
+            return account != null && !account.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION);
+        } catch (SecurityException e) {
+            return false;
+        }
     }
 
     private static String named(int state) {
@@ -135,33 +172,41 @@ public final class Calls extends InCallService {
         }
     }
 
-    private static Entry add(Entry entry) {
-        LIVE.put(entry.id, entry);
-        return entry;
-    }
-
     private static void changed(Call call, int state) {
-        String now = named(state);
         synchronized (Store.INSTANCE) {
-            Entry changed = null;
             for (Entry entry : LIVE.values()) {
                 if (entry.call == call) {
-                    changed = entry;
+                    onState(entry, state);
+                    break;
                 }
             }
-            if (changed == null || now == null || now.equals(changed.state)) {
-                return;
-            }
-            become(changed, now);
-            if (now.equals(ENDED) && !changed.isApps()) {
-                Apps.phoneCallEnded();
-            }
-            look();
         }
+        look();
+    }
+
+    private static void onState(Entry entry, int state) {
+        String now = named(state);
+        if (now == null) {
+            now = entry.state == null ? ACTIVE : entry.state;
+        }
+        if (!now.equals(entry.state)) {
+            become(entry, now);
+        }
+        if (entry.isApps) {
+            return;
+        }
+        if (now.equals(ENDED)) {
+            Apps.phoneCallEnded();
+            seeksAwake = SEEKS;
+        } else if (state == Call.STATE_DISCONNECTING) {
+            entry.endAt = Math.min(entry.endAt, SystemClock.elapsedRealtime() + AGAIN_MS);
+        } else if (entry.endAt != NEVER) {
+            hangUp(entry);
+        }
+        endDue();
     }
 
     private static void become(Entry entry, String now) {
-        boolean told = entry.state != null;
         entry.state = now;
         if (now.equals(ACTIVE) && entry.activeAt == 0) {
             entry.activeAt = SystemClock.elapsedRealtime();
@@ -176,9 +221,7 @@ public final class Calls extends InCallService {
             return;
         }
         LIVE.remove(entry.id);
-        if (told) {
-            tellEnd(entry);
-        }
+        tellEnd(entry);
     }
 
     private static void tell(Entry entry) {
@@ -199,7 +242,8 @@ public final class Calls extends InCallService {
                             entry.activeAt == 0
                                     ? JSONObject.NULL
                                     : SystemClock.elapsedRealtime() - entry.activeAt);
-            if (!Store.INSTANCE.tellAhead(line) && !entry.isApps()) {
+            boolean told = Store.INSTANCE.tellAhead(line);
+            if ((!told || up == null) && !entry.isApps) {
                 UNSENT.addLast(line);
                 if (UNSENT.size() > KEPT) {
                     UNSENT.removeFirst();
@@ -211,8 +255,13 @@ public final class Calls extends InCallService {
     }
 
     static void look() {
+        synchronized (Apps.class) {
+            look(Apps.voicePlays() | Apps.modeIsOfAnApp());
+        }
+    }
+
+    private static void look(boolean talks) {
         synchronized (Store.INSTANCE) {
-            boolean talks = Apps.voicePlays() | Apps.modeIsOfAnApp();
             Entry unlisted = null;
             for (Entry entry : LIVE.values()) {
                 if (entry.call == null) {
@@ -220,7 +269,9 @@ public final class Calls extends InCallService {
                 }
             }
             if (talks && unlisted == null) {
-                become(add(new Entry(null)), ACTIVE);
+                unlisted = new Entry(null, true);
+                LIVE.put(unlisted.id, unlisted);
+                become(unlisted, ACTIVE);
             } else if (!talks && unlisted != null) {
                 become(unlisted, ENDED);
             }
@@ -248,8 +299,8 @@ public final class Calls extends InCallService {
             for (Entry entry : LIVE.values()) {
                 entry.heldByListed &= isBeside(entry, DIALING, ACTIVE);
             }
-            look();
         }
+        look();
     }
 
     private static boolean isBeside(Entry entry, String... states) {
@@ -276,7 +327,7 @@ public final class Calls extends InCallService {
             }
         }
         boolean isLeft = left != null
-                && left.isOwners()
+                && !left.isApps
                 && HELD.equals(left.state)
                 && left.heldByListed
                 && !left.explained
@@ -285,14 +336,14 @@ public final class Calls extends InCallService {
     }
 
     private static void unhold() {
+        look();
         synchronized (Store.INSTANCE) {
-            look();
             Entry left = left();
             if (left != null) {
                 MAIN.removeCallbacks(UNHOLD);
                 left.heldByListed = false;
                 left.call.unhold();
-                Log.i(Link.TAG, "took a call of the owner off hold");
+                Log.i(Link.TAG, "took a call off hold");
             }
         }
     }
@@ -307,50 +358,139 @@ public final class Calls extends InCallService {
         return code == DisconnectCause.REMOTE || code == DisconnectCause.MISSED ? "remote" : "other";
     }
 
-    static void linked(Link link, Context context) throws JSONException {
+    static void begin(Context context) {
         synchronized (Store.INSTANCE) {
-            MAIN.removeCallbacks(EXPIRE);
-            Apps.watch(context);
-            look();
+            if (app == null) {
+                app = context;
+                seekAt = SystemClock.elapsedRealtime() + AGAIN_MS;
+                seeksAwake = SEEKS;
+                endDue();
+            }
+        }
+    }
+
+    static void watch(Context context) {
+        begin(context);
+        Apps.watch(context);
+        look();
+    }
+
+    static void linked(Link link) throws JSONException {
+        synchronized (Store.INSTANCE) {
             for (JSONObject line : UNSENT) {
                 link.sendAhead(line);
             }
-            UNSENT.clear();
             JSONArray calls = new JSONArray();
             for (Entry entry : LIVE.values()) {
-                if (entry.state != null) {
-                    calls.put(entry.described().put("answered", entry.answered));
-                }
+                calls.put(entry.described().put("answered", entry.answered));
             }
             link.sendAhead(new JSONObject().put("type", "calls").put("calls", calls));
         }
     }
 
-    static void unlinked() {
-        if (!MAIN.hasCallbacks(EXPIRE)) {
-            MAIN.postDelayed(EXPIRE, GRACE_MS);
+    static void listRead(Link link) {
+        synchronized (Store.INSTANCE) {
+            if (link != up && link.isUp()) {
+                endDue();
+                up = link;
+                UNSENT.clear();
+            }
         }
     }
 
-    private static void expire() {
+    static void unlinked(Link link) {
         synchronized (Store.INSTANCE) {
-            if (Store.INSTANCE.linked()) {
-                return;
+            if (link == up) {
+                up = null;
+                downSince = SystemClock.elapsedRealtime();
+                endDue();
             }
-            boolean left = false;
+        }
+    }
+
+    private static void due() {
+        seek();
+        endDue();
+    }
+
+    private static void endDue() {
+        synchronized (Store.INSTANCE) {
+            long now = SystemClock.elapsedRealtime();
+            long next = NEVER;
             for (Entry entry : LIVE.values()) {
-                if (entry.isOwners()) {
-                    if (entry.cause == null) {
+                if (entry.dueAt() <= now) {
+                    if (entry.endAt == NEVER) {
                         entry.cause = "link";
+                        Log.i(Link.TAG, "no link for " + GRACE_MS + " ms, ending a call");
                     }
-                    entry.call.disconnect();
-                    left = true;
-                    Log.i(Link.TAG, "no link for " + GRACE_MS + " ms, ended a call of the owner");
+                    hangUp(entry);
+                }
+                next = Math.min(next, entry.dueAt());
+            }
+            long wake = seeksAwake > 0 ? Math.min(next, seekAt) : next;
+            MAIN.removeCallbacks(DUE);
+            MAIN.postDelayed(DUE, Math.min(next, seekAt) - now);
+            if (wake != wakeAt) {
+                wakeAt = wake;
+                AlarmManager alarms = app.getSystemService(AlarmManager.class);
+                if (wake == NEVER) {
+                    alarms.cancel(WAKE);
+                } else {
+                    alarms.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, wake, Link.TAG, WAKE, MAIN);
                 }
             }
-            if (left) {
-                MAIN.postDelayed(EXPIRE, GRACE_MS);
+        }
+    }
+
+    private static void hangUp(Entry entry) {
+        long now = SystemClock.elapsedRealtime();
+        if (entry.call.getState() == Call.STATE_CONNECTING && now < entry.endAt) {
+            entry.endAt = Math.min(entry.endAt, now + AGAIN_MS);
+            return;
+        }
+        entry.endAt = now + AGAIN_MS;
+        if (RINGING.equals(entry.state)) {
+            entry.call.reject(false, null);
+        } else {
+            entry.call.disconnect();
+        }
+    }
+
+    private static void seek() {
+        long now = SystemClock.elapsedRealtime();
+        if (now < seekAt) {
+            return;
+        }
+        boolean has = hasManagedCall();
+        boolean ends;
+        synchronized (Store.INSTANCE) {
+            for (Entry entry : LIVE.values()) {
+                has &= !entry.isManaged();
             }
+            ends = has && lost;
+            lost = has;
+            seeksAwake = has ? SEEKS : Math.max(0, seeksAwake - 1);
+            seekAt = now + AGAIN_MS;
+        }
+        if (ends) {
+            Log.i(Link.TAG, "Android has a call that it did not hand over, and is asked to end it");
+            try {
+                app.getSystemService(TelecomManager.class).endCall();
+            } catch (SecurityException e) {
+                Log.w(Link.TAG, "Android lets the companion end no such call");
+            }
+        }
+    }
+
+    private static boolean isDialer(Context context) {
+        return context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static boolean hasManagedCall() {
+        try {
+            return isDialer(app) && app.getSystemService(TelecomManager.class).isInManagedCall();
+        } catch (SecurityException e) {
+            return false;
         }
     }
 
@@ -361,7 +501,7 @@ public final class Calls extends InCallService {
             if (entry == null) {
                 return result.put("outcome", "failed").put("reason", "unknown call");
             }
-            if (entry.isApps()) {
+            if (entry.isApps) {
                 return result.put("outcome", "failed").put("reason", "call of an app");
             }
             if (!RINGING.equals(entry.state)) {
@@ -379,13 +519,20 @@ public final class Calls extends InCallService {
         if (refusal != null) {
             return result.put("outcome", "failed").put("reason", refusal);
         }
-        Bundle carried = new Bundle();
-        carried.putString(MARK, request);
-        Bundle extras = new Bundle();
-        extras.putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, carried);
+        look();
+        boolean isLost = hasManagedCall();
+        synchronized (Store.INSTANCE) {
+            if (!LIVE.isEmpty() || isLost) {
+                return result.put("outcome", "failed").put("reason", "busy");
+            }
+            asked = request;
+        }
         try {
-            context.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), extras);
+            app.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), null);
         } catch (RuntimeException e) {
+            synchronized (Store.INSTANCE) {
+                asked = null;
+            }
             Log.w(Link.TAG, "Android took no dial: " + e.getClass().getSimpleName());
             return result.put("outcome", "failed").put("reason", "refused by Android");
         }
@@ -399,7 +546,7 @@ public final class Calls extends InCallService {
         if (!REQUEST.matcher(request).matches()) {
             return "not a request";
         }
-        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+        if (!isDialer(context)) {
             return "no permission";
         }
         try {
@@ -409,32 +556,22 @@ public final class Calls extends InCallService {
         } catch (RuntimeException e) {
             return "cannot check the number";
         }
-        synchronized (Store.INSTANCE) {
-            look();
-            return LIVE.isEmpty() ? null : "busy";
-        }
+        return null;
     }
 
-    static JSONObject end(String id, String name, boolean decline) throws JSONException {
+    static JSONObject end(String id, String name) throws JSONException {
         JSONObject result = new JSONObject().put("type", "result").put("id", id);
         synchronized (Store.INSTANCE) {
             Entry entry = LIVE.get(name);
             if (entry == null) {
                 return result.put("outcome", "failed").put("reason", "unknown call");
             }
-            if (entry.isApps()) {
+            if (entry.isApps) {
                 return result.put("outcome", "failed").put("reason", "call of an app");
             }
-            boolean rings = RINGING.equals(entry.state);
-            if (decline && (!rings || entry.answered)) {
-                return result.put("outcome", "failed").put("reason", "not ringing");
-            }
             entry.cause = "host";
-            if (rings) {
-                entry.call.reject(false, null);
-            } else {
-                entry.call.disconnect();
-            }
+            hangUp(entry);
+            endDue();
         }
         return result.put("outcome", "executed");
     }

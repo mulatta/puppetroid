@@ -46,6 +46,5 @@ On a device with `audioLink`, the owner keeps the phone connected to the host be
 calls, so an answer goes to the phone at once. If the link is down at that moment, the
 phone rings for up to 10 more seconds while the owner waits for it. If the link does
 not come up, `answer` returns `no_audio_link` and the call keeps ringing. You can try
-again. Declare `audioLink` for a phone that nobody uses for calls by hand.
-[Why the link stays up](../design/audio-link.md#why-the-link-stays-up) says what happens
-otherwise.
+again. [Why the link stays up](../design/audio-link.md#why-the-link-stays-up) has the
+reason.

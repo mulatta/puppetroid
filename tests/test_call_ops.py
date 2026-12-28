@@ -338,7 +338,7 @@ class End(OwnerSocket):
         phone.call("c7", "ringing", NUMBER)
         ending = asyncio.create_task(agent.call("call.end", call="c7"))
         request = await self.asked(phone, "end", "c7")
-        self.assertIs(request["decline"], True)
+        self.assertEqual(request.keys(), {"type", "id", "call"})
         phone.send(type="result", id=request["id"], outcome="executed")
         self.assertEqual(await ending, EXECUTED)
 
@@ -351,27 +351,18 @@ class End(OwnerSocket):
         request = await self.asked(phone, "end", "c7")
         return agent, phone, ending, request["id"]
 
-    async def test_a_decline_that_came_after_a_person_picked_up_ends_nothing(self):
+    async def test_an_end_of_a_call_that_becomes_active_meanwhile_stands(self):
         _, phone, ending, id = await self.declining()
         phone.call("c7", "active", NUMBER)
-        phone.send(type="result", id=id, outcome="failed", reason="not ringing")
-        self.assertEqual(await ending, failed("not_holder"))
+        phone.send(type="result", id=id, outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
         await self.quiet(phone)
 
-    async def test_an_end_after_a_decline_that_came_too_late_hangs_up(self):
+    async def test_an_end_after_a_decline_that_failed_is_asked_anew(self):
         agent, phone, declining, id = await self.declining()
-        answering = asyncio.create_task(agent.call("call.answer", call="c7"))
-        request = await self.asked(phone, "answer", "c7")
-        phone.send(type="result", id=request["id"], outcome="executed")
-        self.assertEqual(await answering, EXECUTED)
-        ending = asyncio.create_task(agent.call("call.end", call="c7"))
-        await self.quiet(phone)
-        phone.send(type="result", id=id, outcome="failed", reason="not ringing")
-        await declining
-        request = await self.asked(phone, "end", "c7")
-        self.assertNotIn("decline", request)
-        phone.send(type="result", id=request["id"], outcome="executed")
-        self.assertEqual(await ending, EXECUTED)
+        phone.send(type="result", id=id, outcome="failed", reason="no")
+        self.assertEqual(await declining, failed("rejected") | {"detail": "no"})
+        self.assertEqual(await self.end(agent, phone, "c7"), EXECUTED)
 
     async def test_an_end_after_a_decline_that_ran_ends_nothing_else(self):
         agent, phone, declining, id = await self.declining()
@@ -385,16 +376,49 @@ class End(OwnerSocket):
         self.assertEqual([await declining, await ending], [EXECUTED, EXECUTED])
         await self.quiet(phone)
 
-    async def test_an_end_spares_a_call_that_a_person_answered(self):
+    async def test_an_end_takes_an_active_call_that_no_adapter_answered(self):
+        agent = await self.subscribed()
+        phone = await self.up()
+        for call, held in (("c7", {}), ("c8", {"held": True})):
+            with self.subTest(held=held):
+                phone.call(call, "ringing", NUMBER)
+                phone.call(call, "active", NUMBER)
+                await self.events(agent, 2)
+                ending = asyncio.create_task(agent.call("call.end", call=call, **held))
+                request = await self.asked(phone, "end", call)
+                phone.send(type="result", id=request["id"], outcome="executed")
+                self.assertEqual(await ending, EXECUTED)
+                phone.call(call, "ended", NUMBER, cause="host", ms=9)
+                self.assertEqual(
+                    await agent.event(),
+                    {"event": "ended", "call": call, "why": "adapter"},
+                )
+
+    async def test_an_end_with_held_declines_nothing(self):
         agent = await self.subscribed()
         phone = await self.up()
         phone.call("c7", "ringing", NUMBER)
-        phone.call("c7", "active", NUMBER)
-        await self.events(agent, 2)
-        self.assertEqual(await agent.call("call.end", call="c7"), failed("not_holder"))
+        await agent.event()
+        self.assertEqual(
+            await agent.call("call.end", call="c7", held=True), failed("not_holder")
+        )
         await self.quiet(phone)
 
-    async def test_an_end_waits_for_an_answer_that_a_person_forestalls(self):
+    async def test_an_answer_behind_an_end_reaches_the_phone_behind_it(self):
+        agent = await self.adapter()
+        phone = await self.up()
+        phone.call("c7", "ringing", NUMBER)
+        await self.quiet(phone)
+        ops = [
+            asyncio.create_task(agent.call(op, call="c7"))
+            for op in ("call.end", "call.answer")
+        ]
+        for type in ("end", "answer"):
+            request = await self.asked(phone, type, "c7")
+            phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await asyncio.gather(*ops), [EXECUTED, EXECUTED])
+
+    async def test_an_end_waits_for_the_answer_that_is_on_its_way(self):
         agent = await self.subscribed()
         phone = await self.up()
         phone.call("c7", "ringing", NUMBER)
@@ -405,8 +429,9 @@ class End(OwnerSocket):
         await self.quiet(phone)
         phone.send(type="result", id=request["id"], outcome="failed", reason="no")
         await answering
-        self.assertEqual(await ending, failed("not_holder"))
-        await self.quiet(phone)
+        request = await self.asked(phone, "end", "c7")
+        phone.send(type="result", id=request["id"], outcome="executed")
+        self.assertEqual(await ending, EXECUTED)
 
     async def test_a_repeated_end_ends_nothing(self):
         agent = await self.adapter()
@@ -444,9 +469,6 @@ class End(OwnerSocket):
 
 
 HIDDEN = (
-    ("dialing", {"dialed": True}),
-    ("active", {"dialed": True}),
-    ("held", {"dialed": True, "explained": True}),
     ("ringing", {"app": True}),
     ("active", {"app": True}),
     ("dialing", {"app": True, "dialed": True}),
@@ -454,14 +476,14 @@ HIDDEN = (
 
 
 class Hidden(OwnerSocket):
-    async def test_an_adapter_gets_no_event_of_a_dialed_call_or_one_of_an_app(self):
+    async def test_an_adapter_gets_no_event_of_the_call_of_an_app(self):
         agent = await self.subscribed()
         phone = await self.up()
-        phone.calls(described("c1", "active", NUMBER, dialed=True))
+        phone.calls(described("c1", "active", NUMBER, app=True))
         for state, marks in HIDDEN:
             phone.call("c2", state, NUMBER, **marks)
             phone.call("c2", "ended", NUMBER, cause="other", ms=None, **marks)
-        phone.call("c3", "ended", NUMBER, cause="other", ms=9, dialed=True)
+        phone.call("c3", "ended", NUMBER, cause="other", ms=9, app=True)
         phone.call("c4", "active", app=True)
         phone.call("c7", "ringing", NUMBER)
         ringing = {"event": "ringing", "call": "c7", "number": NUMBER}
@@ -470,7 +492,7 @@ class Hidden(OwnerSocket):
         await late.call("call.subscribe")
         self.assertEqual(await late.event(), ringing)
 
-    async def test_no_op_reaches_a_dialed_call_or_one_of_an_app(self):
+    async def test_no_op_reaches_the_call_of_an_app(self):
         agent = await self.subscribed()
         phone = await self.up()
         for state, marks in HIDDEN:
@@ -487,7 +509,7 @@ class Hidden(OwnerSocket):
                 await agent.event()
         await self.quiet(phone)
 
-    async def test_an_answer_beside_a_call_of_a_person_is_busy(self):
+    async def test_an_answer_beside_another_call_is_busy(self):
         agent = await self.subscribed()
         phone = await self.up()
         for state, marks in HIDDEN:
@@ -527,7 +549,6 @@ class Hidden(OwnerSocket):
         await self.quiet(phone)
         ending = asyncio.create_task(agent.call("call.end", call="c7"))
         request = await self.asked(phone, "end", "c7")
-        self.assertNotIn("decline", request)
         phone.send(type="result", id=request["id"], outcome="executed")
         self.assertEqual(await ending, EXECUTED)
 
@@ -641,9 +662,7 @@ class Record(OwnerSocket):
             [call | {"event": "ringing"}, call | {"event": "ended", "why": "remote"}],
         )
 
-    async def test_a_call_that_a_person_dials_is_recorded_and_one_of_an_app_is_not(
-        self,
-    ):
+    async def test_an_outgoing_call_is_recorded_and_one_of_an_app_is_not(self):
         phone = await self.up()
         for marks in ({"dialed": True}, {"app": True}, {"app": True, "dialed": True}):
             for state in ("dialing", "active"):

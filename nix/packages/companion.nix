@@ -27,6 +27,7 @@ stdenvNoCC.mkDerivation {
       (app + "/AndroidManifest.xml")
       (app + "/src")
       (lib.fileset.maybeMissing (app + "/res"))
+      (lib.fileset.maybeMissing (app + "/test"))
     ];
   };
 
@@ -58,6 +59,14 @@ stdenvNoCC.mkDerivation {
   ''
   + ''
     runHook postBuild
+  '';
+
+  checkPhase = ''
+    runHook preCheck
+    mkdir test-classes
+    javac -encoding UTF-8 -d test-classes $(find test -name '*.java') src/puppetroid/companion/Calls.java
+    java -cp test-classes puppetroid.companion.Tests
+    runHook postCheck
   '';
 
   installPhase = ''

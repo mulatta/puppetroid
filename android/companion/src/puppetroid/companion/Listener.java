@@ -51,6 +51,7 @@ public final class Listener extends NotificationListenerService {
         super.onCreate();
         // Android 8 and later deliver this broadcast to no receiver that a manifest declares.
         registerReceiver(unplugged, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
+        Calls.begin(getApplicationContext());
     }
 
     @Override

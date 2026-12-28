@@ -41,8 +41,8 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](messages.md#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
-| Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` when the companion placed the call for the owner, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [Calls of a person](calls.md#calls-of-a-person) |
-| Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that the companion kept while the link was down |
+| Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` on the first call that goes out after a `dial`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [What the companion reports](calls.md#what-the-companion-reports) |
+| Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that no owner has read yet |
 | Phone to host | `pong` | None. The answer to each `ping` |
 | Host to phone | `ack` | `seq` |
 | Host to phone | `reply` | `id`, `key`, `action`, `text` |
@@ -51,9 +51,9 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `read` | `id`, `after`, `limit`, as `sms.read` takes them |
 | Host to phone | `part` | `id`, `part`, `offset`, as `sms.media` takes them |
 | Host to phone | `send` | `id`, `address`, `text` |
-| Host to phone | `answer`, `end` | `id`, `call`, and on an `end` that must only decline, `decline` as `true`. The companion answers each with one `result` |
+| Host to phone | `answer`, `end` | `id`, `call`. The companion answers each with one `result` |
 | Host to phone | `dial` | `id`, `number`, `request`. The companion answers with one `result`, which says only whether Android took the request. See [Dialing](calls.md#dialing) |
-| Host to phone | `ping` | None. Every 2 seconds |
+| Host to phone | `ping` | None. The first when the owner has read `calls`, then one every 2 seconds. The companion's link is up from the first one on |
 | Host to phone | `piece`, `share` | See [Files and shares](../plan/not-built.md#files-and-shares). Not built yet |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
@@ -166,8 +166,8 @@ itself.
 
 Either side sees a dead link within seconds:
 
-- The owner sends `ping` every 2 seconds, and the companion answers each with
-  `pong`. Any line counts as a sign of life, so a long stream of pieces does
+- The owner sends `ping` every 2 seconds once it has read the companion's `calls`, and
+  the companion answers each with `pong`. Any line counts as a sign of life, so a long stream of pieces does
   not need a `pong` to arrive on time.
 - The owner closes a link that brings no line for 6 seconds. Its `link`
   record in the audit says `no line from the companion in 6 s`.

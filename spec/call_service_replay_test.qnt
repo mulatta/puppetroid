@@ -65,15 +65,14 @@ module replayed {
       .then(happens(EndOverTheWebsocketIsIgnored))
       .then(happens(WebsocketCloses))
 
-  run serviceLetsGoOfTheCallOfAPersonTest =
+  run lostAnswerBringsBackACallThatRingsTest =
     began
       .then(does(Answer, "first"))
-      .then(happens(BecomesActive))
-      .then(happens(PhoneDecides))
-      .then(happens(ResultNeverComes))
+      .then(happens(OwnerIsLost))
+      .then(happens(OwnerIsBack))
       .then(happens(PhoneSaysWhoAnswered))
-      .then(happens(NobodyCame))
       .then(happens(OwnerRefusesTheEnd))
+      .then(does(Answer, "second"))
 
   run callOutlivesTheOwnerConnectionTest =
     began
@@ -165,17 +164,17 @@ module replayed {
       .then(happens(BecomesActive))
       .then(happens(OwnerEnds))
 
-  run refusedEndOfAPersonsCallKeepsTheHoldForTheWaitTest =
+  run callOfALostAnswerIsEndedByTheServiceTest =
     began
       .then(does(Answer, "first"))
-      .then(happens(BecomesActive))
       .then(happens(PhoneDecides))
       .then(happens(ResultNeverComes))
+      .then(happens(BecomesActive))
       .then(happens(PhoneSaysWhoAnswered))
       .then(does(EndByRequest, "first"))
       .then(happens(RequestHasNoEffect))
       .then(happens(NobodyCame))
-      .then(happens(OwnerRefusesTheEnd))
+      .then(happens(EndWorks))
 
   run dialedCallIsItsDialersAndIsTakenOnceItIsPickedUpTest =
     beganFree

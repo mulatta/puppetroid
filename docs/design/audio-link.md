@@ -64,11 +64,9 @@ The owner wants the link up when all of these hold:
 - The helper reports the phone's own address, and the phone lists the helper's
   controller among its bonds.
 - The companion's link is up and has listed the calls.
-- No call belongs to a person. A call belongs to one when he dials it, when it is
-  an app's and does not ring any more, or when it does not ring any more and the
-  owner does not know of an adapter that answered it. A dialed call that carries
-  the mark of a `call.dial` belongs to the owner, see
-  [Dialing](calls.md#dialing).
+- No app has a call that does not only ring. A call of the phone's SIM never takes the
+  link down, whoever holds it, because [each one is the
+  owner's](calls.md#whose-calls-these-are).
 
 Otherwise the owner wants it down. It computes this anew from all known calls
 after each change, and keeps no memory of single events. So whatever the owner
@@ -76,7 +74,7 @@ does not know means down.
 
 **The wish expires.** The owner repeats `up` every 3 seconds for as long as it wants
 the link, and computes the wish anew each time. A helper that hears no `up` for 10
-seconds goes down by itself. An owner that hangs therefore keeps a person's call on
+seconds goes down by itself. An owner that hangs therefore keeps the call of an app on
 the host for at most 10 seconds and not for good. It can be less, because the last
 `up` is up to 3 seconds old, and because the helper also ends when the owner leaves
 64,000 bytes of audio unread. In the check `audio-link-faults`, SCO closed 7.8
@@ -100,22 +98,7 @@ two things:
 - **A fault shows before a call needs the link.** Each run of reconcile
   [looks at the link](#a-link-that-does-not-come-up).
 
-The assumption is not enforced. When somebody uses the phone by hand all the same:
-
-- The start of his call may reach the host, as
-  [What a person's call costs](#what-a-persons-call-costs) measures. The owner then
-  takes the link down until the call is over. An adapter that holds a call at that
-  moment may hear that start, and no other adapter does.
-- For as long as the call's audio is on the host, he and the other party do not hear
-  each other, because the owner answers that audio with silence. This is read from
-  the owner's code and was not measured.
-- An emergency call is a call that he dials, so its start may reach the host too.
-- A call that the companion [does not see](#what-the-companion-reports) stays on the
-  host for as long as it lasts. That is the call of an app that it cannot see, and
-  every call while the companion is [not the default dialer](#without-the-dialer-role).
-- `call.answer` gets `busy` during his call, as before.
-
-The price that does not depend on a person is that other users of the host can
+The price is that other users of the host can
 [try to reach the phone](#who-can-reach-the-link) at any time, and not only while a
 call needs the link.
 
@@ -133,31 +116,37 @@ it is down, `call.answer` waits for it:
    another one, gets `busy` until the first one has its outcome.
 3. Once the helper has reported `idle` or `carrying`, the owner sends the answer to
    the companion. A report counts for the wish that is standing, so an `idle` from
-   before a person's call does not send an answer.
+   before the call of an app does not send an answer.
 4. If the link is still not ready after 10 seconds, the op fails with
    `no_audio_link`. The call still rings and the owner still wants the link, so an
    adapter can ask again.
 
 | While the answer waits | `call.answer` | The owner wants the link |
 | --- | --- | --- |
-| A person picks up | `not_ringing` | Down |
+| The call becomes active on the phone | `not_ringing` | Up |
 | The caller gives up | `unknown_call` | Up |
 | USB is lost | `not_connected` | Down |
 | The helper leaves | Waits on for the next helper, within the same 10 seconds. `no_audio_link` if that one reports no matching bond | Up again once the next helper reports the bond |
-| A person takes or dials another call | `busy` | Down |
+| Another call goes out or becomes active | `busy` | Up |
+| An app takes a call | `busy` | Down |
 | The adapter closes its connection | Withdrawn. The phone got no answer | Up |
 | The adapter sends `call.end` for it with `held` | Withdrawn. The call rings on | Up |
 | The adapter sends `call.end` for it without `held` | Withdrawn. The owner then declines the call | Up |
+| A reload takes the claim `calls` from the adapter, or moves the adapter to another device | Withdrawn. The call rings on | Up |
 
-When `call.end` withdraws an answer, `call.answer` returns `failed` with reason
-`rejected` and detail `withdrawn`. With `held`, the end gets `not_holder`.
+When `call.end` or a reload withdraws an answer, `call.answer` returns `failed` with
+reason `rejected` and detail `withdrawn`. With `held`, the end gets `not_holder`.
 Without `held`, it gets the result of the decline.
 
 `call.dial` waits for the link in the same way, with the same 10 seconds. It
 reserves the phone and not a call, so a `call.answer` or a second `call.dial`
-gets `busy` while it waits. A call that begins to ring, a person's call, and
-lost USB withdraw it with `busy` or `not_connected`, and the phone gets no
-dial. The link stays up for the call that the phone then places.
+gets `busy` while it waits. A call that begins to ring or goes out, the call of an
+app, and lost USB withdraw it with `busy` or `not_connected`, and the phone gets no
+dial. A reload that takes `dial` from the device withdraws it with `not_declared`, and
+one that takes the claim `calls` from the adapter with `rejected` and the detail
+`withdrawn`. The owner writes the dial in the same step in which the wait ends, so no
+reload comes between its last look at the device and the write. The link stays up for
+the call that the phone then places.
 
 Once the answer is on its way to the companion, the rules of
 [Call ops](calls.md#call-ops) hold as before.
@@ -184,10 +173,11 @@ the call waits for that result.
 | What happens | The link | The held call |
 | --- | --- | --- |
 | Another call rings, or one of an app | Stays up | Goes on. `call.answer` for the other one is `busy` |
-| A person picks up or dials another call, or takes one in an app | Down until that call is over | Android puts it on hold, unless the app uses no Telecom. The adapter hears silence, and what it sent waits with its marks |
-| That call is over | Up again | Goes on when it comes off hold. A call that stays [on hold](#a-call-on-hold) ends after 10 seconds |
+| Another call of the SIM goes out or becomes active | Stays up | Android puts it on hold. The adapter hears silence, and what it sent waits with its marks. The owner ends the other call after 10 seconds, because nobody holds it |
+| An app takes a call | Down until that call is over | The same, but Android puts it on hold only when the app uses Telecom, and the owner does not end the call of the app |
+| The other call is over | Up | Goes on when it comes off hold. A call that stays [on hold](#a-call-on-hold) ends after 10 seconds |
 | The companion's link is lost | Down | The companion ends it after 30 seconds. When the owner is back sooner, the call goes on |
-| The owner restarts | Down, and up again. The helper exits with it | Nobody holds it any more, and it ends after 10 seconds without an audio connection |
+| The owner restarts | Down, and up again. The helper exits with it | Nobody holds it any more, and it ends after 10 seconds |
 | No adapter holds a call any more | Stays up | |
 
 This extends the rule for a second call in
@@ -207,20 +197,20 @@ Android keeps SCO open for a call that is only on hold, so chunks go on. They ca
 for 18 seconds until the trial ended, and for 34 in an earlier one. The owner
 therefore counts no chunk as the audio of a call that is on hold.
 
-No clock runs while the call of a person explains the hold. A call in Telecom's
+No clock runs while another call explains the hold. A call in Telecom's
 list explains it, and so does the voice of an app that plays. The audio mode does
 not. Android leaves it at the app's while a call is only on hold, and it still was
 `MODE_IN_COMMUNICATION` 5 seconds after the app's call. The mode still keeps the
 link down, because the call of an app that hides may go on.
 
-Android took a held call off hold after a dialed call, and not after the call of an
-app. So on Android 12 and later the companion does it with `Call.unhold()` for a call
-that it answered, once these hold for 2 seconds:
+Android took a held call off hold after an outgoing call, and not after the call of an
+app. So on Android 12 and later the companion does it with `Call.unhold()`, once these
+hold for 2 seconds:
 
 - The call that put it on hold was in Telecom's list and is gone.
 - No other call is there, and no voice of an app plays.
 - The audio mode did not change. It does when the call of an app that hides begins
-  to ring, and `Call.unhold()` ended such a call that a person took within the 2
+  to ring, and `Call.unhold()` ended such a call that was taken within the 2
   seconds. With this rule the app's call went on, in the check `companion`.
 
 A short app call can end before Android reports the change of mode. In an
@@ -236,24 +226,25 @@ the call of an app that hides from dialers the companion leaves the hold
 alone. It cannot see that such a call is
 over, and by its source Android would put a call that goes on on hold, or end it.
 
-The 10 seconds are for every call that is still on hold. They begin when no call of
-a person explains the hold any more, whether the owner wants the link or not. They
+The 10 seconds are for every call that is still on hold. They begin when no other call
+explains the hold any more, whether the owner wants the link or not. They
 stop when the call comes off hold, and it then has 10 seconds again for its first
-chunk. A call beside a hidden app that plays no voice therefore ends while the person
-still talks in that app.
+chunk. A call beside a hidden app that plays no voice therefore ends while the call of
+that app still goes on.
 
 ### What the companion reports
 
 Beside a call that rings, is active, or ended, the companion reports three things.
-An adapter gets no event for any of them, and `busy` for a `call.answer` beside one,
-unless it is the call of an app that only rings.
-[Calls of a person](calls.md#calls-of-a-person) describes what is built.
+An adapter gets an event for the first of them only, and `busy` for a `call.answer`
+beside one, unless it is the call of an app that only rings.
+[What the companion reports](calls.md#what-the-companion-reports) describes what is
+built.
 
 | Report | When | What the owner does |
 | --- | --- | --- |
-| `dialing` | From the moment Android hands over a call that a person dials. A mark on each line of the call, `dialed`, says so to an owner that starts later | The call is a person's, unless the line also has the `request` of a `call.dial` |
-| `held` | Android put a call on hold, and again when no call of a person explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run. The list that a new link begins with says the same of each call on hold |
-| `app`, a mark on a call | An app has a call, such as a messenger | While it only rings, the link stays up, with or without a held call. After that the call is a person's. The owner never answers or ends it, and the companion refuses to |
+| `dialing` | From the moment Android hands over a call that goes out. A mark on each line of the call, `dialed`, says so to an owner that starts later | The adapter whose `call.dial` had the `request` of the line holds the call. Without one nobody does, and the owner ends it after 10 seconds |
+| `held` | Android put a call on hold, and again when no other call explains the hold any more | It carries no audio of this call, also when it knows of no other one. From the second report on the 10 seconds run. The list that a new link begins with says the same of each call on hold |
+| `app`, a mark on a call | An app has a call, such as a messenger | While it only rings, the link stays up, with or without a held call. After that it is down until the call is over. The owner never answers or ends it, and the companion refuses to |
 
 The companion learns of an app's call in three ways, and uses all three all the
 time:
@@ -283,7 +274,7 @@ Android plays a tone of its own with this usage after a phone call, from 0.4 or
 seconds after the end of a phone call counts only when it still plays after them.
 Otherwise a `call.answer` in that second would get `busy`. Any other sound that an
 app plays as the voice of a call takes the link down while it plays. A voice
-message that a person holds to his ear may be one, which is inferred.
+message that plays at the ear may be one, which is inferred.
 
 #### Without the dialer role
 
@@ -291,9 +282,9 @@ The companion gets calls because it holds the default dialer role, and one app h
 that role, as [The dialer role](calls.md#the-dialer-role) says. So while another app holds
 it, Android hands the companion no call, and the companion reports none. That follows
 from the role and was not tried. The companion also looks at the audio mode and at
-what plays only while it holds the role. So the owner knows of no call and keeps the
-link up, and a call that a person takes or dials by hand then has its audio on the
-host for as long as it lasts.
+what plays only while it holds the role. So the owner knows of no call and can end
+none, and it keeps the link up, so a call then has its audio on the host for as long as
+it lasts.
 
 A run of reconcile gives the role back to the companion. Runs are 300 seconds apart by
 default. Whether the companion then sees a call that is already under way was not
@@ -306,39 +297,32 @@ owner wants the link and it is not ready, the run waits up to 10 seconds for it.
 A link that is still not ready gives the finding `NO_LINK`, and the first run that
 finds it ready reports none. Runs are 300 seconds apart by default, so a fault is a
 finding within about five minutes, also when nobody calls. The owner keeps no
-memory of the fault. A run during a person's call wants no link and reports none.
+memory of the fault. A run during the call of an app wants no link and reports none.
 
 A link that is ready shows that the radio, the bond and the hands-free handshake
 work. It does not show that samples flow, because only the phone can open SCO. A
 call shows that, and a link that [carried nothing](#a-link-that-carries-nothing) in
 one starts afresh.
 
-### What a person's call costs
+### What the call of an app costs
 
-SCO does not say whose audio it carries. The link is up when a person takes or
-dials a call, so the start of that call may reach the host, and the holder of a call
-beside it. The owner takes the link down as soon as the companion reports the call.
+SCO does not say whose audio it carries. The link is up when an app takes a call, so
+the start of that call may reach the host, and the holder of a call beside it. The
+owner takes the link down as soon as the companion reports the call.
 
-Until SCO closes, the audio of his call is on the host and not at the phone. The owner
+Until SCO closes, the audio of that call is on the host and not at the phone. The owner
 gives what arrives to nobody and sends silence back. An adapter that holds a call at
 that moment is the exception. It gets that audio, and what it plays goes back, until
-the owner has the companion's report. So for each time in the table below, the person
-at the phone and the other party do not hear each other. This follows from the owner's
-code and from SCO being open, and nobody measured it at the phone.
+the owner has the companion's report. This follows from the owner's code and from SCO
+being open, and nobody measured it at the phone. A call of an app that the companion
+[does not see](#what-the-companion-reports) stays on the host for as long as it lasts.
 
 These are measurements with Android 14 on the emulator. A real phone and a real radio
 are not measured.
 
-- **He answers.** SCO was open already, for the ring tone. It closed 0.28 to 0.32
-  seconds after the tap, in 4 calls. Nearly all of that is the time until the
-  companion reported the call. SCO closed at most 10 milliseconds after the report.
-- **He dials.** The owner took the link down at most 7 milliseconds after the
-  companion reported the call, and Android had not opened SCO yet, in 8 calls. The
-  other party answered 2.2 seconds later. So nothing of these calls reached the host.
-
 | When | How long | Why |
 | --- | --- | --- |
-| He picks up, or dials | Up to about 0.5 seconds | The companion reported a change within 0.2 seconds in the check `calls`, and SCO closed 0.05 to 0.28 seconds after the owner let go in the trials of the prototype |
+| An app takes a call | Up to about 0.7 seconds | The companion reported it within 0.4 seconds of the tap, and SCO closed 0.05 to 0.28 seconds after the owner let go in the trials of the prototype |
 | The same, while the companion sends files of messages | The time that the bytes on their way take. With a file of 16 MiB in the queue and a host that read 2 MiB a second, 2.9 MB came before the line on the emulator, in 1.4 seconds. With one queue the whole file came first, 22.1 MB | A line about a call passes the files that wait. The `piece` under way and what the sockets and adb hold are before it |
 | USB falls silent without an error | 6 seconds more | The companion's link counts as down only then |
 | The helper, BlueALSA or BlueZ hangs | Up to about 10 seconds | Their watchdogs need that long |
@@ -556,7 +540,7 @@ phone. Each run of a device with an audio link reads:
 | The bonds of either side, or the phone's own address, could not be read | Finding `COMMAND_FAILED`. The owner starts no pairing and removes no bond. It wants no link while it does not know both sides. The phone's side needs a new run, and the host's side is known again as soon as the helper reports it |
 | Both sides were read, and the phone and the host are not bonded to each other | The owner [pairs the phone](#pairing). A missing bond that the run leaves in place gives `DIFFERS` on `audioLink.bond` |
 | The host is bonded to a device that is not this phone | The owner wants no link. The pairing removes that bond |
-| The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because the bond may be a person's |
+| The phone is bonded to another device | Finding `OTHER_BOND`, with the count. The owner removes nothing, because it did not make that bond |
 | The host's profile policy allows PBAP or MAP | Finding `ACCESS` on `audioLink.access` |
 | The owner cannot read the host's profile policies | Finding `COMMAND_FAILED` on `audioLink.access` |
 | No helper is connected, or the link [did not come up](#a-link-that-does-not-come-up) | Finding `NO_LINK` |
@@ -761,7 +745,7 @@ same.
   because a phone paired or connected. The search of a `ConnectProfile` stays, and a
   wish that the owner takes back can cut it.
 - The module sets `RefreshDiscovery = false` too. Without it, BlueZ searches the
-  phone again each time the link came up, and a person's call may take the link down
+  phone again each time the link came up, and the call of an app may take the link down
   at that moment. A radio that went off while BlueZ opened the channel of this search left
   it stuck in 31 of 176 tries, with a fake phone that closes the channel after each
   answer and opens the next one 0.1 seconds late, and in none of 370 with the
@@ -828,8 +812,8 @@ him. A user with no privilege who tried again and again got this:
 
 | Moment | How long it lasts | Opens an RFCOMM socket to the phone and dials |
 | --- | --- | --- |
-| The link is down | A person's call, a phone that is off or without USB, a missing bond | `No route to host` |
-| The link comes up, until BlueALSA has the AT channel | A moment after each of these: a start of the host, the owner, the helper, BlueZ or BlueALSA, a person's call, a return of USB, a return of the phone into reach, and a fresh start of the link. Longer when he keeps the channel, as below | He dialed, in each of 18 starts |
+| The link is down | The call of an app, a phone that is off or without USB, a missing bond | `No route to host` |
+| The link comes up, until BlueALSA has the AT channel | A moment after each of these: a start of the host, the owner, the helper, BlueZ or BlueALSA, the call of an app, a return of USB, a return of the phone into reach, and a fresh start of the link. Longer when he keeps the channel, as below | He dialed, in each of 18 starts |
 | The link is ready, or carries a call | The rest of the time, day and night | `Device or resource busy` |
 | The owner takes the link down | A moment | He did not dial, in 13 tries |
 | The helper, BlueALSA or the owner ends while the link is up, until the controller is off | A moment | He dialed, in each of 47 tries |
@@ -936,7 +920,7 @@ their code was tried with them.
 
 | Record | Written when | Holds |
 | --- | --- | --- |
-| `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`. `up` has none, because the owner wants the link whenever nothing speaks against it. For `down` it is `person`, `unknown calls`, `no bond`, or `config changed`. For `ready` and `lost` it is the helper's reason, or the state of the link |
+| `audio_link` | The helper connects or closes, the owner changes its wish, the link is ready or lost | `event`, and `why`. `up` has none, because the owner wants the link whenever nothing speaks against it. For `down` it is `app` for the call of an app, `unknown calls`, `no bond`, or `config changed`. For `ready` and `lost` it is the helper's reason, or the state of the link |
 | `audio_link` with `event` `audio` | SCO starts and stops | `why`, which is `start` or `stop`, the rate, the ID of the call or null, and the milliseconds and the bytes each way, which are 0 at the start |
 | `pairing` | A pairing starts and ends | `outcome`: `started`, `bonded`, `passkeys differ`, `refused`, `unknown screen`, `timeout`, or `failed`. The owner records `stranger removed` each time the helper reports such a removal |
 
@@ -985,28 +969,30 @@ Neither can show the timing of a real chip, One UI's screens, or drops on the ai
 Two small models hold the rules, and the flake check `spec` runs both with TLC
 over all of their states.
 
-[`spec/audio_link.qnt`](../../spec/audio_link.qnt) has two calls, which adapters answer
-and which persons answer and dial, the link between calls, the answer that waits for
+[`spec/audio_link.qnt`](../../spec/audio_link.qnt) has two calls, which an adapter
+answers or places and which also begin without one, the link between calls, the answer that waits for
 a link that is down, the run that looks at the link, calls of apps, and an owner
 that notices each change late or not at all. A call may stay on hold for good, with
 chunks that go on and an audio mode that still is the app's. The helper and its
 stack die and hang, the link drops, the phone connects and stays silent, the bond is
 lost, USB is lost, a run cannot read the phone, and the owner hangs and restarts. At
-most three of these happen in one run, which gives 28386 states. The phone may open
+most three of these happen in one run, which gives 32964 states. The phone may open
 the hands-free profile before the host does. The host refuses it, so in the designed
 model this step changes nothing. It changes something only in the test that leaves
 the rule out.
 
 | Property | Meaning |
 | --- | --- |
-| `theLinkIsUpUnlessAPersonCalls` | The link comes up whenever the owner has the bond and the calls and no person has a call, with or without a call of an adapter. A phone that stays silent does not keep it down |
-| `theLinkComesUpOnlyWhenWanted` | The link never comes up while the last wish that the helper heard is down. It says nothing of a call that a person begins before the owner has taken its wish back. The link can still come up in that call, and `aPersonGetsTheCall` is the property for it |
+| `theLinkIsUpUnlessAnAppCalls` | The link comes up whenever the owner has the bond and the calls and no app has a call, with or without a call of an adapter. A phone that stays silent does not keep it down |
+| `theLinkComesUpOnlyWhenWanted` | The link never comes up while the last wish that the helper heard is down. It says nothing of an app's call that begins before the owner has taken its wish back. The link can still come up in that call, and `anAppsCallLeavesTheHost` is the property for it |
 | `noAnswerWithoutTheLink` | The phone gets an answer only while the link is up |
-| `aHeldCallOutlivesAPersonsCall` | The owner ends no held call while a person has one |
+| `noDialWithoutTheLink` | The phone gets a dial only while the link is up |
+| `noDialThatTheDeviceDoesNotDeclare` | The phone gets no dial after a reload that took `dial` from the device |
+| `aHeldCallOutlivesAnotherCall` | The owner ends no held call for want of audio while another call goes on |
 | `noPairingStartsInACall` | No pairing starts while a call is known |
 | `noAnswerIsRefusedInHaste` | An answer that waits while the helper starts, or after a run that could not read the phone, is not refused before its time is up |
-| `aPersonGetsTheCall` | When a person's call has its audio on the host, the audio goes back to the phone, also when the owner hangs |
-| `anAnsweredCallHasAudioOrEnds` | A call that an adapter answered has audio, waits for a person's call to end, or ends |
+| `anAppsCallLeavesTheHost` | When the call of an app has its audio on the host, the audio goes back to the phone, also when the owner hangs |
+| `anAnsweredCallHasAudioOrEnds` | A call that is connected has audio, waits for the call of an app to end, or ends. That holds for a call without a holder too |
 | `theHostIsReadyAgain` | After each fault the link can come up again |
 | `aFaultIsFound` | A fault that lasts becomes a finding, also when nobody calls |
 
@@ -1032,13 +1018,13 @@ rules. An owner that lives and has lost USB repeats its wish, so it has to want 
 as soon as it does not know the calls. The properties that promise that something
 happens rest on these assumptions:
 
-- Every process goes on, except for `aPersonGetsTheCall`, which needs nothing of
+- Every process goes on, except for `anAppsCallLeavesTheHost`, which needs nothing of
   the owner. The helper does what the owner wants and counts the age of the wish,
   systemd starts what died and kills what hangs, and BlueZ's timers run while
   BlueZ answers.
 - USB comes back.
 - Again and again there is a moment without a call. The owner pairs only then, and a
-  run finds no fault of the link during a person's call.
+  run finds no fault of the link during the call of an app.
 - A pairing that is tried again and again is finished once before its window
   closes. This one is the strongest. A screen that the owner does not know breaks
   it, and then the finding is all that the operator gets.
@@ -1058,7 +1044,7 @@ These are built into the models:
 - A link that is up carries the audio of an adapter's call whenever the host works. A
   link that is ready and [carries nothing](#a-link-that-carries-nothing), and the fresh
   start after it, are not in the models.
-- The companion reports each call as soon as Android hands it over, a dialed one
+- The companion reports each call as soon as Android hands it over, an outgoing one
   and one of an app among them. A call that it cannot see is not in the models.
 - A pairing starts and ends in one step of `audio_link.qnt`.
 - While the link is up, Android sends the audio of each call that is active or
@@ -1074,13 +1060,13 @@ which `spec/call.qnt` has, and the write turn, which `spec/write_turn.qnt` has.
 | Needs | What it checks |
 | --- | --- |
 | Nothing but Python | The helper's states against a fake bus. The owner's wish for the link for each set of known calls, the answer that waits, and each row of its table. The passkey comparison, the reading of the dialog and of `dumpsys`, from hand-made texts. The records, and that no address or passkey reaches a log |
-| The VM check `audio-link`, with the fake phone | The pairing and the strangers, the link that is up without a call and down for a person's, a tone in each direction with each codec, and who is refused by the bus and the sandbox, against the product's helper and owner |
+| The VM check `audio-link`, with the fake phone | The pairing and the strangers, the link that is up without a call and down for an app's, a tone in each direction with each codec, and who is refused by the bus and the sandbox, against the product's helper and owner |
 | The VM check `audio-link-classic-bus` | The bus policy again, for calls and for signals, with the classic bus daemon in place of dbus-broker |
 | The VM check `audio-link-faults`, with the fake phone | Each part that is killed or hangs in a call, a phone that leaves, a BlueZ that is stuck, a radio that is off while no helper or no owner runs, and a crash that leaves no memory on the disk |
 | The VM check `audio-link-waits`, with the fake phone | A phone that answers late or never in the handshake or opens no channel, a phone that opens no SCO for a call, a phone that opens the profile before the host does, a phone that leaves 100 times as soon as the profile is open, which crashes a BlueALSA without the patch of `nix/packages/bluealsa-rfcomm-thread.patch`, and a phone that is away for two minutes |
-| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. It picks the host and not a nearby device whose name is the host's name and six digits. The link is up while nobody calls. An adapter answers five calls through it, and the check prints how long each answer took. A call that a person answers, dials, or takes in an app is on the phone, and the check prints when its audio left the host |
+| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. It picks the host and not a nearby device whose name is the host's name and six digits. The link is up while nobody calls. An adapter answers five calls through it, and the check prints how long each answer took. A call that no adapter answered and one that none placed end by themselves while the link stays up. The call of an app is on the phone |
 | The real phone, one session of about 15 minutes | One UI's pages, the IDs of the buttons and of the passkey, and the package, the bond made by the owner, and the details screen for contacts and messages |
-| The real phone, a few calls | The time from `call.answer` to audio, and how long the phone rings. The operator hears a tone of a test adapter. A call answered by hand, one dialed by hand and one taken in a messenger during a held call, have their audio on the phone. Whether the build plays `USAGE_VOICE_COMMUNICATION` in a phone call |
+| The real phone, a few calls | The time from `call.answer` to audio, and how long the phone rings. The operator hears a tone of a test adapter. A call taken in a messenger during a held call has its audio on the phone. Whether the build plays `USAGE_VOICE_COMMUNICATION` in a phone call |
 | The real phone, a day | Whether the phone or its vendor's power saving drops the link while nobody calls, and how soon it is back. What the link that stays up costs the battery |
 | The real phone, an hour | Drops on the air. See below |
 
@@ -1096,19 +1082,19 @@ Each has a default, and nothing waits for an answer.
 
 | Choice | Default | The other way |
 | --- | --- | --- |
-| The link between calls | Up. An answer waits for nothing, and a fault shows within a run of reconcile. [Why the link stays up](#why-the-link-stays-up) has the reason and the price | Down, and the radio off. A person's call that begins while no adapter has one never reaches the host, not even one that the companion cannot see, and other users of the host reach the phone only around a call. Each answer then waits while the phone rings, for 1.7 seconds on the emulator, and each of the radio, the connection and the handshake can fail in those 10 seconds. A fault shows only in a test of the link |
-| A link that is stuck on its way up | The radio goes off and on after 30 seconds without any answer, and after up to 300 when that did not help | No limit. A phone that stays silent has no link until a person calls or a part restarts |
-| A link that is ready and carried nothing in a call | The radio goes off and on after that call, and after a further one only when the same limit of up to 300 seconds has passed | Left up. Each call then ends after 10 seconds until a person calls or a part restarts |
-| The link when USB is lost in a held call | Down at once, or after the 6 seconds that a silent USB link takes. The other party hears the room for up to 30 seconds, until the companion ends the call | Up for those 30 seconds. The adapter goes on, and so does the audio of a call that a person takes meanwhile |
-| The held call when a person takes another one | It waits on hold and goes on | The owner ends it. Its other party does not wait |
+| The link between calls | Up. An answer waits for nothing, and a fault shows within a run of reconcile. [Why the link stays up](#why-the-link-stays-up) has the reason and the price | Down, and the radio off. The call of an app that begins while no adapter has one never reaches the host, not even one that the companion cannot see, and other users of the host reach the phone only around a call. Each answer then waits while the phone rings, for 1.7 seconds on the emulator, and each of the radio, the connection and the handshake can fail in those 10 seconds. A fault shows only in a test of the link |
+| A link that is stuck on its way up | The radio goes off and on after 30 seconds without any answer, and after up to 300 when that did not help | No limit. A phone that stays silent has no link until an app calls or a part restarts |
+| A link that is ready and carried nothing in a call | The radio goes off and on after that call, and after a further one only when the same limit of up to 300 seconds has passed | Left up. Each call then ends after 10 seconds until an app calls or a part restarts |
+| The link when USB is lost in a held call | Down at once, or after the 6 seconds that a silent USB link takes. The other party hears the room for up to 30 seconds, until the companion ends the call | Up for those 30 seconds. The adapter goes on, and so does the audio of a call that an app takes meanwhile |
+| The held call when an app takes one | It waits on hold and goes on | The owner ends it. Its other party does not wait |
 | A held call after the call of an app | The companion takes it off hold after 2 seconds, and one that stays on hold ends after 10 | It always ends after 10 seconds. The companion then never touches a hold |
-| The limit of an answer | 10 seconds | Longer, once the phone's ring is measured. A person then has less time after a refusal |
+| The limit of an answer | 10 seconds | Longer, once the phone's ring is measured. An adapter then has less time to ask again after a refusal |
 | A BlueZ that is stuck | The helper exits and systemd starts BlueZ again. It is a clean start whatever BlueZ holds, and the link takes about 4 seconds instead of 0.2 | The helper calls `Device1.Disconnect`, which ended the search in one trial. It is quicker and restarts nothing, and it trusts the program that is stuck |
 | Who opens the hands-free profile | The host alone. It tries again 1 second after each failed attempt, so a phone that comes back needs no way in | Either side. A phone that opens it at the same moment as the host leaves a link without anybody at the other end |
-| Down | The controller is off | The controller stays on and only the profile is disconnected. A start is saved. Any local user can then dial through the bonded phone during a person's call, because nobody holds the channel then |
+| Down | The controller is off | The controller stays on and only the profile is disconnected. A start is saved. Any local user can then dial through the bonded phone during the call of an app, because nobody holds the channel then |
 | Who asks for the pairing | The phone, as decided: the host opens a window and the owner picks the host on the phone | The host. It worked with Android 14, and the host is then never discoverable. It is unsafe as it is: BlueZ bonds a device that says it has no screen without asking its agent, so whoever answers with the phone's address was bonded and nobody was asked. The rule that only a confirmed phone counts should drop him, which was not tried this way round |
-| The phone's microphone and speaker when the link is lost in a call | Left on. The other party hears the room until the call ends | The companion mutes the phone. A companion that dies while it is muted leaves the next call of a person muted, and this phone has no screen of a call to unmute it |
-| Other bonds of the phone | A finding | Remove them on the screen. A person's earphones would be lost |
+| The phone's microphone and speaker when the link is lost in a call | Left on. The other party hears the room until the call ends | The companion mutes the phone. A companion that dies while it is muted leaves the next call muted, and this phone has no screen of a call to unmute it |
+| Other bonds of the phone | A finding | Remove them on the screen. Earphones that the operator bonded would be lost |
 | Bluetooth sockets of other users and services of the host, who can try to reach the phone at any time and dial when the link comes up or a part dies | Left open, and written in [the trust boundary](boundary.md). It reaches past puppetroid, so the operator decides, and the module sets none of it | Narrowed with `RestrictAddressFamilies=~AF_BLUETOOTH` on `sshd.service`, `user@.service` and the other services that run other people's code, and `kernel.io_uring_disabled=2`. Recommended for a host with other users, and more so since the link stays up. On the NixOS host that was tried, these left the builds of the Nix daemon open. See [Who can reach the link](#who-can-reach-the-link) |
 | The ring signal and the caller's number over Bluetooth | Not taken | A patch to BlueALSA that hands them out without the way to send |
 
@@ -1211,7 +1197,7 @@ These stay open after all of that, and K0 writes them into
   one and removes none.
 - Another process on the host while the audio link is up. The kernel refuses it
   the serial channel only while BlueALSA has it, and lets it connect one layer
-  below. The link is up day and night, except during a person's call. Only while it is
+  below. The link is up day and night, except during the call of an app. Only while it is
   down is the host's radio off, and then nobody reaches the phone.
 
 Pairing compares the passkey that both sides show. hermes-phone-hfp accepts

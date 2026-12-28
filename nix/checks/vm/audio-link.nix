@@ -403,7 +403,7 @@ let
         assert "hfphf" not in host.succeed("busctl tree org.bluealsa --list 2>&1 || true")
         power("false")
 
-    with subtest("the link comes up without a call and is down for as long as a person has one"):
+    with subtest("the link comes up without a call and is down for as long as an app has one"):
         assert owner("observe")
         idle()
         took = []
@@ -836,7 +836,7 @@ let
         host.succeed("/run/booted-system/bin/switch-to-configuration test")
         reaches("idle")
 
-    with subtest("a phone out of reach restarts nothing when persons call meanwhile"):
+    with subtest("a phone out of reach restarts nothing when apps call meanwhile"):
         host.succeed("systemctl stop phone")
         reaches("away")
         before = unit("MainPID", "puppetroid-audio", "puppetroid-bluealsa", "bluetooth")

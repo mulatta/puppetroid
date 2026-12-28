@@ -9,7 +9,7 @@ module audio_link {
   pure val SLOTS: Set[Slot] = Set("a", "b")
   pure val NOBODY: Slot = "nobody"
 
-  type Dial = NoDial | DialWaits
+  type Dial = NoDial | DialWaits | DialWaitsUndeclared
 
   type World = {
     calls: Slot -> Phase,
@@ -18,6 +18,7 @@ module audio_link {
     dial: Dial,
     dialed: Slot,
     deaf: bool,
+    undeclared: bool,
     usb: bool,
     wanted: bool,
     host: str,
@@ -46,23 +47,24 @@ module audio_link {
   pure def quiet(w: World): bool = w.noCall() and w.asked == NOBODY and w.dial == NoDial
 
   pure def waits(w: World): bool =
-    SLOTS.exists(c => c == w.asked and w.calls.get(c) == "ringing")
+    SLOTS.exists(c => c == w.asked and w.calls.get(c) == "ringing") and not(w.someCall(Set("loose")))
 
-  pure val PERSONS: Set[Phase] = Set("dialing", "person", "app")
+  pure def dialWaits(w: World): bool = w.dial != NoDial
+
+  pure val WITHOUT_A_HOLDER: Set[Phase] = Set("loose", "app")
 
   pure def explainsAHold(w: World): bool = or {
-    w.someCall(Set("person")),
-    rule("dialing_is_reported") and w.someCall(Set("dialing")),
+    w.someCall(Set("loose")),
     rule("app_calls_are_reported") and w.someCall(Set("app")),
     not(rule("the_mode_explains_no_hold")) and w.appsMode,
   }
 
-  pure def seesAPersonsCall(w: World): bool =
-    w.explainsAHold() or (rule("app_calls_are_reported") and w.appsMode)
+  pure def seesAnAppsCall(w: World): bool =
+    rule("app_calls_are_reported") and (w.someCall(Set("app")) or w.appsMode)
 
   pure def mayBeUp(w: World): bool = and {
     w.usb,
-    not(w.seesAPersonsCall()) or not(rule("a_persons_call_takes_it_down")),
+    not(w.seesAnAppsCall()) or not(rule("an_apps_call_takes_it_down")),
   }
 
   pure def isFree(w: World): bool = w.mayBeUp() and w.bond and w.read == "yes"
@@ -72,7 +74,7 @@ module audio_link {
     or {
       rule("up_between_calls"),
       w.waits(),
-      w.dial == DialWaits,
+      w.dialWaits(),
       w.someCall(Set("adapter", "held", "placed")),
     },
   }
@@ -86,11 +88,20 @@ module audio_link {
     w.host == "works" or rule("an_answer_waits_for_the_host"),
   }
 
-  pure def aPersonIsOnTheHost(w: World): bool =
-    w.link and w.someCall(PERSONS)
+  pure def anAppsCallIsOnTheHost(w: World): bool =
+    w.link and w.someCall(Set("app"))
 
   pure def heard(w: World): bool =
     w.link and w.host == "works" and w.someCall(Set("adapter"))
+
+  pure def isConnected(w: World, c: Slot): bool =
+    Set("adapter", "held", "loose").contains(w.calls.get(c))
+
+  pure def isSettled(w: World, c: Slot): bool = or {
+    not(w.isConnected(c)),
+    w.heard(),
+    w.someCall(Set("app")),
+  }
 
   pure def countsAsHeard(w: World): bool = or {
     w.heard(),
@@ -103,16 +114,17 @@ module audio_link {
       ...w,
       calls: calls,
       dialed: if (phase == "none" and w.dialed == c) NOBODY else w.dialed,
-      appsMode: if (Set("app", "dialing", "person", "adapter", "placed").contains(phase)) phase == "app"
+      appsMode: if (Set("app", "loose", "adapter", "placed").contains(phase)) phase == "app"
         else w.appsMode and SLOTS.exists(k => Set("app", "held").contains(calls.get(k))),
     }
   }
 
   pure def placed(w: World, c: Slot): World = {
-    ...w.moved(c, if (rule("a_marked_call_is_the_owners")) "placed" else "dialing"),
+    ...w.moved(c, "placed"),
     dial: NoDial,
     dialed: c,
     deaf: w.deaf or not(w.link),
+    undeclared: w.undeclared or w.dial == DialWaitsUndeclared,
   }
 
   pure def onHold(w: World): World =
@@ -120,7 +132,7 @@ module audio_link {
       if (w.calls.get(c) == "adapter") "held" else w.calls.get(c)) }
 
   pure def answered(w: World, c: Slot): World = {
-    ...w.moved(c, if (w.someCall(PERSONS)) "held" else "adapter"),
+    ...w.moved(c, if (w.someCall(WITHOUT_A_HOLDER)) "held" else "adapter"),
     asked: NOBODY,
     unheard: w.unheard or not(w.link),
   }
@@ -132,6 +144,7 @@ module audio_link {
     dial: NoDial,
     dialed: NOBODY,
     deaf: false,
+    undeclared: false,
     usb: true,
     wanted: false,
     host: "works",
@@ -158,26 +171,19 @@ module audio_link {
     s' = s.moved(c, "ringing"),
   }
 
-  action personDials(c: Slot): bool = all {
+  action callGoesOutUnasked(c: Slot): bool = all {
     s.calls.get(c) == "none",
-    not(s.someCall(Set("dialing"))),
-    s' = s.onHold().moved(c, "dialing"),
+    s' = s.onHold().moved(c, "loose"),
   }
 
-  action personPicksUp(c: Slot): bool = all {
+  action callIsPickedUpUnasked(c: Slot): bool = all {
     s.calls.get(c) == "ringing",
-    s' = s.onHold().moved(c, "person"),
+    s' = s.onHold().moved(c, "loose"),
   }
 
-  action personTakesAnAppsCall(c: Slot): bool = all {
+  action anAppsCallBegins(c: Slot): bool = all {
     s.calls.get(c) == "none",
-    not(s.someCall(Set("dialing"))),
     s' = s.onHold().moved(c, "app"),
-  }
-
-  action dialedCallIsAnswered(c: Slot): bool = all {
-    s.calls.get(c) == "dialing",
-    s' = s.moved(c, "person"),
   }
 
   action callEnds(c: Slot): bool = all {
@@ -187,7 +193,7 @@ module audio_link {
 
   action phoneResumes(c: Slot): bool = all {
     s.calls.get(c) == "held",
-    not(s.someCall(PERSONS)),
+    not(s.someCall(WITHOUT_A_HOLDER)),
     s' = s.moved(c, "adapter"),
   }
 
@@ -196,7 +202,7 @@ module audio_link {
     s.calls.get(c) == "ringing",
     s.asked == NOBODY,
     s.dial == NoDial,
-    not(s.someCall(Set("adapter", "held", "orphan", "placed"))),
+    not(s.someCall(Set("adapter", "held", "loose", "placed"))),
     s' = if (rule("answer_waits")) { ...s, asked: c } else s.answered(c),
   }
 
@@ -207,15 +213,20 @@ module audio_link {
   }
 
   action ownerDials(c: Slot): bool = all {
-    s.dial == DialWaits,
+    s.dialWaits(),
     s.noCall(),
     s.link,
     s.wanted,
     s' = s.placed(c),
   }
 
-  action ownerRefusesTheDial: bool = all {
+  action operatorTakesDialAway: bool = all {
     s.dial == DialWaits,
+    s' = { ...s, dial: if (rule("a_reload_withdraws_a_dial")) NoDial else DialWaitsUndeclared },
+  }
+
+  action ownerRefusesTheDial: bool = all {
+    s.dialWaits(),
     or { not(s.noCall()), not(s.mayBeReady()), not(s.mayBeUp()) },
     s' = {
       ...s,
@@ -226,7 +237,7 @@ module audio_link {
 
   action placedCallIsAnswered(c: Slot): bool = all {
     s.calls.get(c) == "placed",
-    s' = s.moved(c, if (s.someCall(PERSONS)) "held" else "adapter"),
+    s' = s.moved(c, if (s.someCall(WITHOUT_A_HOLDER)) "held" else "adapter"),
   }
 
   action ownerAnswers: bool = all {
@@ -247,7 +258,7 @@ module audio_link {
   }
 
   action theTimeIsUp: bool = all {
-    s.asked != NOBODY or s.dial == DialWaits,
+    s.asked != NOBODY or s.dialWaits(),
     s.host != "works" or s.silent,
     s' = { ...s, asked: NOBODY, dial: NoDial },
   }
@@ -265,7 +276,7 @@ module audio_link {
   }
 
   action adapterWithdraws: bool = all {
-    s.asked != NOBODY or s.dial == DialWaits,
+    s.asked != NOBODY or s.dialWaits(),
     s' = { ...s, asked: NOBODY, dial: NoDial },
   }
 
@@ -297,24 +308,24 @@ module audio_link {
 
   action ownerEnds(c: Slot): bool = all {
     s.usb,
-    rule("silence_ends"),
-    not(s.countsAsHeard()),
     or {
-      s.calls.get(c) == "orphan",
+      rule("a_loose_call_ends") and s.calls.get(c) == "loose",
       and {
+        rule("silence_ends"),
+        not(s.countsAsHeard()),
         Set("adapter", "held").contains(s.calls.get(c)),
         not(s.explainsAHold()) or not(rule("a_held_call_waits")),
       },
     },
     s' = {
       ...s.moved(c, "none"),
-      cut: s.cut or s.calls.get(c) != "orphan" and s.someCall(PERSONS),
+      cut: s.cut or s.calls.get(c) != "loose" and s.someCall(WITHOUT_A_HOLDER),
     },
   }
 
   action graceIsOver(c: Slot): bool = all {
     not(s.usb),
-    Set("adapter", "held", "orphan", "placed").contains(s.calls.get(c)),
+    Set("adapter", "held", "loose", "placed").contains(s.calls.get(c)),
     s' = s.moved(c, "none"),
   }
 
@@ -376,7 +387,7 @@ module audio_link {
   action aRunFindsAFault: bool = all {
     rule("a_run_looks_at_the_link"),
     s.usb,
-    not(s.seesAPersonsCall()),
+    not(s.seesAnAppsCall()),
     not(s.ready()) or s.silent,
     s' = { ...s, finding: true },
   }
@@ -433,7 +444,7 @@ module audio_link {
   action ownerRestarts: bool = breaks({
     ...s,
     calls: SLOTS.mapBy(c =>
-      if (Set("adapter", "held", "placed").contains(s.calls.get(c))) "orphan" else s.calls.get(c)),
+      if (Set("adapter", "held", "placed").contains(s.calls.get(c))) "loose" else s.calls.get(c)),
     asked: NOBODY,
     dial: NoDial,
     usb: false,
@@ -448,15 +459,15 @@ module audio_link {
     nondet c = SLOTS.oneOf()
     any {
       rings(c),
-      personDials(c),
-      personPicksUp(c),
-      personTakesAnAppsCall(c),
-      dialedCallIsAnswered(c),
+      callGoesOutUnasked(c),
+      callIsPickedUpUnasked(c),
+      anAppsCallBegins(c),
       callEnds(c),
       phoneResumes(c),
       adapterAsks(c),
       adapterDials(c),
       ownerDials(c),
+      operatorTakesDialAway,
       ownerRefusesTheDial,
       placedCallIsAnswered(c),
       ownerAnswers,
@@ -494,26 +505,25 @@ module audio_link {
   val theLinkComesUpOnlyWhenWanted: bool = not(s.uninvited)
   val noAnswerWithoutTheLink: bool = not(s.unheard)
   val noDialWithoutTheLink: bool = not(s.deaf)
-  val aHeldCallOutlivesAPersonsCall: bool = not(s.cut)
+  val noDialThatTheDeviceDoesNotDeclare: bool = not(s.undeclared)
+  val aHeldCallOutlivesAnotherCall: bool = not(s.cut)
   val noPairingStartsInACall: bool = not(s.disturbed)
   val noAnswerIsRefusedInHaste: bool = not(s.hasty)
 
-  temporal aPersonGetsTheCall = and {
+  temporal anAppsCallLeavesTheHost = and {
     weakFair(wishExpires, s),
     weakFair(helperLetsGo, s),
     weakFair(hostRepairsItself, s),
-  } implies always(s.aPersonIsOnTheHost() implies eventually(not(s.aPersonIsOnTheHost())))
+  } implies always(s.anAppsCallIsOnTheHost() implies eventually(not(s.anAppsCallIsOnTheHost())))
 
   temporal anAnsweredCallHasAudioOrEnds = and {
     weakFair(usbReturns, s),
-    weakFair(ownerEnds("a"), s),
-    weakFair(ownerEnds("b"), s),
-  } implies always(
-    s.someCall(Set("adapter", "held", "orphan")) implies eventually(or {
-      s.heard(),
-      s.someCall(PERSONS),
-      not(s.someCall(Set("adapter", "held", "orphan"))),
-    }))
+    strongFair(ownerEnds("a"), s),
+    strongFair(ownerEnds("b"), s),
+  } implies always(and {
+    s.isConnected("a") implies eventually(s.isSettled("a")),
+    s.isConnected("b") implies eventually(s.isSettled("b")),
+  })
 
   temporal theHostIsReadyAgain = and {
     weakFair(usbReturns, s),
@@ -522,7 +532,7 @@ module audio_link {
     always(eventually(s.quiet())),
   } implies always(eventually(s.ready()))
 
-  temporal theLinkIsUpUnlessAPersonCalls = and {
+  temporal theLinkIsUpUnlessAnAppCalls = and {
     weakFair(ownerNotices, s),
     weakFair(helperConnects, s),
     weakFair(helperStartsAfresh, s),
@@ -546,14 +556,15 @@ module audio_link {
   val reachedAnswerThatWaits: bool = s.waits() and not(s.link) and s.wanted
   val reachedAnswerThatWaitsForTheHost: bool = s.waits() and s.bond and s.host != "works"
   val reachedLinkWithoutACall: bool = s.link and s.quiet()
-  val reachedPersonOnAFreeLink: bool = s.aPersonIsOnTheHost() and not(s.someCall(Set("adapter", "held")))
+  val reachedAppOnAFreeLink: bool = s.anAppsCallIsOnTheHost() and not(s.someCall(Set("adapter", "held")))
   val reachedSilentPhone: bool = s.silent and s.waits()
   val reachedAppBesideAHeldCall: bool = s.link and s.someCall(Set("app")) and s.someCall(Set("held"))
-  val reachedPersonBesideAHeldCall: bool = s.aPersonIsOnTheHost() and s.someCall(Set("held"))
+  val reachedLooseCallBesideAHeldCall: bool = s.link and s.someCall(Set("loose")) and s.someCall(Set("held"))
+  val reachedLooseCallOfTheLastOwner: bool = s.usb and s.someCall(Set("loose")) and s.breaks > 0
   val reachedCallThatGoesOn: bool = s.heard() and s.breaks > 1 and s.asked == NOBODY
   val reachedFindingWithoutACall: bool = s.finding and s.quiet()
-  val reachedDialThatWaits: bool = s.dial == DialWaits and not(s.link) and s.wanted
-  val reachedDialThatWaitsForTheHost: bool = s.dial == DialWaits and s.bond and s.host != "works"
+  val reachedDialThatWaits: bool = s.dialWaits() and not(s.link) and s.wanted
+  val reachedDialThatWaitsForTheHost: bool = s.dialWaits() and s.bond and s.host != "works"
   val reachedCallThatTheOwnerDialed: bool = s.link and s.someCall(Set("placed"))
   val reachedConversationAfterADial: bool =
     s.heard() and SLOTS.exists(c => c == s.dialed and s.calls.get(c) == "adapter")
