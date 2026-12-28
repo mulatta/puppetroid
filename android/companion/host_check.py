@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -23,6 +24,10 @@ TEXT = "안녕하세요, 답장해 주세요"
 REPLY = "네, 잘 받았어요 👍"
 LATE_REPLY = "지워진 뒤의 답장"
 SHORTCUT = "friend-7"
+LATE_OPENS = "opens-after-3"
+LATE_READS = "reads-for-3"
+SHARED_NAME = "사진 1.png"
+TEST_TAG = "PuppetroidTestApp"
 PICTURES = "content://puppetroid.testapp.pictures"
 MAX_LINE = CONTRACT["max_line"]
 PERIOD = CONTRACT["heartbeat"]["period"]
@@ -362,6 +367,118 @@ def held_by_an_app(peer: "Peer", call: str) -> str:
     assert active["call"] == ringing["call"], (ringing, active)
     told(peer, "held", call=call, explained=True)
     return active["call"]
+
+
+def append(peer: "Peer", stream: str, data: bytes) -> None:
+    encoded = base64.b64encode(data).decode()
+    peer.write({"type": "piece", "stream": stream, "data": encoded, "last": False})
+
+
+def put(peer: "Peer", id: str, stream: str, data: bytes) -> dict:
+    cuts = [data[at : at + PIECE] for at in range(0, len(data), PIECE)]
+    for cut in cuts[:-1]:
+        append(peer, stream, cut)
+    encoded = base64.b64encode(cuts[-1]).decode()
+    return peer.ask(id, type="piece", stream=stream, data=encoded, last=True)
+
+
+def share(peer: "Peer", id: str, shortcut: str, *streams: str, **asked: str) -> dict:
+    listed = CONTRACT["share"]
+    share = listed["extras"]["share"] | {
+        "shortcut": shortcut,
+        "files": [
+            {"stream": stream, "name": SHARED_NAME, "mime": "image/png"}
+            for stream in streams
+        ],
+    }
+    share = shlex.quote(json.dumps(share | asked))
+    shell(f"am start -n {listed['component']} --es id {id} --es share {share}")
+    return peer.until(lambda m: m["type"] == "shared" and m["id"] == id)
+
+
+def shown_by_the_app(count: int) -> str:
+    deadline = time.monotonic() + 30
+    while True:
+        logged = shell(f"logcat -d -v raw -s {TEST_TAG}:I | grep '^shared: ' || true")
+        shares = logged.splitlines()
+        if len(shares) == count:
+            return shares[-1].removeprefix("shared: ")
+        assert time.monotonic() < deadline, (count, shares)
+        time.sleep(0.2)
+
+
+def shares(host: "Host", peer: "Peer") -> "Peer":
+    picture = jpeg(1 << 20)
+    digests = [hashlib.sha256(data).hexdigest() for data in (picture, b"hi!")]
+    described = [
+        f"{SHARED_NAME} {size} image/png {digest}"
+        for size, digest in zip((len(picture), 3), digests, strict=True)
+    ]
+
+    print("the companion answers the last piece with what it holds of the file")
+    stored = put(peer, "f1", "large", picture)
+    whole = {"size": len(picture), "sha256": digests[0]}
+    assert stored == {"type": "stored", "id": "f1"} | whole, stored
+    assert put(peer, "f10", "small", b"hi!")["sha256"] == digests[1]
+    stored = put(peer, "f11", "none/such", b"hi!")
+    assert stored["reason"] == "FileNotFoundException", stored
+
+    print("the app gets every share, also one that differs from the last in its file")
+    executed = {"type": "shared", "outcome": "executed"}
+    for n, streams in enumerate((["large"], ["small"], ["large", "small"]), 1):
+        shared = share(peer, f"h{n}", SHORTCUT, *streams)
+        assert shared == executed | {"id": f"h{n}"}, shared
+        files = " ".join(
+            described[0] if stream == "large" else described[1] for stream in streams
+        )
+        assert shown_by_the_app(n) == f"{SHORTCUT} {files}", shown_by_the_app(n)
+
+    print("a share that cannot start names its reason")
+    shared = share(peer, "h4", SHORTCUT, "half")
+    assert (shared["outcome"], shared["reason"]) == ("failed", "lost"), shared
+    shared = share(peer, "h5", SHORTCUT, "small", component=f"{TEST_APP}/.None")
+    assert shared["reason"] == "rejected", shared
+    assert shared["detail"] == "ActivityNotFoundException", shared
+
+    print("a share runs neither on a phone that sleeps nor behind the keyguard")
+    shell("input keyevent SLEEP")
+    time.sleep(2)
+    assert share(peer, "h6", SHORTCUT, "small")["reason"] == "asleep"
+    shell("input keyevent WAKEUP")
+    shell("locksettings set-pin 1234")
+    shell("input keyevent SLEEP")
+    time.sleep(6)
+    shell("input keyevent WAKEUP")
+    time.sleep(2)
+    assert share(peer, "h7", SHORTCUT, "small")["reason"] == "locked"
+    shell("input text 1234; input keyevent ENTER")
+    time.sleep(2)
+    shell("locksettings clear --old 1234")
+
+    print("an app that opens a file after clear finds none, and an open one reads on")
+    for n, (kind, shown) in enumerate(
+        ((LATE_OPENS, "FileNotFoundException"), (LATE_READS, digests[0])), 4
+    ):
+        put(peer, f"g{n}", f"late{n}", picture)
+        assert share(peer, f"i{n}", kind, f"late{n}")["outcome"] == "executed"
+        time.sleep(1)
+        peer.write({"type": "clear"})
+        assert shown_by_the_app(n).endswith(shown), shown_by_the_app(n)
+    assert held_files() == [], held_files()
+
+    print("the files go with the link, and with the process")
+    append(peer, "half", b"hi!")
+    put(peer, "f20", "whole", b"hi!")
+    assert held_files() == ["half", "whole"], held_files()
+    peer.close()
+    time.sleep(1)
+    assert held_files() == [], held_files()
+    peer, _ = host.connect()
+    return peer
+
+
+def held_files() -> list[str]:
+    return shell(f"su 0 ls /data/data/{COMPANION}/cache/files").split()
 
 
 def without_dialer_role(peer: Peer) -> None:
@@ -949,7 +1066,7 @@ def carrier(**values: int | bool) -> None:
 
 
 def is_answer(message: dict) -> bool:
-    return message["type"] in ("rows", "sent", "part")
+    return message["type"] in ("rows", "sent", "part", "stored")
 
 
 def is_test_post(message: dict) -> bool:
@@ -1603,6 +1720,8 @@ def main() -> None:
     ended = peer.until(call_line("ended"))
     assert (ended["call"], ended["cause"]) == (call, "link"), ended
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+
+    peer = shares(host, peer)
 
     print("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:

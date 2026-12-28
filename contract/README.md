@@ -541,6 +541,10 @@ of each `am` command, and `extras` the string extras that both take. The token
 and the name in the address are placeholders. The owner makes both anew for
 each link, and the address is always `localabstract`.
 
+`share` is how the owner starts the screen that sends a share: its component, and
+the two string extras. `id` names the `shared` line that answers, and `share` is a
+JSON object.
+
 `max_line` is the longest line in bytes, without its newline, that either side
 reads. A longer line closes the link.
 
@@ -589,6 +593,9 @@ versionCode 18 takes no `decline` in an `end` any more, puts no mark into the ca
 that it places, waits for the first `ping`, and asks for the permission
 `ANSWER_PHONE_CALLS`, which the dialer role gives. The lines did not change otherwise,
 so the link version stayed.
+
+`piece` and `clear` from the owner, and `stored` and `shared` from the companion,
+came with link version 12 and versionCode 19.
 
 A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
 with one `result`. `executed` says that Android took the request and not that a

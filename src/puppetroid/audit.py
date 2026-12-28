@@ -82,7 +82,7 @@ COMMANDS: dict[tuple[str, ...], Rules] = {
     ("cmd", "wifi", "remove-suggestion"): (PRIVATE,),
     ("am", "broadcast"): {"token": PRIVATE, "address": PRIVATE},
     ("am", "start-foreground-service"): {"token": PRIVATE, "address": PRIVATE},
-    ("am", "start"): {"-d": PRIVATE},
+    ("am", "start"): {"-d": PRIVATE, "share": PRIVATE},
     ("cmd", "package", "resolve-activity"): {"-d": PRIVATE},
 }
 

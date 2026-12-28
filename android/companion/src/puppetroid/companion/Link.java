@@ -3,9 +3,8 @@ package puppetroid.companion;
 import android.content.Context;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.util.Base64;
 import android.util.Log;
-import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -42,6 +41,7 @@ final class Link {
     private final Store store;
     private final String address;
     private final Runnable closed;
+    private final Shelf shelf = new Shelf();
     private final Queue<byte[]> ahead = new ConcurrentLinkedQueue<>();
     private final LinkedBlockingQueue<Outgoing> outbox = new LinkedBlockingQueue<>();
     private volatile State state = State.CONNECTING;
@@ -105,6 +105,7 @@ final class Link {
             current = socket;
         }
         Calls.unlinked(this);
+        shelf.close();
         outbox.add(END);
         if (current != null) {
             quietly(current::shutdownInput);
@@ -143,7 +144,7 @@ final class Link {
             }
             OutputStream sink = out;
             new Thread(() -> write(sink), "link-write").start();
-            read(new BufferedInputStream(in));
+            read(new LineReader(in, MAX_LINE));
         } catch (IOException | JSONException | RuntimeException e) {
             Log.w(TAG, "link to " + address + " ended: " + e);
         } finally {
@@ -179,8 +180,8 @@ final class Link {
         out.write(line);
     }
 
-    private void read(InputStream in) throws IOException, JSONException {
-        for (String line = readLine(in); line != null; line = readLine(in)) {
+    private void read(LineReader lines) throws IOException, JSONException {
+        for (String line = lines.next(); line != null; line = lines.next()) {
             JSONObject message = new JSONObject(line);
             String type = message.getString("type");
             if (type.equals("ping")) {
@@ -198,6 +199,18 @@ final class Link {
                 send(store.act(message.getString("id"), message.getString("key"), message.getInt("action")));
             } else if (type.equals("limits")) {
                 store.limits(message.getLong("file"), message.getLong("total"));
+            } else if (type.equals("piece")) {
+                JSONObject stored = shelf.put(
+                        store.context(),
+                        message.optString("id"),
+                        message.getString("stream"),
+                        Base64.decode(message.getString("data"), Base64.DEFAULT),
+                        message.getBoolean("last"));
+                if (stored != null) {
+                    send(stored);
+                }
+            } else if (type.equals("clear")) {
+                shelf.clear();
             } else if (type.equals("read")) {
                 String id = message.getString("id");
                 JSONObject after = message.getJSONObject("after");
@@ -251,19 +264,5 @@ final class Link {
                 throw new JSONException("unknown message type " + type);
             }
         }
-    }
-
-    private static String readLine(InputStream in) throws IOException {
-        ByteArrayOutputStream line = new ByteArrayOutputStream();
-        for (int b = in.read(); b >= 0; b = in.read()) {
-            if (b == '\n') {
-                return new String(line.toByteArray(), StandardCharsets.UTF_8);
-            }
-            if (line.size() == MAX_LINE) {
-                throw new IOException("line longer than " + MAX_LINE + " bytes");
-            }
-            line.write(b);
-        }
-        return null;
     }
 }

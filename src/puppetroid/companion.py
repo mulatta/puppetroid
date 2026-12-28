@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -13,12 +14,16 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
 
+from .adapter.request import RequestError
 from .adb import Adb, connect
 from .audio import UNATTENDED, CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import DialLimits, MediaLimits
+from .files import Files
 from .model import COMPANION, Finding
 from .peer import AdapterUser, label
+from .phone import Done, Failed, Unknown
+from .phone import Outcome as Started
 from .reconcile import CommandFailed
 from .stream import Refused, Stream, StreamError, Whole, receive
 from .tell import Want
@@ -27,14 +32,16 @@ if TYPE_CHECKING:
     from .helper import AudioLink
 
 NAME = "puppetroid-"
-VERSION = 11
+VERSION = 12
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
 PING = {"type": "ping"}
+CLEAR = {"type": "clear"}
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
 SEND_TIMEOUT = 180
+SHARE_TIMEOUT = 10
 RETRY = 5
 END_AGAIN = 5
 CALL_GRACE = 30
@@ -50,6 +57,7 @@ REMOVAL_REASONS = ("app", "user", "other")
 SEND_REASONS = ("no_service", "radio_off", "generic_failure", "null_pdu")
 TABLES = ("sms", "mms")
 PART_REASONS = ("gone", "too_large", "unreadable")
+SHARE_REASONS = ("locked", "asleep", "lost", "rejected")
 WHYS = {"host": "adapter", "link": "link", "remote": "remote", "other": "other"}
 KEPT_KEYS = 500
 EXECUTED = {"outcome": "executed"}
@@ -611,6 +619,22 @@ class Companion:
                     reason = _field(message, "reason", str)
                     if reason not in SEND_REASONS:
                         raise LinkError(f"sent: unknown reason {reason!r}")
+                self._answer(up, message)
+            case "stored":
+                if "reason" in message:
+                    _field(message, "reason", str)
+                else:
+                    _field(message, "size", int)
+                    _field(message, "sha256", str)
+                self._answer(up, message)
+            case "shared":
+                outcome = _field(message, "outcome", str)
+                if outcome not in OUTCOMES:
+                    raise LinkError(f"shared: unknown outcome {outcome!r}")
+                if outcome == "failed":
+                    reason = _field(message, "reason", str)
+                    if reason not in SHARE_REASONS:
+                        raise LinkError(f"shared: unknown reason {reason!r}")
                 self._answer(up, message)
             case "rows":
                 if "error" in message:
@@ -1253,10 +1277,52 @@ class Companion:
         if not isinstance(link, Up):
             return NOT_CONNECTED
         request = {"type": "send", "address": address, "text": text}
-        answer = await _ask(link, request, "sent", SEND_TIMEOUT)
-        if answer is None:
-            return UNKNOWN
-        return {k: answer[k] for k in ("outcome", "reason", "detail") if k in answer}
+        return _reasoned(await _ask(link, request, "sent", SEND_TIMEOUT))
+
+    async def put(
+        self, files: Files, name: str, data: bytes, last: bool, most: int
+    ) -> None:
+        link = self.link
+        if not isinstance(link, Up):
+            raise RequestError("the companion link is down", NOT_CONNECTED["reason"])
+        file = files.append(link, secrets.token_hex(16), name, data, most)
+        request = {
+            "type": "piece",
+            "stream": file.stream,
+            "data": base64.b64encode(data).decode(),
+            "last": last,
+        }
+        if not last:
+            link.send(request)
+            try:
+                await link.writer.drain()
+            except ConnectionError:
+                raise files.lose(name) from None
+            return
+        answer = await _ask(link, request, "stored", REPLY_TIMEOUT)
+        if not file.stored(answer):
+            if answer is not None and "reason" in answer:
+                self.log(f"{self.name}: a file was not stored: {answer['reason']}")
+            raise files.lose(name)
+        files.end(name)
+
+    def clear_files(self) -> None:
+        if isinstance(self.link, Up):
+            self.link.send(CLEAR)
+
+    async def share(
+        self, link: Up, start: Callable[[str], Awaitable[Started]]
+    ) -> Outcome:
+        id = _awaited(link)
+        try:
+            match await start(id):
+                case Failed(reason, detail=detail):
+                    failed = {"outcome": "failed", "reason": str(reason)}
+                    return failed if detail is None else failed | {"detail": detail}
+                case Done() | Unknown():
+                    return _reasoned(await _reply(link, id, "shared", SHARE_TIMEOUT))
+        finally:
+            link.replies.pop(id, None)
 
     def watch(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -1325,12 +1391,22 @@ def _outcome(answer: Message | None) -> Outcome:
     return result
 
 
+def _reasoned(answer: Message | None) -> Outcome:
+    if answer is None:
+        return UNKNOWN
+    return {k: answer[k] for k in ("outcome", "reason", "detail") if k in answer}
+
+
+def _awaited(link: Up) -> str:
+    id = secrets.token_hex(8)
+    link.replies[id] = asyncio.get_running_loop().create_future()
+    return id
+
+
 def _ask(
     link: Up, request: Message, answer: str, timeout: float
 ) -> Awaitable[Message | None]:
-    id = secrets.token_hex(8)
-    future: asyncio.Future[Message | None] = asyncio.get_running_loop().create_future()
-    link.replies[id] = future
+    id = _awaited(link)
     link.send(request | {"id": id})
     return _reply(link, id, answer, timeout)
 

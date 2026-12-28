@@ -1,8 +1,9 @@
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import IntEnum
 from typing import Any, NamedTuple
 
@@ -21,6 +22,7 @@ from .adapter.nodes import (
 from .adapter.request import QUIET_MS, Axis, Direction, Until
 from .adapter.selector import Selector, Step
 from .adb import Adb, TimedOut, reached
+from .model import COMPANION
 from .reconcile import USER, CommandFailed
 from .uiautomator import CALL_TIMEOUT, SCROLL_TIMEOUT, MethodFailed, Unanswered
 
@@ -340,6 +342,80 @@ def open_url(name: str, url: str, package: str | None) -> Outcome:
         if not resolved or "/" not in resolved[-1]:
             return Failed(Failure.NO_HANDLER)
         return _started(phone, *intent)
+
+
+@dataclass(frozen=True)
+class Offered:
+    stream: str
+    name: str
+    mime: str
+
+
+type OpenShare = Callable[[str, str, str, str, Sequence[Offered]], Outcome]
+
+
+def _common(mimes: Sequence[str]) -> str:
+    kinds = {mime.partition("/")[0] for mime in mimes}
+    if len(set(mimes)) == 1:
+        return mimes[0]
+    return f"{kinds.pop()}/*" if len(kinds) == 1 else "*/*"
+
+
+def open_share(
+    name: str, id: str, package: str, shortcut: str, files: Sequence[Offered]
+) -> Outcome:
+    mime = _common([file.mime for file in files])
+    action = "SEND" if len(files) == 1 else "SEND_MULTIPLE"
+    with reached(name) as phone:
+        resolved = phone.shell(
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "--user",
+            USER,
+            "-a",
+            f"android.intent.action.{action}",
+            "-t",
+            mime,
+            "-p",
+            package,
+        ).split()
+        if not resolved or not resolved[-1].startswith(f"{package}/"):
+            return Failed(Failure.NO_HANDLER)
+        shortcuts = phone.shell(
+            "cmd", "shortcut", "get-shortcuts", "--user", USER, "--flags", "15", package
+        )
+        if f"ShortcutInfo {{id={shortcut}, flags=" not in shortcuts:
+            return Failed(Failure.UNKNOWN_SHORTCUT)
+        share = {
+            "component": resolved[-1],
+            "shortcut": shortcut,
+            "mime": mime,
+            "files": [asdict(file) for file in files],
+        }
+        try:
+            phone.shell_stdin(
+                "am",
+                "start",
+                "--user",
+                USER,
+                "-n",
+                f"{COMPANION}/.Share",
+                "--es",
+                "id",
+                id,
+                "--es",
+                "share",
+                json.dumps(share),
+            )
+        except TimedOut:
+            return Unknown()
+        except CommandFailed as e:
+            if phone.problem() is not None:
+                return Unknown()
+            return Failed(Failure.ERROR, detail=str(e))
+        return Done()
 
 
 def open_bluetooth(name: str) -> Outcome:
