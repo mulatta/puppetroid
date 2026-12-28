@@ -50,7 +50,6 @@ IDLE_S = 1.0
 WORTH_A_LINE = frozenset(Missing) - {
     Missing.CHAT_NOT_ALLOWED,
     Missing.NOT_CARRIED,
-    Missing.SENDER_NOT_ALLOWED,
 }
 
 
@@ -191,20 +190,16 @@ class Service:
             return {}
         known = store.known(chat.chat_id, parsed.files)
         allowed = store.allowed(chat.chat_id) and store.has_client(chat.chat_id)
-        senders = {said.message_id: said.sender_key for said in parsed.messages}
         fetched: dict[str, File] = {}
         settled: dict[str, list[File]] = {}
         for message_id, offers in parsed.files.items():
             if message_id in known:
                 continue
-            admitted = store.admits(chat.chat_id, senders[message_id])
             settled[message_id] = []
             for offer in offers:
                 if isinstance(offer, NotKept):
                     file = offer
-                elif reason := _declined(
-                    offer, allowed, admitted, self.limits.max_file
-                ):
+                elif reason := _declined(offer, allowed, self.limits.max_file):
                     file = NotKept(reason, offer.mime, offer.size, offer.name)
                 else:
                     content = offer.sha256 or offer.id
@@ -270,13 +265,9 @@ def _cancel_on_failure(
         task.cancel()
 
 
-def _declined(
-    file: Offered, chat_allowed: bool, sender_allowed: bool, max_file: int
-) -> Missing | None:
+def _declined(file: Offered, chat_allowed: bool, max_file: int) -> Missing | None:
     if not chat_allowed:
         return Missing.CHAT_NOT_ALLOWED
-    if not sender_allowed:
-        return Missing.SENDER_NOT_ALLOWED
     if file.mime is not None and not file.mime.startswith("image/"):
         return Missing.UNSUPPORTED_TYPE
     if file.size is not None and file.size > max_file:

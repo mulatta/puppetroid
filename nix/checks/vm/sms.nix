@@ -102,7 +102,7 @@ testers.runNixOSTest {
 
     def stored():
         senders = machine.succeed("puppetroid-sms chats senders ${sender}")
-        return sum(int(line.split("\t")[2]) for line in senders.splitlines())
+        return sum(int(line.split("\t")[1]) for line in senders.splitlines())
 
     def kept_by_phone():
         found = "map(select(.table)) | unique_by([.table, .id]) | length"

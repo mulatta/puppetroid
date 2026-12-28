@@ -24,7 +24,6 @@
       "name": "string",
       "chat_kind": "string",
       "can_reply": "boolean",
-      "restricted": "boolean",
       "last_message": {
         "one_of": [
           "string",
@@ -167,7 +166,6 @@
           "name": "name",
           "chat_kind": "group",
           "can_reply": true,
-          "restricted": false,
           "last_message": "2027-01-15T08:01:00.000+00:00"
         }
       ]

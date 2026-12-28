@@ -90,7 +90,7 @@ puppetroid.adapters.example.chat.sendsPerMinute = 20;
 - A new number applies when the service starts again, also to the messages
   that wait. The sends of the minute before the restart still count.
 
-## Chats, senders, aliases, and clients
+## Chats, aliases, and clients
 
 The `chats` command on the host decides what the API serves.
 
@@ -101,11 +101,8 @@ The `chats` command on the host decides what the API serves.
 | `chats allow <chat> --send <client>` | Also lets this client read the chat and answer in it. The client that answered before stays a reader |
 | `chats allow <chat> --read <client>` | Also lets this client read the chat and not answer in it, even when it answered before. `--read` can be given several times, and beside `--send` |
 | `chats allow <chat> --alias <alias>` | Also gives the chat this alias, as `chats alias` does |
-| `chats allow <chat> --sender <key>` | Restricts the chat to chosen senders, named by the start of their sender key |
-| `chats allow <chat> --everyone` | Opens a restricted chat to every sender again |
-| `chats deny <chat>` | Takes the chat away from every client, and forgets its clients and its allowed senders |
+| `chats deny <chat>` | Takes the chat away from every client, and forgets its clients |
 | `chats deny <chat> --client <client>` | Takes the chat away from this client. The others keep it |
-| `chats deny <chat> --sender <key>` | Takes one allowed sender away |
 | `chats senders <chat>` | Prints who wrote in the chat |
 | `chats alias <chat> <alias>` | Gives the chat a name that the API takes in place of its ID |
 | `chats alias <chat> --clear` | Takes the alias away from the chat |
@@ -120,9 +117,8 @@ The one that answers is always a reader too. A reader with `send = "any"` on the
 host [sends to the chat beside it](../design/chat.md#two-clients-that-send-to-one-chat).
 
 A client is served a message when the chat is allowed, the client is a reader
-of the chat, the message arrived after both, and a restricted chat allows its
-sender. Nothing from before a chat was allowed, restricted to a sender, or
-given to a client is ever served. A lookup, the stream and a file follow
+of the chat, and the message arrived after both. Nothing from before a chat was
+allowed or given to a client is ever served. A lookup, the stream and a file follow
 this one rule, so giving a chat to a client does not open the chat's earlier
 messages to it.
 
@@ -158,21 +154,30 @@ messages to it.
 - `--read` for the client that answers leaves the chat without a client
   that answers, until `--send` names one.
 - `chats deny <chat>` forgets the clients of the chat. `chats allow` after it
-  serves the chat to nobody until the command names a client. A chat whose last
-  allowed sender was taken away keeps its clients, and `chats allow` names the
-  ones that get it back.
+  serves the chat to nobody until the command names a client. A store from an
+  earlier version can hold a closed chat that kept its clients, and
+  `chats allow` names the ones that get it back.
 - `chats allow` with several options changes the chat in one transaction, so no
   client is ever served it, or answers in it, half way.
-- `chats allow` changes nothing when it refuses a client, a sender or the
-  alias.
+- `chats allow` changes nothing when it refuses a client or the alias.
 
 The rules live in the store and not in the host's configuration. A chat's ID can
 be a phone number, a configuration can be public, and for most apps an ID is known
 only after the first message. A chat also closes at once and not at the next deploy.
 
-A message without a sender key is never served in a restricted chat. A sender is known by the key alone, and a key counts for one chat. A person whose
-key changes no longer reaches the clients of a restricted chat, and nothing
-reports it. `chats senders` then shows a new line with the state `denied`.
+An allowed chat is served with every message in it, whoever wrote it. In a group
+an answer needs what the others said, so the service does not choose among the
+senders. A program that answers only some people decides that itself, by the
+`sender_key` of each message. The key counts for one chat, and it is null for a
+sender that the app gives none.
+
+`chats list` prints one of three states for each chat:
+
+| State | Means |
+| --- | --- |
+| `unlisted` | Nobody decided on the chat. No client reads it |
+| `allowed` | The clients of the chat read it |
+| `denied` | `chats deny` closed the chat. No client reads it |
 
 A token is the whole identity of a client. The clients of one service still share
 three things: the account of the app,
@@ -216,8 +221,7 @@ puppetroid-sms messages --chat +821000000001 --since 2026-12-01 -q 택배
 ```
 
 - `--chat` takes a chat ID or an alias.
-- `--sender` takes the start of a sender key, as `chats allow --sender`
-  does. It must name one sender of `--chat`, or one sender of the store
+- `--sender` takes the start of a sender key, as `chats senders` prints it. It must name one sender of `--chat`, or one sender of the store
   without `--chat`.
 - `--since` and `--until` take a date, or a date and a time, such as
   `2026-12-01` or `2026-12-01T09:00`. The time is in the machine's time zone

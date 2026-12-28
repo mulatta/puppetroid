@@ -352,7 +352,6 @@ For example:
       "name": "name",
       "chat_kind": "group",
       "can_reply": true,
-      "restricted": false,
       "last_message_ms": 1800000060000
     }
   ]
@@ -378,8 +377,7 @@ For example:
   "chat_id": "2002",
   "alias": null,
   "name": "name",
-  "chat_kind": "direct",
-  "restricted": false
+  "chat_kind": "direct"
 }
 ```
 
@@ -475,7 +473,6 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `alias` | `string` or `null` |
 | `name` | `string` |
 | `chat_kind` | `string` |
-| `restricted` | `boolean` |
 
 ### Shape `listed_chat`
 
@@ -486,7 +483,6 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `name` | `string` |
 | `chat_kind` | `string` |
 | `can_reply` | `boolean` |
-| `restricted` | `boolean` |
 | `last_message_ms` | `integer` or `null` |
 
 ### Shape `health`

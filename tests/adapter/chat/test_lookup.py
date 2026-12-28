@@ -166,16 +166,6 @@ class Scope(LookupCase):
                 self.assertEqual(self.texts(chat=chat), [])
                 self.assertEqual(self.texts(q="invented"), ["invented mine"])
 
-    def test_client_finds_only_the_allowed_senders_of_a_restricted_chat(self):
-        self.notify(allow=False, sender_key="key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.notify(allow=False, sender_key="key-b", text="invented hidden")
-        self.notify(allow=False, sender_key="key-a", text="invented shown")
-        self.notify(allow=False, sender_key=None, text="invented keyless")
-        self.assertEqual(self.texts(), ["invented shown"])
-        self.assertEqual(self.texts(sender="key-b"), [])
-        self.assertEqual(self.texts(q="hidden"), [])
-
     def test_client_finds_nothing_from_before_the_chat_was_its_own(self):
         self.store.unassign("2002", CLIENT)
         self.notify(text="invented before")

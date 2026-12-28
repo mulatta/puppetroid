@@ -39,7 +39,6 @@ LOSSES = {
     "unassign": lambda store: store.unassign("2002", CLIENT),
     "read only": lambda store: store.add_reader("2002", CLIENT),
     "send taken by the host": lambda store: store.declare(rights(OTHER, none=[CLIENT])),
-    "deny the last sender": lambda store: store.deny_senders("2002", ["key-a"]),
 }
 
 
@@ -384,26 +383,6 @@ class Gates(OutboxCase):
         self.assertIsNone(Sender(self.store, owner).send_next(lambda: 0))
         self.assertEqual(owner.calls, [])
 
-    def test_text_leaves_for_a_chat_that_serves_chosen_senders_only(self):
-        self.notify("2002")
-        self.store.allow_senders("2002", ["invented-sender-key"])
-        queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        owner = FakeChannel()
-        Sender(self.store, owner).send_next(lambda: 0)
-        self.assertEqual(
-            (owner.calls, self.state(queued)),
-            ([("2002", "invented answer")], State.EXECUTED),
-        )
-
-    def test_nothing_leaves_once_no_sender_of_a_chat_is_allowed(self):
-        self.notify("2002")
-        self.store.allow_senders("2002", ["invented-sender-key"])
-        queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        self.store.deny_senders("2002", ["invented-sender-key"])
-        owner = FakeChannel()
-        self.assertIsNone(Sender(self.store, owner).send_next(lambda: 0))
-        self.assertEqual((owner.calls, self.state(queued)), ([], State.FAILED))
-
     def test_nothing_leaves_after_another_account_id(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
@@ -738,7 +717,6 @@ class Unserved(OutboxCase):
                 self.live("2002")
                 self.store.allow("2003")
                 self.store.assign("2003", OTHER)
-                self.store.allow_senders("2002", ["key-a"])
                 queued = enqueue(self.store, "2002", "invented answer", f"key-{name}")
                 other = enqueue(
                     self.store, "2003", "invented other", f"other-{name}", client=OTHER
@@ -1130,7 +1108,6 @@ class Pieces(OutboxCase):
             with self.subTest(name):
                 self.store.declare(rights(CLIENT, OTHER))
                 self.live("2002")
-                self.store.allow_senders("2002", ["key-a"])
                 begun = pieces(self.store, "2002", [FIRST, SECOND, THIRD], f"a-{name}")
                 Sender(self.store, FakeChannel()).send_next(lambda: 0)
                 waiting = pieces(

@@ -60,7 +60,6 @@ TABLES = (
     "messages",
     "files",
     "allowlist",
-    "allowed_senders",
     "clients",
     "chat_clients",
     "outbox",
@@ -104,9 +103,9 @@ class NinthVersion(unittest.TestCase):
             self.store.chats(),
             [
                 Chat("2002", "Invented Chat", False, Access.ALLOWED, "invented-alias"),
-                Chat("2003", "Invented Group", True, Access.RESTRICTED),
+                Chat("2003", "Invented Group", True, Access.DENIED),
                 Chat("2004", "Invented Other", False, Access.ALLOWED),
-                Chat("2005", "Invented Denied", False, Access.DENIED),
+                Chat("2005", "Invented Denied", False, Access.UNLISTED),
             ],
         )
         self.assertEqual(self.store.resolve("invented-alias"), "2002")
@@ -135,7 +134,7 @@ class NinthVersion(unittest.TestCase):
                 ]
                 for client in (CLIENT, OTHER)
             },
-            {CLIENT: [("2002", True), ("2003", True)], OTHER: [("2004", False)]},
+            {CLIENT: [("2002", True)], OTHER: [("2004", False)]},
         )
         self.assertEqual(
             targets(self.store),
@@ -155,7 +154,6 @@ class NinthVersion(unittest.TestCase):
             [
                 (1, "3001", (StoredFile(1, kept("a")),)),
                 (2, "3002", ()),
-                (3, "3003", (StoredFile(3, NotKept(Missing.LOST, "image/")),)),
             ],
         )
 
@@ -184,12 +182,25 @@ class NinthVersion(unittest.TestCase):
         self.assertEqual(queued.id, 5)
 
 
+SENDERS_IN_PLACE_OF_DENIALS = """
+DROP TABLE denials;
+CREATE TABLE allowed_senders (
+    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+    sender_key TEXT NOT NULL,
+    since_seq INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, sender_key)
+) STRICT;
+"""
+
+
 class SixteenthVersion(unittest.TestCase):
     def test_each_client_sends_where_it_sent_before(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
         Store(path, SCHEMA).close()
         before = sqlite3.connect(path)
-        before.executescript("""
+        before.executescript(
+            SENDERS_IN_PLACE_OF_DENIALS
+            + """
 DROP TABLE clients;
 CREATE TABLE clients (
     name TEXT PRIMARY KEY,
@@ -198,12 +209,40 @@ CREATE TABLE clients (
 ) STRICT;
 INSERT INTO clients VALUES ('first', 1, 0), ('second', 1, 1), ('third', 0, 0);
 PRAGMA user_version = 16;
-""")
+"""
+        )
         before.close()
         store = Store(path, SCHEMA)
         self.addCleanup(store.close)
         self.assertEqual(
             store.declared(), rights("first", any=["second"], none=["third"])
+        )
+
+
+class SeventeenthVersion(unittest.TestCase):
+    def test_restricted_chat_is_denied_and_its_file_says_so(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        Store(path, SCHEMA).close()
+        before = sqlite3.connect(path)
+        before.executescript(
+            SENDERS_IN_PLACE_OF_DENIALS
+            + """
+INSERT INTO chats VALUES
+    ('2002', 'Invented Chat', 0, NULL), ('2003', 'Invented Group', 1, NULL);
+INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)
+    VALUES ('2003', '3001', 'Invented A', 'key-a', 'invented one', 1);
+INSERT INTO files (seq, reason) VALUES (1, 'sender_not_allowed');
+INSERT INTO allowed_senders VALUES ('2003', 'key-a', 0), ('2003', 'key-b', 0);
+PRAGMA user_version = 17;
+"""
+        )
+        before.close()
+        store = Store(path, SCHEMA)
+        self.addCleanup(store.close)
+        self.assertEqual(store.denied(), {"2003"})
+        self.assertEqual(
+            [stored.files[0].file for stored in store.messages("2003")],
+            [NotKept(Missing.CHAT_NOT_ALLOWED)],
         )
 
 

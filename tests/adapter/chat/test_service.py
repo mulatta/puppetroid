@@ -447,33 +447,6 @@ class Pictures(ServiceCase):
         await self.acked(1)
         self.assertEqual(list(self.on_disk().values()), [picked])
 
-    async def test_picture_of_a_sender_who_is_not_allowed_is_not_read(self):
-        self.serve()
-        self.post(1, {3001: None})
-        await self.acked(1)
-        self.store.allow_senders("2002", ["invented-sender"])
-        allowed = picture(fill=1)
-        senders = {3002: "invented-other", 3003: None}
-        with self.assertNoLogs("puppetroid.adapter.chat", level="WARNING"):
-            self.post(
-                2, {3002: picture(), 3003: allowed, 3004: allowed}, senders=senders
-            )
-            await self.acked(2)
-        declined = NotKept(Missing.SENDER_NOT_ALLOWED, "image/jpeg", 64)
-        self.assertEqual(
-            self.stored(),
-            {
-                "3001": [],
-                "3002": [declined],
-                "3003": [declined],
-                "3004": [self.kept(allowed)],
-            },
-        )
-        self.assertEqual(
-            [media for media, _ in self.owner.reads], ["invented-media-2-3004"]
-        )
-        self.assertEqual(self.on_disk(), {self.kept(allowed).sha256: allowed})
-
     async def test_picture_of_another_account_is_not_read(self):
         self.serve()
         self.post(1, {3001: None})

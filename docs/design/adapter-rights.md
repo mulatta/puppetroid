@@ -41,7 +41,7 @@ The operator has read the rest and has not confirmed each point.
   deferred for them.
 - **The chat allowlist stays apart.** It changes while the adapter runs, and it
   names chats, which the owner does not know. See
-  [the chat core](../guide/chat-service.md#chats-senders-aliases-and-clients).
+  [the chat core](../guide/chat-service.md#chats-aliases-and-clients).
 
 ## Unproven
 

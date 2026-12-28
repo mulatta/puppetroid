@@ -39,7 +39,6 @@ An answer of the shape `chats`:
       "name": "name",
       "chat_kind": "group",
       "can_reply": true,
-      "restricted": false,
       "last_message": "2027-01-15T08:01:00.000+00:00"
     }
   ]
@@ -286,7 +285,6 @@ A shape is a JSON object with exactly the fields listed. A name with a dot is a 
 | `name` | `string` |
 | `chat_kind` | `string` |
 | `can_reply` | `boolean` |
-| `restricted` | `boolean` |
 | `last_message` | `string` or `null` |
 
 ### Shape `message`

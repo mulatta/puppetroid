@@ -63,8 +63,7 @@
       "chat_id": "string",
       "alias": { "one_of": ["string", "null"] },
       "name": "string",
-      "chat_kind": "string",
-      "restricted": "boolean"
+      "chat_kind": "string"
     },
     "listed_chat": {
       "chat_id": "string",
@@ -72,7 +71,6 @@
       "name": "string",
       "chat_kind": "string",
       "can_reply": "boolean",
-      "restricted": "boolean",
       "last_message_ms": { "one_of": ["integer", "null"] }
     },
     "health": {
@@ -471,7 +469,6 @@
               "name": "name",
               "chat_kind": "group",
               "can_reply": true,
-              "restricted": false,
               "last_message_ms": 1800000060000
             }
           ]
@@ -496,8 +493,7 @@
           "chat_id": "2002",
           "alias": null,
           "name": "name",
-          "chat_kind": "direct",
-          "restricted": false
+          "chat_kind": "direct"
         }
       }
     }

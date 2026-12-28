@@ -582,7 +582,7 @@ class OldLayout(StoreCase):
             self.store.chats(),
             [
                 Chat("2002", "Invented Chat", False, Access.ALLOWED, "invented-alias"),
-                Chat("2003", "Invented Group", True, Access.RESTRICTED),
+                Chat("2003", "Invented Group", True, Access.DENIED),
             ],
         )
         served = arrived(self.store, CLIENT)
@@ -590,7 +590,6 @@ class OldLayout(StoreCase):
             [(s.seq, s.message.message_id, s.files, s.chat_alias) for s in served],
             [
                 (1, "3001", (StoredFile(1, kept("a")),), "invented-alias"),
-                (2, "3002", (StoredFile(2, NotKept(Missing.LOST)),), None),
             ],
         )
         self.assertEqual(self.store.served_file(CLIENT, 1), kept("a"))
@@ -835,8 +834,8 @@ class Chats(StoreCase):
         self.assertEqual(
             self.store.chats(),
             [
-                Chat("2002", "Invented Chat", False, Access.DENIED),
-                Chat("2003", "Invented Group", True, Access.DENIED),
+                Chat("2002", "Invented Chat", False, Access.UNLISTED),
+                Chat("2003", "Invented Group", True, Access.UNLISTED),
             ],
         )
 
@@ -849,7 +848,7 @@ class Chats(StoreCase):
 
     def test_allowlist_starts_empty_and_takes_allow_and_deny(self):
         self.store.record(event(message("3001")))
-        self.assertEqual(self.store.chats()[0].access, Access.DENIED)
+        self.assertEqual(self.store.chats()[0].access, Access.UNLISTED)
         self.store.allow("2002")
         self.store.allow("2002")
         self.assertEqual(self.store.chats()[0].access, Access.ALLOWED)
@@ -1243,185 +1242,31 @@ class SendersCase(StoreCase):
         return chat.access
 
 
-class Restricted(SendersCase):
-    def test_restricted_chat_serves_its_allowed_senders_only(self):
+class Denied(SendersCase):
+    def test_chat_that_nobody_decided_on_is_neither_allowed_nor_denied(self):
         self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(2, "3002", "key-a")
-        self.say(3, "3003", "key-b")
-        self.say(4, "3004", None)
-        self.assertEqual(self.served(), ["3002"])
+        self.assertEqual(self.access(), Access.UNLISTED)
+        self.assertEqual(self.store.denied(), set())
 
-    def test_restricted_chat_is_covered_and_says_that_it_is_restricted(self):
+    def test_chat_is_denied_until_it_is_allowed_again(self):
         self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.assertTrue(self.store.allowed("2002"))
-        self.assertEqual(self.store.allowlist(), {"2002"})
-        self.assertEqual(self.access(), Access.RESTRICTED)
-
-    def test_nothing_from_before_a_sender_was_allowed_is_served(self):
-        self.say(1, "3001", "key-a")
-        self.say(2, "3002", "key-b")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(3, "3003", "key-b")
-        self.store.allow_senders("2002", ["key-b"])
-        self.say(4, "3004", "key-b")
-        self.say(5, "3005", "key-a")
-        self.assertEqual(self.served(), ["3004", "3005"])
-
-    def test_allowing_an_allowed_sender_again_hides_nothing(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(2, "3002", "key-a")
-        self.store.allow_senders("2002", ["key-a", "key-b"])
-        self.assertEqual(self.served(), ["3002"])
-
-    def test_message_from_the_time_a_sender_was_denied_is_never_served(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a", "key-b"])
-        self.say(2, "3002", "key-a")
-        self.store.deny_senders("2002", ["key-a"])
-        self.say(3, "3003", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(4, "3004", "key-a")
-        self.say(5, "3005", "key-b")
-        self.assertEqual(self.served(), ["3004", "3005"])
-
-    def test_sender_is_allowed_in_one_chat_only(self):
-        self.say(1, "3001", "key-a")
-        self.say(2, "4001", "key-a", chat_id="2003")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(3, "4002", "key-a", chat_id="2003")
-        self.say(4, "3002", "key-a")
-        self.assertEqual(self.served(), ["3002"])
-        self.assertFalse(self.store.allowed("2003"))
-
-    def test_chat_whose_last_sender_is_denied_is_not_allowed(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.store.deny_senders("2002", ["key-a"])
-        self.say(2, "3002", "key-a")
-        self.assertEqual(self.served(), [])
-        self.assertFalse(self.store.allowed("2002"))
+        for _ in range(2):
+            self.store.deny("2002")
+            self.assertEqual(self.access(), Access.DENIED)
+            self.assertEqual(self.store.denied(), {"2002"})
+        self.store.allow("2002")
+        self.assertEqual(self.access(), Access.ALLOWED)
+        self.assertEqual(self.store.denied(), set())
+        self.store.deny("2002")
         self.assertEqual(self.access(), Access.DENIED)
 
-    def test_open_chat_that_is_restricted_serves_nothing_from_before(self):
-        self.store.allow("2002")
-        self.say(1, "3001", "key-a")
-        self.say(2, "3002", "key-b")
-        self.assertEqual(self.served(), ["3001", "3002"])
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(3, "3003", "key-b")
-        self.say(4, "3004", "key-a")
-        self.assertEqual(self.served(), ["3004"])
-
-    def test_restricted_chat_that_is_opened_serves_everyone_from_then_on(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.say(2, "3002", "key-a")
-        self.say(3, "3003", "key-b")
-        self.store.allow("2002")
-        self.say(4, "3004", "key-b")
-        self.say(5, "3005", None)
-        self.assertEqual(self.served(), ["3004", "3005"])
-        self.assertEqual(self.access(), Access.ALLOWED)
-
-    def test_opened_chat_forgets_its_senders(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.store.allow("2002")
-        self.store.allow_senders("2002", ["key-b"])
-        self.say(2, "3002", "key-a")
-        self.say(3, "3003", "key-b")
-        self.assertEqual(self.served(), ["3003"])
-
-    def test_denied_chat_forgets_its_senders(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
+    def test_denial_outlives_a_restart_and_not_a_reset(self):
         self.store.deny("2002")
-        self.assertFalse(self.store.allowed("2002"))
-        self.store.allow_senders("2002", ["key-b"])
-        self.say(2, "3002", "key-a")
-        self.assertEqual(self.served(), [])
-
-    def test_chat_that_an_older_adapter_opened_starts_from_no_sender(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.store.db.execute("INSERT INTO allowlist VALUES ('2002', 1)")
-        self.say(2, "3002", "key-b")
-        self.assertEqual(self.served(), ["3002"])
-        self.assertEqual(self.access(), Access.ALLOWED)
-        self.store.allow_senders("2002", ["key-b"])
-        self.say(3, "3003", "key-a")
-        self.say(4, "3004", "key-b")
-        self.assertEqual(self.served(), ["3004"])
-
-    def test_store_tells_whether_a_message_would_be_served(self):
-        self.say(1, "3001", "key-a")
-        self.assertFalse(self.store.admits("2002", "key-a"))
-        self.store.allow_senders("2002", ["key-a"])
-        self.assertTrue(self.store.admits("2002", "key-a"))
-        self.assertFalse(self.store.admits("2002", "key-b"))
-        self.assertFalse(self.store.admits("2002", None))
-        self.assertFalse(self.store.admits("2003", "key-a"))
-        self.store.allow("2002")
-        self.assertTrue(self.store.admits("2002", "key-b"))
-        self.assertTrue(self.store.admits("2002", None))
-
-    def test_file_of_a_sender_who_is_not_allowed_is_not_served(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        files = {"3002": [kept("a")], "3003": [kept("a")], "3004": [kept("a")]}
-        senders = {"3002": "key-a", "3003": "key-b", "3004": None}
-        said = [message(name, sender_key=key) for name, key in senders.items()]
-        recorded = self.store.record(event(*said), files)
-        assert isinstance(recorded, Stored)
-        self.assertEqual(
-            [self.store.served_file(CLIENT, s.files[0].id) for s in recorded.new],
-            [kept("a"), None, None],
-        )
-
-    def test_list_of_allowed_chats_tells_a_restricted_one_by_its_senders(self):
-        self.store.allow("2003")
-        self.say(1, "3001", "key-a", time_ms=1000)
-        self.say(2, "4001", "key-a", chat_id="2003", time_ms=2000)
-        self.store.allow_senders("2002", ["key-a"])
-        self.assertEqual(
-            [
-                (chat.chat_id, chat.restricted, chat.last_message_ms)
-                for chat in self.store.allowed_chats(CLIENT)
-            ],
-            [("2002", True, None), ("2003", False, 2000)],
-        )
-        self.say(3, "3002", "key-a", time_ms=3000)
-        self.say(4, "3003", "key-b", time_ms=4000)
-        self.assertEqual(self.store.allowed_chats(CLIENT)[0].last_message_ms, 3000)
-
-    def test_reset_forgets_the_senders(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.store.reset()
-        self.assertEqual(self.store.allowlist(), set())
-        self.store.assign("2002", CLIENT)
-        self.say(2, "3002", "key-a")
-        self.assertEqual(self.served(), [])
-
-    def test_reset_of_an_adapter_from_before_the_senders_forgets_them(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        with self.store.transaction() as db:
-            for table in ("outbox", "messages", "chats", "allowlist", "account"):
-                db.execute(f"DELETE FROM {table}")
-        self.assertEqual(self.store.allowlist(), set())
-
-    def test_restriction_survives_a_restart(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
         self.store.close()
         self.store = self.open()
-        self.say(2, "3002", "key-b")
-        self.say(3, "3003", "key-a")
-        self.assertEqual(self.served(), ["3003"])
+        self.assertEqual(self.store.denied(), {"2002"})
+        self.store.reset()
+        self.assertEqual(self.store.denied(), set())
 
 
 class Senders(SendersCase):
@@ -1434,33 +1279,11 @@ class Senders(SendersCase):
         self.assertEqual(
             self.store.senders("2002"),
             [
-                ChatSender("key-b", "Invented B", 2, 2500, allowed=False),
-                ChatSender("key-a", "Invented Rename", 2, 3000, allowed=False),
+                ChatSender("key-b", "Invented B", 2, 2500),
+                ChatSender("key-a", "Invented Rename", 2, 3000),
             ],
         )
         self.assertEqual(self.store.senders("2004"), [])
-
-    def test_list_says_which_senders_a_restricted_chat_allows(self):
-        self.say(1, "3001", "key-a")
-        self.say(2, "3002", "key-b")
-        self.store.allow_senders("2002", ["key-b"])
-        allowed = {s.sender_key: s.allowed for s in self.store.senders("2002")}
-        self.assertEqual(allowed, {"key-a": False, "key-b": True})
-
-    def test_open_chat_allows_every_sender_also_one_without_a_key(self):
-        self.say(1, "3001", "key-a")
-        self.say(2, "3002", None, sender="Invented Keyless")
-        self.say(3, "3003", None, sender="Invented Keyless")
-        keyless = ChatSender(None, "Invented Keyless", 2, 1000, allowed=False)
-        self.assertEqual(self.store.senders("2002")[0], keyless)
-        self.store.allow("2002")
-        self.assertEqual(
-            [sender.allowed for sender in self.store.senders("2002")], [True, True]
-        )
-        self.store.allow_senders("2002", ["key-a"])
-        self.assertEqual(
-            [sender.allowed for sender in self.store.senders("2002")], [False, True]
-        )
 
 
 class Aliases(SendersCase):
@@ -1714,11 +1537,6 @@ class ServedToClients(SendersCase):
         self.say(4, "5001", "key-a", chat_id="2004", time_ms=4000)
         self.assertEqual(self.store.latest(CLIENT), (first, 2000))
         self.assertEqual(self.store.latest(OTHER), (second, 3000))
-        self.store.allow_senders("2003", ["key-a"])
-        self.say(5, "4002", "key-b", chat_id="2003", time_ms=5000)
-        self.assertEqual(self.store.latest(OTHER), (0, None))
-        third = self.say(6, "4003", "key-a", chat_id="2003", time_ms=6000)
-        self.assertEqual(self.store.latest(OTHER), (third, 6000))
 
     def test_position_passes_no_item_that_changed_while_it_was_read(self):
         self.store.assign("2002", CLIENT)
@@ -1888,7 +1706,6 @@ class ServedToClients(SendersCase):
         for chat_id in ("2002", "2004", "2005"):
             self.store.add_reader(chat_id, OTHER)
         self.store.deny("2004")
-        self.store.allow_senders("2005", ["key-b"])
 
         def may_send(client):
             return [
@@ -1935,15 +1752,6 @@ class ServedToClients(SendersCase):
         self.store.assign("2002", CLIENT)
         self.say(3, "3003", "key-a")
         self.assertEqual(self.served(), ["3003"])
-
-    def test_restricted_chat_serves_its_senders_to_its_client_only(self):
-        self.say(1, "3001", "key-a")
-        self.store.allow_senders("2002", ["key-a"])
-        self.store.assign("2002", OTHER)
-        self.say(2, "3002", "key-a")
-        self.say(3, "3003", "key-b")
-        self.assertEqual(self.served(), [])
-        self.assertEqual(self.served(OTHER), ["3002"])
 
     def test_file_is_served_to_the_client_of_its_chat_only(self):
         self.store.allow("2002")
