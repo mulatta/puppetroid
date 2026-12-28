@@ -165,32 +165,14 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     chats.add_parser(
         "senders",
-        help="print who wrote in a chat: the start of each sender's key, the"
-        " state, the number of messages, the time of the last one, and the name",
+        help="print who wrote in a chat: the start of each sender's key, the number"
+        " of messages, the time of the last one, and the name",
     ).add_argument("chat_id", type=_chat_id)
     allow = chats.add_parser(
         "allow",
-        help="let the API cover a chat, or only some of its senders, and name the"
-        " clients that are served it",
+        help="let the API cover a chat, and name the clients that are served it",
     )
     allow.add_argument("chat_id", type=_chat_id)
-    who = allow.add_mutually_exclusive_group()
-    who.add_argument(
-        "--sender",
-        action="append",
-        type=_key_start,
-        default=[],
-        dest="senders",
-        metavar="KEY",
-        help="restrict the chat to its allowed senders and allow this one, named"
-        " by the start of the key that `chats senders` prints. Give it once for"
-        " each sender",
-    )
-    who.add_argument(
-        "--everyone",
-        action="store_true",
-        help="open a restricted chat to every sender again",
-    )
     allow.add_argument(
         "--read",
         action="append",
@@ -217,12 +199,10 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     )
     deny = chats.add_parser(
         "deny",
-        help="take a chat away from every client of the API, or take away one of"
-        " its clients or allowed senders",
+        help="take a chat away from every client of the API, or from one of them",
     )
     deny.add_argument("chat_id", type=_chat_id)
-    whom = deny.add_mutually_exclusive_group()
-    whom.add_argument(
+    deny.add_argument(
         "--client",
         action="append",
         type=client_name,
@@ -231,15 +211,6 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         metavar="CLIENT",
         help="take the chat away from this client and leave the others. Give it"
         " once for each client",
-    )
-    whom.add_argument(
-        "--sender",
-        action="append",
-        type=_key_start,
-        default=[],
-        dest="senders",
-        metavar="KEY",
-        help="take this sender away from a restricted chat and leave the others",
     )
     alias = chats.add_parser(
         "alias", help="give a chat a name that the API takes in place of its ID"
@@ -414,7 +385,7 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                 with store.transaction():
                     return _take_off(store, args.chat_id, args.clients)
             case "deny":
-                return _deny(store, args.chat_id, args.senders)
+                store.deny(args.chat_id)
             case "alias":
                 return _name(store, args.chat_id, args.alias)
             case "show":
@@ -428,14 +399,11 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     named = ChatClients(args.answers, frozenset(args.readers))
     if not _fit(store, args.chat_id, named):
         return 1
-    sender_keys = _sender_keys(store, args.chat_id, args.senders)
-    if sender_keys is None:
-        return 1
     if args.alias is not None and _name(store, args.chat_id, args.alias) != 0:
         return 1
     if not store.allowed(args.chat_id):
         _tell_of_kept(store, args.chat_id, named)
-    _open(store, args.chat_id, sender_keys, args.everyone)
+    _open(store, args.chat_id)
     if args.answers is not None:
         former = store.assign(args.chat_id, args.answers)
         if former is not None:
@@ -503,26 +471,9 @@ def _tell_of_former(store: Store, chat_id: str, client: str) -> None:
     print(f"{client} answered in this chat and {now}", file=sys.stderr)
 
 
-def _open(store: Store, chat_id: str, sender_keys: list[str], everyone: bool) -> None:
-    chat = store.chat(chat_id)
-    if sender_keys:
-        store.allow_senders(chat_id, sender_keys)
-        if chat is not None and chat.access is Access.ALLOWED:
-            print(
-                "this chat was open to every sender. It now serves only the"
-                " senders that it allows.",
-                file=sys.stderr,
-            )
-        return
-    if chat is not None and chat.access is Access.RESTRICTED and not everyone:
-        print(
-            "this chat stays restricted to its allowed senders."
-            " `chats allow --everyone` opens it to every sender.",
-            file=sys.stderr,
-        )
-        return
+def _open(store: Store, chat_id: str) -> None:
     store.allow(chat_id)
-    if chat is None:
+    if store.chat(chat_id) is None:
         print(
             "no message has arrived in this chat yet,"
             " so check the ID with `chats list` once one has",
@@ -552,32 +503,6 @@ def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
     if not store.has_client(chat_id):
         print(
             "this chat has no client anymore, so the API serves it to nobody.",
-            file=sys.stderr,
-        )
-    return 0
-
-
-def _deny(store: Store, chat_id: str, starts: list[str]) -> int:
-    if not starts:
-        store.deny(chat_id)
-        return 0
-    chat = store.chat(chat_id)
-    if chat is not None and chat.access is Access.ALLOWED:
-        print(
-            "this chat is open to every sender, so no single sender can be"
-            " denied. `chats allow --sender` restricts it to the senders named.",
-            file=sys.stderr,
-        )
-        return 1
-    sender_keys = _sender_keys(store, chat_id, starts)
-    if sender_keys is None:
-        return 1
-    was_allowed = store.allowed(chat_id)
-    store.deny_senders(chat_id, sender_keys)
-    if was_allowed and not store.allowed(chat_id):
-        print(
-            "no sender of this chat is allowed anymore, so the API does not"
-            " cover the chat.",
             file=sys.stderr,
         )
     return 0
@@ -866,15 +791,18 @@ async def _until_sigterm(service: Service) -> None:
 def _list(store: Store) -> None:
     known = {chat.chat_id: chat for chat in store.chats()}
     allowed = store.allowlist()
+    denied = store.denied()
     assigned = store.assigned()
-    for chat_id in sorted(known.keys() | allowed | assigned.keys(), key=_order):
+    for chat_id in sorted(
+        known.keys() | allowed | denied | assigned.keys(), key=_order
+    ):
         chat = known.get(chat_id)
-        if chat is not None:
-            state = chat.access
-        elif chat_id in allowed:
+        if chat_id in allowed:
             state = Access.ALLOWED
-        else:
+        elif chat_id in denied:
             state = Access.DENIED
+        else:
+            state = Access.UNLISTED
         kind = "unknown" if chat is None else "group" if chat.is_group else "direct"
         alias = "-" if chat is None or chat.alias is None else chat.alias
         name = "" if chat is None else chat.name
@@ -916,11 +844,9 @@ def _senders(store: Store, chat_id: str) -> None:
     known = _keys(senders)
     for sender in senders:
         key = "-" if sender.sender_key is None else _start(sender.sender_key, known)
-        state = Access.ALLOWED if sender.allowed else Access.DENIED
         last = datetime.fromtimestamp(sender.last_ms / 1000).astimezone()
         print(
             key,
-            state.value,
             sender.messages,
             last.isoformat(timespec="seconds"),
             sender.name,

@@ -45,7 +45,6 @@ class Missing(Enum):
     TIMEOUT = "timeout"
     UNSUPPORTED_TYPE = "unsupported_type"
     CHAT_NOT_ALLOWED = "chat_not_allowed"
-    SENDER_NOT_ALLOWED = "sender_not_allowed"
     EVICTED = "evicted"
     OTHER = "other"
 
@@ -165,9 +164,9 @@ class Rights:
 
 
 class Access(Enum):
-    DENIED = "denied"
+    UNLISTED = "unlisted"
     ALLOWED = "allowed"
-    RESTRICTED = "restricted"
+    DENIED = "denied"
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +193,6 @@ class AllowedChat:
     name: str
     is_group: bool
     can_reply: bool
-    restricted: bool
     last_message_ms: int | None
     alias: str | None
 
@@ -205,7 +203,6 @@ class ChatSender:
     name: str
     messages: int
     last_ms: int
-    allowed: bool
 
 
 @dataclass(frozen=True, slots=True)

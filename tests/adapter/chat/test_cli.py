@@ -70,8 +70,8 @@ class Chats(ChatsCase):
         self.assertEqual(
             self.rows(),
             [
-                ["2002", "denied", "direct", "-", "-", "-", "Invented Chat 2002"],
-                ["2003", "denied", "group", "-", "-", "-", "Invented Chat 2003"],
+                ["2002", "unlisted", "direct", "-", "-", "-", "Invented Chat 2002"],
+                ["2003", "unlisted", "group", "-", "-", "-", "Invented Chat 2003"],
             ],
         )
 
@@ -81,11 +81,11 @@ class Chats(ChatsCase):
         self.assertEqual(
             self.run_chats("allow", "2003", "--send", "first"), (0, "", "")
         )
-        self.assertEqual([row[1] for row in self.rows()], ["denied", "allowed"])
+        self.assertEqual([row[1] for row in self.rows()], ["unlisted", "allowed"])
         self.assertEqual(self.run_chats("allow", "2003"), (0, "", ""))
         self.assertEqual(self.run_chats("deny", "2003"), (0, "", ""))
         self.assertEqual(self.run_chats("deny", "2003"), (0, "", ""))
-        self.assertEqual([row[1] for row in self.rows()], ["denied", "denied"])
+        self.assertEqual([row[1] for row in self.rows()], ["unlisted", "denied"])
 
     def test_chat_can_be_allowed_before_its_first_notification(self):
         code, out, err = self.run_chats("allow", "2004")
@@ -202,7 +202,7 @@ class Clients(ChatsCase):
         return err
 
     def test_chat_has_no_client_at_first(self):
-        self.assertEqual(self.clients(), ["denied", "-", "-"])
+        self.assertEqual(self.clients(), ["unlisted", "-", "-"])
 
     def test_client_reads_the_chat_and_answers_in_it(self):
         for _ in range(2):
@@ -254,7 +254,7 @@ class Clients(ChatsCase):
         with self.assertRaises(SystemExit) as exit:
             self.run_chats("allow", "2003", "--send", "first", "--read", "first")
         self.assertEqual(exit.exception.code, 2)
-        self.assertEqual(self.clients(), ["denied", "-", "-"])
+        self.assertEqual(self.clients(), ["unlisted", "-", "-"])
 
     def test_client_that_the_service_did_not_declare_is_refused(self):
         for option in ("--send", "--read"):
@@ -262,7 +262,7 @@ class Clients(ChatsCase):
                 code, out, err = self.run_chats("allow", "2003", option, "frist")
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("first, second", err)
-                self.assertEqual(self.clients(), ["denied", "-", "-"])
+                self.assertEqual(self.clients(), ["unlisted", "-", "-"])
 
     def test_client_that_the_host_lets_only_read_is_no_client_that_answers(self):
         self.declare("first", none=["second"])
@@ -288,19 +288,10 @@ class Clients(ChatsCase):
         code, out, err = self.run_chats("allow", "2003", "--send", "first")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("none", err)
-        self.assertEqual(self.clients(), ["denied", "-", "-"])
+        self.assertEqual(self.clients(), ["unlisted", "-", "-"])
 
     def test_allowed_chat_without_a_client_says_that_nobody_is_served(self):
-        for words in ((), ("--everyone",)):
-            with self.subTest(words=words):
-                self.assertIn("chats allow 2003 --send", self.allow(*words))
-
-    def test_restricted_chat_stays_restricted_for_a_new_client(self):
-        store = Store(database(self.state), SCHEMA)
-        store.allow_senders("2003", ["invented-sender"])
-        store.close()
-        self.assertIn("--everyone", self.allow("--read", "first"))
-        self.assertEqual(self.clients(), ["restricted", "-", "first"])
+        self.assertIn("chats allow 2003 --send", self.allow())
 
     def test_chat_takes_a_client_before_its_first_notification(self):
         self.assertIn("no message", self.allow("--send", "first", chat_id="2004"))
@@ -403,12 +394,7 @@ class Clients(ChatsCase):
                 ):
                     self.run_chats(word, "2003", option, client)
                 self.assertEqual(exit.exception.code, 2)
-        self.assertEqual(self.clients(), ["denied", "-", "-"])
-
-    def test_a_client_and_a_sender_are_not_denied_at_once(self):
-        with self.assertRaises(SystemExit) as exit:
-            self.run_chats("deny", "2003", "--client", "first", "--sender", "ab")
-        self.assertEqual(exit.exception.code, 2)
+        self.assertEqual(self.clients(), ["unlisted", "-", "-"])
 
 
 KEY_A = "a" * 64
@@ -445,20 +431,14 @@ class Senders(unittest.TestCase):
         self.assertEqual(code, 0)
         return [line.split("\t") for line in out.splitlines()]
 
-    def states(self):
-        return {key: state for key, state, *_ in self.rows("senders", "2003")}
-
-    def served(self):
-        return [stored.message.sender_key for stored in arrived(self.store, "first")]
-
     def test_senders_of_a_chat_are_listed_with_the_start_of_their_keys(self):
         self.say(KEY_A, time_ms=1_800_000_000_000)
         self.say(None)
         latest, first, second = self.rows("senders", "2003")
-        self.assertEqual(latest[:3], ["-", "denied", "1"])
-        self.assertEqual(first, ["a" * 8, "denied", "2", first[3], "Invented Sender"])
-        self.assertEqual(second[:3], ["abcccccc", "denied", "1"])
-        self.assertEqual(datetime.fromisoformat(first[3]).timestamp(), 1_800_000_000)
+        self.assertEqual(latest[:2], ["-", "1"])
+        self.assertEqual(first, ["a" * 8, "2", first[2], "Invented Sender"])
+        self.assertEqual(second[:2], ["abcccccc", "1"])
+        self.assertEqual(datetime.fromisoformat(first[2]).timestamp(), 1_800_000_000)
         self.assertEqual(self.rows("senders", "2004"), [])
 
     def test_start_of_a_key_is_as_long_as_it_takes_to_tell_two_senders_apart(self):
@@ -467,90 +447,6 @@ class Senders(unittest.TestCase):
             [row[0] for row in self.rows("senders", "2003")],
             ["a" * 9 + "d", "abcccccc", "a" * 10],
         )
-
-    def test_chat_is_restricted_to_the_senders_that_are_allowed(self):
-        code, out, _ = self.run_chats("allow", "2003", "--sender", "ab")
-        self.assertEqual((code, out), (0, ""))
-        self.assertEqual(self.states(), {"a" * 8: "denied", "abcccccc": "allowed"})
-        self.assertEqual(self.rows("list")[0][:2], ["2003", "restricted"])
-        self.say(KEY_A)
-        self.say(KEY_B)
-        self.assertEqual(self.served(), [KEY_B])
-
-    def test_several_senders_are_allowed_at_once_by_a_start_or_a_whole_key(self):
-        code, _, _ = self.run_chats(
-            "allow", "2003", "--sender", KEY_A, "--sender", "abc"
-        )
-        self.assertEqual(code, 0)
-        self.assertEqual(set(self.states().values()), {"allowed"})
-
-    def test_sender_is_denied_and_the_others_stay(self):
-        self.run_chats("allow", "2003", "--sender", KEY_A, "--sender", KEY_B)
-        self.assertEqual(self.run_chats("deny", "2003", "--sender", "ab"), (0, "", ""))
-        self.assertEqual(self.states(), {"a" * 8: "allowed", "abcccccc": "denied"})
-        self.assertEqual(self.rows("list")[0][1], "restricted")
-
-    def test_chat_whose_last_sender_is_denied_is_denied_and_says_so(self):
-        self.run_chats("allow", "2003", "--sender", "ab")
-        code, out, err = self.run_chats("deny", "2003", "--sender", "ab")
-        self.assertEqual((code, out), (0, ""))
-        self.assertIn("no sender", err)
-        self.assertEqual(self.rows("list")[0][1], "denied")
-
-    def test_start_that_names_no_sender_or_several_changes_nothing(self):
-        self.say(KEY_A, chat_id="2004")
-        for chat_id, start in (("2003", "b"), ("2003", "a"), ("2004", "ab")):
-            for word in ("allow", "deny"):
-                with self.subTest(word=word, chat_id=chat_id, start=start):
-                    code, out, err = self.run_chats(
-                        word, chat_id, "--sender", KEY_A, "--sender", start
-                    )
-                    self.assertEqual((code, out), (1, ""))
-                    self.assertIn("chats senders", err)
-        self.assertEqual([row[1] for row in self.rows("list")], ["denied", "denied"])
-
-    def test_empty_start_of_a_key_is_refused(self):
-        with self.assertRaises(SystemExit) as exit:
-            self.run_chats("allow", "2003", "--sender", "")
-        self.assertEqual(exit.exception.code, 2)
-
-    def test_open_chat_becomes_restricted_and_says_so(self):
-        self.run_chats("allow", "2003")
-        self.assertEqual(self.rows("list")[0][1], "allowed")
-        self.assertEqual(set(self.states().values()), {"allowed"})
-        code, out, err = self.run_chats("allow", "2003", "--sender", "ab")
-        self.assertEqual((code, out), (0, ""))
-        self.assertIn("every sender", err)
-        self.assertEqual(self.rows("list")[0][1], "restricted")
-
-    def test_restricted_chat_is_opened_only_when_everyone_is_named(self):
-        self.run_chats("allow", "2003", "--sender", "ab")
-        code, out, err = self.run_chats("allow", "2003")
-        self.assertEqual((code, out), (0, ""))
-        self.assertIn("--everyone", err)
-        self.assertEqual(self.rows("list")[0][1], "restricted")
-        self.assertEqual(self.run_chats("allow", "2003", "--everyone"), (0, "", ""))
-        self.assertEqual(self.rows("list")[0][1], "allowed")
-        self.say(KEY_A)
-        self.assertEqual(self.served(), [KEY_A])
-
-    def test_everyone_and_a_sender_cannot_both_be_named(self):
-        with self.assertRaises(SystemExit) as exit:
-            self.run_chats("allow", "2003", "--everyone", "--sender", "ab")
-        self.assertEqual(exit.exception.code, 2)
-
-    def test_sender_of_an_open_chat_cannot_be_denied(self):
-        self.run_chats("allow", "2003", "--everyone")
-        code, out, err = self.run_chats("deny", "2003", "--sender", "ab")
-        self.assertEqual((code, out), (1, ""))
-        self.assertIn("every sender", err)
-        self.assertEqual(self.rows("list")[0][1], "allowed")
-
-    def test_denied_chat_forgets_its_senders(self):
-        self.run_chats("allow", "2003", "--sender", "ab")
-        self.assertEqual(self.run_chats("deny", "2003"), (0, "", ""))
-        self.assertEqual(self.rows("list")[0][1], "denied")
-        self.assertEqual(set(self.states().values()), {"denied"})
 
 
 class Outbox(ChatsCase):
@@ -640,7 +536,7 @@ class Reset(unittest.TestCase):
         self.assertEqual(self.store.account_id(), "1009")
 
     def test_reset_allows_no_chat_and_prints_the_ones_that_were_allowed(self):
-        self.store.allow_senders("2003", ["invented-sender"])
+        self.store.allow("2003")
         code, out, err = self.reset()
         self.assertEqual((code, out), (0, "2002\n2003\n2004\n"))
         self.assertIn("chats allow", err)
@@ -878,7 +774,7 @@ class Reported(unittest.TestCase):
     def test_the_command_goes_to_the_named_fd_without_its_arguments(self):
         self.assertEqual(self.reported("chats", "allow", "5550100"), "chats allow")
         self.assertEqual(
-            self.reported("chats", "deny", "5550100", "--sender", "abcdef12"),
+            self.reported("chats", "deny", "5550100", "--client", "first"),
             "chats deny",
         )
         self.assertEqual(self.reported("chats", "list"), "chats list")

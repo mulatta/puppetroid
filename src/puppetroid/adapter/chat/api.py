@@ -22,7 +22,6 @@ from puppetroid.adapter.chat.mcp import instructions, tools
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
-    Access,
     AllowedChat,
     Arrived,
     Client,
@@ -82,7 +81,6 @@ class Api:
             "name": chat.name,
             "chat_kind": kind(chat.is_group),
             "can_reply": chat.can_reply,
-            "restricted": chat.restricted,
             "last_message_ms": chat.last_message_ms,
         }
 
@@ -428,7 +426,6 @@ def show_chat(handler: Handler, named: str) -> None:
             "alias": chat.alias,
             "name": chat.name,
             "chat_kind": kind(chat.is_group),
-            "restricted": chat.access is Access.RESTRICTED,
         },
     )
 

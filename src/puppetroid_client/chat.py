@@ -352,7 +352,6 @@ def _chat_rows(chat: Body) -> str:
             row("alias", chat.get("alias")),
             row("name", chat.get("name")),
             row("kind", chat.get("chat_kind")),
-            row("senders", "some" if chat.get("restricted") else "all"),
         )
     )
 

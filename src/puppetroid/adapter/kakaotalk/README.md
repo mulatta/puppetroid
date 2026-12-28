@@ -105,8 +105,7 @@ Then install KakaoTalk on the phone and log in by hand with
    [follows the stream](../../../../docs/reference/chat-api.md#get-v1events).
 
 [Run a chat service](../../../../docs/guide/chat-service.md) describes the other
-commands, such as a client that only reads and a chat that is open to chosen
-senders.
+commands, such as those for a client that only reads.
 
 ## How many messages it sends
 
@@ -150,7 +149,7 @@ follow:
 - **An answer marks the chat as read.** The adapter marks no chat as read
   otherwise.
 - **A sender key belongs to one chat.** The same person has another key in another
-  chat, so you allow a sender for each chat.
+  chat.
 
 ## When the phone changes to another account
 

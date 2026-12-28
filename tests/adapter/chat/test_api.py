@@ -593,63 +593,6 @@ class Clients(ApiCase):
         )
 
 
-class Senders(ApiCase):
-    def setUp(self):
-        super().setUp()
-        self.notify(allow=False)
-        self.store.allow_senders("2002", ["invented-sender"])
-
-    def say(self, sender_key, **fields):
-        return self.notify(allow=False, sender_key=sender_key, **fields)[0]
-
-    def test_stream_holds_the_allowed_senders_of_a_restricted_chat_only(self):
-        self.say("invented-other", text="invented hidden")
-        self.say("invented-sender", text="invented shown")
-        self.say(None, text="invented keyless")
-        self.say("invented-sender", text="invented last")
-        response = self.stream(0)
-        texts = [read_event(response)[1]["text"] for _ in range(2)]
-        self.assertEqual(texts, ["invented shown", "invented last"])
-
-    def test_stream_stays_silent_for_a_sender_who_is_not_allowed(self):
-        response = self.stream(0)
-        self.say("invented-other", text="invented hidden")
-        self.say("invented-sender", text="invented shown")
-        self.assertEqual(read_event(response)[1]["text"], "invented shown")
-
-    def test_file_of_a_sender_who_is_not_allowed_is_not_found(self):
-        data = picture()
-        allowed = self.keep(data, allow=False)
-        other = self.keep(data, allow=False, sender_key="invented-other")
-        keyless = self.keep(data, allow=False, sender_key=None)
-        self.assertEqual(self.fetch(f"/v1/files/{allowed.files[0].id}")[2], data)
-        for hidden in (other, keyless):
-            status, _, body = self.fetch(f"/v1/files/{hidden.files[0].id}")
-            self.assertEqual((status, json.loads(body)), (404, {"error": "not_found"}))
-
-    def test_chat_says_that_it_is_restricted_and_not_to_whom(self):
-        self.say("invented-other")
-        _, chat = self.request("GET", "/v1/chats/2002")
-        _, listed = self.request("GET", "/v1/chats")
-        self.assertTrue(chat["restricted"])
-        self.assertEqual(
-            [(c["restricted"], c["last_message_ms"]) for c in listed["chats"]],
-            [(True, None)],
-        )
-        self.assertNotIn("invented-", json.dumps([chat, listed]))
-
-    def test_message_to_a_restricted_chat_is_queued(self):
-        status, queued = self.send()
-        self.assertEqual((status, queued["state"]), (202, "queued"))
-        status, _ = self.request("GET", f"/v1/outbox/{queued['id']}")
-        self.assertEqual(status, 200)
-
-    def test_chat_whose_last_sender_is_denied_is_not_found(self):
-        self.store.deny_senders("2002", ["invented-sender"])
-        self.assertEqual(self.request("GET", "/v1/chats/2002")[0], 404)
-        self.assertEqual(self.send()[0], 403)
-
-
 class Messages(ApiCase):
     def test_message_is_queued_and_sent(self):
         self.notify()
@@ -1064,7 +1007,6 @@ class Chats(ApiCase):
                         "alias": None,
                         "name": "Invented Chat 2002",
                         "chat_kind": "direct",
-                        "restricted": False,
                     },
                 ),
                 (
@@ -1074,7 +1016,6 @@ class Chats(ApiCase):
                         "alias": None,
                         "name": "Invented Chat 2003",
                         "chat_kind": "group",
-                        "restricted": False,
                     },
                 ),
             ],
@@ -1105,7 +1046,6 @@ class Chats(ApiCase):
                             "name": "Invented Chat 2002",
                             "chat_kind": "direct",
                             "can_reply": True,
-                            "restricted": False,
                             "last_message_ms": 1,
                         },
                         {
@@ -1114,7 +1054,6 @@ class Chats(ApiCase):
                             "name": "Invented Chat 2003",
                             "chat_kind": "group",
                             "can_reply": False,
-                            "restricted": False,
                             "last_message_ms": None,
                         },
                     ]
@@ -1162,7 +1101,6 @@ class Aliases(ApiCase):
                     "alias": "invented-alias",
                     "name": "Invented Chat 2003",
                     "chat_kind": "direct",
-                    "restricted": False,
                 },
             ),
         )

@@ -6,7 +6,6 @@ from collections.abc import (
     Callable,
     Collection,
     Generator,
-    Iterable,
     Mapping,
     Sequence,
 )
@@ -52,7 +51,8 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 17
+VERSION = 18
+EVERYONE = "*"
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
 
@@ -93,6 +93,15 @@ CREATE UNIQUE INDEX chat_clients_answers ON chat_clients (chat_id) WHERE answers
 INTERJECT = """
 ALTER TABLE clients ADD COLUMN interject INTEGER NOT NULL DEFAULT 0
     CHECK (interject IN (0, send));
+"""
+
+DENIALS = """
+CREATE TABLE denials (
+    chat_id TEXT NOT NULL,
+    client TEXT NOT NULL,
+    until_seq INTEGER,
+    PRIMARY KEY (chat_id, client)
+) STRICT;
 """
 
 OUTBOX = f"""
@@ -153,13 +162,7 @@ CREATE TABLE store (
 ) STRICT;
 INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
 {FILES}
-CREATE TABLE allowed_senders (
-    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
-    sender_key TEXT NOT NULL,
-    since_seq INTEGER NOT NULL,
-    PRIMARY KEY (chat_id, sender_key)
-) STRICT;
-{CLIENTS}
+{DENIALS}{CLIENTS}
 {CHAT_CLIENTS}
 {OUTBOX}
 """
@@ -253,6 +256,14 @@ INSERT INTO clients (name, send)
 DROP TABLE former_clients;
 """
 
+TO_18 = f"""
+{DENIALS}
+INSERT INTO denials (chat_id, client)
+    SELECT DISTINCT chat_id, '{EVERYONE}' FROM allowed_senders;
+DROP TABLE allowed_senders;
+UPDATE files SET reason = 'chat_not_allowed' WHERE reason = 'sender_not_allowed';
+"""
+
 UPGRADES = {
     9: TO_10,
     10: TO_11,
@@ -262,6 +273,7 @@ UPGRADES = {
     14: TO_15,
     15: INTERJECT,
     16: TO_17,
+    17: TO_18,
 }
 
 
@@ -295,10 +307,6 @@ KEPT = "SELECT DISTINCT sha256, size FROM files WHERE sha256 IS NOT NULL"
 SERVED = """
 (
     m.seq > (SELECT since_seq FROM allowlist WHERE chat_id = m.chat_id)
-    OR m.seq > (
-        SELECT since_seq FROM allowed_senders
-        WHERE chat_id = m.chat_id AND sender_key = m.sender_key
-    )
 )
 """
 
@@ -312,11 +320,7 @@ SERVED_TO = f"""
 )
 """
 
-GRANTED = """
-SELECT chat_id FROM (
-    SELECT chat_id FROM allowlist UNION SELECT chat_id FROM allowed_senders
-)
-"""
+GRANTED = "SELECT chat_id FROM allowlist"
 
 MAY_SEND = f"""
 SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
@@ -360,9 +364,11 @@ CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
     CASE
         WHEN a.chat_id IS NOT NULL THEN {Access.ALLOWED.value!r}
-        WHEN EXISTS (SELECT 1 FROM allowed_senders WHERE chat_id = c.chat_id)
-            THEN {Access.RESTRICTED.value!r}
-        ELSE {Access.DENIED.value!r}
+        WHEN (c.chat_id, '{EVERYONE}') IN (
+            SELECT chat_id, client FROM denials WHERE until_seq IS NULL
+        )
+            THEN {Access.DENIED.value!r}
+        ELSE {Access.UNLISTED.value!r}
     END AS access
 FROM chats c LEFT JOIN allowlist a USING (chat_id)
 """
@@ -371,7 +377,6 @@ ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
     c.chat_id IN (SELECT chat_id FROM sendable)
         AND (c.chat_id, :client) IN ({MAY_SEND}) AS can_reply,
-    a.chat_id IS NULL AS restricted,
     (
         SELECT m.time_ms FROM messages m
         WHERE m.chat_id = c.chat_id AND {SERVED_TO}
@@ -384,16 +389,12 @@ ORDER BY length(c.chat_id), c.chat_id
 """
 
 SENDERS = """
-SELECT m.sender_key, m.sender, n.messages, m.time_ms,
-    s.chat_id IS NOT NULL
-        OR EXISTS (SELECT 1 FROM allowlist WHERE chat_id = m.chat_id) AS allowed
+SELECT m.sender_key, m.sender, n.messages, m.time_ms
 FROM (
     SELECT max(seq) AS seq, count(*) AS messages FROM messages
     WHERE chat_id = ? GROUP BY sender_key
 ) n
 JOIN messages m USING (seq)
-LEFT JOIN allowed_senders s
-    ON s.chat_id = m.chat_id AND s.sender_key = m.sender_key
 ORDER BY m.seq DESC
 """
 
@@ -629,7 +630,6 @@ class Store:
                 row["name"],
                 bool(row["is_group"]),
                 bool(row["can_reply"]),
-                bool(row["restricted"]),
                 row["last_message_ms"],
                 row["alias"],
             )
@@ -643,7 +643,6 @@ class Store:
                 row["sender"],
                 row["messages"],
                 row["time_ms"],
-                bool(row["allowed"]),
             )
             for row in self.db.execute(SENDERS, (chat_id,))
         ]
@@ -678,15 +677,6 @@ class Store:
         )
         return found.fetchone() is not None
 
-    def admits(self, chat_id: str, sender_key: str | None) -> bool:
-        found = self.db.execute(
-            "SELECT 1 FROM allowlist WHERE chat_id = :chat UNION ALL"
-            " SELECT 1 FROM allowed_senders"
-            " WHERE chat_id = :chat AND sender_key = :sender",
-            {"chat": chat_id, "sender": sender_key},
-        )
-        return found.fetchone() is not None
-
     def resolve(self, chat: str) -> str:
         row = self.db.execute(
             "SELECT chat_id FROM chats WHERE alias = ?", (chat,)
@@ -707,41 +697,27 @@ class Store:
     def allowlist(self) -> set[str]:
         return {row["chat_id"] for row in self.db.execute(GRANTED)}
 
+    def denied(self) -> set[str]:
+        rows = self.db.execute(
+            "SELECT chat_id FROM denials WHERE client = ? AND until_seq IS NULL",
+            (EVERYONE,),
+        )
+        return {row["chat_id"] for row in rows}
+
     def allow(self, chat_id: str) -> None:
         with self.transaction() as db:
-            db.execute("DELETE FROM allowed_senders WHERE chat_id = ?", (chat_id,))
             db.execute(
                 "INSERT OR IGNORE INTO allowlist (chat_id, since_seq)"
                 " SELECT ?, coalesce(max(seq), 0) FROM messages",
                 (chat_id,),
             )
-
-    def allow_senders(self, chat_id: str, sender_keys: Iterable[str]) -> None:
-        with self.transaction() as db:
-            opened = db.execute(
-                "DELETE FROM allowlist WHERE chat_id = ? RETURNING 1", (chat_id,)
-            ).fetchall()
-            if opened:
-                db.execute("DELETE FROM allowed_senders WHERE chat_id = ?", (chat_id,))
-            db.executemany(
-                "INSERT OR IGNORE INTO allowed_senders (chat_id, sender_key, since_seq)"
-                " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
-                [(chat_id, sender_key) for sender_key in sender_keys],
-            )
-            fail_unserved(db)
+            _end_denial(db, chat_id, EVERYONE)
 
     def deny(self, chat_id: str) -> None:
         with self.transaction() as db:
-            for table in ("allowlist", "allowed_senders", "chat_clients"):
+            for table in ("allowlist", "chat_clients"):
                 db.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
-            fail_unserved(db)
-
-    def deny_senders(self, chat_id: str, sender_keys: Iterable[str]) -> None:
-        with self.transaction() as db:
-            db.executemany(
-                "DELETE FROM allowed_senders WHERE chat_id = ? AND sender_key = ?",
-                [(chat_id, sender_key) for sender_key in sender_keys],
-            )
+            _deny(db, chat_id, EVERYONE)
             fail_unserved(db)
 
     def declared(self) -> dict[str, Rights]:
@@ -814,6 +790,7 @@ class Store:
                 "chats",
                 "allowlist",
                 "chat_clients",
+                "denials",
                 "account",
             ):
                 db.execute(f"DELETE FROM {table}")
@@ -867,6 +844,22 @@ def _reader(scope: Scope) -> str:
             return f"client {name}"
         case Operator():
             return "cli"
+
+
+def _deny(db: sqlite3.Connection, chat_id: str, client: str) -> None:
+    db.execute(
+        "INSERT INTO denials (chat_id, client) VALUES (?, ?)"
+        " ON CONFLICT DO UPDATE SET until_seq = NULL",
+        (chat_id, client),
+    )
+
+
+def _end_denial(db: sqlite3.Connection, chat_id: str, client: str) -> None:
+    db.execute(
+        "UPDATE denials SET until_seq = (SELECT coalesce(max(seq), 0) FROM messages)"
+        " WHERE chat_id = ? AND client = ? AND until_seq IS NULL",
+        (chat_id, client),
+    )
 
 
 def _read_from_now(db: sqlite3.Connection, chat_id: str, client: str) -> None:

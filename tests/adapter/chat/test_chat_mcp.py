@@ -640,13 +640,6 @@ class Send(McpCase):
         self.notify("2003", text="invented elsewhere")
         self.use("send", **self.asked)
 
-    def test_a_message_of_a_sender_who_is_not_allowed_is_not_told(self):
-        self.store.allow_senders("2002", ["invented-friend"])
-        self.notify(allow=False, sender_key="invented-friend")
-        after = self.position()
-        self.notify(allow=False, sender_key="invented-stranger")
-        self.use("send", **self.asked | {"after": after})
-
     def test_a_page_of_newer_messages_that_was_cut_does_not_let_the_answer_pass(self):
         for number in range(51):
             self.notify(text=f"invented {number}")
