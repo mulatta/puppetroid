@@ -90,6 +90,9 @@
     module = nixosModules.default;
   };
 }
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+  inherit (packages) pipecat-ai;
+}
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
     module = nixosModules.default;

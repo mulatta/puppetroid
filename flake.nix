@@ -73,6 +73,7 @@
         }
         // lib.optionalAttrs (lib.hasSuffix "-linux" system) {
           bluealsa = pkgsFor.${system}.callPackage ./nix/packages/bluealsa.nix { };
+          pipecat-ai = pkgsFor.${system}.python3Packages.callPackage ./nix/packages/pipecat-ai.nix { };
         }
         // lib.optionalAttrs (lib.elem system apkSystems) {
           companion = (androidPkgsFor system).callPackage ./nix/packages/companion.nix { };
