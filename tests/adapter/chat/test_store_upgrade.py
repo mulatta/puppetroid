@@ -227,6 +227,7 @@ class SeventeenthVersion(unittest.TestCase):
         before.executescript(
             SENDERS_IN_PLACE_OF_DENIALS
             + """
+ALTER TABLE clients DROP COLUMN reads_from;
 INSERT INTO chats VALUES
     ('2002', 'Invented Chat', 0, NULL), ('2003', 'Invented Group', 1, NULL);
 INSERT INTO messages (chat_id, message_id, sender, sender_key, text, time_ms)

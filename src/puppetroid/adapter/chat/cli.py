@@ -30,6 +30,7 @@ from puppetroid.adapter.chat.model import (
     Item,
     Operator,
     Query,
+    Read,
     Rights,
     Send,
     StoredMessage,
@@ -101,6 +102,16 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         metavar="NAME=sha256:HEX",
         help="a client of the API: its name and the SHA-256 hash of its token. Give"
         " it once for each client, with a --send that names the client",
+    )
+    serve.add_argument(
+        "--read",
+        action="append",
+        type=_reader,
+        default=[],
+        dest="readers",
+        metavar="NAME=listed|any",
+        help="which chats this client reads: those that `chats allow` gave it, or"
+        " every chat that `chats deny` did not take away (default: listed)",
     )
     serve.add_argument(
         "--send",
@@ -354,10 +365,12 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
             if len({token for _, token in args.clients}) < len(named):
                 root.error("--client gives two clients the same token")
             sending = [name for name, _ in args.senders]
-            if len(set(sending)) < len(sending):
-                root.error("--send names one client twice")
-            for name in sorted(set(sending) - set(named)):
-                root.error(f"--send names {name}, which no --client declares")
+            reading = [name for name, _ in args.readers]
+            for option, names in (("--send", sending), ("--read", reading)):
+                if len(set(names)) < len(names):
+                    root.error(f"{option} names one client twice")
+                for name in sorted(set(names) - set(named)):
+                    root.error(f"{option} names {name}, which no --client declares")
             for name in sorted(set(named) - set(sending)):
                 root.error(f"no --send says where {name} sends")
             return _serve(app, args)
@@ -411,7 +424,7 @@ def _allow(store: Store, args: argparse.Namespace) -> int:
     for reader in args.readers:
         if store.add_reader(args.chat_id, reader):
             _tell_of_former(store, args.chat_id, reader)
-    if not store.has_client(args.chat_id):
+    if not store.is_read(args.chat_id):
         print(
             "this chat has no client, so the API serves it to nobody."
             f" `chats allow {args.chat_id} --send <client>` names one that reads"
@@ -483,11 +496,11 @@ def _open(store: Store, chat_id: str) -> None:
 
 def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
     kept = store.assigned().get(chat_id, ChatClients())
-    known = sorted(kept.names())
+    known = sorted(kept.names() | store.declared().keys())
     for client in clients:
         if client not in known:
             print(
-                f"this chat has no client {client}. It has"
+                f"no client {client} is known. The service and this chat know"
                 f" {', '.join(known) or 'none'}.",
                 file=sys.stderr,
             )
@@ -500,9 +513,9 @@ def _take_off(store: Store, chat_id: str, clients: list[str]) -> int:
             f" of {kept.answers} that still waits is not sent.",
             file=sys.stderr,
         )
-    if not store.has_client(chat_id):
+    if not store.is_read(chat_id):
         print(
-            "this chat has no client anymore, so the API serves it to nobody.",
+            "no client reads this chat now, so the API serves it to nobody.",
             file=sys.stderr,
         )
     return 0
@@ -712,10 +725,14 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             log.error("another process serves or resets this state directory")
             return 1
         path = database(args.state_dir)
+        reads = dict(args.readers)
         _declare(
             path,
             app.schema,
-            {name: Rights(send) for name, send in args.senders},
+            {
+                name: Rights(send, reads.get(name, Read.LISTED))
+                for name, send in args.senders
+            },
         )
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
@@ -793,6 +810,7 @@ def _list(store: Store) -> None:
     allowed = store.allowlist()
     denied = store.denied()
     assigned = store.assigned()
+    reading = store.reading_any()
     for chat_id in sorted(
         known.keys() | allowed | denied | assigned.keys(), key=_order
     ):
@@ -808,7 +826,8 @@ def _list(store: Store) -> None:
         name = "" if chat is None else chat.name
         clients = assigned.get(chat_id, ChatClients())
         answers = clients.answers or "-"
-        readers = ",".join(sorted(clients.readers)) or "-"
+        read = clients.names() | reading.get(chat_id, set())
+        readers = ",".join(sorted(read - {clients.answers})) or "-"
         print(chat_id, state.value, kind, alias, answers, readers, name, sep="\t")
     declared = store.declared()
     answering = {clients.answers for clients in assigned.values()}
@@ -860,6 +879,13 @@ def _start(sender_key: str, known: Collection[str]) -> str:
         if sum(other.startswith(start) for other in known) == 1:
             return start
     return sender_key
+
+
+def _reader(value: str) -> tuple[str, Read]:
+    name, _, read = value.partition("=")
+    if read not in Read:
+        raise argparse.ArgumentTypeError("a client reads as NAME=listed or NAME=any")
+    return client_name(name), Read(read)
 
 
 def _sender(value: str) -> tuple[str, Send]:

@@ -158,9 +158,15 @@ class Send(Enum):
     ANY = "any"
 
 
+class Read(Enum):
+    LISTED = "listed"
+    ANY = "any"
+
+
 @dataclass(frozen=True, slots=True)
 class Rights:
     send: Send
+    read: Read = Read.LISTED
 
 
 class Access(Enum):

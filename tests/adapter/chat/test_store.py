@@ -1397,14 +1397,16 @@ class Clients(SendersCase):
     def test_chat_has_no_client_at_first(self):
         self.store.allow("2002")
         self.assertEqual(self.store.assigned(), {})
-        self.assertFalse(self.store.has_client("2002"))
+        self.assertFalse(self.store.is_read("2002"))
 
     def test_chat_takes_a_client_that_answers(self):
+        self.store.allow("2002")
         self.assertIsNone(self.store.assign("2002", "first"))
         self.assertEqual(self.store.assigned(), {"2002": ChatClients("first")})
-        self.assertTrue(self.store.has_client("2002"))
+        self.assertTrue(self.store.is_read("2002"))
 
     def test_chat_takes_readers_without_one_that_answers(self):
+        self.store.allow("2002")
         self.assertFalse(self.store.add_reader("2002", "first"))
         self.assertFalse(self.store.add_reader("2002", "second"))
         self.assertFalse(self.store.add_reader("2002", "second"))
@@ -1412,7 +1414,7 @@ class Clients(SendersCase):
             self.store.assigned(),
             {"2002": ChatClients(None, frozenset({"first", "second"}))},
         )
-        self.assertTrue(self.store.has_client("2002"))
+        self.assertTrue(self.store.is_read("2002"))
 
     def test_client_that_answered_before_stays_a_reader_and_is_told(self):
         self.store.assign("2002", "first")

@@ -952,7 +952,8 @@ true
 
 The clients of the API, by name\. A client is served only the
 chats that ` puppetroid-‹name› chats allow <chat-id> ` gave it on
-this machine, with ` --send ` or ` --read `\. At least one
+this machine, with ` --send ` or ` --read `, unless its ` read ` is
+` any `\. At least one
 client is declared, and a name matches ` [a-z][a-z0-9-]{0,31} `,
 or evaluation fails\.
 
@@ -967,6 +968,38 @@ attribute set of (submodule)
 
 ```nix
 { }
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.clients\.\<name>\.read
+
+
+
+Which chats the client reads\. With ` listed `, those that
+` chats allow <chat-id> ` gave it\. With ` any `, every chat
+that ` chats deny ` did not close, also one that a stranger
+begins, from its first message on\. The client is served
+nothing that the service stored before it first started
+with ` any `\.
+Messages can hold codes to sign in and the business of
+other people, so give ` any ` only to a client that may see
+all of it\.
+
+
+
+*Type:*
+one of “listed”, “any”
+
+
+
+*Default:*
+
+```nix
+"listed"
 ```
 
 *Declared by:*
@@ -3176,8 +3209,6 @@ integer between 0 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.settings\.global
 
-
-
 Settings in the ` global ` namespace by key, each a string
 value\. ` global.zen_mode ` fails evaluation and parsing, because it
 never converges\. Android writes its own ` zen_mode ` back over
@@ -3203,6 +3234,8 @@ attribute set of string
 
 
 ## puppetroid\.devices\.\<name>\.settings\.secure
+
+
 
 Settings in the ` secure ` namespace by key, each a string
 value\. See [Types](\.\./design/reconcile\.md\#types)\.

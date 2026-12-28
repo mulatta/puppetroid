@@ -38,6 +38,7 @@ from puppetroid.adapter.chat.model import (
     Parsed,
     ParseFailure,
     Query,
+    Read,
     Rights,
     Scope,
     Send,
@@ -51,7 +52,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 18
+VERSION = 19
 EVERYONE = "*"
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
@@ -78,6 +79,8 @@ CREATE TABLE clients (
     send TEXT NOT NULL CHECK (send IN ({", ".join(repr(s.value) for s in Send)}))
 ) STRICT;
 """
+
+READS_FROM = "ALTER TABLE clients ADD COLUMN reads_from INTEGER;"
 
 CHAT_CLIENTS = """
 CREATE TABLE chat_clients (
@@ -163,6 +166,7 @@ CREATE TABLE store (
 INSERT INTO store (id, generation) VALUES (1, lower(hex(randomblob(16))));
 {FILES}
 {DENIALS}{CLIENTS}
+{READS_FROM}
 {CHAT_CLIENTS}
 {OUTBOX}
 """
@@ -274,6 +278,7 @@ UPGRADES = {
     15: INTERJECT,
     16: TO_17,
     17: TO_18,
+    18: READS_FROM,
 }
 
 
@@ -304,15 +309,11 @@ POSITION = "SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = 'mess
 
 KEPT = "SELECT DISTINCT sha256, size FROM files WHERE sha256 IS NOT NULL"
 
-SERVED = """
+GRANTED = "SELECT chat_id FROM allowlist"
+
+LISTED = """
 (
     m.seq > (SELECT since_seq FROM allowlist WHERE chat_id = m.chat_id)
-)
-"""
-
-SERVED_TO = f"""
-(
-    {SERVED}
     AND m.seq > (
         SELECT since_seq FROM chat_clients
         WHERE chat_id = m.chat_id AND client = :client
@@ -320,14 +321,43 @@ SERVED_TO = f"""
 )
 """
 
-GRANTED = "SELECT chat_id FROM allowlist"
+UNDENIED = f"""
+(
+    m.seq > (SELECT reads_from FROM clients WHERE name = :client)
+    AND NOT EXISTS (
+        SELECT 1 FROM denials
+        WHERE chat_id = m.chat_id AND client IN ('{EVERYONE}', :client)
+            AND (until_seq IS NULL OR m.seq <= until_seq)
+    )
+)
+"""
+
+SERVED_TO = f"({LISTED} OR {UNDENIED})"
+
+IS_DENIED = f"""
+EXISTS (
+    SELECT 1 FROM denials n
+    WHERE n.chat_id = {{chat}} AND n.client IN ('{EVERYONE}', d.name)
+        AND n.until_seq IS NULL
+)
+"""
+
+READS_ANY = f"""
+SELECT k.chat_id, d.name AS client FROM clients d CROSS JOIN chats k
+WHERE d.reads_from IS NOT NULL AND NOT {IS_DENIED.format(chat="k.chat_id")}
+"""
+
+READS = f"""
+SELECT chat_id, client FROM chat_clients WHERE chat_id IN ({GRANTED})
+UNION {READS_ANY}
+"""
 
 MAY_SEND = f"""
 SELECT c.chat_id, c.client FROM chat_clients c JOIN clients d ON d.name = c.client
-WHERE (
-        d.send = {Send.ANY.value!r} OR d.send = {Send.LISTED.value!r} AND c.answers
-    )
-    AND c.chat_id IN ({GRANTED})
+WHERE d.send = {Send.LISTED.value!r} AND c.answers AND c.chat_id IN ({GRANTED})
+UNION
+SELECT r.chat_id, r.client FROM ({READS}) r JOIN clients d ON d.name = r.client
+WHERE d.send = {Send.ANY.value!r}
 """
 
 LATEST = f"""
@@ -338,7 +368,7 @@ WHERE seq = (
         WHERE m.chat_id = c.chat_id AND {SERVED_TO}
         ORDER BY m.seq DESC LIMIT 1
     ))
-    FROM chat_clients c WHERE c.client = :client
+    FROM ({READS}) c WHERE c.client = :client
 )
 """
 
@@ -355,9 +385,14 @@ FROM unserved
 ORDER BY id
 """
 
-SERVES = f"""
-SELECT 1 FROM chat_clients
-WHERE chat_id = :chat AND client = :client AND chat_id IN ({GRANTED})
+SERVES = f"SELECT 1 FROM ({READS}) WHERE chat_id = :chat AND client = :client"
+
+IS_READ = f"""
+SELECT 1 FROM chat_clients WHERE chat_id = :chat AND chat_id IN ({GRANTED})
+UNION ALL
+SELECT 1 FROM clients d
+WHERE d.reads_from IS NOT NULL AND NOT {IS_DENIED.format(chat=":chat")}
+LIMIT 1
 """
 
 CHATS = f"""
@@ -382,9 +417,8 @@ SELECT c.chat_id, c.name, c.is_group, c.alias,
         WHERE m.chat_id = c.chat_id AND {SERVED_TO}
         ORDER BY m.seq DESC LIMIT 1
     ) AS last_message_ms
-FROM chats c LEFT JOIN allowlist a USING (chat_id)
-WHERE c.chat_id IN ({GRANTED})
-    AND c.chat_id IN (SELECT chat_id FROM chat_clients WHERE client = :client)
+FROM chats c
+WHERE c.chat_id IN (SELECT chat_id FROM ({READS}) WHERE client = :client)
 ORDER BY length(c.chat_id), c.chat_id
 """
 
@@ -671,11 +705,14 @@ class Store:
         )
         return found.fetchone() is not None
 
-    def has_client(self, chat_id: str) -> bool:
-        found = self.db.execute(
-            "SELECT 1 FROM chat_clients WHERE chat_id = ? LIMIT 1", (chat_id,)
-        )
-        return found.fetchone() is not None
+    def is_read(self, chat_id: str) -> bool:
+        return self.db.execute(IS_READ, {"chat": chat_id}).fetchone() is not None
+
+    def reading_any(self) -> dict[str, set[str]]:
+        reading: dict[str, set[str]] = {}
+        for row in self.db.execute(READS_ANY):
+            reading.setdefault(row["chat_id"], set()).add(row["client"])
+        return reading
 
     def resolve(self, chat: str) -> str:
         row = self.db.execute(
@@ -721,15 +758,35 @@ class Store:
             fail_unserved(db)
 
     def declared(self) -> dict[str, Rights]:
-        rows = self.db.execute("SELECT name, send FROM clients")
-        return {row["name"]: Rights(Send(row["send"])) for row in rows}
+        rows = self.db.execute("SELECT name, send, reads_from FROM clients")
+        return {
+            row["name"]: Rights(
+                Send(row["send"]),
+                Read.LISTED if row["reads_from"] is None else Read.ANY,
+            )
+            for row in rows
+        }
 
     def declare(self, clients: Mapping[str, Rights]) -> None:
         with self.transaction() as db:
+            now = db.execute("SELECT coalesce(max(seq), 0) FROM messages").fetchone()[0]
+            since = {
+                row["name"]: row["reads_from"]
+                for row in db.execute(
+                    "SELECT name, reads_from FROM clients WHERE reads_from IS NOT NULL"
+                )
+            }
             db.execute("DELETE FROM clients")
             db.executemany(
-                "INSERT INTO clients (name, send) VALUES (?, ?)",
-                [(name, rights.send.value) for name, rights in clients.items()],
+                "INSERT INTO clients (name, send, reads_from) VALUES (?, ?, ?)",
+                [
+                    (
+                        name,
+                        rights.send.value,
+                        since.get(name, now) if rights.read is Read.ANY else None,
+                    )
+                    for name, rights in clients.items()
+                ],
             )
             fail_unserved(db)
 
@@ -779,6 +836,7 @@ class Store:
                 "DELETE FROM chat_clients WHERE chat_id = ? AND client = ?",
                 (chat_id, client),
             ).rowcount
+            _deny(db, chat_id, client)
             fail_unserved(db)
             return taken == 1
 
@@ -863,6 +921,7 @@ def _end_denial(db: sqlite3.Connection, chat_id: str, client: str) -> None:
 
 
 def _read_from_now(db: sqlite3.Connection, chat_id: str, client: str) -> None:
+    _end_denial(db, chat_id, client)
     db.execute(
         "INSERT OR IGNORE INTO chat_clients (chat_id, client, since_seq)"
         " SELECT ?, ?, coalesce(max(seq), 0) FROM messages",
